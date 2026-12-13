@@ -1216,7 +1216,7 @@ body {
   }
 
   .compass-widget {
-    top: 96px;
+    top: 126px;
     right: 8px;
     padding: 6px;
     border-radius: 12px;
@@ -1247,7 +1247,7 @@ body {
   }
 
   .minigame-banner {
-    top: 96px;
+    top: 126px;
     left: 8px;
     right: 78px;
     transform: none;
