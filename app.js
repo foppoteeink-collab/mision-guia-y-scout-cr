@@ -2071,9 +2071,202 @@ function createSimulatedPeers() {
   });
 }
 
-// --- CLICK-TO-WALK (RESPECTING BUILDINGS) & WASD CONTROLS ---
+// --- PRO HYBRID CONTROLS: A* PATHFINDING + 360° ANALOG JOYSTICK + DRAG-ROTATE CAMERA ---
 const clickRaycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
+let activePath = []; // Array of THREE.Vector3 waypoints from A*
+
+// Glowing 3D breadcrumb path guide line
+const pathLineGeom = new THREE.BufferGeometry();
+const pathLineMat = new THREE.LineBasicMaterial({
+  color: 0x34d399,
+  transparent: true,
+  opacity: 0.88,
+});
+const pathLine = new THREE.Line(pathLineGeom, pathLineMat);
+pathLine.visible = false;
+pathLine.renderOrder = 4;
+scene.add(pathLine);
+
+function updatePathVisual() {
+  if (!isMovingToTarget || activePath.length === 0) {
+    pathLine.visible = false;
+    return;
+  }
+  const pts = [new THREE.Vector3(playerPos.x, playerPos.y + 0.06, playerPos.z)];
+  for (let i = 0; i < activePath.length; i++) {
+    pts.push(new THREE.Vector3(activePath[i].x, activePath[i].y + 0.06, activePath[i].z));
+  }
+  pathLineGeom.setFromPoints(pts);
+  pathLine.visible = true;
+}
+
+function clearActivePath() {
+  activePath = [];
+  isMovingToTarget = false;
+  isClickSprinting = false;
+  destRing.visible = false;
+  pathLine.visible = false;
+}
+
+// Fast 128x128 A* Pathfinding around buildings, houses & trees
+function findWalkablePath(sx, sz, tx, tz) {
+  if (!navGridReady) return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
+
+  const RES = 128;
+  const minX = mapCenter.x - mapSize.x * 0.5;
+  const minZ = mapCenter.z - mapSize.z * 0.5;
+  const toCell = (wx, wz) => ({
+    gx: THREE.MathUtils.clamp(Math.floor(((wx - minX) / mapSize.x) * (RES - 1)), 1, RES - 2),
+    gz: THREE.MathUtils.clamp(Math.floor(((wz - minZ) / mapSize.z) * (RES - 1)), 1, RES - 2),
+  });
+  const toWorld = (gx, gz) => {
+    const wx = minX + (gx / (RES - 1)) * mapSize.x;
+    const wz = minZ + (gz / (RES - 1)) * mapSize.z;
+    return new THREE.Vector3(wx, getWalkableGroundY(wx, wz), wz);
+  };
+  const cellFree = (gx, gz) => {
+    const ox = gx * 2;
+    const oz = gz * 2;
+    const blocked =
+      obstacleGrid[oz * NAV_RES + ox] +
+      obstacleGrid[oz * NAV_RES + Math.min(NAV_RES - 1, ox + 1)] +
+      obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + ox] +
+      obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + Math.min(NAV_RES - 1, ox + 1)];
+    return blocked <= 1;
+  };
+
+  const s = toCell(sx, sz);
+  const g = toCell(tx, tz);
+  const startIdx = s.gz * RES + s.gx;
+  const goalIdx = g.gz * RES + g.gx;
+  if (startIdx === goalIdx) return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
+
+  const gScore = new Float32Array(RES * RES).fill(1e9);
+  const cameFrom = new Int32Array(RES * RES).fill(-1);
+  const closed = new Uint8Array(RES * RES);
+
+  // Lightweight binary min-heap for fast O(N log N) expansion
+  const heapIdx = [];
+  const heapF = [];
+  const pushHeap = (idx, f) => {
+    let i = heapIdx.length;
+    heapIdx.push(idx);
+    heapF.push(f);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heapF[p] <= f) break;
+      heapIdx[i] = heapIdx[p];
+      heapF[i] = heapF[p];
+      i = p;
+    }
+    heapIdx[i] = idx;
+    heapF[i] = f;
+  };
+  const popHeap = () => {
+    const top = heapIdx[0];
+    const lastI = heapIdx.pop();
+    const lastF = heapF.pop();
+    if (heapIdx.length > 0) {
+      let i = 0;
+      const n = heapIdx.length;
+      while (true) {
+        let l = i * 2 + 1;
+        let r = l + 1;
+        let sm = i;
+        if (l < n && heapF[l] < lastF) sm = l;
+        if (r < n && heapF[r] < (sm === i ? lastF : heapF[l])) sm = r;
+        if (sm === i) break;
+        heapIdx[i] = heapIdx[sm];
+        heapF[i] = heapF[sm];
+        i = sm;
+      }
+      heapIdx[i] = lastI;
+      heapF[i] = lastF;
+    }
+    return top;
+  };
+
+  const heuristic = (ax, az) => {
+    const dx = Math.abs(ax - g.gx);
+    const dz = Math.abs(az - g.gz);
+    return Math.max(dx, dz) + 0.4142 * Math.min(dx, dz);
+  };
+
+  gScore[startIdx] = 0;
+  pushHeap(startIdx, heuristic(s.gx, s.gz));
+
+  const dirs = [
+    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+    [1, 1, 1.4142], [-1, 1, 1.4142], [1, -1, 1.4142], [-1, -1, 1.4142],
+  ];
+
+  let found = false;
+  let bestIdx = startIdx;
+  let bestH = heuristic(s.gx, s.gz);
+  let expansions = 0;
+
+  while (heapIdx.length > 0 && expansions < 4200) {
+    const cur = popHeap();
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    expansions++;
+
+    if (cur === goalIdx) {
+      found = true;
+      break;
+    }
+
+    const cx = cur % RES;
+    const cz = (cur - cx) / RES;
+    const hCur = heuristic(cx, cz);
+    if (hCur < bestH) {
+      bestH = hCur;
+      bestIdx = cur;
+    }
+
+    for (let d = 0; d < 8; d++) {
+      const nx = cx + dirs[d][0];
+      const nz = cz + dirs[d][1];
+      if (nx < 1 || nx >= RES - 1 || nz < 1 || nz >= RES - 1) continue;
+      const nIdx = nz * RES + nx;
+      if (closed[nIdx]) continue;
+      if (nIdx !== goalIdx && !cellFree(nx, nz)) continue;
+
+      const tentativeG = gScore[cur] + dirs[d][2];
+      if (tentativeG < gScore[nIdx]) {
+        cameFrom[nIdx] = cur;
+        gScore[nIdx] = tentativeG;
+        pushHeap(nIdx, tentativeG + heuristic(nx, nz));
+      }
+    }
+  }
+
+  let trace = found ? goalIdx : bestIdx;
+  const rawCells = [];
+  while (trace !== -1 && trace !== startIdx) {
+    const cx = trace % RES;
+    const cz = (trace - cx) / RES;
+    rawCells.push({ gx: cx, gz: cz });
+    trace = cameFrom[trace];
+  }
+  rawCells.reverse();
+
+  if (rawCells.length === 0) {
+    return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
+  }
+
+  // Smooth/thin out colinear cells so movement looks natural and fluid
+  const waypoints = [];
+  for (let i = 0; i < rawCells.length; i++) {
+    if (i === rawCells.length - 1) {
+      waypoints.push(new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz));
+    } else if (i % 2 === 1) {
+      waypoints.push(toWorld(rawCells[i].gx, rawCells[i].gz));
+    }
+  }
+  return waypoints;
+}
 
 function walkPlayerTo(x, z, sprint = false) {
   let targetX = x;
@@ -2083,19 +2276,125 @@ function walkPlayerTo(x, z, sprint = false) {
     const snapped = findNearestWalkable(targetX, targetZ, 4.5);
     targetX = snapped.x;
     targetZ = snapped.z;
-    showMapToast("🧱 Edificio bloqueado — caminando hasta la calle/acera cercana");
+    showMapToast("🧱 Edificio bloqueado — rodeando hacia la calle/acera cercana");
   }
 
-  const y = getWalkableGroundY(targetX, targetZ);
-  playerMoveTarget.set(targetX, y, targetZ);
+  activePath = findWalkablePath(playerPos.x, playerPos.z, targetX, targetZ);
+  const finalPt = activePath[activePath.length - 1] || new THREE.Vector3(targetX, getWalkableGroundY(targetX, targetZ), targetZ);
+  playerMoveTarget.copy(finalPt);
   isMovingToTarget = true;
   isClickSprinting = sprint;
-  destRing.position.set(targetX, y + 0.04, targetZ);
+  destRing.position.set(finalPt.x, finalPt.y + 0.04, finalPt.z);
   destRing.visible = true;
+  updatePathVisual();
 }
 
+// --- 360° VIRTUAL ANALOG JOYSTICK ---
+const joyContainer = document.getElementById("virtual-joystick");
+const joyKnob = document.getElementById("joy-knob");
+const joyInput = { x: 0, y: 0, mag: 0, active: false, pointerId: null };
+const JOY_MAX_RADIUS = 38;
+
+function updateJoystickFromPointer(clientX, clientY) {
+  if (!joyContainer || !joyKnob) return;
+  const base = joyContainer.querySelector(".joy-base");
+  const rect = base.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const dist = Math.hypot(dx, dy);
+  const clamped = Math.min(dist, JOY_MAX_RADIUS);
+  if (dist > 0.001) {
+    dx = (dx / dist) * clamped;
+    dy = (dy / dist) * clamped;
+  }
+  joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+  const mag = clamped / JOY_MAX_RADIUS;
+  joyInput.mag = mag;
+  if (mag < 0.14) {
+    joyInput.x = 0;
+    joyInput.y = 0;
+  } else {
+    joyInput.x = dx / JOY_MAX_RADIUS;
+    joyInput.y = -dy / JOY_MAX_RADIUS; // +Y = forward/up on screen
+  }
+  joyContainer.classList.toggle("sprinting", mag >= 0.76);
+}
+
+function resetJoystick() {
+  joyInput.active = false;
+  joyInput.pointerId = null;
+  joyInput.x = 0;
+  joyInput.y = 0;
+  joyInput.mag = 0;
+  if (joyKnob) joyKnob.style.transform = "translate(0px, 0px)";
+  if (joyContainer) {
+    joyContainer.classList.remove("active");
+    joyContainer.classList.remove("sprinting");
+  }
+}
+
+if (joyContainer) {
+  joyContainer.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    joyInput.active = true;
+    joyInput.pointerId = e.pointerId;
+    joyContainer.setPointerCapture(e.pointerId);
+    joyContainer.classList.add("active");
+    clearActivePath();
+    updateJoystickFromPointer(e.clientX, e.clientY);
+  });
+  joyContainer.addEventListener("pointermove", (e) => {
+    if (!joyInput.active || e.pointerId !== joyInput.pointerId) return;
+    e.stopPropagation();
+    updateJoystickFromPointer(e.clientX, e.clientY);
+  });
+  joyContainer.addEventListener("pointerup", (e) => {
+    if (e.pointerId === joyInput.pointerId) resetJoystick();
+  });
+  joyContainer.addEventListener("pointercancel", (e) => {
+    if (e.pointerId === joyInput.pointerId) resetJoystick();
+  });
+}
+
+// --- CANVAS TAP-TO-WALK (A*) + DRAG-TO-ROTATE CAMERA (TOUCH & RIGHT-CLICK) ---
+let dragState = { active: false, pointerId: null, button: 0, startX: 0, startY: 0, lastX: 0, dragged: false };
+
+renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
+
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (e.button !== 0 || !terrainMeshRoot) return;
+  if (!terrainMeshRoot) return;
+  if (e.button !== 0 && e.button !== 2) return;
+  dragState = {
+    active: true,
+    pointerId: e.pointerId,
+    button: e.button,
+    startX: e.clientX,
+    startY: e.clientY,
+    lastX: e.clientX,
+    dragged: false,
+  };
+});
+
+renderer.domElement.addEventListener("pointermove", (e) => {
+  if (!dragState.active || e.pointerId !== dragState.pointerId) return;
+  const totalMove = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
+  // Dragging with right-click (desktop) OR dragging >10px on touch rotates camera smoothly!
+  if (dragState.button === 2 || (e.pointerType === "touch" && totalMove > 10)) {
+    dragState.dragged = true;
+    const dx = e.clientX - dragState.lastX;
+    targetAzimuth -= dx * 0.0085;
+  }
+  dragState.lastX = e.clientX;
+});
+
+renderer.domElement.addEventListener("pointerup", (e) => {
+  if (!dragState.active || e.pointerId !== dragState.pointerId) return;
+  const wasShortLeftTap = dragState.button === 0 && !dragState.dragged;
+  dragState.active = false;
+  if (!wasShortLeftTap || !terrainMeshRoot) return;
+
   const now = performance.now();
   const isDoubleClick = now - lastClickTime < 340;
   lastClickTime = now;
@@ -2106,8 +2405,12 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
   const targets = [terrainMeshRoot, neighborhoodGroup].filter(Boolean);
   const hits = clickRaycaster.intersectObjects(targets, true);
   if (hits.length > 0) {
-    walkPlayerTo(hits[0].point.x, hits[0].point.z, isDoubleClick || keysDown.has("shift"));
+    walkPlayerTo(hits[0].point.x, hits[0].point.z, isDoubleClick || keysDown.has("shift") || isMobileSprintOn);
   }
+});
+
+renderer.domElement.addEventListener("pointercancel", () => {
+  dragState.active = false;
 });
 
 const keysDown = new Set();
@@ -3210,17 +3513,25 @@ function animate() {
     compassDialEl.style.transform = `rotate(${THREE.MathUtils.radToDeg(currentAzimuth).toFixed(1)}deg)`;
   }
 
-  // Player Movement (Camera-relative WASD/Arrows so Up always walks Up on screen!)
+  // Player Movement (360° Virtual Joystick + Camera-relative WASD/Arrows + Smart A* Tap-to-Walk)
   const isShiftDown = keysDown.has("shift") || isMobileSprintOn;
   let playerMoving = false;
   let playerSprinting = false;
 
   let forwardInput = 0;
   let rightInput = 0;
-  if (keysDown.has("w") || keysDown.has("arrowup")) forwardInput += 1;
-  if (keysDown.has("s") || keysDown.has("arrowdown")) forwardInput -= 1;
-  if (keysDown.has("d") || keysDown.has("arrowright")) rightInput += 1;
-  if (keysDown.has("a") || keysDown.has("arrowleft")) rightInput -= 1;
+  let analogFactor = 1.0;
+
+  if (joyInput.active && joyInput.mag >= 0.14) {
+    forwardInput = joyInput.y;
+    rightInput = joyInput.x;
+    analogFactor = joyInput.mag >= 0.76 ? 1.0 : 0.45 + 0.55 * joyInput.mag;
+  } else {
+    if (keysDown.has("w") || keysDown.has("arrowup")) forwardInput += 1;
+    if (keysDown.has("s") || keysDown.has("arrowdown")) forwardInput -= 1;
+    if (keysDown.has("d") || keysDown.has("arrowright")) rightInput += 1;
+    if (keysDown.has("a") || keysDown.has("arrowleft")) rightInput -= 1;
+  }
 
   const camFwdX = -Math.sin(currentAzimuth);
   const camFwdZ = -Math.cos(currentAzimuth);
@@ -3229,12 +3540,11 @@ function animate() {
   const kx = forwardInput * camFwdX + rightInput * camRightX;
   const kz = forwardInput * camFwdZ + rightInput * camRightZ;
 
-  if (kx !== 0 || kz !== 0) {
-    isMovingToTarget = false;
-    isClickSprinting = false;
-    destRing.visible = false;
-    playerSprinting = isShiftDown;
-    const speed = (playerSprinting ? SPRINT_SPEED : WALK_SPEED) * dt;
+  if (Math.hypot(kx, kz) > 0.01) {
+    clearActivePath();
+    playerSprinting = isShiftDown || (joyInput.active && joyInput.mag >= 0.76);
+    const baseSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED * analogFactor;
+    const speed = baseSpeed * dt;
     const dir = new THREE.Vector3(kx, 0, kz).normalize();
     const moved = tryMovePlayer(dir.x * speed, dir.z * speed);
     playerMoving = moved;
@@ -3242,24 +3552,23 @@ function animate() {
     playerGroup.position.copy(playerPos);
     playerGroup.rotation.y = Math.atan2(dir.x, dir.z);
     if (moved) revealAtWorldPos(playerPos.x, playerPos.z);
-  } else if (isMovingToTarget) {
-    const delta = new THREE.Vector3(
-      playerMoveTarget.x - playerPos.x,
-      0,
-      playerMoveTarget.z - playerPos.z
-    );
+  } else if (isMovingToTarget && activePath.length > 0) {
+    const nextWp = activePath[0];
+    const delta = new THREE.Vector3(nextWp.x - playerPos.x, 0, nextWp.z - playerPos.z);
     const dist = delta.length();
-    if (dist < 0.12) {
-      isMovingToTarget = false;
-      isClickSprinting = false;
-      destRing.visible = false;
+    if (dist < 0.14) {
+      activePath.shift();
+      if (activePath.length === 0) {
+        clearActivePath();
+      } else {
+        updatePathVisual();
+      }
     } else {
       playerSprinting = isClickSprinting || isShiftDown;
       const speed = Math.min(dist, (playerSprinting ? SPRINT_SPEED : WALK_SPEED) * dt);
       delta.normalize();
 
       let moved = tryMovePlayer(delta.x * speed, delta.z * speed);
-      // Try gentle corner-steering around house corners if blocked
       if (!moved) {
         const baseAng = Math.atan2(delta.z, delta.x);
         for (const offset of [0.6, -0.6, 1.15, -1.15]) {
@@ -3273,14 +3582,14 @@ function animate() {
       }
 
       if (!moved) {
-        isMovingToTarget = false;
-        destRing.visible = false;
+        clearActivePath();
       } else {
         playerMoving = true;
         playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
         playerGroup.position.copy(playerPos);
         playerGroup.rotation.y = Math.atan2(delta.x, delta.z);
         revealAtWorldPos(playerPos.x, playerPos.z);
+        updatePathVisual();
       }
     }
   }

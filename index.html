@@ -9,7 +9,7 @@
   <title>Misión Guía y Scout CR — El Bosque (Modo Estrategia)</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=10" />
   <script type="importmap">
     {
       "imports": {
@@ -333,9 +333,18 @@
     </div>
   </div>
 
+  <!-- Virtual 360° Analog Joystick (Mobile & Touch Pro Control) -->
+  <div id="virtual-joystick" class="virtual-joystick" aria-label="Control de movimiento 360">
+    <div class="joy-base">
+      <div class="joy-ring"></div>
+      <div id="joy-knob" class="joy-knob"></div>
+    </div>
+    <span id="joy-hint" class="joy-hint">Mover • Borde = Trotar</span>
+  </div>
+
   <!-- Bottom Camera Controls Hint -->
   <footer class="hud-bottom">
-    <span>🖱️ Clic o WASD para caminar • <strong>Shift</strong> trotar • <strong>Q/E</strong> o brújula para girar el mapa</span>
+    <span>🕹️ Joystick / WASD / Clic (ruta inteligente) • Arrastra clic derecho o <strong>Q/E</strong> para girar</span>
     <div class="bottom-actions">
       <button id="toggle-panel-btn" class="btn-mini">◀ Panel</button>
       <button id="toggle-sprint-btn" class="btn-mini" title="Activar/desactivar trote (ideal para celular)">🏃 Trotar</button>
@@ -347,6 +356,6 @@
     </div>
   </footer>
 
-  <script type="module" src="app.js?v=9"></script>
+  <script type="module" src="app.js?v=10"></script>
 </body>
 </html>
