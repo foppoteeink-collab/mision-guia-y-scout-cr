@@ -1993,16 +1993,32 @@ function findWalkablePath(sx, sz, tx, tz) {
   const cellFree = (gx, gz) => {
     const ox = gx * 2;
     const oz = gz * 2;
-    const blocked =
-      obstacleGrid[oz * NAV_RES + ox] +
-      obstacleGrid[oz * NAV_RES + Math.min(NAV_RES - 1, ox + 1)] +
-      obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + ox] +
-      obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + Math.min(NAV_RES - 1, ox + 1)];
-    return blocked <= 1;
+    // Strict: ALL 4 subcells must be free (zero house-corner clipping!)
+    return (
+      obstacleGrid[oz * NAV_RES + ox] === 0 &&
+      obstacleGrid[oz * NAV_RES + Math.min(NAV_RES - 1, ox + 1)] === 0 &&
+      obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + ox] === 0 &&
+      obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + Math.min(NAV_RES - 1, ox + 1)] === 0
+    );
   };
 
-  const s = toCell(sx, sz);
-  const g = toCell(tx, tz);
+  // Snap start & goal to nearest strictly-free 128x128 cell if standing right against a curb/wall
+  function snapCellToFree(c) {
+    if (cellFree(c.gx, c.gz)) return c;
+    for (let r = 1; r <= 6; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const nx = THREE.MathUtils.clamp(c.gx + dx, 1, RES - 2);
+          const nz = THREE.MathUtils.clamp(c.gz + dz, 1, RES - 2);
+          if (cellFree(nx, nz)) return { gx: nx, gz: nz };
+        }
+      }
+    }
+    return c;
+  }
+
+  const s = snapCellToFree(toCell(sx, sz));
+  const g = snapCellToFree(toCell(tx, tz));
   const startIdx = s.gz * RES + s.gx;
   const goalIdx = g.gz * RES + g.gx;
   if (startIdx === goalIdx) return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
@@ -2071,7 +2087,7 @@ function findWalkablePath(sx, sz, tx, tz) {
   let bestH = heuristic(s.gx, s.gz);
   let expansions = 0;
 
-  while (heapIdx.length > 0 && expansions < 4200) {
+  while (heapIdx.length > 0 && expansions < 9500) {
     const cur = popHeap();
     if (closed[cur]) continue;
     closed[cur] = 1;
@@ -2091,12 +2107,19 @@ function findWalkablePath(sx, sz, tx, tz) {
     }
 
     for (let d = 0; d < 8; d++) {
-      const nx = cx + dirs[d][0];
-      const nz = cz + dirs[d][1];
+      const dx = dirs[d][0];
+      const dz = dirs[d][1];
+      const nx = cx + dx;
+      const nz = cz + dz;
       if (nx < 1 || nx >= RES - 1 || nz < 1 || nz >= RES - 1) continue;
       const nIdx = nz * RES + nx;
       if (closed[nIdx]) continue;
       if (nIdx !== goalIdx && !cellFree(nx, nz)) continue;
+
+      // Prevent diagonal corner-cutting through house/building corners!
+      if (dx !== 0 && dz !== 0) {
+        if (!cellFree(cx + dx, cz) || !cellFree(cx, cz + dz)) continue;
+      }
 
       const tentativeG = gScore[cur] + dirs[d][2];
       if (tentativeG < gScore[nIdx]) {
@@ -2121,13 +2144,21 @@ function findWalkablePath(sx, sz, tx, tz) {
     return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
   }
 
-  // Smooth/thin out colinear cells so movement looks natural and fluid
+  // Keep every turning corner intact; only collapse strictly colinear straight runs!
   const waypoints = [];
   for (let i = 0; i < rawCells.length; i++) {
     if (i === rawCells.length - 1) {
       waypoints.push(new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz));
-    } else if (i % 2 === 1) {
+    } else if (i === 0) {
       waypoints.push(toWorld(rawCells[i].gx, rawCells[i].gz));
+    } else {
+      const prev = rawCells[i - 1];
+      const curr = rawCells[i];
+      const next = rawCells[i + 1];
+      const sameDir = curr.gx - prev.gx === next.gx - curr.gx && curr.gz - prev.gz === next.gz - curr.gz;
+      if (!sameDir) {
+        waypoints.push(toWorld(curr.gx, curr.gz));
+      }
     }
   }
   return waypoints;
@@ -3448,7 +3479,7 @@ function animate() {
       let moved = tryMovePlayer(delta.x * speed, delta.z * speed);
       if (!moved) {
         const baseAng = Math.atan2(delta.z, delta.x);
-        for (const offset of [0.6, -0.6, 1.15, -1.15]) {
+        for (const offset of [0.55, -0.55, 1.1, -1.1, 1.55, -1.55]) {
           const sx = Math.cos(baseAng + offset) * speed;
           const sz = Math.sin(baseAng + offset) * speed;
           if (tryMovePlayer(sx, sz)) {
@@ -3459,7 +3490,13 @@ function animate() {
       }
 
       if (!moved) {
-        clearActivePath();
+        // Skip jammed intermediate corner or cleanly re-path once instead of stopping dead!
+        if (activePath.length > 1) {
+          activePath.shift();
+          updatePathVisual();
+        } else {
+          clearActivePath();
+        }
       } else {
         playerMoving = true;
         playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
