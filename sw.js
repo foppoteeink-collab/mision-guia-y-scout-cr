@@ -1,4 +1,4 @@
-const CACHE_NAME = "mision-guia-y-scout-cr-offline-v2";
+const CACHE_NAME = "mision-guia-y-scout-cr-offline-v3";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -31,21 +31,35 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Never cache live multiplayer API calls
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/api/") || event.request.method !== "GET") return;
 
-  event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
-        .then((resp) => {
-          if (resp && resp.status === 200 && event.request.method === "GET") {
+  // Heavy static assets (.obj & vendor Three.js): cache-first for instant load & offline bus play
+  const isHeavyStatic = url.pathname.includes("/assets/") || url.pathname.includes("/vendor/");
+  if (isHeavyStatic) {
+    event.respondWith(
+      caches.match(event.request, { ignoreSearch: true }).then((cached) =>
+        cached || fetch(event.request).then((resp) => {
+          if (resp && resp.status === 200) {
             const clone = resp.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
           }
           return resp;
         })
-        .catch(() => cached);
-    })
+      )
+    );
+    return;
+  }
+
+  // App shell (HTML/CSS/JS): network-first when online so updates appear immediately, fallback to cache when offline!
+  event.respondWith(
+    fetch(event.request)
+      .then((resp) => {
+        if (resp && resp.status === 200) {
+          const clone = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(event.request, { ignoreSearch: true }))
   );
 });

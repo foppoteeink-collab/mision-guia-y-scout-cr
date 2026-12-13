@@ -450,7 +450,13 @@ body {
 
 /* Fase 3/5: 4-tab header, Minigame Battle Banner & 🔥🪵💧 Duel Modal */
 .panel-tabs-4 {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, 1fr) !important;
+}
+
+.panel-tabs-4 .tab-btn {
+  padding: 10px 2px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .minigame-banner {
