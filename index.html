@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0d1f16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Misión Guía y Scout CR — El Bosque (Modo Estrategia)</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js",
+        "three/addons/loaders/OBJLoader.js": "./vendor/OBJLoader.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="markers-layer"></div>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay">
+    <div class="loading-card">
+      <div class="loading-badge">⚜️</div>
+      <h2>Cargando Campo Escuela El Bosque</h2>
+      <p id="loading-status">Preparando terreno 3D...</p>
+      <div class="progress-track">
+        <div id="loading-bar" class="progress-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Group & Branch Entry Modal -->
+  <div id="entry-modal" class="modal-backdrop">
+    <div class="entry-card">
+      <div class="entry-header">
+        <span class="entry-emblem">⚜️</span>
+        <div>
+          <h2>Misión Guía y Scout <span class="tag-cr">CR</span></h2>
+          <p>Guías y Scouts de Costa Rica • Elige tu Grupo y Rama</p>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="player-name-input">Tu nombre o apodo Guía y Scout</label>
+        <input id="player-name-input" type="text" value="Juan Diego" maxlength="24" />
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="group-number-input">Número de Grupo</label>
+          <input id="group-number-input" type="number" min="1" max="999" value="10" />
+        </div>
+        <div class="form-group">
+          <label for="entry-branch-select">Rama</label>
+          <select id="entry-branch-select">
+            <option value="manada">🐾 Manada (Lobatos / Vesnas)</option>
+            <option value="tropa" selected>🏕️ Tropa (Guías y Scouts)</option>
+            <option value="caminantes">🧭 Comunidad (Tsúri)</option>
+            <option value="rovers">🔥 Rovers / Dirigentes</option>
+          </select>
+        </div>
+      </div>
+
+      <p class="entry-note">
+        Cada grupo tiene su propio mapa, niebla por descubrir y compañeros conectados.
+      </p>
+
+      <button id="enter-camp-btn" class="btn-primary">Entrar al Campamento del Grupo</button>
+    </div>
+  </div>
+
+  <!-- Top HUD -->
+  <header class="hud-top">
+    <div class="brand">
+      <span class="brand-icon">⚜️</span>
+      <div>
+        <h1>Misión Guía y Scout <span class="tag-cr" id="hud-group-tag">Grupo 10</span></h1>
+        <p class="subtitle" id="hud-player-subtitle">El Bosque • Tropa</p>
+      </div>
+    </div>
+
+    <div class="branch-selector">
+      <span id="live-status-pill" class="live-pill">🟢 En vivo: 1</span>
+      <button id="change-group-btn" class="btn-mini">🔄 Cambiar Grupo / Rama</button>
+    </div>
+
+    <div class="hud-stats">
+      <div class="stat-pill">
+        <span class="stat-label">Era</span>
+        <strong id="era-name">Era I: Explorador</strong>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Exploración</span>
+        <strong id="explore-display">12%</strong>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Experiencia</span>
+        <strong id="xp-display">0 XP</strong>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Comunidad</span>
+        <strong id="community-display">0 pts</strong>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Insignias</span>
+        <strong id="badges-display">0 / 5</strong>
+      </div>
+    </div>
+  </header>
+
+  <!-- Interactive Scout Compass & Map Orientation Widget -->
+  <div id="compass-widget" class="compass-widget" title="Haz clic en la brújula para alinear el Norte arriba">
+    <div id="compass-dial" class="compass-dial">
+      <span class="c-dir c-n">N</span>
+      <span class="c-dir c-e">E</span>
+      <span class="c-dir c-s">S</span>
+      <span class="c-dir c-o">O</span>
+      <div class="compass-needle"></div>
+    </div>
+    <div class="compass-controls">
+      <button id="rot-left-btn" class="btn-mini" title="Girar mapa a la izquierda (Q)">⟲</button>
+      <button id="rot-north-btn" class="btn-mini" title="Alinear Norte arriba">N</button>
+      <button id="rot-right-btn" class="btn-mini" title="Girar mapa a la derecha (E)">⟳</button>
+    </div>
+  </div>
+
+  <!-- Side Panel -->
+  <aside class="side-panel" id="side-panel">
+    <div class="panel-tabs panel-tabs-4">
+      <button class="tab-btn active" data-tab="missions">🎯 Misiones</button>
+      <button class="tab-btn" data-tab="games">🎮 Juegos</button>
+      <button class="tab-btn" data-tab="tree">🌳 Eras</button>
+      <button class="tab-btn" data-tab="badges">🏅 Grupo</button>
+    </div>
+
+    <div class="panel-body" id="tab-missions">
+      <div class="scope-tabs" id="scope-tabs">
+        <button class="scope-btn active" data-scope="individual">👤 Individual</button>
+        <button class="scope-btn" data-scope="branch">⚜️ Rama</button>
+        <button class="scope-btn" data-scope="group">🏕️ Grupo</button>
+        <button class="scope-btn" data-scope="community">🏘️ Barrio</button>
+      </div>
+
+      <div id="scope-individual-view">
+        <div id="zone-header" class="zone-header">
+          <span id="zone-icon" class="zone-icon">🌲</span>
+          <div>
+            <h2 id="zone-title">Campamento Base</h2>
+            <p id="zone-desc">Haz clic en el suelo para caminar y descubrir el mapa.</p>
+          </div>
+        </div>
+
+        <div class="zone-pills" id="zone-pills"></div>
+        <div class="mission-card" id="mission-detail"></div>
+      </div>
+
+      <div id="scope-branch-view" class="hidden"></div>
+      <div id="scope-group-view" class="hidden"></div>
+      <div id="scope-community-view" class="hidden"></div>
+    </div>
+
+    <div class="panel-body hidden" id="tab-games">
+      <h3 class="section-title">🎮 Juegos Guías y Scouts 3D (vs Bots)</h3>
+      <p class="section-hint">Juega directo sobre Parque El Bosque contra Bots mientras conectas a tus compañeros Guías y Scouts en vivo.</p>
+
+      <div class="mission-list-stack">
+        <div class="task-card">
+          <div class="task-card-head">
+            <h4>🚩 Robando la Caza</h4>
+            <span class="task-pill honor">Modo Batalla • vs Bots</span>
+          </div>
+          <p>
+            Cada equipo inicia en una esquina estratégica dentro de <strong>Parque El Bosque</strong> con <strong>niebla blanca de batalla</strong> (solo se ve tu círculo inicial). Esconde tu banderín, busca el rojo y vence a los Bots en duelos de <strong>🔥 Fuego / 🪵 Madera / 💧 Agua</strong>.
+          </p>
+          <button id="play-caza-btn" class="btn-primary">🚩 Jugar Robando la Caza (vs Bots)</button>
+        </div>
+
+        <div class="task-card">
+          <div class="task-card-head">
+            <h4>⭕ Argolla India</h4>
+            <span class="task-pill media">Mini Planché • 3 vs 3 Bots</span>
+          </div>
+          <p>
+            Juega sobre el <strong>Mini Planché</strong> de Parque El Bosque con bordoneros. Reglas reales: <strong>máximo 3 pasos</strong> con la argolla y <strong>3 pases seguidos</strong> con tus aliados Bots para encestar en el bordón rival.
+          </p>
+          <button id="play-argolla-btn" class="btn-primary">⭕ Jugar Argolla India (vs Bots)</button>
+        </div>
+
+        <div class="task-card">
+          <div class="task-card-head">
+            <h4>👁️ Juego de Kim y Duelo de Nudos</h4>
+            <span class="task-pill honor">Contrarreloj • Memoria + Nudos</span>
+          </div>
+          <p>
+            Pon a prueba tu observación scout memorizando objetos en 6 segundos y responde el duelo rápido de nudos esenciales de campamento.
+          </p>
+          <button id="play-kim-btn" class="btn-primary">👁️ Jugar Kim y Nudos</button>
+        </div>
+
+        <div class="task-card">
+          <div class="task-card-head">
+            <h4>📡 Rally de Claves y Pistas Guías y Scouts</h4>
+            <span class="task-pill media">3D en El Bosque • 3 Balizas</span>
+          </div>
+          <p>
+            Recorre Parque El Bosque y el bulevar buscando 3 balizas doradas para descifrar <strong>Clave Murciélago</strong>, <strong>Código Morse</strong> y <strong>Pistas Naturales</strong> de Guías y Scouts.
+          </p>
+          <button id="play-rally-btn" class="btn-primary">📡 Iniciar Rally de Claves</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-body hidden" id="tab-tree">
+      <h3 class="section-title">Árbol de Eras (Age of Empires)</h3>
+      <p class="section-hint">Explora el bosque y completa misiones para desbloquear nuevas áreas.</p>
+      <div id="tech-tree-list" class="tech-tree-list"></div>
+    </div>
+
+    <div class="panel-body hidden" id="tab-badges">
+      <h3 class="section-title" id="group-panel-title">Grupo 10 — Progreso</h3>
+      <p class="section-hint">Compañeros activos en tu mapa y tablero de insignias.</p>
+      <div id="peers-list" class="peers-list"></div>
+      <div class="signal-bar">
+        <button class="btn-mini" data-signal="📢 ¡Reunión en el Fogón!">📢 Fogón</button>
+        <button class="btn-mini" data-signal="🚩 ¡Vamos a jugar Robando la Caza!">🚩 Caza</button>
+        <button class="btn-mini" data-signal="🆘 ¡Necesito ayuda aquí!">🆘 Ayuda</button>
+      </div>
+      <div id="badges-grid" class="badges-grid"></div>
+      <h3 class="section-title" style="margin-top: 14px;">📖 Bitácora Real y Honor Guía y Scout</h3>
+      <p class="section-hint">Evidencias reales y buenas acciones registradas por tus compañeros Guías y Scouts.</p>
+      <div id="bitacora-list" class="bitacora-list"></div>
+      <button id="reset-progress-btn" class="btn-secondary">Reiniciar mapa del grupo</button>
+    </div>
+  </aside>
+
+  <!-- Real-World Evidence & Honor Scout Modal -->
+  <div id="evidence-modal" class="modal-backdrop hidden">
+    <div class="entry-card evidence-card">
+      <div class="entry-header">
+        <span class="entry-emblem" id="ev-modal-icon">⚜️</span>
+        <div>
+          <h2 id="ev-modal-title">Validar Acción Guía y Scout</h2>
+          <p id="ev-modal-subtitle">Puente Vida Real ↔ Misión Guía y Scout CR</p>
+        </div>
+      </div>
+
+      <p id="ev-modal-story" class="mission-desc"></p>
+
+      <!-- Respectful Honor Scout / Media Notice -->
+      <div id="ev-mode-banner" class="ev-mode-banner"></div>
+
+      <!-- Photo / Video Upload Section (for tangible achievements: knots, cleanup, cooking) -->
+      <div id="ev-media-section" class="ev-section hidden">
+        <label class="ev-upload-label" for="ev-file-input">
+          📸 Adjuntar foto o video corto real (+50 XP extra)
+        </label>
+        <input id="ev-file-input" type="file" accept="image/*,video/*" class="ev-file-input" />
+        <div id="ev-preview-box" class="ev-preview-box hidden"></div>
+      </div>
+
+      <!-- Reflection / Bitácora Note -->
+      <div class="form-group" style="margin-top: 10px;">
+        <label for="ev-note-input" id="ev-note-label">Bitácora breve (¿qué aprendiste o cómo ayudaste?)</label>
+        <textarea id="ev-note-input" rows="2" maxlength="180" placeholder="Ej: Practiqué el as de guía con cuerda real / Ayudé a cruzar la calle con cuidado..."></textarea>
+      </div>
+
+      <!-- Honor Guía y Scout Pledge -->
+      <label class="step-item ev-pledge-row" id="ev-pledge-row">
+        <input type="checkbox" id="ev-pledge-check" checked />
+        <span>⚜️ <strong>Por mi Honor Guía y Scout</strong>, confirmo que realicé esta acción con respeto y verdad.</span>
+      </label>
+
+      <div class="ev-actions">
+        <button id="ev-cancel-btn" class="btn-mini">Cancelar</button>
+        <button id="ev-submit-btn" class="btn-primary">Confirmar y Registrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active Minigame HUD Banner -->
+  <div id="minigame-banner" class="minigame-banner hidden">
+    <div class="mg-info">
+      <strong id="mg-title">🚩 Robando la Caza</strong>
+      <span id="mg-status">Preparando partida...</span>
+    </div>
+    <div class="mg-right">
+      <span id="mg-score" class="mg-score">🔵 0 - 0 🔴</span>
+      <div id="mg-actions" class="mg-actions"></div>
+      <button id="mg-exit-btn" class="btn-mini" style="border-color:rgba(239,68,68,0.6);color:#fecaca;">🚪 Salir</button>
+    </div>
+  </div>
+
+  <!-- Robando la Caza Duel Modal (🔥 Fuego / 🪵 Madera / 💧 Agua) -->
+  <div id="duel-modal" class="modal-backdrop hidden">
+    <div class="entry-card duel-card">
+      <div class="entry-header">
+        <span class="entry-emblem">⚔️</span>
+        <div>
+          <h2>Duelo Guía y Scout: Fuego, Madera y Agua</h2>
+          <p id="duel-subtitle">¡Te cruzaste con un Bot rival!</p>
+        </div>
+      </div>
+      <p class="duel-rules">🔥 Fuego quema 🪵 Madera • 🪵 Madera absorbe 💧 Agua • 💧 Agua apaga 🔥 Fuego</p>
+      <div id="duel-choices" class="duel-choices">
+        <button class="duel-btn" data-rps="fuego"><span>🔥</span><strong>Fuego</strong></button>
+        <button class="duel-btn" data-rps="madera"><span>🪵</span><strong>Madera</strong></button>
+        <button class="duel-btn" data-rps="agua"><span>💧</span><strong>Agua</strong></button>
+      </div>
+      <div id="duel-result" class="ev-mode-banner is-media hidden"></div>
+    </div>
+  </div>
+
+  <!-- Fase 4 Challenge Modal (Juego de Kim, Duelo de Nudos & Rally de Claves) -->
+  <div id="challenge-modal" class="modal-backdrop hidden">
+    <div class="entry-card evidence-card">
+      <div class="entry-header">
+        <span class="entry-emblem" id="ch-icon">👁️</span>
+        <div>
+          <h2 id="ch-title">Reto Guía y Scout</h2>
+          <p id="ch-subtitle">Demuestra tus habilidades</p>
+        </div>
+      </div>
+      <div id="ch-body"></div>
+      <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
+        <button id="ch-close-btn" class="btn-mini">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Camera Controls Hint -->
+  <footer class="hud-bottom">
+    <span>🖱️ Clic o WASD para caminar • <strong>Shift</strong> trotar • <strong>Q/E</strong> o brújula para girar el mapa</span>
+    <div class="bottom-actions">
+      <button id="toggle-panel-btn" class="btn-mini">◀ Ocultar Panel</button>
+      <button id="toggle-sprint-btn" class="btn-mini" title="Activar/desactivar trote (ideal para celular)">🏃 Trotar</button>
+      <button id="toggle-fog-btn" class="btn-mini" title="Ocultar o mostrar la niebla para inspeccionar todo el mapa">👁️ Vista Libre</button>
+      <button id="zoom-in-btn" class="btn-mini" title="Acercar">＋</button>
+      <button id="zoom-out-btn" class="btn-mini" title="Alejar">－</button>
+      <button id="center-player-btn" class="btn-mini">📍 Centrar en mí</button>
+    </div>
+  </footer>
+
+  <script type="module" src="app.js?v=7"></script>
+</body>
+</html>
