@@ -1949,11 +1949,20 @@ function updatePathVisual() {
     pathLine.visible = false;
     return;
   }
-  const pts = [new THREE.Vector3(playerPos.x, playerPos.y + 0.06, playerPos.z)];
+  const count = activePath.length + 1;
+  const positions = new Float32Array(count * 3);
+  positions[0] = playerPos.x;
+  positions[1] = playerPos.y + 0.06;
+  positions[2] = playerPos.z;
   for (let i = 0; i < activePath.length; i++) {
-    pts.push(new THREE.Vector3(activePath[i].x, activePath[i].y + 0.06, activePath[i].z));
+    positions[(i + 1) * 3] = activePath[i].x;
+    positions[(i + 1) * 3 + 1] = activePath[i].y + 0.06;
+    positions[(i + 1) * 3 + 2] = activePath[i].z;
   }
-  pathLineGeom.setFromPoints(pts);
+  pathLine.geometry.dispose();
+  const nextGeom = new THREE.BufferGeometry();
+  nextGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  pathLine.geometry = nextGeom;
   pathLine.visible = true;
 }
 
