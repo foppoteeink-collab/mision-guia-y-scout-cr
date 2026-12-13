@@ -9,7 +9,7 @@
   <title>Misión Guía y Scout CR — El Bosque (Modo Estrategia)</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="stylesheet" href="styles.css?v=11" />
   <script type="importmap">
     {
       "imports": {
@@ -283,6 +283,18 @@
     </div>
   </div>
 
+  <!-- Active Comunidad Viva Playable Quest Banner -->
+  <div id="quest-banner" class="minigame-banner hidden">
+    <div class="mg-info">
+      <strong id="qb-title">👵 Escolta Segura</strong>
+      <span id="qb-status">Guía a tu vecino hasta su casa...</span>
+    </div>
+    <div class="mg-right">
+      <div id="qb-actions" class="mg-actions"></div>
+      <button id="qb-cancel-btn" class="btn-mini" style="border-color:rgba(239,68,68,0.5);color:#fecaca;">✕</button>
+    </div>
+  </div>
+
   <!-- Active Minigame HUD Banner -->
   <div id="minigame-banner" class="minigame-banner hidden">
     <div class="mg-info">
@@ -356,6 +368,6 @@
     </div>
   </footer>
 
-  <script type="module" src="app.js?v=10"></script>
+  <script type="module" src="app.js?v=11"></script>
 </body>
 </html>

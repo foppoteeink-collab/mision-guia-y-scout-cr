@@ -11,11 +11,23 @@ import {
   ZONES,
 } from "./data.js";
 import { createMinigamesController } from "./minigames.js";
+import { createCommunityController } from "./community.js";
 
-// Register Offline PWA Service Worker (works on HTTPS & localhost)
+// Register Offline PWA Service Worker + Auto-update so phones NEVER stay stuck on an old cached UI!
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker
+      .register("./sw.js")
+      .then((reg) => {
+        reg.update().catch(() => {});
+      })
+      .catch(() => {});
+  });
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
   });
 }
 
@@ -1202,6 +1214,7 @@ let fogLoaded = true;
 let fogVisible = true;
 let inBattleFogMode = false;
 let minigames = null;
+let community = null;
 const fogLayerMeshes = [];
 const fogLayerMaterials = [];
 let cloudPuffMesh = null;
@@ -1846,201 +1859,44 @@ function syncCampUpgrades() {
   });
 }
 
-// --- FASE 2: COMUNIDAD VIVA 3D NPCS & NEIGHBORHOOD EVENTS ---
-function buildCommunityEventProp(npcType) {
-  const g = new THREE.Group();
-  const s = AVATAR_SCALE;
-
-  if (npcType === "elder") {
-    const dress = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.36, 0.95, 10),
-      new THREE.MeshStandardMaterial({ color: 0x7c3aed, roughness: 0.85 })
-    );
-    dress.position.y = 0.5;
-    dress.castShadow = true;
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.23, 12, 12),
-      new THREE.MeshStandardMaterial({ color: 0xf1c27d })
-    );
-    head.position.y = 1.18;
-    const bun = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 10, 10),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
-    );
-    bun.position.set(0, 1.36, -0.14);
-    const cane = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.03, 0.85, 6),
-      new THREE.MeshStandardMaterial({ color: 0x78350f })
-    );
-    cane.position.set(0.36, 0.42, 0.12);
-    const bag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.32, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0xd97706 })
-    );
-    bag.position.set(-0.34, 0.52, 0.1);
-    g.add(dress, head, bun, cane, bag);
-    g.scale.setScalar(s);
-  } else if (npcType === "dog") {
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.32, 0.72),
-      new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.9 })
-    );
-    body.position.y = 0.36;
-    body.castShadow = true;
-    const head = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.3, 0.34),
-      new THREE.MeshStandardMaterial({ color: 0xeab308 })
-    );
-    head.position.set(0, 0.58, 0.38);
-    const collar = new THREE.Mesh(
-      new THREE.TorusGeometry(0.16, 0.04, 6, 12),
-      new THREE.MeshStandardMaterial({ color: 0xef4444 })
-    );
-    collar.position.set(0, 0.48, 0.25);
-    const tail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.1, 0.32),
-      new THREE.MeshStandardMaterial({ color: 0xd97706 })
-    );
-    tail.position.set(0, 0.52, -0.42);
-    tail.rotation.x = 0.6;
-    g.userData.tail = tail;
-    g.add(body, head, collar, tail);
-    g.scale.setScalar(s * 0.85);
-  } else if (npcType === "trash") {
-    const dirtyGroup = new THREE.Group();
-    const bagColors = [0x334155, 0x38bdf8, 0xfef08a, 0x94a3b8];
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
-      const piece = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.055, 0),
-        new THREE.MeshStandardMaterial({ color: bagColors[i % bagColors.length] })
-      );
-      piece.position.set(Math.cos(ang) * 0.12, 0.045, Math.sin(ang) * 0.12);
-      dirtyGroup.add(piece);
-    }
-    const cleanBin = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.2, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.6 })
-    );
-    cleanBin.position.y = 0.1;
-    cleanBin.visible = false;
-    g.userData.dirtyGroup = dirtyGroup;
-    g.userData.cleanBin = cleanBin;
-    g.add(dirtyGroup, cleanBin);
-  } else if (npcType === "cyclist") {
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.48, 0.64, 0.3),
-      new THREE.MeshStandardMaterial({ color: 0x0284c7 })
-    );
-    body.position.y = 0.65;
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 12, 12),
-      new THREE.MeshStandardMaterial({ color: 0xf1c27d })
-    );
-    head.position.y = 1.15;
-    const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.26, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      new THREE.MeshStandardMaterial({ color: 0xef4444 })
-    );
-    helmet.position.y = 1.18;
-    const wheelGeo = new THREE.TorusGeometry(0.32, 0.06, 8, 16);
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
-    const w1 = new THREE.Mesh(wheelGeo, wheelMat);
-    w1.position.set(0.45, 0.34, 0.32);
-    const w2 = w1.clone();
-    w2.position.z = -0.32;
-    g.add(body, head, helmet, w1, w2);
-    g.scale.setScalar(s);
-  } else {
-    // Young Roble de Sabana sapling
-    const planter = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.11, 0.08, 8),
-      new THREE.MeshStandardMaterial({ color: 0x92400e })
-    );
-    planter.position.y = 0.04;
-    const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.018, 0.026, 0.24, 6),
-      new THREE.MeshStandardMaterial({ color: 0x6b4c35 })
-    );
-    stem.position.y = 0.16;
-    const leaves = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.11, 0),
-      new THREE.MeshStandardMaterial({ color: 0x4ade80 })
-    );
-    leaves.position.y = 0.28;
-    const bloom = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.075, 0),
-      new THREE.MeshStandardMaterial({ color: 0xf472b6 })
-    );
-    bloom.position.y = 0.36;
-    bloom.visible = false;
-    g.userData.bloom = bloom;
-    g.add(planter, stem, leaves, bloom);
-  }
-
-  // Pulsing blue/green indicator ring underneath
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.11, 0.16, 20),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
-  );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.025;
-  // Keep ring unscaled in world space by attaching to a wrapper
-  const wrapper = new THREE.Group();
-  wrapper.add(g, ring);
-  wrapper.userData = { inner: g, ring };
-  return wrapper;
-}
-
 function createCommunityEvents() {
-  if (!terrainBounds) return;
-  communityEventActors.length = 0;
-
-  COMMUNITY_EVENTS.forEach((evt, idx) => {
-    const pos = findNearestWalkable(evt.worldPos.x, evt.worldPos.z, 4.5);
-    const mesh = buildCommunityEventProp(evt.npcType);
-    mesh.position.copy(pos);
-    scene.add(mesh);
-
-    const el = document.createElement("button");
-    el.className = "event-marker";
-    el.innerHTML = `<span>${evt.icon}</span><span>${evt.label}</span>`;
-    el.addEventListener("click", () => {
-      walkPlayerTo(pos.x, pos.z, false);
-      openCommunityEventModal(evt);
-    });
-    markersLayer.appendChild(el);
-
-    communityEventActors.push({
-      evt,
-      pos,
-      mesh,
-      el,
-      phase: idx * 1.4,
-    });
+  community = createCommunityController({
+    scene,
+    AVATAR_SCALE,
+    COMMUNITY_EVENTS,
+    getWalkableGroundY,
+    isWalkable,
+    findNearestWalkable,
+    showMapToast,
+    projectToScreen,
+    markersLayer,
+    walkPlayerTo,
+    getPlayerPos: () => playerPos,
+    getBaseCampPos: () => zoneWorldPositions.get("fogon") || findNearestWalkable(-2.2, -1.2),
+    getCooldownMap: () => state.eventCooldowns || {},
+    setCooldownTimestamp: (evtId, ts) => {
+      state.eventCooldowns = state.eventCooldowns || {};
+      state.eventCooldowns[evtId] = ts;
+      saveGroupState();
+    },
+    onOpenValidationModal: (evt, displayName) => {
+      openCommunityEventModal({
+        ...evt,
+        title:
+          evt.npcType === "elder"
+            ? `Acompañamiento Seguro: ${displayName} hasta su casa`
+            : evt.npcType === "dog"
+            ? `Rescate de ${displayName} hasta su familia`
+            : evt.title,
+      });
+    },
+    onStateChanged: () => renderAllUI(),
   });
-
-  syncCommunityEventVisuals();
+  community.initEvents();
 }
 
 function syncCommunityEventVisuals() {
-  const doneList = state.completedEvents || [];
-  communityEventActors.forEach((actor) => {
-    const isDone = doneList.includes(actor.evt.id);
-    actor.el.classList.toggle("done", isDone);
-    actor.el.innerHTML = `<span>${actor.evt.icon}</span><span>${actor.evt.label}${isDone ? " ✓" : ""}</span>`;
-    if (actor.mesh.userData.ring) {
-      actor.mesh.userData.ring.material.color.setHex(isDone ? 0x22c55e : 0x38bdf8);
-    }
-    const inner = actor.mesh.userData.inner;
-    if (inner && inner.userData.dirtyGroup && inner.userData.cleanBin) {
-      inner.userData.dirtyGroup.visible = !isDone;
-      inner.userData.cleanBin.visible = isDone;
-    }
-    if (inner && inner.userData.bloom) {
-      inner.userData.bloom.visible = isDone;
-    }
-  });
+  if (community) community.syncCooldownVisibility();
 }
 
 function createSimulatedPeers() {
@@ -2550,6 +2406,7 @@ function createDefaultGroupState() {
     communityPoints: 0,
     completedZones: [],
     completedEvents: [],
+    eventCooldowns: {},
     completedBranchMissions: [],
     groupMissionProgress: {},
     checkedSteps: {},
@@ -3057,26 +2914,41 @@ function renderAllUI() {
     });
   });
 
-  // Render Comunidad Viva Events (🏘️ Barrio)
+  // Render Comunidad Viva Events (🏘️ Barrio — playable 3D quests with 3-min anti-farming cooldown!)
   scopeCommunityEl.innerHTML = `
     <h3 class="section-title">🏘️ Comunidad Viva — Barrio El Bosque</h3>
-    <p class="section-hint">Vecinos y situaciones reales alrededor del parque. Camina hasta ellos para ayudar.</p>
+    <p class="section-hint">Misiones 3D reales en las calles (escoltar hasta su casa, recoger residuos, regar). Tienen enfriamiento de 3 min para evitar farmeo.</p>
     <div class="mission-list-stack">
       ${COMMUNITY_EVENTS.map((evt) => {
-        const done = (state.completedEvents || []).includes(evt.id);
+        const remSec = community ? community.getCooldownRemainingSec(evt.id) : 0;
+        const cooling = remSec > 0;
+        const mins = Math.floor(remSec / 60);
+        const secs = remSec % 60;
+        const actor = community ? community.getActorById(evt.id) : null;
+        const title =
+          actor && evt.npcType === "elder"
+            ? `Acompañar a ${actor.displayName} hasta su casa`
+            : actor && evt.npcType === "dog"
+            ? `Llevar a ${actor.displayName} con su familia`
+            : evt.title;
         return `
-          <div class="task-card ${done ? "done" : ""}">
+          <div class="task-card ${cooling ? "done" : ""}">
             <div class="task-card-head">
-              <h4>${evt.icon} ${evt.title}</h4>
+              <h4>${evt.icon} ${title}</h4>
               <span class="task-pill ${evt.evidenceType}">${
           evt.evidenceType === "honor" ? "⚜️ Honor Guía y Scout" : "📸 Evidencia Real"
         }</span>
             </div>
             <p>${evt.story}</p>
             <div class="task-card-actions">
-              <button class="btn-mini" data-walk-evt="${evt.id}">📍 Ir en mapa</button>
-              <button class="btn-primary ${done ? "completed-btn" : ""}" data-open-evt="${evt.id}">
-                ${done ? "✅ Atendido (+Registrar)" : `Ayudar (+${evt.communityPoints} pts)`}
+              <button class="btn-primary ${cooling ? "completed-btn" : ""}" data-start-evt="${evt.id}" ${
+          cooling ? "disabled" : ""
+        }>
+                ${
+                  cooling
+                    ? `⏳ Nuevo vecino en ${mins}m ${secs}s`
+                    : `🤝 Iniciar Misión 3D (+${evt.communityPoints} pts)`
+                }
               </button>
             </div>
           </div>
@@ -3084,18 +2956,14 @@ function renderAllUI() {
       }).join("")}
     </div>
   `;
-  scopeCommunityEl.querySelectorAll("[data-walk-evt]").forEach((btn) => {
+  scopeCommunityEl.querySelectorAll("[data-start-evt]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const actor = communityEventActors.find((a) => a.evt.id === btn.dataset.walkEvt);
-      if (actor) walkPlayerTo(actor.pos.x, actor.pos.z, true);
-    });
-  });
-  scopeCommunityEl.querySelectorAll("[data-open-evt]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const actor = communityEventActors.find((a) => a.evt.id === btn.dataset.openEvt);
-      if (actor) {
-        walkPlayerTo(actor.pos.x, actor.pos.z, false);
-        openCommunityEventModal(actor.evt);
+      if (community) {
+        if (window.innerWidth <= 820) {
+          sidePanel.classList.add("collapsed");
+          togglePanelBtn.textContent = "🎯 Menú";
+        }
+        community.startEventQuestById(btn.dataset.startEvt);
       }
     });
   });
@@ -3661,22 +3529,10 @@ function animate() {
     el.classList.toggle("locked", isLocked && !isDone);
   });
 
-  // Animate & project Comunidad Viva 3D NPCs & neighborhood event markers
-  communityEventActors.forEach((actor) => {
-    const inner = actor.mesh.userData.inner;
-    if (inner) {
-      if (actor.evt.npcType === "dog" && inner.userData.tail) {
-        inner.userData.tail.rotation.y = Math.sin(elapsed * 12 + actor.phase) * 0.55;
-      } else if (actor.evt.npcType === "elder" || actor.evt.npcType === "cyclist") {
-        inner.position.y = Math.sin(elapsed * 2.5 + actor.phase) * 0.015;
-      }
-    }
-    if (actor.mesh.userData.ring) {
-      const pulse = 1 + Math.sin(elapsed * 3.5 + actor.phase) * 0.12;
-      actor.mesh.userData.ring.scale.set(pulse, pulse, 1);
-    }
-    projectToScreen(actor.pos, actor.el, 0.26);
-  });
+  // Update playable 3D Comunidad Viva quests & anti-farming cooldowns
+  if (community) {
+    community.update(dt, elapsed, playerPos);
+  }
 
   if (minigames && minigames.isActive()) {
     minigames.update(dt, elapsed, playerPos);
