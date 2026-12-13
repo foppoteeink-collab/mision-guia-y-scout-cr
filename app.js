@@ -2172,8 +2172,31 @@ const sidePanel = document.getElementById("side-panel");
 const togglePanelBtn = document.getElementById("toggle-panel-btn");
 togglePanelBtn.addEventListener("click", () => {
   const collapsed = sidePanel.classList.toggle("collapsed");
-  togglePanelBtn.textContent = collapsed ? "🎯 Mostrar Misiones" : "◀ Ocultar Panel";
+  togglePanelBtn.textContent = collapsed ? "🎯 Menú" : "◀ Panel";
 });
+
+const fullscreenBtn = document.getElementById("fullscreen-btn");
+if (fullscreenBtn) {
+  fullscreenBtn.addEventListener("click", () => {
+    const docEl = document.documentElement;
+    const isNativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (isNativeFs) {
+      if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      document.body.classList.remove("cinema-fullscreen");
+      fullscreenBtn.classList.remove("sprint-active");
+    } else if (docEl.requestFullscreen || docEl.webkitRequestFullscreen) {
+      const p = docEl.requestFullscreen ? docEl.requestFullscreen() : docEl.webkitRequestFullscreen();
+      if (p && p.catch) p.catch(() => {});
+      document.body.classList.add("cinema-fullscreen");
+      fullscreenBtn.classList.add("sprint-active");
+    } else {
+      // Fallback for iOS Safari: toggle cinema fullscreen mode hiding top HUD!
+      const active = document.body.classList.toggle("cinema-fullscreen");
+      fullscreenBtn.classList.toggle("sprint-active", active);
+    }
+  });
+}
 
 const toggleFogBtn = document.getElementById("toggle-fog-btn");
 if (toggleFogBtn) {
@@ -2183,7 +2206,7 @@ if (toggleFogBtn) {
       m.visible = fogVisible;
     });
     if (cloudPuffMesh) cloudPuffMesh.visible = fogVisible;
-    toggleFogBtn.textContent = fogVisible ? "👁️ Vista Libre" : "☁️ Mostrar Niebla";
+    toggleFogBtn.textContent = fogVisible ? "👁️ Libre" : "☁️ Niebla";
   });
 }
 
@@ -2281,6 +2304,11 @@ document.getElementById("enter-camp-btn").addEventListener("click", () => {
   }
 
   entryModal.classList.add("hidden");
+  // On mobile phones, start with the side panel collapsed so the 3D world fills the whole screen!
+  if (window.innerWidth <= 820) {
+    sidePanel.classList.add("collapsed");
+    togglePanelBtn.textContent = "🎯 Menú";
+  }
   connectLiveRoom();
   renderAllUI();
 });
