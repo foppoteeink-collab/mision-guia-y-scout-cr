@@ -1,0 +1,12 @@
+{
+  "name": "mision-guia-y-scout-cr",
+  "version": "1.0.0",
+  "description": "Misión Guía y Scout CR — Plataforma 3D, Comunidad Viva, 5 Juegos Guías y Scouts, PWA Offline y Multijugador en Vivo",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

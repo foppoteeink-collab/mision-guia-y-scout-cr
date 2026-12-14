@@ -1,4 +1,4 @@
-const CACHE_NAME = "mision-guia-y-scout-cr-offline-v6";
+const CACHE_NAME = "mision-guia-y-scout-cr-offline-v7";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",

@@ -3145,17 +3145,18 @@ function initMinigames() {
   const playArgollaBtn = document.getElementById("play-argolla-btn");
   const playKimBtn = document.getElementById("play-kim-btn");
   const playRallyBtn = document.getElementById("play-rally-btn");
+  const playPanueloBtn = document.getElementById("play-panuelo-btn");
   if (playCazaBtn) {
     playCazaBtn.addEventListener("click", () => {
       sidePanel.classList.add("collapsed");
-      togglePanelBtn.textContent = "🎯 Mostrar Misiones";
+      togglePanelBtn.textContent = "🎯 Menú";
       minigames.startRobandoLaCaza();
     });
   }
   if (playArgollaBtn) {
     playArgollaBtn.addEventListener("click", () => {
       sidePanel.classList.add("collapsed");
-      togglePanelBtn.textContent = "🎯 Mostrar Misiones";
+      togglePanelBtn.textContent = "🎯 Menú";
       minigames.startArgollaIndia();
     });
   }
@@ -3167,8 +3168,15 @@ function initMinigames() {
   if (playRallyBtn) {
     playRallyBtn.addEventListener("click", () => {
       sidePanel.classList.add("collapsed");
-      togglePanelBtn.textContent = "🎯 Mostrar Misiones";
+      togglePanelBtn.textContent = "🎯 Menú";
       minigames.startRallyDeClaves();
+    });
+  }
+  if (playPanueloBtn) {
+    playPanueloBtn.addEventListener("click", () => {
+      sidePanel.classList.add("collapsed");
+      togglePanelBtn.textContent = "🎯 Menú";
+      minigames.startRobarElPanuelo();
     });
   }
 
