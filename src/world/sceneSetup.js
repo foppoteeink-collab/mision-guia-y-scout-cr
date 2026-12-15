@@ -30,7 +30,7 @@ export function createSceneSetup({
   scene.background = new THREE.Color(0xcbe5f6);
   scene.fog = new THREE.FogExp2(0xd9ebf7, 0.0058);
 
-  const camera = new THREE.PerspectiveCamera(40, width / height, 0.08, 260);
+  const camera = new THREE.PerspectiveCamera(40, width / height, 0.08, 360);
 
   const cameraState = {
     zoom: 0.27,

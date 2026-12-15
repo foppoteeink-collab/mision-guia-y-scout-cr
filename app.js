@@ -20,6 +20,7 @@ import {
   playSuccessFanfare,
   toggleAudioMute,
 } from "./audio.js";
+import { createValleCentralHorizon } from "./src/world/worldHorizon.js";
 
 // Register Offline PWA Service Worker + Auto-update so phones NEVER stay stuck on an old cached UI!
 if ("serviceWorker" in navigator) {
@@ -105,6 +106,8 @@ let streetLightHaloMesh = null;
 let streetLightBulbHaloMesh = null;
 let churchPeakPos = null;
 let scoutFlagCloth = null;
+let valleHorizon = null;
+let lastBoundaryToastTime = 0;
 const nightGlowLights = [];
 const neighborhoodWalkers = [];
 const parkFauna = [];
@@ -227,7 +230,7 @@ const camera = new THREE.PerspectiveCamera(
   40,
   window.innerWidth / window.innerHeight,
   0.08,
-  260
+  360
 );
 
 // Closer default isometric camera zoom + rotatable azimuth (World -Z = True North!)
@@ -3284,6 +3287,9 @@ function applyTimeOfDay(mode) {
     if (streetLightBulbHaloMesh) streetLightBulbHaloMesh.visible = false;
     nightGlowLights.forEach((l) => { l.intensity = 0; });
   }
+  if (valleHorizon) {
+    valleHorizon.setTimeOfDay(mode);
+  }
 }
 
 function createElBosqueLandmarks() {
@@ -4179,6 +4185,19 @@ loader.load(
     createElBosqueLandmarks();
     initNeighborhoodWalkers();
     initParkFauna();
+
+    // Phase 5: Horizonte del Valle Central + Frontera de Patrulla (Tiribí canyon, Cerros, mist ring & night lights)
+    valleHorizon = createValleCentralHorizon({
+      scene,
+      mapCenter,
+      mapRadius,
+      roadGrid,
+      worldToNavGrid,
+      getWalkableGroundY,
+      getGroupScarfColors,
+      pixelRatio: renderer.getPixelRatio(),
+    });
+    valleHorizon.setTimeOfDay(timeOfDayMode);
 
     // Initialize 3D white volumetric Fog of War, Central Park camp, Comunidad Viva NPCs & peers
     initFogOfWar();
@@ -6577,6 +6596,17 @@ function tryMovePlayer(dx, dz) {
     playerPos.z = nextZ;
     return true;
   }
+
+  // Friendly diegetic toast when trying to cross the outer patrol perimeter
+  const nextDist = Math.hypot(nextX - mapCenter.x, nextZ - mapCenter.z);
+  const currDist = Math.hypot(playerPos.x - mapCenter.x, playerPos.z - mapCenter.z);
+  if (nextDist > mapRadius * 0.915 && nextDist > currDist) {
+    const now = performance.now();
+    if (now - lastBoundaryToastTime > 4500) {
+      lastBoundaryToastTime = now;
+      showMapToast("⚜️ Límite de patrulla de El Bosque — ¡Más sectores del Valle Central próximamente!", 2800);
+    }
+  }
   return false;
 }
 
@@ -6643,6 +6673,9 @@ function animate() {
   updateParkFauna(dt, elapsed);
   if (scoutFlagCloth) {
     scoutFlagCloth.rotation.y = Math.sin(elapsed * 3.4) * 0.16;
+  }
+  if (valleHorizon) {
+    valleHorizon.update(dt, elapsed);
   }
 
   // Smooth Q/E keyboard map rotation

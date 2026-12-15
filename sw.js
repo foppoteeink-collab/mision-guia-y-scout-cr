@@ -1,4 +1,4 @@
-const CACHE_NAME = "mision-guia-y-scout-cr-offline-v12";
+const CACHE_NAME = "mision-guia-y-scout-cr-offline-v13";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -9,6 +9,9 @@ const PRECACHE_ASSETS = [
   "./zone_challenges.js",
   "./audio.js",
   "./app.js",
+  "./src/config/constants.js",
+  "./src/world/geometry.js",
+  "./src/world/worldHorizon.js",
   "./manifest.json",
   "./icon.svg",
   "./vendor/three.module.js",
