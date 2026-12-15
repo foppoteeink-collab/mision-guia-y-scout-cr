@@ -12,10 +12,12 @@ const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".woff2": "font/woff2",
   ".obj": "text/plain; charset=utf-8",
 };
 
@@ -690,9 +692,47 @@ const server = http.createServer((req, res) => {
   }
 
   // --- STATIC FILE SERVER ---
-  let safePath = decodeURIComponent(pathname);
+  let safePath;
+  try {
+    safePath = decodeURIComponent(pathname);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad request");
+    return;
+  }
+
+  const normalizedUrlPath = path.posix.normalize(safePath.replace(/\\/g, "/"));
+  const lowerPath = normalizedUrlPath.toLowerCase();
+  const isBlockedStatic =
+    safePath.includes("\0") ||
+    normalizedUrlPath.includes("/.") ||
+    lowerPath === "/data" ||
+    lowerPath.startsWith("/data/") ||
+    lowerPath === "/server.js" ||
+    lowerPath === "/package.json" ||
+    lowerPath === "/package-lock.json" ||
+    lowerPath === "/render.yaml" ||
+    lowerPath === "/vite.config.js" ||
+    lowerPath === "/.git" ||
+    lowerPath.startsWith("/.git/");
+
+  if (isBlockedStatic) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return;
+  }
+
   if (safePath === "/") safePath = "/index.html";
-  const filePath = path.join(ROOT, path.normalize(safePath).replace(/^(\.\.(\/|\\|$))+/, ""));
+  const distDir = path.join(ROOT, "dist");
+  const staticBase = fs.existsSync(path.join(distDir, "index.html")) ? distDir : ROOT;
+  const relPath = path.normalize(safePath).replace(/^([/\\])+/, "").replace(/^(\.\.(\/|\\|$))+/, "");
+  const filePath = path.resolve(staticBase, relPath);
+
+  if (filePath !== staticBase && !filePath.startsWith(staticBase + path.sep)) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return;
+  }
 
   fs.stat(filePath, (err, stat) => {
     if (err || !stat.isFile()) {

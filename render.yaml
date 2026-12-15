@@ -3,7 +3,7 @@ services:
     name: mision-guia-y-scout-cr
     runtime: node
     plan: free
-    buildCommand: ""
+    buildCommand: "npm install && npm run build"
     startCommand: "node server.js"
     envVars:
       - key: NODE_ENV
