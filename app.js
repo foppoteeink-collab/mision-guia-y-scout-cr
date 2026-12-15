@@ -21,6 +21,7 @@ import {
   toggleAudioMute,
 } from "./audio.js";
 import { createValleCentralHorizon } from "./src/world/worldHorizon.js";
+import { createStrategyCameraController } from "./src/world/cameraController.js";
 
 // Register Offline PWA Service Worker + Auto-update so phones NEVER stay stuck on an old cached UI!
 if ("serviceWorker" in navigator) {
@@ -107,6 +108,7 @@ let streetLightBulbHaloMesh = null;
 let churchPeakPos = null;
 let scoutFlagCloth = null;
 let valleHorizon = null;
+let strategyCamera = null;
 let lastBoundaryToastTime = 0;
 const nightGlowLights = [];
 const neighborhoodWalkers = [];
@@ -163,6 +165,7 @@ const settingsChangeProfileBtn = document.getElementById("settings-change-profil
 const settingsSoundBtn = document.getElementById("settings-sound-btn");
 const settingsFogBtn = document.getElementById("settings-fog-btn");
 const settingsFsBtn = document.getElementById("settings-fs-btn");
+const settingsEdgeScrollBtn = document.getElementById("settings-edge-scroll-btn");
 const demoRolePillEl = document.getElementById("demo-role-pill");
 const demoToolsHintEl = document.getElementById("demo-tools-hint");
 const demoNextDayBtn = document.getElementById("demo-next-day-btn");
@@ -1313,7 +1316,7 @@ function populateNeighborhoodBuildings() {
   const cosA = Math.cos(STREET_ANGLE);
   const sinA = Math.sin(STREET_ANGLE);
   const step = 0.44;
-  const maxR = mapRadius * 0.87;
+  const maxR = mapRadius * 0.965;
 
   // Snapshot original terrain obstacles so adjacent houses don't block each other during placement
   const origObstacles = new Uint8Array(obstacleGrid);
@@ -2969,8 +2972,8 @@ function populateStreetDetails() {
     if (isParkGlobe) {
       // Classic park globe lantern
       lampBulbs.push({ x: px, y: gy + poleH + 0.025, z: pz, sx: 0.055, sy: 0.055, sz: 0.055, rotY: 0, color: 0xfef3c7 });
-      bulbHalos.push({ x: px, y: gy + poleH + 0.025, z: pz, size: 0.24 });
-      lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.05 });
+      bulbHalos.push({ x: px, y: gy + poleH + 0.025, z: pz, size: 0.25 });
+      lightPools.push({ x: px, y: gy + 0.014, z: pz, size: 1.18 });
     } else if (isTwinArm) {
       const cR = Math.cos(armRotY);
       const sR = Math.sin(armRotY);
@@ -2981,9 +2984,9 @@ function populateStreetDetails() {
       const b2z = pz + 0.13 * sR;
       lampBulbs.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, sx: 0.042, sy: 0.016, sz: 0.028, rotY: armRotY, color: 0xfef3c7 });
       lampBulbs.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, sx: 0.042, sy: 0.016, sz: 0.028, rotY: armRotY, color: 0xfef3c7 });
-      bulbHalos.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, size: 0.22 });
-      bulbHalos.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, size: 0.22 });
-      lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.45 });
+      bulbHalos.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, size: 0.24 });
+      bulbHalos.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, size: 0.24 });
+      lightPools.push({ x: px, y: gy + 0.014, z: pz, size: 1.65 });
     } else {
       // Single-arm neighborhood streetlight leaning toward the asphalt street
       const cR = Math.cos(armRotY);
@@ -2993,44 +2996,44 @@ function populateStreetDetails() {
       const tipX = px + 0.145 * cR;
       const tipZ = pz - 0.145 * sR;
       canopies.push({ x: armMidX, y: gy + poleH, z: armMidZ, sx: 0.16, sy: 0.015, sz: 0.016, rotY: armRotY, color: 0x64748b });
-      lampBulbs.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, sx: 0.040, sy: 0.016, sz: 0.026, rotY: armRotY, color: 0xfef3c7 });
-      bulbHalos.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, size: 0.21 });
-      lightPools.push({ x: tipX, y: getWalkableGroundY(tipX, tipZ) + 0.012, z: tipZ, size: 1.25 });
+      lampBulbs.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, sx: 0.042, sy: 0.018, sz: 0.028, rotY: armRotY, color: 0xfef3c7 });
+      bulbHalos.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, size: 0.23 });
+      lightPools.push({ x: tipX, y: getWalkableGroundY(tipX, tipZ) + 0.014, z: tipZ, size: 1.48 });
     }
   }
 
   const placedLampCoords = [];
-  function canPlaceLamp(px, pz, minSep = 2.0) {
-    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.85) return false;
+  function canPlaceLamp(px, pz, minSep = 1.9) {
+    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.945) return false;
     for (let i = 0; i < placedLampCoords.length; i++) {
       if (Math.hypot(px - placedLampCoords[i].x, pz - placedLampCoords[i].z) < minSep) return false;
     }
     return true;
   }
 
-  // 2a) Calle 39 Boulevard twin-arm median lamps
-  for (let wz = -14.0; wz <= 14.0; wz += 2.6) {
+  // 2a) Calle 39 Boulevard twin-arm median lamps (full length to perimeter)
+  for (let wz = -18.5; wz <= 18.5; wz += 2.3) {
     const bx = getBoulevardCenterX(wz);
-    if (!canPlaceLamp(bx, wz, 2.2)) continue;
+    if (!canPlaceLamp(bx, wz, 2.0)) continue;
     addStreetLampAt(bx, wz, 0.48, -0.23, true, false);
     placedLampCoords.push({ x: bx, z: wz });
   }
 
   // 2b) Neighborhood streetlamp posts along all discovered avenues & cross streets
   trafficLanes.forEach((lane) => {
-    if (lane.isMain || lane.totalLen < 5.0) return;
+    if (lane.isMain || lane.totalLen < 4.0) return;
     let sideToggle = 1;
-    for (let d = 1.6; d < lane.totalLen - 1.6; d += 3.2) {
+    for (let d = 1.2; d < lane.totalLen - 1.2; d += 2.4) {
       const p = sampleLanePoint(lane, d);
       const cR = Math.cos(p.rotY);
       const sR = Math.sin(p.rotY);
-      // Step laterally off asphalt onto sidewalk curb
+      // Step laterally to the curb edge (even where houses hug tight to sidewalks!)
       const side = sideToggle;
       sideToggle *= -1;
-      let curbX = p.x + side * 0.30 * cR;
-      let curbZ = p.z - side * 0.30 * sR;
+      let curbX = p.x + side * 0.24 * cR;
+      let curbZ = p.z - side * 0.24 * sR;
       let ok = false;
-      for (let off = 0.24; off <= 0.48; off += 0.06) {
+      for (let off = 0.18; off <= 0.44; off += 0.05) {
         const tx = p.x + side * off * cR;
         const tz = p.z - side * off * sR;
         const g = worldToNavGrid(tx, tz);
@@ -3042,9 +3045,16 @@ function populateStreetDetails() {
             ok = true;
             break;
           }
+          if (roadGrid[cIdx] === 0) {
+            // Place cleanly on the outer road edge right against the sidewalk curb
+            curbX = p.x + side * Math.max(0.14, off - 0.04) * cR;
+            curbZ = p.z - side * Math.max(0.14, off - 0.04) * sR;
+            ok = true;
+            break;
+          }
         }
       }
-      if (!ok || !canPlaceLamp(curbX, curbZ, 2.2)) continue;
+      if (!ok || !canPlaceLamp(curbX, curbZ, 1.95)) continue;
       // Arm points back from curb toward the street center
       const armRot = Math.atan2(-(p.z - curbZ), p.x - curbX);
       addStreetLampAt(curbX, curbZ, 0.44, armRot, false, false);
@@ -3070,6 +3080,52 @@ function populateStreetDetails() {
     addStreetLampAt(sp.x, sp.z, 0.36, 0, false, true);
     placedLampCoords.push({ x: sp.x, z: sp.z });
   });
+
+  // 2d) Universal neighborhood alumbrado público across EVERY street & block in El Bosque
+  // Scans roadGrid curb boundaries directly so even side streets, cul-de-sacs & outer blocks get full streetlights!
+  const cellW = mapSize.x / (NAV_RES - 1);
+  const cellD = mapSize.z / (NAV_RES - 1);
+  const gridMinX = mapCenter.x - mapSize.x * 0.5;
+  const gridMinZ = mapCenter.z - mapSize.z * 0.5;
+  const curbDirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  for (let gz = 4; gz < NAV_RES - 4; gz += 3) {
+    for (let gx = 4; gx < NAV_RES - 4; gx += 3) {
+      const idx = gz * NAV_RES + gx;
+      if (roadGrid[idx] !== 1 || parkGrid[idx] === 1) continue;
+
+      // Detect if this road cell sits right along a sidewalk/curb edge
+      let edgeDx = 0;
+      let edgeDz = 0;
+      for (let k = 0; k < curbDirs.length; k++) {
+        const nx = gx + curbDirs[k][0];
+        const nz = gz + curbDirs[k][1];
+        const nIdx = nz * NAV_RES + nx;
+        if (roadGrid[nIdx] === 0 && parkGrid[nIdx] === 0) {
+          edgeDx = curbDirs[k][0];
+          edgeDz = curbDirs[k][1];
+          break;
+        }
+      }
+      if (edgeDx === 0 && edgeDz === 0) continue;
+
+      // Place post cleanly right on the sidewalk lip (never inside a house or blocking lane center)
+      const px = gridMinX + (gx + edgeDx * 0.45) * cellW;
+      const pz = gridMinZ + (gz + edgeDz * 0.45) * cellD;
+      if (isInCentralPark(px, pz) || isOnBoulevard(px, pz, 0.62)) continue;
+      if (!canPlaceLamp(px, pz, 1.95)) continue;
+
+      // Arm leans inward from the curb out over the asphalt street
+      const armRot = Math.atan2(edgeDz, -edgeDx);
+      addStreetLampAt(px, pz, 0.43, armRot, false, false);
+      placedLampCoords.push({ x: px, z: pz });
+    }
+  }
 
   // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly on the sidewalk curb beside Calle 39 (never in the lane!)
   const busStopZs = [-6.2, -1.6, 4.8];
@@ -4211,7 +4267,11 @@ loader.load(
     const spawnPos = findNearestWalkable(baseCamp.x + 0.35, baseCamp.z + 0.35, 3.0);
     playerPos.copy(spawnPos);
     playerGroup.position.copy(playerPos);
-    camTarget.copy(playerPos);
+    if (strategyCamera) {
+      strategyCamera.focusOnPlayer({ snap: true });
+    } else {
+      camTarget.copy(playerPos);
+    }
     revealAtWorldPos(playerPos.x, playerPos.z, true);
 
     // Self floating label
@@ -4847,108 +4907,76 @@ if (joyContainer) {
   });
 }
 
-// --- CANVAS TAP-TO-WALK (A*) + DRAG-TO-ROTATE CAMERA (TOUCH & RIGHT-CLICK) ---
-let dragState = { active: false, pointerId: null, button: 0, startX: 0, startY: 0, lastX: 0, dragged: false };
-
-renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
-
-renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (!terrainMeshRoot) return;
-  if (e.button !== 0 && e.button !== 2) return;
-  dragState = {
-    active: true,
-    pointerId: e.pointerId,
-    button: e.button,
-    startX: e.clientX,
-    startY: e.clientY,
-    lastX: e.clientX,
-    dragged: false,
-  };
-});
-
-renderer.domElement.addEventListener("pointermove", (e) => {
-  if (!dragState.active || e.pointerId !== dragState.pointerId) return;
-  const totalMove = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
-  // Dragging with right-click (desktop) OR dragging >10px on touch rotates camera smoothly!
-  if (dragState.button === 2 || (e.pointerType === "touch" && totalMove > 10)) {
-    dragState.dragged = true;
-    const dx = e.clientX - dragState.lastX;
-    targetAzimuth -= dx * 0.0085;
-  }
-  dragState.lastX = e.clientX;
-});
-
-renderer.domElement.addEventListener("pointerup", (e) => {
-  if (!dragState.active || e.pointerId !== dragState.pointerId) return;
-  const wasShortLeftTap = dragState.button === 0 && !dragState.dragged;
-  dragState.active = false;
-  if (!wasShortLeftTap || !terrainMeshRoot) return;
-
-  const now = performance.now();
-  const isDoubleClick = now - lastClickTime < 340;
-  lastClickTime = now;
-
-  pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-  pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
-  clickRaycaster.setFromCamera(pointerNDC, camera);
-  const targets = [terrainMeshRoot, neighborhoodGroup].filter(Boolean);
-  const hits = clickRaycaster.intersectObjects(targets, true);
-  if (hits.length > 0) {
-    walkPlayerTo(hits[0].point.x, hits[0].point.z, isDoubleClick || keysDown.has("shift") || isMobileSprintOn);
-  }
-});
-
-renderer.domElement.addEventListener("pointercancel", () => {
-  dragState.active = false;
-});
-
+// --- STRATEGY CAMERA (ROLLERCOASTER TYCOON EDGE-SCROLL + DRAG-PAN + MOBILE 2-FINGER PINCH/ROTATE) ---
 const keysDown = new Set();
 window.addEventListener("keydown", (e) => {
-  if (["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
   keysDown.add(e.key.toLowerCase());
 });
 window.addEventListener("keyup", (e) => {
   keysDown.delete(e.key.toLowerCase());
 });
 
-// Zoom & Center buttons
 function zoomBy(factor) {
   cameraZoom = THREE.MathUtils.clamp(cameraZoom * factor, 0.12, 2.2);
 }
 document.getElementById("zoom-in-btn").addEventListener("click", () => zoomBy(0.82));
 document.getElementById("zoom-out-btn").addEventListener("click", () => zoomBy(1.2));
-document.getElementById("center-player-btn").addEventListener("click", () => {
-  camTarget.copy(playerPos);
-});
-renderer.domElement.addEventListener(
-  "wheel",
-  (e) => {
-    e.preventDefault();
-    zoomBy(e.deltaY > 0 ? 1.08 : 0.92);
-  },
-  { passive: false }
-);
 
-// Mobile 2-finger pinch-to-zoom on canvas
-let lastPinchDist = null;
-renderer.domElement.addEventListener(
-  "touchmove",
-  (e) => {
-    if (e.touches.length === 2) {
-      e.preventDefault();
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      const dist = Math.hypot(dx, dy);
-      if (lastPinchDist !== null && Math.abs(dist - lastPinchDist) > 2) {
-        zoomBy(dist > lastPinchDist ? 0.96 : 1.04);
-      }
-      lastPinchDist = dist;
+function isAnyOverlayModalOpen() {
+  const modalIds = [
+    "entry-modal",
+    "evidence-modal",
+    "duel-modal",
+    "first-aid-modal",
+    "recycle-modal",
+    "tree-care-modal",
+    "challenge-modal",
+  ];
+  for (let i = 0; i < modalIds.length; i++) {
+    const el = document.getElementById(modalIds[i]);
+    if (el && !el.classList.contains("hidden")) return true;
+  }
+  return false;
+}
+
+strategyCamera = createStrategyCameraController({
+  domElement: renderer.domElement,
+  camTarget,
+  getPlayerPos: () => playerPos,
+  getMapCenter: () => mapCenter,
+  getMapRadius: () => mapRadius,
+  getCurrentAzimuth: () => currentAzimuth,
+  addTargetAzimuth: (delta) => {
+    targetAzimuth += delta;
+  },
+  getCameraZoom: () => cameraZoom,
+  zoomBy,
+  isUiBlocked: () => !terrainMeshRoot || isAnyOverlayModalOpen(),
+  centerBtnEl: document.getElementById("center-player-btn"),
+  settingsEdgeBtnEl: settingsEdgeScrollBtn,
+  sidePanelEl: document.getElementById("side-panel"),
+  topHudEl: document.querySelector(".hud-top"),
+  bottomHudEl: document.querySelector(".hud-bottom"),
+  onTapWalk: (clientX, clientY) => {
+    if (!terrainMeshRoot) return;
+    const now = performance.now();
+    const isDoubleClick = now - lastClickTime < 340;
+    lastClickTime = now;
+
+    pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+    clickRaycaster.setFromCamera(pointerNDC, camera);
+    const targets = [terrainMeshRoot, neighborhoodGroup].filter(Boolean);
+    const hits = clickRaycaster.intersectObjects(targets, true);
+    if (hits.length > 0) {
+      walkPlayerTo(
+        hits[0].point.x,
+        hits[0].point.z,
+        isDoubleClick || keysDown.has("shift") || isMobileSprintOn
+      );
     }
   },
-  { passive: false }
-);
-renderer.domElement.addEventListener("touchend", () => {
-  lastPinchDist = null;
 });
 
 const toggleSprintBtn = document.getElementById("toggle-sprint-btn");
@@ -6717,6 +6745,9 @@ function animate() {
 
   if (Math.hypot(kx, kz) > 0.01) {
     clearActivePath();
+    if (strategyCamera && !strategyCamera.isFollowingPlayer()) {
+      strategyCamera.focusOnPlayer({ snap: false });
+    }
     playerSprinting = isShiftDown || (joyInput.active && joyInput.mag >= 0.76);
     const baseSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED * analogFactor;
     const speed = baseSpeed * dt;
@@ -6816,8 +6847,12 @@ function animate() {
     projectToScreen(peer.mesh.position, peer.label, 0.24);
   });
 
-  // Smooth rotatable isometric camera follow
-  camTarget.lerp(playerPos, 0.09);
+  // Smooth rotatable strategy isometric camera (Follow Scout OR Free Pan / RCT Edge-Scroll)
+  if (strategyCamera) {
+    strategyCamera.update(dt);
+  } else {
+    camTarget.lerp(playerPos, 0.09);
+  }
   const desiredCam = new THREE.Vector3(
     camTarget.x + Math.sin(currentAzimuth) * ISO_HORIZ_DIST * cameraZoom,
     camTarget.y + ISO_HEIGHT * cameraZoom,

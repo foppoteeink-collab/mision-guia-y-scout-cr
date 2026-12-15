@@ -3,15 +3,15 @@ import { NAV_RES } from "../config/constants.js";
 import { createSeededRng } from "./geometry.js";
 
 // =========================================================================
-// HORIZONTE DEL VALLE CENTRAL + FRONTERA DE PATRULLA
+// HORIZONTE DEL VALLE CENTRAL + COLCHÓN DE NUBES 3D + FRONTERA DE PATRULLA
 // Seamless 360° Costa Rican surroundings around El Bosque (San Francisco de Dos Ríos):
-// 1. Continuous terrain skirt hiding the circular OBJ plaque + carved Río Tiribí canyon + visible Cerros
+// 1. Fixed upward-facing continuous Valle Central terrain skirt + Río Tiribí canyon + close visible Cerros
 // 2. Stylized flowing Río Tiribí / Quebrada Méndez water ribbon + mossy canyon boulders
-// 3. Multi-layered dense Costa Rican perimeter forest + low shrubs concealing the circular rim
-// 4. Distant neighboring barrios on the N/E/NW valley floor & lower foothills (with dusk/night windows)
-// 5. Airy permanent radial horizon mist ring + drifting valley clouds (independent of Fog of War)
-// 6. Vivid twinkling Valle Central hillside lights at dusk & night (Escazú / Patarrá / Barva)
-// 7. Diegetic Scout Pioneer Frontier Posts marking main street exits around the patrol perimeter
+// 3. Permanent 3D cumulus cloud-puff border ring (same visual language as Fog of War!) + radial mist veil
+// 4. Dense street-aligned neighboring barrios extending El Bosque smoothly onto the valley & foothills
+// 5. Lush multi-layered Costa Rican forest (Ficus, Roble de Sabana, Poró, Ciprés) & canyon groves
+// 6. Vivid twinkling Valle Central hillside lights at Dusk & Night
+// 7. Diegetic Scout Pioneer Frontier Posts marking perimeter road exits
 // =========================================================================
 
 function smoothstep(edge0, edge1, x) {
@@ -57,8 +57,7 @@ function angleDiff(a, b) {
   return d;
 }
 
-// Airy radial horizon mist shader: clear over playable El Bosque, soft atmospheric veil over the outer seam
-// without obscuring the Cerros, Río Tiribí canyon, or hillside night lights.
+// Soft radial mist shader backing the permanent 3D cloud-puff border ring
 const horizonMistVertexShader = `
   varying vec2 vWorldOffset;
   void main() {
@@ -108,22 +107,21 @@ const horizonMistFragmentShader = `
     float dist = length(rel);
     float rNorm = dist / max(uMapRadius, 1.0);
 
-    // Clear inside playable zone; airy ribbon hugging the valley rim, fading out so Cerros rise crisp above it
-    float innerRamp = smoothstep(0.98, 1.34, rNorm);
-    float outerFade = 1.0 - smoothstep(1.75, 2.95, rNorm);
+    // Zero mist over playable core; soft luminous sea of clouds starting at the circular seam
+    // and extending far out across the entire outer valley so no bare ground gap appears!
+    float innerRamp = smoothstep(0.93, 1.08, rNorm);
+    float outerFade = 1.0 - smoothstep(3.45, 5.15, rNorm);
     float ringMask = innerRamp * outerFade;
     if (ringMask < 0.004) discard;
 
-    vec2 uv = rel / (uMapRadius * 2.3);
+    vec2 uv = rel / (uMapRadius * 2.5);
     float n1 = fbm(uv * uNoiseScale + uDrift * uTime);
-    float n2 = fbm(uv * (uNoiseScale * 0.52) - uDrift * (uTime * 0.62));
-    float billow = smoothstep(0.30, 0.86, n1 * 0.60 + n2 * 0.40);
+    float n2 = fbm(uv * (uNoiseScale * 0.55) - uDrift * (uTime * 0.65));
+    float billow = smoothstep(0.18, 0.82, n1 * 0.62 + n2 * 0.38);
 
-    // Subtle extra morning mist drifting over the Tiribí river gorge
-    float riverBoost = smoothstep(-0.15, 0.85, rel.y / max(dist, 0.001)) * 0.16;
     vec3 col = mix(uColorShade, uColorLight, billow);
-    float alpha = ringMask * uOpacity * (0.34 + 0.66 * billow + riverBoost);
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.56));
+    float alpha = ringMask * uOpacity * (0.55 + 0.45 * billow);
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.80));
   }
 `;
 
@@ -157,7 +155,7 @@ const riverWaterFragmentShader = `
     float glint = smoothstep(0.82, 0.99, ripple) * uShimmerStrength;
     vec3 finalCol = mix(baseCol, uFoamColor, clamp(bankFoam * 0.52 + glint * 0.60, 0.0, 0.85));
 
-    gl_FragColor = vec4(finalCol, edgeFade * endFade * 0.94);
+    gl_FragColor = vec4(finalCol, edgeFade * endFade * 0.95);
   }
 `;
 
@@ -212,19 +210,22 @@ export function createValleCentralHorizon({
 
   const cx = mapCenter ? mapCenter.x : 0;
   const cz = mapCenter ? mapCenter.z : 0;
+  const STREET_ANGLE = 0.23; // Exact El Bosque street alignment (~13.2 deg)
+  const cosS = Math.cos(STREET_ANGLE);
+  const sinS = Math.sin(STREET_ANGLE);
 
   // --- GEOGRAPHY HELPERS (World -Z = True North, +X = East, +Z = South, -X = West) ---
   function getCanyonRadius(ang) {
-    return mapRadius * (1.27 + 0.11 * Math.sin(ang * 3.0 + 0.65) + 0.045 * Math.cos(ang * 5.0));
+    return mapRadius * (1.28 + 0.10 * Math.sin(ang * 3.0 + 0.65) + 0.04 * Math.cos(ang * 5.0));
   }
 
   function getRiverArcWeight(ang) {
-    const d = Math.abs(angleDiff(ang, 1.98));
-    return 1.0 - smoothstep(0.88, 1.32, d);
+    const d = Math.abs(angleDiff(ang, 1.98)); // South / Southwest
+    return 1.0 - smoothstep(0.85, 1.28, d);
   }
 
   function getUrbanBasinWeight(ang) {
-    const dNorth = Math.abs(angleDiff(ang, -1.32));
+    const dNorth = Math.abs(angleDiff(ang, -1.32)); // North / Northeast / Northwest
     return 1.0 - smoothstep(0.95, 1.72, dNorth);
   }
 
@@ -234,67 +235,60 @@ export function createValleCentralHorizon({
     const r = Math.hypot(dx, dz);
     const ang = Math.atan2(dz, dx);
 
-    // 1) Seamless collar just below the OBJ ground surface (y ≈ 1.05 at edge, 0.00 at plaque bottom)
-    // Stays just under playable streets (1.12..1.31) and smoothly merges with the rim at 1.045
+    // 1) Seamless inner collar safely beneath El Bosque OBJ (1.05 ground) to conceal the gray plaque cliff
     const collarY = THREE.MathUtils.lerp(
-      1.018,
-      1.055,
-      smoothstep(mapRadius * 0.94, mapRadius * 1.015, r)
+      0.985,
+      1.052,
+      smoothstep(mapRadius * 0.94, mapRadius * 1.02, r)
     );
     if (r <= mapRadius * 1.015) return collarY;
 
-    const outsideT = smoothstep(mapRadius * 1.01, mapRadius * 1.14, r);
+    const outsideT = smoothstep(mapRadius * 1.01, mapRadius * 1.13, r);
 
-    // 2) Carved Río Tiribí / Quebrada Méndez canyon along South/Southwest (steeper lush banks!)
+    // 2) Carved Río Tiribí / Quebrada Méndez canyon along South/Southwest
     const riverArc = getRiverArcWeight(ang);
     const canyonR = getCanyonRadius(ang);
     const distToCanyon = Math.abs(r - canyonR);
-    const canyonCarve = riverArc * (1.0 - smoothstep(1.4, 5.2, distToCanyon)) * 1.18;
+    const canyonCarve = riverArc * (1.0 - smoothstep(1.3, 4.9, distToCanyon)) * 1.16;
 
-    // 3) Cerros del Valle Central brought cleanly into isometric camera sightlines (r = 28..75!)
+    // 3) Close, dramatic Cerros del Valle Central tuned for the 38° isometric camera!
+    // First lush green foothills start rising right at r = 1.26..1.52*R so they visibly frame
+    // the horizon above the cloud cushion even during normal-zoom walking near the edge!
     const urbanWeight = getUrbanBasinWeight(ang);
-    const nLarge = fbm2D(wx * 0.028 + 4.2, wz * 0.028 - 2.8, 4);
-    const nDetail = fbm2D(wx * 0.072 - 7.1, wz * 0.072 + 5.4, 3);
-    const ridgeWave = 1.0 - Math.abs(noise2D(wx * 0.036 + 11.0, wz * 0.036 + 3.0) * 2.0 - 1.0);
+    const nLarge = fbm2D(wx * 0.032 + 4.2, wz * 0.032 - 2.8, 4);
+    const nDetail = fbm2D(wx * 0.075 - 7.1, wz * 0.075 + 5.4, 3);
+    const ridgeWave = 1.0 - Math.abs(noise2D(wx * 0.042 + 11.0, wz * 0.042 + 3.0) * 2.0 - 1.0);
 
-    // Foothills begin right across the river gorge on South/SW (Escazú/Aserrí) & SE (La Carpintera)
-    // so they frame the horizon vividly in the isometric camera!
-    const hillStart = THREE.MathUtils.lerp(mapRadius * 1.38, mapRadius * 1.78, urbanWeight);
-    const hillRamp = smoothstep(hillStart, mapRadius * 3.45, r);
-    const farPeakBoost = smoothstep(mapRadius * 2.15, mapRadius * 4.25, r);
+    // Near rolling foothills (visible even at close/mid zoom when near the perimeter!)
+    const foothillStart = THREE.MathUtils.lerp(mapRadius * 1.28, mapRadius * 1.48, urbanWeight);
+    const foothillRamp = smoothstep(foothillStart, mapRadius * 2.45, r);
 
-    const escazuWeight = 1.0 - smoothstep(0.65, 1.45, Math.abs(angleDiff(ang, 2.22)));
-    const carpinteraWeight = 1.0 - smoothstep(0.55, 1.35, Math.abs(angleDiff(ang, 0.55)));
-    const cordilleraWeight = 1.0 - smoothstep(0.7, 1.55, Math.abs(angleDiff(ang, -1.85)));
+    // Tall outer mountain chains (Cerros de Escazú / La Carpintera / Cordillera Central)
+    const peakRamp = smoothstep(mapRadius * 1.85, mapRadius * 3.85, r);
 
-    const directionalPeak =
-      8.2 +
-      escazuWeight * 11.5 +
-      carpinteraWeight * 8.2 +
-      cordilleraWeight * 7.6;
+    const escazuWeight = 1.0 - smoothstep(0.62, 1.42, Math.abs(angleDiff(ang, 2.22)));
+    const carpinteraWeight = 1.0 - smoothstep(0.55, 1.35, Math.abs(angleDiff(ang, 0.52)));
+    const cordilleraWeight = 1.0 - smoothstep(0.72, 1.58, Math.abs(angleDiff(ang, -1.78)));
 
-    const mountainY =
-      hillRamp * (directionalPeak * (0.48 + 0.52 * nLarge) + ridgeWave * 4.2 * farPeakBoost) +
-      outsideT * (nDetail - 0.36) * (0.85 + 2.0 * hillRamp);
+    const foothillHeight = foothillRamp * (4.6 + 3.4 * nLarge + 1.8 * ridgeWave);
+    const peakHeight =
+      peakRamp *
+      ((8.0 + escazuWeight * 12.5 + carpinteraWeight * 9.5 + cordilleraWeight * 9.0) *
+        (0.46 + 0.54 * nLarge) +
+        ridgeWave * 5.2);
 
-    const midRoll =
-      outsideT *
-      (1.0 - hillRamp * 0.55) *
-      (0.32 + (1.0 - urbanWeight) * 0.65) *
-      (nLarge - 0.35);
+    const terrainDetail = outsideT * (nDetail - 0.38) * (0.75 + 1.8 * foothillRamp);
+    const outerRollOff = smoothstep(mapRadius * 4.9, mapRadius * 5.8, r);
 
-    // Gentle back-edge taper so nothing looks cut off at extreme zoom-out
-    const outerRollOff = smoothstep(mapRadius * 5.05, mapRadius * 5.85, r);
-
-    const rawY = collarY - canyonCarve * outsideT + midRoll + mountainY;
-    return THREE.MathUtils.lerp(rawY, Math.max(2.6, rawY * 0.62), outerRollOff);
+    const rawY = collarY - canyonCarve * outsideT + foothillHeight + peakHeight + terrainDetail;
+    return THREE.MathUtils.lerp(rawY, Math.max(4.5, rawY * 0.68), outerRollOff);
   }
 
   // =========================================================================
-  // 1) CONTINUOUS VALLE CENTRAL TERRAIN SKIRT + CERROS DEL HORIZONTE
+  // 1) CONTINUOUS VALLE CENTRAL TERRAIN SKIRT + CERROS (FIXED UPWARD WINDING!)
   // =========================================================================
-  const radialSegs = 50;
-  const angularSegs = 108;
+  const radialSegs = 54;
+  const angularSegs = 112;
   const rInner = mapRadius * 0.945;
   const rOuter = mapRadius * 5.85;
 
@@ -303,20 +297,22 @@ export function createValleCentralHorizon({
   const colors = new Float32Array(vertCount * 3);
   const indices = [];
 
-  const cRimOlive = new THREE.Color(0x5f7d58);
-  const cParkLush = new THREE.Color(0x3a7e43);
-  const cCanyonDeep = new THREE.Color(0x1d4b29);
-  const cRiverBank = new THREE.Color(0x47563d);
-  const cUrbanShelf = new THREE.Color(0x6d7f63);
-  const cCoffeeHill = new THREE.Color(0x36693e);
-  const cHighRidge = new THREE.Color(0x497d4d);
-  const cPeakHaze = new THREE.Color(0x496d76);
-  const cFarHorizon = new THREE.Color(0x6b90a6);
+  // Match El Bosque's cUrbanBlock (0x8c9b84) right at the inner collar so the seam disappears!
+  const cElBosqueMatch = new THREE.Color(0x83947b);
+  const cParkLush = new THREE.Color(0x3f8446);
+  const cCanyonDeep = new THREE.Color(0x1f522c);
+  const cRiverBank = new THREE.Color(0x4b5c41);
+  const cUrbanShelf = new THREE.Color(0x7c8e74);
+  const cCoffeeHill = new THREE.Color(0x366d3e);
+  const cSunlitPasture = new THREE.Color(0x4f894e);
+  const cPeakForest = new THREE.Color(0x2f6347);
+  const cPeakHaze = new THREE.Color(0x4d7785);
+  const cFarHorizon = new THREE.Color(0x7ba2b8);
   const tmpCol = new THREE.Color();
 
   for (let ri = 0; ri <= radialSegs; ri++) {
     const t = ri / radialSegs;
-    const r = THREE.MathUtils.lerp(rInner, rOuter, Math.pow(t, 1.62));
+    const r = THREE.MathUtils.lerp(rInner, rOuter, Math.pow(t, 1.58));
     for (let ai = 0; ai <= angularSegs; ai++) {
       const ang = (ai / angularSegs) * Math.PI * 2;
       const wx = cx + Math.cos(ang) * r;
@@ -330,29 +326,38 @@ export function createValleCentralHorizon({
 
       const riverArc = getRiverArcWeight(ang);
       const urbanWeight = getUrbanBasinWeight(ang);
-      const patch = fbm2D(wx * 0.055 + 2.0, wz * 0.055 - 1.5, 3);
+      const patch = fbm2D(wx * 0.058 + 2.0, wz * 0.058 - 1.5, 3);
+      const seamBlend = smoothstep(mapRadius * 0.96, mapRadius * 1.18, r);
 
-      tmpCol.copy(cRimOlive).lerp(cParkLush, 0.38 + 0.44 * patch);
+      // Start identical to El Bosque's olive urban ground, smoothly transitioning into rich Valle greens
+      tmpCol.copy(cElBosqueMatch).lerp(cParkLush, seamBlend * (0.35 + 0.45 * patch));
 
-      const urbanShelfMask = urbanWeight * (1.0 - smoothstep(mapRadius * 1.75, mapRadius * 2.5, r));
-      tmpCol.lerp(cUrbanShelf, urbanShelfMask * 0.52);
+      // Subtle urban valley shelf on N/E/NW so neighboring barrios feel anchored on real ground
+      const urbanShelfMask = urbanWeight * (1.0 - smoothstep(mapRadius * 1.48, mapRadius * 2.15, r));
+      tmpCol.lerp(cUrbanShelf, urbanShelfMask * 0.58);
 
-      // Rich carved canyon contrast along Río Tiribí
-      if (wy < 0.96 && riverArc > 0.05) {
-        const depthT = smoothstep(0.96, 0.12, wy);
-        tmpCol.lerp(cCanyonDeep, depthT * 0.85);
+      // Deep emerald canyon slopes along Río Tiribí
+      if (wy < 0.98 && riverArc > 0.05) {
+        const depthT = smoothstep(0.98, 0.12, wy);
+        tmpCol.lerp(cCanyonDeep, depthT * 0.86);
         if (wy < 0.52) {
           tmpCol.lerp(cRiverBank, smoothstep(0.52, 0.16, wy) * 0.72);
         }
       }
 
-      const hillColorT = smoothstep(1.5, 5.8, wy);
-      tmpCol.lerp(patch > 0.50 ? cHighRidge : cCoffeeHill, hillColorT * 0.78);
+      // Vibrant Costa Rican coffee-plantation & mountain greens on the foothills
+      const hillColorT = smoothstep(1.6, 6.5, wy);
+      tmpCol.lerp(patch > 0.52 ? cSunlitPasture : cCoffeeHill, hillColorT * 0.82);
 
-      const highPeakT = smoothstep(7.2, 16.5, wy);
-      tmpCol.lerp(cPeakHaze, highPeakT * 0.58);
-      const farDistT = smoothstep(mapRadius * 3.2, mapRadius * 5.6, r);
-      tmpCol.lerp(cFarHorizon, farDistT * 0.52);
+      // Deeper cloud-forest & misty blue-green on high mountain peaks
+      const midPeakT = smoothstep(7.5, 14.5, wy);
+      tmpCol.lerp(cPeakForest, midPeakT * 0.52);
+      const highPeakT = smoothstep(12.0, 23.0, wy);
+      tmpCol.lerp(cPeakHaze, highPeakT * 0.62);
+
+      // Soft aerial perspective at extreme distance
+      const farDistT = smoothstep(mapRadius * 3.4, mapRadius * 5.65, r);
+      tmpCol.lerp(cFarHorizon, farDistT * 0.55);
 
       colors[idx * 3] = tmpCol.r;
       colors[idx * 3 + 1] = tmpCol.g;
@@ -360,14 +365,15 @@ export function createValleCentralHorizon({
     }
   }
 
+  // IMPORTANT: (a, b, c) and (b, d, c) produce +Y UPWARD normals in Three.js!
   for (let ri = 0; ri < radialSegs; ri++) {
     for (let ai = 0; ai < angularSegs; ai++) {
       const a = ri * (angularSegs + 1) + ai;
       const b = a + 1;
       const c = (ri + 1) * (angularSegs + 1) + ai;
       const d = c + 1;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
+      indices.push(a, b, c);
+      indices.push(b, d, c);
     }
   }
 
@@ -379,7 +385,7 @@ export function createValleCentralHorizon({
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.94,
+    roughness: 0.93,
     metalness: 0.02,
   });
   const terrainMesh = new THREE.Mesh(terrainGeom, terrainMat);
@@ -394,7 +400,7 @@ export function createValleCentralHorizon({
   const riverStartAng = 0.70;
   const riverEndAng = 3.18;
   const riverHalfWidth = 2.35;
-  const riverY = 0.36;
+  const riverY = 0.38;
 
   const rVertCount = (riverSegsU + 1) * (riverSegsV + 1);
   const rPos = new Float32Array(rVertCount * 3);
@@ -417,6 +423,7 @@ export function createValleCentralHorizon({
       rUv[idx * 2 + 1] = v;
     }
   }
+  // For river (u=ang, v=r): (a, c, b) and (b, c, d) yield +Y upward normals
   for (let ui = 0; ui < riverSegsU; ui++) {
     for (let vi = 0; vi < riverSegsV; vi++) {
       const a = ui * (riverSegsV + 1) + vi;
@@ -451,7 +458,7 @@ export function createValleCentralHorizon({
   riverMesh.renderOrder = 1;
   group.add(riverMesh);
 
-  // Mossy volcanic riverbank boulders lining the Tiribí canyon banks (1 InstancedMesh)
+  // Mossy volcanic riverbank boulders lining the Tiribí canyon banks
   const rockData = [];
   for (let i = 0; i < 95; i++) {
     const u = 0.04 + rng() * 0.92;
@@ -464,7 +471,7 @@ export function createValleCentralHorizon({
     const wy = sampleValleHeight(wx, wz);
     rockData.push({
       x: wx,
-      y: Math.max(riverY - 0.04, wy - 0.04),
+      y: Math.max(riverY - 0.03, wy - 0.04),
       z: wz,
       sx: 0.28 + rng() * 0.45,
       sy: 0.16 + rng() * 0.24,
@@ -491,25 +498,136 @@ export function createValleCentralHorizon({
   group.add(rockMesh);
 
   // =========================================================================
-  // 3) DENSE MULTI-LAYERED COSTA RICAN PERIMETER FOREST + RIM SHRUBS
+  // 3) DENSE STREET-ALIGNED NEIGHBORING BARRIOS (EXTENDING EL BOSQUE ORGANICALLY)
+  // =========================================================================
+  const distantHouses = [];
+  const blockStep = 1.45;
+  const maxHouseR = mapRadius * 2.15;
+  const gridSpan = Math.ceil(maxHouseR / blockStep);
+
+  for (let iu = -gridSpan; iu <= gridSpan; iu++) {
+    for (let iv = -gridSpan; iv <= gridSpan; iv++) {
+      // Create natural Costa Rican street corridors every 4th row/column so houses form real blocks!
+      if (Math.abs(iu) % 4 === 0 || Math.abs(iv) % 5 === 0) continue;
+
+      const lu = iu * blockStep + (rng() - 0.5) * 0.28;
+      const lv = iv * blockStep + (rng() - 0.5) * 0.28;
+      const wx = cx + lu * cosS - lv * sinS;
+      const wz = cz + lu * sinS + lv * cosS;
+
+      const r = Math.hypot(wx - cx, wz - cz);
+      if (r < mapRadius * 1.015 || r > maxHouseR) continue;
+
+      const ang = Math.atan2(wz - cz, wx - cx);
+      const riverArc = getRiverArcWeight(ang);
+      const urbanWeight = getUrbanBasinWeight(ang);
+      const wy = sampleValleHeight(wx, wz);
+
+      // Keep river canyon floor & steep mountain peaks free of houses
+      if (wy < 0.94 || wy > 9.2) continue;
+
+      // Dense continuation on N/E/NW urban edges, cozy hillside neighborhoods on the far hills
+      const distFade = 1.0 - smoothstep(mapRadius * 1.25, maxHouseR, r);
+      const blockCluster = fbm2D(wx * 0.08 + 2.5, wz * 0.08 - 1.7, 2);
+      const isNearUrban = r < mapRadius * 1.45 && riverArc < 0.45;
+      const keepProb = isNearUrban
+        ? 0.62 + 0.30 * urbanWeight
+        : (0.28 + 0.45 * distFade) * (blockCluster > 0.44 ? 1.0 : 0.25);
+
+      if (rng() > keepProb) continue;
+
+      // Houses gradually feel slightly more stylized/compact as they climb the distant hills
+      const farScale = THREE.MathUtils.lerp(1.0, 1.25, smoothstep(mapRadius * 1.2, maxHouseR, r));
+      const isTwoStory = rng() < 0.22;
+      distantHouses.push({
+        x: wx,
+        y: wy,
+        z: wz,
+        w: (0.62 + rng() * 0.54) * farScale,
+        h: (isTwoStory ? 0.54 + rng() * 0.22 : 0.30 + rng() * 0.16) * farScale,
+        d: (0.56 + rng() * 0.50) * farScale,
+        rotY: -STREET_ANGLE + Math.floor(rng() * 4) * (Math.PI * 0.5),
+      });
+    }
+  }
+
+  let distantWindowMat = null;
+  if (distantHouses.length > 0) {
+    const wallGeo = new THREE.BoxGeometry(1, 1, 1);
+    const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02 });
+    const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, distantHouses.length);
+
+    const roofGeo = new THREE.ConeGeometry(0.76, 0.44, 4);
+    roofGeo.rotateY(Math.PI * 0.25);
+    const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.06 });
+    const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, distantHouses.length);
+
+    const winGeo = new THREE.BoxGeometry(0.76, 0.28, 1.04);
+    distantWindowMat = new THREE.MeshStandardMaterial({
+      color: 0x3b4958,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0,
+      roughness: 0.35,
+    });
+    const winMesh = new THREE.InstancedMesh(winGeo, distantWindowMat, distantHouses.length);
+
+    // Faithful San José / El Bosque palette (slightly softer than foreground so El Bosque stays focal)
+    const wallPalette = [0xe4ddd2, 0xd8e2e8, 0xe8d9c6, 0xd8e2d3, 0xe5e0d7, 0xeadcd4];
+    const roofPalette = [0xb3573f, 0x3f6e58, 0x627382, 0x9e543f, 0x4f765f, 0x7a5c4c];
+
+    const dummy = new THREE.Object3D();
+    const cTmp = new THREE.Color();
+
+    distantHouses.forEach((h, i) => {
+      dummy.position.set(h.x, h.y + h.h * 0.5 - 0.08, h.z);
+      dummy.rotation.set(0, h.rotY, 0);
+      dummy.scale.set(h.w, h.h, h.d);
+      dummy.updateMatrix();
+      wallMesh.setMatrixAt(i, dummy.matrix);
+      cTmp.setHex(wallPalette[Math.floor(rng() * wallPalette.length)]);
+      wallMesh.setColorAt(i, cTmp);
+
+      dummy.position.set(h.x, h.y + h.h + 0.12 - 0.08, h.z);
+      dummy.scale.set(h.w * 1.09, 0.72, h.d * 1.09);
+      dummy.updateMatrix();
+      roofMesh.setMatrixAt(i, dummy.matrix);
+      cTmp.setHex(roofPalette[Math.floor(rng() * roofPalette.length)]);
+      roofMesh.setColorAt(i, cTmp);
+
+      dummy.position.set(h.x, h.y + h.h * 0.58 - 0.08, h.z);
+      dummy.scale.set(h.w, h.h, h.d);
+      dummy.updateMatrix();
+      winMesh.setMatrixAt(i, dummy.matrix);
+    });
+
+    wallMesh.instanceMatrix.needsUpdate = true;
+    if (wallMesh.instanceColor) wallMesh.instanceColor.needsUpdate = true;
+    roofMesh.instanceMatrix.needsUpdate = true;
+    if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
+    winMesh.instanceMatrix.needsUpdate = true;
+
+    group.add(wallMesh, roofMesh, winMesh);
+  }
+
+  // =========================================================================
+  // 4) MULTI-LAYERED COSTA RICAN PERIMETER FOREST & HILLSIDE GROVES
   // =========================================================================
   const perimeterTrees = [];
   const rimShrubs = [];
 
-  // Ring A0: Tight seam-disguising green hedgerow hugging right over the circular plaque edge (r = 0.98..1.11 * R)
-  const seamSteps = 260;
-  for (let i = 0; i < seamSteps; i++) {
-    const ang = (i / seamSteps) * Math.PI * 2 + (rng() - 0.5) * 0.032;
+  // Ring A: Lush green rim belt hugging right around the circular transition (r = 0.98..1.25 * R)
+  const rimSteps = 300;
+  for (let i = 0; i < rimSteps; i++) {
+    const ang = (i / rimSteps) * Math.PI * 2 + (rng() - 0.5) * 0.035;
     const urbanWeight = getUrbanBasinWeight(ang);
-    // Keep organic breathing gaps on urban sides while fully concealing the sharp circular lip
-    const keepChance = urbanWeight > 0.45 ? 0.78 : 0.95;
+    const keepChance = urbanWeight > 0.45 ? 0.72 : 0.94;
     if (rng() > keepChance) continue;
 
-    const r = mapRadius * (0.985 + rng() * 0.125);
+    const r = mapRadius * (0.985 + rng() * 0.25);
     const wx = cx + Math.cos(ang) * r;
     const wz = cz + Math.sin(ang) * r;
     const wy = sampleValleHeight(wx, wz);
-    if (wy < riverY + 0.15) continue;
+    if (wy < riverY + 0.16) continue;
 
     const spRoll = rng();
     const species =
@@ -523,99 +641,61 @@ export function createValleCentralHorizon({
 
     perimeterTrees.push({
       x: wx,
-      y: wy - 0.05,
+      y: wy - 0.06,
       z: wz,
       species,
-      scale: 1.05 + rng() * 0.65,
+      scale: 1.05 + rng() * 0.68,
     });
 
-    // Pair with low bushy undergrowth right at the seam lip to erase the circular edge line
-    if (rng() < 0.85) {
-      const sr = mapRadius * (0.98 + rng() * 0.10);
+    if (rng() < 0.72) {
+      const sr = mapRadius * (0.985 + rng() * 0.11);
       const sx = cx + Math.cos(ang + (rng() - 0.5) * 0.04) * sr;
       const sz = cz + Math.sin(ang + (rng() - 0.5) * 0.04) * sr;
       rimShrubs.push({
         x: sx,
-        y: sampleValleHeight(sx, sz) + 0.05,
+        y: sampleValleHeight(sx, sz) + 0.04,
         z: sz,
-        sx: 0.42 + rng() * 0.48,
-        sy: 0.20 + rng() * 0.18,
-        sz: 0.40 + rng() * 0.45,
+        sx: 0.44 + rng() * 0.48,
+        sy: 0.22 + rng() * 0.18,
+        sz: 0.42 + rng() * 0.45,
         rotY: rng() * Math.PI * 2,
       });
     }
   }
 
-  // Ring A1: Lush outer transition belt (r = 1.10..1.42 * R)
-  const midBeltAttempts = 260;
-  for (let i = 0; i < midBeltAttempts; i++) {
-    const ang = (i / midBeltAttempts) * Math.PI * 2 + (rng() - 0.5) * 0.07;
-    const riverArc = getRiverArcWeight(ang);
-    const urbanWeight = getUrbanBasinWeight(ang);
-    if (urbanWeight > 0.5 && rng() > 0.55) continue;
-
-    const r = mapRadius * (1.10 + rng() * 0.34);
-    const wx = cx + Math.cos(ang) * r;
-    const wz = cz + Math.sin(ang) * r;
-    const wy = sampleValleHeight(wx, wz);
-    if (wy < riverY + 0.16) continue;
-
-    const spRoll = rng();
-    const species =
-      spRoll < 0.42
-        ? "ficus"
-        : spRoll < 0.66
-        ? "roble_sabana"
-        : spRoll < 0.84
-        ? "poro"
-        : "cipres";
-
-    perimeterTrees.push({
-      x: wx,
-      y: wy - 0.06,
-      z: wz,
-      species,
-      scale: 1.25 + rng() * 0.78,
-    });
-  }
-
-  // Ring B: Far riverbank forest & Escazú / La Carpintera hillside groves (r = 1.42..2.85 * R)
-  const foothillAttempts = 380;
-  for (let i = 0; i < foothillAttempts; i++) {
+  // Ring B: Hillside forests & mountain groves climbing the visible Cerros (r = 1.25..2.85 * R)
+  const hillTreeAttempts = 540;
+  for (let i = 0; i < hillTreeAttempts; i++) {
     const ang = rng() * Math.PI * 2;
     const riverArc = getRiverArcWeight(ang);
-    const urbanWeight = getUrbanBasinWeight(ang);
-    if (urbanWeight > 0.58 && rng() > 0.35) continue;
-
-    const r = mapRadius * (1.42 + rng() * 1.45);
+    const r = mapRadius * (1.25 + Math.pow(rng(), 0.95) * 1.65);
     const wx = cx + Math.cos(ang) * r;
     const wz = cz + Math.sin(ang) * r;
     const wy = sampleValleHeight(wx, wz);
-    if (wy < riverY + 0.22 || wy > 11.5) continue;
+    if (wy < riverY + 0.22 || wy > 16.5) continue;
 
-    const groveNoise = fbm2D(wx * 0.075, wz * 0.075, 2);
-    if (groveNoise < (riverArc > 0.3 ? 0.32 : 0.42)) continue;
+    const groveNoise = fbm2D(wx * 0.072, wz * 0.072, 2);
+    if (groveNoise < (riverArc > 0.3 ? 0.30 : 0.38)) continue;
 
     const spRoll = rng();
     const species =
-      spRoll < 0.46
+      spRoll < 0.48
         ? "ficus"
-        : spRoll < 0.72
+        : spRoll < 0.76
         ? "cipres"
-        : spRoll < 0.88
+        : spRoll < 0.90
         ? "roble_sabana"
         : "poro";
 
     perimeterTrees.push({
       x: wx,
-      y: wy - 0.08,
+      y: wy - 0.10,
       z: wz,
       species,
-      scale: 1.45 + rng() * 1.05,
+      scale: 1.35 + rng() * 1.15,
     });
   }
 
-  // Add rim shrubs (1 InstancedMesh)
   if (rimShrubs.length > 0) {
     const shrubGeo = new THREE.DodecahedronGeometry(0.42, 1);
     const shrubMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
@@ -637,7 +717,6 @@ export function createValleCentralHorizon({
     group.add(shrubMesh);
   }
 
-  // Add perimeter trees (4 InstancedMeshes)
   if (perimeterTrees.length > 0) {
     const trunkGeo = new THREE.CylinderGeometry(0.025, 0.044, 0.36, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x624632, roughness: 0.94 });
@@ -735,111 +814,14 @@ export function createValleCentralHorizon({
   }
 
   // =========================================================================
-  // 4) DISTANT NEIGHBORING BARRIOS (URBAN SHELF + LOWER FOOTHILL CLUSTERS)
-  // =========================================================================
-  const distantHouses = [];
-  const houseAttempts = 420;
-  for (let i = 0; i < houseAttempts; i++) {
-    const ang = rng() * Math.PI * 2;
-    const urbanWeight = getUrbanBasinWeight(ang);
-    const riverArc = getRiverArcWeight(ang);
-
-    // On N/E/NW urban sides: start right outside the seam belt (1.06..2.25 R).
-    // Across the South/SW Tiribí canyon: small hillside casitas perched on the far foothills (1.58..2.65 R)!
-    const isFarFoothillSide = riverArc > 0.42;
-    const r = isFarFoothillSide
-      ? mapRadius * (1.58 + rng() * 1.12)
-      : mapRadius * (1.06 + Math.pow(rng(), 0.92) * 1.25);
-
-    if (!isFarFoothillSide && urbanWeight < 0.14 && rng() > 0.35) continue;
-
-    const wx = cx + Math.cos(ang) * r;
-    const wz = cz + Math.sin(ang) * r;
-    const wy = sampleValleHeight(wx, wz);
-    if (wy < 0.95 || wy > 8.6) continue;
-
-    const blockNoise = fbm2D(wx * 0.085 + 3.0, wz * 0.085 + 1.0, 2);
-    if (blockNoise < (isFarFoothillSide ? 0.46 : 0.34)) continue;
-
-    const tooClose = distantHouses.some((h) => Math.hypot(h.x - wx, h.z - wz) < 1.35);
-    if (tooClose) continue;
-
-    distantHouses.push({
-      x: wx,
-      y: wy,
-      z: wz,
-      w: 0.72 + rng() * 0.78,
-      h: 0.36 + rng() * 0.38,
-      d: 0.64 + rng() * 0.68,
-      rotY: -0.23 + Math.floor(rng() * 4) * (Math.PI * 0.5) + (rng() - 0.5) * 0.18,
-    });
-  }
-
-  let distantWindowMat = null;
-  if (distantHouses.length > 0) {
-    const wallGeo = new THREE.BoxGeometry(1, 1, 1);
-    const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
-    const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, distantHouses.length);
-
-    const roofGeo = new THREE.ConeGeometry(0.76, 0.45, 4);
-    roofGeo.rotateY(Math.PI * 0.25);
-    const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.08 });
-    const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, distantHouses.length);
-
-    const winGeo = new THREE.BoxGeometry(0.76, 0.26, 1.05);
-    distantWindowMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4958,
-      emissive: new THREE.Color(0x000000),
-      emissiveIntensity: 0,
-      roughness: 0.35,
-    });
-    const winMesh = new THREE.InstancedMesh(winGeo, distantWindowMat, distantHouses.length);
-
-    const wallPalette = [0xd8d1c4, 0xcbd5db, 0xdecdba, 0xcbd5c6, 0xdcd6cc];
-    const roofPalette = [0xa85b47, 0x4b6d5d, 0x677784, 0x945c4a, 0x5c6f64];
-
-    const dummy = new THREE.Object3D();
-    const cTmp = new THREE.Color();
-
-    distantHouses.forEach((h, i) => {
-      dummy.position.set(h.x, h.y + h.h * 0.5 - 0.06, h.z);
-      dummy.rotation.set(0, h.rotY, 0);
-      dummy.scale.set(h.w, h.h, h.d);
-      dummy.updateMatrix();
-      wallMesh.setMatrixAt(i, dummy.matrix);
-      cTmp.setHex(wallPalette[Math.floor(rng() * wallPalette.length)]);
-      wallMesh.setColorAt(i, cTmp);
-
-      dummy.position.set(h.x, h.y + h.h + 0.14 - 0.06, h.z);
-      dummy.scale.set(h.w * 1.08, 0.72, h.d * 1.08);
-      dummy.updateMatrix();
-      roofMesh.setMatrixAt(i, dummy.matrix);
-      cTmp.setHex(roofPalette[Math.floor(rng() * roofPalette.length)]);
-      roofMesh.setColorAt(i, cTmp);
-
-      dummy.position.set(h.x, h.y + h.h * 0.56 - 0.06, h.z);
-      dummy.scale.set(h.w, h.h, h.d);
-      dummy.updateMatrix();
-      winMesh.setMatrixAt(i, dummy.matrix);
-    });
-
-    wallMesh.instanceMatrix.needsUpdate = true;
-    if (wallMesh.instanceColor) wallMesh.instanceColor.needsUpdate = true;
-    roofMesh.instanceMatrix.needsUpdate = true;
-    if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
-    winMesh.instanceMatrix.needsUpdate = true;
-
-    group.add(wallMesh, roofMesh, winMesh);
-  }
-
-  // =========================================================================
-  // 5) AIRY PERMANENT HORIZON MIST RING + SLOW DRIFTING VALLEY CLOUDS
+  // 5) PERMANENT 3D CLOUD-PUFF BORDER RING (MATCHES FOG OF WAR AESTHETIC!)
+  //    + SOFT RADIAL MIST VEIL SO THE CIRCULAR STREET CUT DISAPPEARS COMPLETELY
   // =========================================================================
   const mistMaterials = [];
-  const mistSize = mapRadius * 6.4;
+  const mistSize = mapRadius * 10.6;
   const mistConfigs = [
-    { y: 1.38, opacity: 0.28, scale: 6.8, drift: new THREE.Vector2(0.011, 0.006) },
-    { y: 1.96, opacity: 0.19, scale: 4.5, drift: new THREE.Vector2(-0.008, 0.010) },
+    { y: 1.40, opacity: 0.54, scale: 9.2, drift: new THREE.Vector2(0.012, 0.007) },
+    { y: 1.92, opacity: 0.38, scale: 6.2, drift: new THREE.Vector2(-0.009, 0.011) },
   ];
 
   mistConfigs.forEach((cfg, idx) => {
@@ -851,8 +833,8 @@ export function createValleCentralHorizon({
         uDrift: { value: cfg.drift },
         uOpacity: { value: cfg.opacity },
         uNoiseScale: { value: cfg.scale },
-        uColorLight: { value: new THREE.Color(0xedf6fc) },
-        uColorShade: { value: new THREE.Color(0xc5dfef) },
+        uColorLight: { value: new THREE.Color(0xf6fbff) },
+        uColorShade: { value: new THREE.Color(0xd2e7f5) },
       },
       vertexShader: horizonMistVertexShader,
       fragmentShader: horizonMistFragmentShader,
@@ -867,20 +849,73 @@ export function createValleCentralHorizon({
     mistMaterials.push(mat);
   });
 
-  // Low valley cumulus wisps drifting lazily high above the outer hills
+  // Pillowy 3D cumulus cloud sea extending from the circular seam (r = 0.96*R) all the way out
+  // across the entire outer valley (r = 3.35*R) so ZERO bare green patches appear beyond the map,
+  // while taller mountain ridges and nighttime Valle Central lights rise above the cloud sea!
+  const borderPuffs = [];
+  const ringConfigs = [
+    { count: 150, rMin: 0.965, rMax: 1.12, yMin: 1.46, yMax: 1.82, sMin: 0.90, sMax: 1.42 },
+    { count: 165, rMin: 1.10, rMax: 1.38, yMin: 1.58, yMax: 2.10, sMin: 1.18, sMax: 1.88 },
+    { count: 180, rMin: 1.34, rMax: 1.85, yMin: 1.80, yMax: 2.65, sMin: 1.65, sMax: 2.65 },
+    { count: 175, rMin: 1.80, rMax: 2.55, yMin: 2.10, yMax: 3.40, sMin: 2.35, sMax: 3.65 },
+    { count: 140, rMin: 2.48, rMax: 3.45, yMin: 2.60, yMax: 4.50, sMin: 3.10, sMax: 4.70 },
+  ];
+
+  ringConfigs.forEach((rc) => {
+    for (let i = 0; i < rc.count; i++) {
+      const ang = (i / rc.count) * Math.PI * 2 + (rng() - 0.5) * 0.09;
+      const r = mapRadius * (rc.rMin + rng() * (rc.rMax - rc.rMin));
+      const wx = cx + Math.cos(ang) * r;
+      const wz = cz + Math.sin(ang) * r;
+      const groundY = sampleValleHeight(wx, wz);
+
+      // Hug low over the valley floor & foothills, letting tall mountain peaks poke cleanly above the clouds
+      const targetY =
+        groundY > 7.0
+          ? Math.min(groundY * 0.72, rc.yMax + 2.2)
+          : Math.max(rc.yMin + rng() * (rc.yMax - rc.yMin), groundY + 0.35);
+
+      borderPuffs.push({
+        x: wx,
+        y: targetY,
+        z: wz,
+        scale: rc.sMin + rng() * (rc.sMax - rc.sMin),
+        rotY: rng() * Math.PI * 2,
+        phase: rng() * Math.PI * 2,
+      });
+    }
+  });
+
+  const borderPuffGeo = new THREE.SphereGeometry(0.76, 10, 8);
+  borderPuffGeo.scale(1.24, 0.38, 1.16);
+  const borderPuffMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: new THREE.Color(0xe0f2fe),
+    emissiveIntensity: 0.26,
+    roughness: 0.96,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.64,
+    depthWrite: false,
+  });
+  const borderPuffMesh = new THREE.InstancedMesh(borderPuffGeo, borderPuffMat, borderPuffs.length);
+  borderPuffMesh.renderOrder = 5;
+  group.add(borderPuffMesh);
+
+  // High drifting valley clouds floating softly past the mountain peaks
   const valleyClouds = [];
-  const cloudCount = 34;
+  const cloudCount = 26;
   for (let i = 0; i < cloudCount; i++) {
     const ang = (i / cloudCount) * Math.PI * 2 + (rng() - 0.5) * 0.25;
-    const dist = mapRadius * (1.55 + rng() * 1.85);
+    const dist = mapRadius * (1.75 + rng() * 1.75);
     valleyClouds.push({
       ang,
       dist,
-      speed: (0.005 + rng() * 0.008) * (rng() > 0.5 ? 1 : -1),
-      baseY: 4.2 + rng() * 4.4,
-      scaleX: 2.3 + rng() * 2.6,
-      scaleY: 0.52 + rng() * 0.42,
-      scaleZ: 1.8 + rng() * 2.2,
+      speed: (0.004 + rng() * 0.007) * (rng() > 0.5 ? 1 : -1),
+      baseY: 7.2 + rng() * 5.2,
+      scaleX: 2.8 + rng() * 2.8,
+      scaleY: 0.55 + rng() * 0.42,
+      scaleZ: 2.1 + rng() * 2.2,
       phase: rng() * Math.PI * 2,
     });
   }
@@ -889,15 +924,15 @@ export function createValleCentralHorizon({
   const vCloudMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: new THREE.Color(0xdbeefe),
-    emissiveIntensity: 0.20,
+    emissiveIntensity: 0.22,
     roughness: 0.98,
     metalness: 0.0,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.38,
     depthWrite: false,
   });
   const valleyCloudMesh = new THREE.InstancedMesh(vCloudGeo, vCloudMat, cloudCount);
-  valleyCloudMesh.renderOrder = 4;
+  valleyCloudMesh.renderOrder = 6;
   group.add(valleyCloudMesh);
 
   // =========================================================================
@@ -914,24 +949,23 @@ export function createValleCentralHorizon({
     new THREE.Color(0xff9f45),
   ];
 
-  const lightAttempts = 1800;
-  for (let i = 0; i < lightAttempts && lightSizes.length < 620; i++) {
+  const lightAttempts = 1900;
+  for (let i = 0; i < lightAttempts && lightSizes.length < 680; i++) {
     const ang = rng() * Math.PI * 2;
-    const r = mapRadius * (1.16 + Math.pow(rng(), 0.85) * 2.45);
+    const r = mapRadius * (1.18 + Math.pow(rng(), 0.85) * 2.35);
     const wx = cx + Math.cos(ang) * r;
     const wz = cz + Math.sin(ang) * r;
     const wy = sampleValleHeight(wx, wz);
 
-    // Avoid riverbed & extreme summits; hug foothills & distant barrios right in camera view
-    if (wy < 0.85 || wy > 14.5) continue;
+    if (wy < 1.1 || wy > 16.5) continue;
 
     const townCluster = fbm2D(wx * 0.068 + 9.2, wz * 0.068 - 4.4, 3);
-    if (townCluster < 0.44) continue;
+    if (townCluster < 0.43) continue;
 
-    lightPositions.push(wx, wy + 0.32 + rng() * 0.35, wz);
+    lightPositions.push(wx, wy + 0.36 + rng() * 0.35, wz);
     const col = warmPalette[Math.floor(rng() * warmPalette.length)];
     lightColors.push(col.r, col.g, col.b);
-    lightSizes.push(2.8 + rng() * 3.4);
+    lightSizes.push(2.9 + rng() * 3.5);
     lightPhases.push(rng() * Math.PI * 2);
   }
 
@@ -1081,17 +1115,22 @@ export function createValleCentralHorizon({
   // =========================================================================
   function setTimeOfDay(mode) {
     if (mode === "dusk") {
-      mistMaterials[0].uniforms.uColorLight.value.setHex(0xf8c9a8);
-      mistMaterials[0].uniforms.uColorShade.value.setHex(0xd69682);
-      mistMaterials[0].uniforms.uOpacity.value = 0.28;
-      mistMaterials[1].uniforms.uColorLight.value.setHex(0xf3ba9b);
-      mistMaterials[1].uniforms.uColorShade.value.setHex(0xc68881);
-      mistMaterials[1].uniforms.uOpacity.value = 0.18;
+      mistMaterials[0].uniforms.uColorLight.value.setHex(0xfcd2b5);
+      mistMaterials[0].uniforms.uColorShade.value.setHex(0xd99b86);
+      mistMaterials[0].uniforms.uOpacity.value = 0.48;
+      mistMaterials[1].uniforms.uColorLight.value.setHex(0xf5c1a4);
+      mistMaterials[1].uniforms.uColorShade.value.setHex(0xc98c84);
+      mistMaterials[1].uniforms.uOpacity.value = 0.34;
+
+      borderPuffMat.color.setHex(0xffe1cb);
+      borderPuffMat.emissive.setHex(0xf09f7d);
+      borderPuffMat.emissiveIntensity = 0.34;
+      borderPuffMat.opacity = 0.62;
 
       vCloudMat.color.setHex(0xffdfc9);
       vCloudMat.emissive.setHex(0xf09f7d);
       vCloudMat.emissiveIntensity = 0.30;
-      vCloudMat.opacity = 0.36;
+      vCloudMat.opacity = 0.38;
 
       riverMat.uniforms.uDeepColor.value.setHex(0x4b4259);
       riverMat.uniforms.uShallowColor.value.setHex(0xc9826f);
@@ -1103,22 +1142,27 @@ export function createValleCentralHorizon({
         distantWindowMat.emissiveIntensity = 0.85;
       }
       cityLightsPoints.visible = true;
-      cityLightsMat.uniforms.uOpacity.value = 0.68;
+      cityLightsMat.uniforms.uOpacity.value = 0.72;
       frontierLanternMats.forEach((m) => {
         m.emissiveIntensity = 1.8;
       });
     } else if (mode === "night") {
-      mistMaterials[0].uniforms.uColorLight.value.setHex(0x213558);
-      mistMaterials[0].uniforms.uColorShade.value.setHex(0x111d36);
-      mistMaterials[0].uniforms.uOpacity.value = 0.24;
-      mistMaterials[1].uniforms.uColorLight.value.setHex(0x1a2d4e);
-      mistMaterials[1].uniforms.uColorShade.value.setHex(0x0d182e);
-      mistMaterials[1].uniforms.uOpacity.value = 0.15;
+      mistMaterials[0].uniforms.uColorLight.value.setHex(0x243b63);
+      mistMaterials[0].uniforms.uColorShade.value.setHex(0x13223d);
+      mistMaterials[0].uniforms.uOpacity.value = 0.42;
+      mistMaterials[1].uniforms.uColorLight.value.setHex(0x1c3054);
+      mistMaterials[1].uniforms.uColorShade.value.setHex(0x0f1b33);
+      mistMaterials[1].uniforms.uOpacity.value = 0.30;
+
+      borderPuffMat.color.setHex(0x3a547d);
+      borderPuffMat.emissive.setHex(0x1e3254);
+      borderPuffMat.emissiveIntensity = 0.30;
+      borderPuffMat.opacity = 0.50;
 
       vCloudMat.color.setHex(0x3a5278);
       vCloudMat.emissive.setHex(0x1c2c4d);
       vCloudMat.emissiveIntensity = 0.22;
-      vCloudMat.opacity = 0.24;
+      vCloudMat.opacity = 0.26;
 
       riverMat.uniforms.uDeepColor.value.setHex(0x0d1c36);
       riverMat.uniforms.uShallowColor.value.setHex(0x23426b);
@@ -1135,17 +1179,22 @@ export function createValleCentralHorizon({
         m.emissiveIntensity = 3.0;
       });
     } else {
-      mistMaterials[0].uniforms.uColorLight.value.setHex(0xedf6fc);
-      mistMaterials[0].uniforms.uColorShade.value.setHex(0xc5dfef);
-      mistMaterials[0].uniforms.uOpacity.value = 0.28;
-      mistMaterials[1].uniforms.uColorLight.value.setHex(0xeaf5fc);
-      mistMaterials[1].uniforms.uColorShade.value.setHex(0xbed9ec);
-      mistMaterials[1].uniforms.uOpacity.value = 0.19;
+      mistMaterials[0].uniforms.uColorLight.value.setHex(0xf6fbff);
+      mistMaterials[0].uniforms.uColorShade.value.setHex(0xd2e7f5);
+      mistMaterials[0].uniforms.uOpacity.value = 0.48;
+      mistMaterials[1].uniforms.uColorLight.value.setHex(0xf2f9ff);
+      mistMaterials[1].uniforms.uColorShade.value.setHex(0xc8e0f0);
+      mistMaterials[1].uniforms.uOpacity.value = 0.34;
+
+      borderPuffMat.color.setHex(0xffffff);
+      borderPuffMat.emissive.setHex(0xe0f2fe);
+      borderPuffMat.emissiveIntensity = 0.26;
+      borderPuffMat.opacity = 0.64;
 
       vCloudMat.color.setHex(0xffffff);
       vCloudMat.emissive.setHex(0xdbeefe);
-      vCloudMat.emissiveIntensity = 0.20;
-      vCloudMat.opacity = 0.36;
+      vCloudMat.emissiveIntensity = 0.22;
+      vCloudMat.opacity = 0.38;
 
       riverMat.uniforms.uDeepColor.value.setHex(0x1c6987);
       riverMat.uniforms.uShallowColor.value.setHex(0x45a7bd);
@@ -1177,6 +1226,19 @@ export function createValleCentralHorizon({
     if (cityLightsPoints.visible) {
       cityLightsMat.uniforms.uTime.value = elapsed;
     }
+
+    // Gentle living breathing & drift on the permanent 3D cloud-puff border ring
+    for (let i = 0; i < borderPuffs.length; i++) {
+      const p = borderPuffs[i];
+      const driftX = Math.sin(elapsed * 0.22 + p.phase) * 0.20;
+      const driftY = Math.cos(elapsed * 0.38 + p.phase) * 0.08;
+      cloudDummy.position.set(p.x + driftX, p.y + driftY, p.z);
+      cloudDummy.rotation.set(0, p.rotY + elapsed * 0.03, 0);
+      cloudDummy.scale.setScalar(p.scale);
+      cloudDummy.updateMatrix();
+      borderPuffMesh.setMatrixAt(i, cloudDummy.matrix);
+    }
+    borderPuffMesh.instanceMatrix.needsUpdate = true;
 
     for (let i = 0; i < valleyClouds.length; i++) {
       const c = valleyClouds[i];
