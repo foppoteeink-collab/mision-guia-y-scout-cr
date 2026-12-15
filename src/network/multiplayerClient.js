@@ -1,0 +1,440 @@
+import * as THREE from "three";
+import { CLIENT_ID } from "../config/constants.js";
+import { BRANCH_COLORS, ZONES } from "../data/worldData.js";
+import { playScoutWhistle, playSuccessFanfare, playClickPop } from "../audio/soundEngine.js";
+import { createScoutAvatar, animateScoutAvatar } from "../world/avatarFactory.js";
+import {
+  session, state, setState, saveGroupState, createDefaultGroupState, getActiveScarfColors,
+  hasPendingOfflineSync, setPendingOfflineSync,
+} from "../state/groupStore.js";
+import {
+  scene, rt, fog, playerPos, playerGroup, remotePlayers, zoneCampProps,
+  applyScarfColorsEverywhere, reloadGroupFogVisuals, applyFogReveals, paintFogReveal,
+  flushPendingFogReveals, syncCampUpgrades, syncCommunityEventVisuals,
+} from "../state/runtime.js";
+import { markersLayer, liveStatusPillEl, scarfPrimaryInput, scarfBorderInput, saveScarfBtn, showMapToast } from "../ui/domRefs.js";
+import { projectToScreen } from "../ui/markers.js";
+import { renderAllUI } from "../ui/hudRenderer.js";
+
+// --- LIVE MULTIPLAYER ROOM CLIENT, GROUP STATE SYNC, SCARF CONFIG, RESET & QUICK SIGNALS ---
+export function syncAllWorldPropsFromState() {
+  if (!rt.terrainBounds) return;
+  ZONES.forEach((z) => {
+    const prop = zoneCampProps.get(z.id);
+    if (prop) prop.visible = (state.completedZones || []).includes(z.id);
+  });
+  syncCampUpgrades();
+  syncCommunityEventVisuals();
+}
+
+export function applyServerGroupState(serverState, meta = null) {
+  if (!serverState || typeof serverState !== "object") return;
+  const incomingFog = Array.isArray(serverState.fogReveals) ? serverState.fogReveals : [];
+
+  state.version = serverState.version || state.version || 1;
+  state.updatedAt = serverState.updatedAt || Date.now();
+  state.xp = typeof serverState.xp === "number" ? serverState.xp : state.xp;
+  state.communityPoints =
+    typeof serverState.communityPoints === "number" ? serverState.communityPoints : state.communityPoints;
+  state.completedZones = Array.isArray(serverState.completedZones) ? serverState.completedZones : [];
+  state.completedEvents = Array.isArray(serverState.completedEvents) ? serverState.completedEvents : [];
+  state.eventCooldowns = serverState.eventCooldowns || {};
+  state.completedBranchMissions = Array.isArray(serverState.completedBranchMissions)
+    ? serverState.completedBranchMissions
+    : [];
+  state.groupMissionProgress = serverState.groupMissionProgress || {};
+  state.checkedSteps = serverState.checkedSteps || {};
+  state.bitacora = Array.isArray(serverState.bitacora) ? serverState.bitacora : [];
+  state.fogReveals = incomingFog;
+  if (serverState.treeState && typeof serverState.treeState === "object") {
+    state.treeState = {
+      stage: Number(serverState.treeState.stage) || 0,
+      lastCareDate: serverState.treeState.lastCareDate || null,
+      treesBloomed: Number(serverState.treeState.treesBloomed) || 0,
+    };
+  }
+  if (serverState.groupConfig && typeof serverState.groupConfig === "object") {
+    state.groupConfig = {
+      scarfPrimary: serverState.groupConfig.scarfPrimary || "#16a34a",
+      scarfBorder: serverState.groupConfig.scarfBorder || "#facc15",
+    };
+    applyScarfColorsEverywhere();
+  }
+
+  if (rt.terrainBounds && !fog.isInBattleFogMode() && fog.isFogLoaded() && incomingFog.length > 0) {
+    applyFogReveals(incomingFog, false);
+    state.fogDataUrl = fog.getFogState().fogCanvas.toDataURL("image/png");
+  }
+
+  saveGroupState();
+  syncAllWorldPropsFromState();
+  renderAllUI();
+
+  if (meta && meta.fromClientId && meta.fromClientId !== CLIENT_ID && meta.summary) {
+    const who = meta.author ? `${meta.author}: ` : "";
+    showMapToast(`🌐 ${who}${meta.summary}`, 3400);
+    if (meta.summary.includes("✅")) playSuccessFanfare();
+  }
+}
+
+export function pushGroupUpdate(payload) {
+  return fetch("/api/group/state", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      group: session.groupNumber,
+      clientId: CLIENT_ID,
+      author: session.playerName,
+      ...payload,
+    }),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && data.ok && data.state) {
+        setPendingOfflineSync(false);
+        applyServerGroupState(data.state);
+      }
+    })
+    .catch(() => {
+      setPendingOfflineSync(true);
+    });
+}
+
+export function syncLocalStateWithServer() {
+  const hasLocalProgress =
+    hasPendingOfflineSync ||
+    (state.xp || 0) > 0 ||
+    (state.bitacora || []).length > 0 ||
+    (state.fogReveals || []).length > 0 ||
+    (state.completedZones || []).length > 0;
+
+  if (hasLocalProgress) {
+    // Merge any offline progress cleanly into the shared group state
+    const { fogDataUrl, ...shareableState } = state;
+    pushGroupUpdate({ state: shareableState });
+  } else {
+    fetch(`/api/group/state?group=${encodeURIComponent(session.groupNumber)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.ok && data.state) {
+          applyServerGroupState(data.state);
+        }
+      })
+      .catch(() => {});
+  }
+}
+
+export function reviewBitacoraEntry(entryId, status) {
+  fetch("/api/group/review", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      group: session.groupNumber,
+      clientId: CLIENT_ID,
+      entryId,
+      status,
+      reviewer: session.playerName,
+      pin: session.leaderPin || "1915",
+    }),
+  })
+    .then((r) => r.json())
+    .then((data) => {
+      if (!data.ok) {
+        showMapToast(`🔒 ${data.error || "No se pudo validar el PIN de Dirigente"}`, 3200);
+        return;
+      }
+      applyServerGroupState(data.state);
+      if (status === "approved") {
+        playSuccessFanfare();
+        showMapToast(`✅ Evidencia aprobada${data.bonusXp ? ` (+${data.bonusXp} XP al grupo)` : ""}`, 2800);
+      } else {
+        playClickPop();
+        showMapToast("🔄 Se marcó para mejora y se notificó al grupo", 2600);
+      }
+    })
+    .catch(() => {
+      showMapToast("📴 Necesitas conexión al servidor para aprobar evidencias del grupo", 2800);
+    });
+}
+
+export function clearRemotePlayers() {
+  remotePlayers.forEach((rp) => {
+    scene.remove(rp.mesh);
+    rp.label.remove();
+  });
+  remotePlayers.clear();
+}
+
+export function updateLiveStatusPill(online) {
+  if (!liveStatusPillEl) return;
+  if (!online) {
+    liveStatusPillEl.textContent = "📴 Modo Offline";
+    liveStatusPillEl.classList.add("offline");
+  } else {
+    const total = remotePlayers.size + 1;
+    liveStatusPillEl.textContent = `🟢 En vivo: ${total}`;
+    liveStatusPillEl.classList.remove("offline");
+  }
+}
+
+export function connectLiveRoom() {
+  if (rt.liveEventSource) {
+    rt.liveEventSource.close();
+    rt.liveEventSource = null;
+  }
+  clearRemotePlayers();
+
+  try {
+    const url = `/api/events?group=${encodeURIComponent(session.groupNumber)}&id=${encodeURIComponent(CLIENT_ID)}`;
+    rt.liveEventSource = new EventSource(url);
+
+    rt.liveEventSource.addEventListener("open", () => {
+      updateLiveStatusPill(true);
+      syncSelfToServer(true);
+      syncLocalStateWithServer();
+      flushPendingFogReveals();
+    });
+
+    rt.liveEventSource.addEventListener("error", () => {
+      updateLiveStatusPill(false);
+    });
+
+    rt.liveEventSource.addEventListener("roster", (e) => {
+      try {
+        const list = JSON.parse(e.data);
+        const activeIds = new Set();
+        let rosterChanged = false;
+
+        list.forEach((p) => {
+          if (p.id === CLIENT_ID) return;
+          activeIds.add(p.id);
+          let rp = remotePlayers.get(p.id);
+          if (!rp) {
+            const scarfColors = getActiveScarfColors();
+            const mesh = createScoutAvatar(BRANCH_COLORS[p.branch] || 0x22c55e, false, {
+              avatarType: p.avatarType === "guia" ? "guia" : "scout",
+              role: p.role === "dirigente" ? "dirigente" : "joven",
+              scarfPrimary: scarfColors.primary,
+              scarfBorder: scarfColors.border,
+            });
+            mesh.position.set(p.x, p.y, p.z);
+            scene.add(mesh);
+            const label = document.createElement("div");
+            label.className = "peer-label";
+            label.style.borderColor = p.role === "dirigente" ? "#fbbf24" : "#22c55e";
+            const badgePrefix = p.role === "dirigente" ? "🧭" : p.avatarType === "guia" ? "⚜️" : "🟢";
+            label.textContent = `${badgePrefix} ${p.name}`;
+            markersLayer.appendChild(label);
+            rp = {
+              id: p.id,
+              name: p.name,
+              branch: p.branch,
+              avatarType: p.avatarType || "scout",
+              role: p.role || "joven",
+              mesh,
+              label,
+              targetPos: new THREE.Vector3(p.x, p.y, p.z),
+              targetRotY: p.rotY || 0,
+              moving: Boolean(p.moving),
+            };
+            remotePlayers.set(p.id, rp);
+            rosterChanged = true;
+            showMapToast(`🟢 ${p.name} se conectó al Grupo ${session.groupNumber}`, 2600);
+          } else {
+            rp.targetPos.set(p.x, p.y, p.z);
+            rp.targetRotY = p.rotY || 0;
+            rp.moving = Boolean(p.moving);
+            if (rp.name !== p.name) {
+              rp.name = p.name;
+              const badgePrefix = rp.role === "dirigente" ? "🧭" : rp.avatarType === "guia" ? "⚜️" : "🟢";
+              rp.label.textContent = `${badgePrefix} ${p.name}`;
+            }
+          }
+          // Real teammate footsteps also reveal shared group Fog of War!
+          if (!fog.isInBattleFogMode() && fog.isFogLoaded()) {
+            paintFogReveal(p.x, p.z, 16);
+          }
+        });
+
+        for (const [id, rp] of remotePlayers.entries()) {
+          if (!activeIds.has(id)) {
+            scene.remove(rp.mesh);
+            rp.label.remove();
+            remotePlayers.delete(id);
+            rosterChanged = true;
+          }
+        }
+
+        updateLiveStatusPill(true);
+        if (rosterChanged) renderAllUI();
+      } catch {
+        // ignore parse errors
+      }
+    });
+
+    rt.liveEventSource.addEventListener("signal", (e) => {
+      try {
+        const sig = JSON.parse(e.data);
+        if (sig.fromId !== CLIENT_ID) playScoutWhistle();
+        showMapToast(`${sig.name}: ${sig.text}`, 3600);
+      } catch {
+        // ignore
+      }
+    });
+
+    rt.liveEventSource.addEventListener("group_state", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (String(msg.group) !== String(session.groupNumber)) return;
+        applyServerGroupState(msg.state, msg);
+      } catch {
+        // ignore
+      }
+    });
+
+    rt.liveEventSource.addEventListener("fog_reveal", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (String(msg.group) !== String(session.groupNumber)) return;
+        if (msg.fromClientId === CLIENT_ID) return;
+        if (Array.isArray(msg.reveals) && msg.reveals.length > 0) {
+          state.fogReveals = Array.isArray(state.fogReveals) ? state.fogReveals : [];
+          msg.reveals.forEach((pt) => {
+            if (state.fogReveals.length < 6000) state.fogReveals.push(pt);
+          });
+          applyFogReveals(msg.reveals, false);
+          if (rt.terrainBounds && !fog.isInBattleFogMode() && fog.isFogLoaded()) {
+            state.fogDataUrl = fog.getFogState().fogCanvas.toDataURL("image/png");
+          }
+          saveGroupState();
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    rt.liveEventSource.addEventListener("group_reset", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (String(msg.group) !== String(session.groupNumber)) return;
+        if (msg.fromClientId === CLIENT_ID) return;
+        setState(createDefaultGroupState());
+        saveGroupState();
+        reloadGroupFogVisuals();
+        syncAllWorldPropsFromState();
+        renderAllUI();
+        showMapToast(`🔄 ${msg.author || "Un dirigente"} reinició el mapa del Grupo ${session.groupNumber}`, 3600);
+      } catch {
+        // ignore
+      }
+    });
+  } catch {
+    updateLiveStatusPill(false);
+  }
+}
+
+export function syncSelfToServer(force = false, moving = false) {
+  const now = performance.now();
+  const interval = moving ? 160 : 2800;
+  if (!force && now - rt.lastSyncTime < interval) return;
+  rt.lastSyncTime = now;
+
+  fetch("/api/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: CLIENT_ID,
+      group: session.groupNumber,
+      name: session.playerName,
+      branch: session.branch,
+      avatarType: session.avatarType || "scout",
+      role: session.role || "joven",
+      x: playerPos.x,
+      y: playerPos.y,
+      z: playerPos.z,
+      rotY: playerGroup.rotation.y,
+      moving,
+    }),
+  }).catch(() => {});
+}
+
+// Smoothly animate live connected multiplayer teammates
+export function updateRemotePlayers(dt, elapsed) {
+    // Smoothly animate live connected multiplayer teammates
+    remotePlayers.forEach((rp) => {
+      rp.mesh.position.lerp(rp.targetPos, Math.min(1, dt * 10));
+      rp.mesh.rotation.y = rp.targetRotY;
+      animateScoutAvatar(rp.mesh, rp.moving, false, dt, elapsed);
+      projectToScreen(rp.mesh.position, rp.label, 0.25);
+    });
+}
+
+// Scarf config, group reset and quick scout signals
+export function initMultiplayerControls() {
+  if (saveScarfBtn) {
+    saveScarfBtn.addEventListener("click", () => {
+      const scarfPrimary = scarfPrimaryInput ? scarfPrimaryInput.value : "#16a34a";
+      const scarfBorder = scarfBorderInput ? scarfBorderInput.value : "#facc15";
+      state.groupConfig = { scarfPrimary, scarfBorder };
+      saveGroupState();
+      applyScarfColorsEverywhere();
+      playClickPop();
+      showMapToast(`🧣 Pañoleta oficial aplicada al Grupo ${session.groupNumber}`, 2600);
+
+      fetch("/api/group/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          group: session.groupNumber,
+          clientId: CLIENT_ID,
+          author: session.playerName,
+          scarfPrimary,
+          scarfBorder,
+        }),
+      }).catch(() => {});
+    });
+  }
+
+  document.getElementById("reset-progress-btn").addEventListener("click", () => {
+    const confirmed = window.confirm(
+      `¿Seguro que quieres reiniciar el mapa, campamento y bitácora compartida del Grupo ${session.groupNumber} para todos los compañeros?`
+    );
+    if (!confirmed) return;
+
+    setState(createDefaultGroupState());
+    saveGroupState();
+    reloadGroupFogVisuals();
+    syncAllWorldPropsFromState();
+    renderAllUI();
+
+    fetch("/api/group/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        group: session.groupNumber,
+        clientId: CLIENT_ID,
+        author: session.playerName,
+      }),
+    }).catch(() => {});
+  });
+
+  document.querySelectorAll("[data-signal]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const text = btn.dataset.signal;
+      playScoutWhistle();
+      showMapToast(`Tú: ${text}`, 2400);
+      fetch("/api/signal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: CLIENT_ID,
+          group: session.groupNumber,
+          name: session.playerName,
+          text,
+          x: playerPos.x,
+          z: playerPos.z,
+        }),
+      }).catch(() => {});
+    });
+  });
+}

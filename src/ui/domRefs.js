@@ -1,0 +1,85 @@
+// DOM node cache + non-intrusive map toast (extracted verbatim from app.js)
+export const canvasContainer = document.getElementById("canvas-container");
+export const markersLayer = document.getElementById("markers-layer");
+export const loadingOverlay = document.getElementById("loading-overlay");
+export const loadingStatus = document.getElementById("loading-status");
+export const loadingBar = document.getElementById("loading-bar");
+export const entryModal = document.getElementById("entry-modal");
+export const playerNameInput = document.getElementById("player-name-input");
+export const groupNumberInput = document.getElementById("group-number-input");
+export const entryBranchSelect = document.getElementById("entry-branch-select");
+export const entryRoleSelect = document.getElementById("entry-role-select");
+export const leaderPinGroup = document.getElementById("leader-pin-group");
+export const leaderPinInput = document.getElementById("leader-pin-input");
+export const avatarPickerEl = document.getElementById("avatar-picker");
+export const scarfPrimaryInput = document.getElementById("scarf-primary-input");
+export const scarfBorderInput = document.getElementById("scarf-border-input");
+export const saveScarfBtn = document.getElementById("save-scarf-btn");
+export const impactGridEl = document.getElementById("impact-grid");
+export const copyImpactBtn = document.getElementById("copy-impact-btn");
+export const bitacoraFiltersEl = document.getElementById("bitacora-filters");
+export const bitacoraHintEl = document.getElementById("bitacora-hint");
+export const toggleSoundBtn = document.getElementById("toggle-sound-btn");
+export const settingsProfileSummaryEl = document.getElementById("settings-profile-summary");
+export const settingsChangeProfileBtn = document.getElementById("settings-change-profile-btn");
+export const settingsSoundBtn = document.getElementById("settings-sound-btn");
+export const settingsFogBtn = document.getElementById("settings-fog-btn");
+export const settingsFsBtn = document.getElementById("settings-fs-btn");
+export const settingsEdgeScrollBtn = document.getElementById("settings-edge-scroll-btn");
+export const demoRolePillEl = document.getElementById("demo-role-pill");
+export const demoToolsHintEl = document.getElementById("demo-tools-hint");
+export const demoNextDayBtn = document.getElementById("demo-next-day-btn");
+export const demoClearCooldownsBtn = document.getElementById("demo-clear-cooldowns-btn");
+export const liveStatusPillEl = document.getElementById("live-status-pill");
+export const hudGroupTag = document.getElementById("hud-group-tag");
+export const hudPlayerSubtitle = document.getElementById("hud-player-subtitle");
+export const eraNameEl = document.getElementById("era-name");
+export const exploreDisplayEl = document.getElementById("explore-display");
+export const xpDisplayEl = document.getElementById("xp-display");
+export const communityDisplayEl = document.getElementById("community-display");
+export const badgesDisplayEl = document.getElementById("badges-display");
+export const zonePillsEl = document.getElementById("zone-pills");
+export const missionDetailEl = document.getElementById("mission-detail");
+export const scopeIndividualEl = document.getElementById("scope-individual-view");
+export const scopeBranchEl = document.getElementById("scope-branch-view");
+export const scopeGroupEl = document.getElementById("scope-group-view");
+export const scopeCommunityEl = document.getElementById("scope-community-view");
+export const techTreeListEl = document.getElementById("tech-tree-list");
+export const badgesGridEl = document.getElementById("badges-grid");
+export const bitacoraListEl = document.getElementById("bitacora-list");
+export const peersListEl = document.getElementById("peers-list");
+
+// Evidence & Honor Scout Modal DOM
+export const evidenceModal = document.getElementById("evidence-modal");
+export const evModalIcon = document.getElementById("ev-modal-icon");
+export const evModalTitle = document.getElementById("ev-modal-title");
+export const evModalSubtitle = document.getElementById("ev-modal-subtitle");
+export const evModalStory = document.getElementById("ev-modal-story");
+export const evModeBanner = document.getElementById("ev-mode-banner");
+export const evMediaSection = document.getElementById("ev-media-section");
+export const evFileInput = document.getElementById("ev-file-input");
+export const evPreviewBox = document.getElementById("ev-preview-box");
+export const evNoteInput = document.getElementById("ev-note-input");
+export const evPledgeCheck = document.getElementById("ev-pledge-check");
+export const evSubmitBtn = document.getElementById("ev-submit-btn");
+export const evCancelBtn = document.getElementById("ev-cancel-btn");
+
+export const compassDialEl = document.getElementById("compass-dial");
+export const sidePanel = document.getElementById("side-panel");
+export const togglePanelBtn = document.getElementById("toggle-panel-btn");
+export const toggleFogBtn = document.getElementById("toggle-fog-btn");
+
+// Non-intrusive map toast (e.g. when clicking a building roof)
+const mapToastEl = document.createElement("div");
+mapToastEl.className = "map-toast";
+document.body.appendChild(mapToastEl);
+let toastTimer = null;
+
+export function showMapToast(msg, durationMs = 2000) {
+  mapToastEl.textContent = msg;
+  mapToastEl.classList.add("visible");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    mapToastEl.classList.remove("visible");
+  }, durationMs);
+}

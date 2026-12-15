@@ -1,23 +1,9 @@
-const CACHE_NAME = "mision-guia-y-scout-cr-offline-v17";
+const CACHE_NAME = "mision-guia-y-scout-cr-offline-v18";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./data.js",
-  "./minigames.js",
-  "./community.js",
-  "./zone_challenges.js",
-  "./audio.js",
-  "./app.js",
-  "./src/config/constants.js",
-  "./src/world/geometry.js",
-  "./src/world/worldHorizon.js",
-  "./src/world/cameraController.js",
   "./manifest.json",
   "./icon.svg",
-  "./vendor/three.module.js",
-  "./vendor/OBJLoader.js",
-  "./assets/el_bosque_terraprinter.com.obj",
 ];
 
 self.addEventListener("install", (event) => {

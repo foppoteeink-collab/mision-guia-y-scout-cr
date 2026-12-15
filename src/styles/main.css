@@ -595,6 +595,54 @@ body {
   color: #fef3c7;
 }
 
+.btn-mini.free-cam-active {
+  background: rgba(250, 204, 21, 0.28);
+  border-color: #facc15;
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.45);
+  animation: freeCamPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes freeCamPulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(250, 204, 21, 0.35); }
+  50% { box-shadow: 0 0 16px rgba(250, 204, 21, 0.75); }
+}
+
+/* RollerCoaster Tycoon / Strategy Edge-Scroll subtle directional glow */
+.edge-scroll-indicators {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.edge-glow {
+  position: fixed;
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+  pointer-events: none;
+}
+
+.edge-glow-top {
+  height: 26px;
+  background: linear-gradient(to bottom, rgba(250, 204, 21, 0.28), transparent);
+}
+
+.edge-glow-bottom {
+  height: 26px;
+  background: linear-gradient(to top, rgba(250, 204, 21, 0.28), transparent);
+}
+
+.edge-glow-left {
+  width: 26px;
+  background: linear-gradient(to right, rgba(250, 204, 21, 0.28), transparent);
+}
+
+.edge-glow-right {
+  width: 26px;
+  background: linear-gradient(to left, rgba(250, 204, 21, 0.28), transparent);
+}
+
 .kim-tray,
 .kim-grid {
   display: grid;
