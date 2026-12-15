@@ -98,6 +98,16 @@ let neighborhoodBuildings = [];
 let parkedVehiclesGroup = new THREE.Group();
 let trafficGroup = new THREE.Group();
 let streetDetailsGroup = new THREE.Group();
+let neighborhoodWindowGlassMat = null;
+let streetLampBulbMat = null;
+let streetLightHaloMat = null;
+let streetLightHaloMesh = null;
+let streetLightBulbHaloMesh = null;
+let churchPeakPos = null;
+let scoutFlagCloth = null;
+const nightGlowLights = [];
+const neighborhoodWalkers = [];
+const parkFauna = [];
 const trafficVehicles = [];
 let trafficLanes = [];
 let mapCenter = new THREE.Vector3();
@@ -761,7 +771,7 @@ function isCellWalkable(wx, wz) {
   return obstacleGrid[gz * NAV_RES + gx] === 0;
 }
 
-function isWalkable(wx, wz, clearance = 0.085) {
+function isWalkable(wx, wz, clearance = 0.042) {
   if (!isCellWalkable(wx, wz)) return false;
   if (clearance <= 0) return true;
   return (
@@ -2161,7 +2171,13 @@ function populateNeighborhoodBuildings() {
   const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
   const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.02 });
   const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.08 });
-  const windowGlassMat = new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.55 });
+  const windowGlassMat = new THREE.MeshStandardMaterial({
+    roughness: 0.16,
+    metalness: 0.55,
+    emissive: new THREE.Color(0x000000),
+    emissiveIntensity: 0,
+  });
+  neighborhoodWindowGlassMat = windowGlassMat;
   const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.06 });
   const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.55, metalness: 0.25 });
 
@@ -2940,18 +2956,117 @@ function populateStreetDetails() {
     }
   });
 
-  // 2) Streetlights (postes de alumbrado público) along Calle 39 Boulevard median & Parque El Bosque corners
-  for (let wz = -13.5; wz <= 13.5; wz += 3.6) {
-    const bx = getBoulevardCenterX(wz);
-    if (Math.hypot(bx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.84) continue;
-    const gy = getWalkableGroundY(bx, wz);
-    const poleH = 0.44;
-    poles.push({ x: bx, y: gy + poleH * 0.5, z: wz, sx: 0.022, sy: poleH, sz: 0.022, rotY: 0, color: 0x475569 });
-    // Twin horizontal lamp arms extending over both boulevard lanes
-    canopies.push({ x: bx, y: gy + poleH, z: wz, sx: 0.24, sy: 0.016, sz: 0.018, rotY: -0.23, color: 0x64748b });
-    lampBulbs.push({ x: bx + 0.11, y: gy + poleH - 0.01, z: wz, sx: 0.036, sy: 0.014, sz: 0.026, rotY: -0.23, color: 0xfef3c7 });
-    lampBulbs.push({ x: bx - 0.11, y: gy + poleH - 0.01, z: wz, sx: 0.036, sy: 0.014, sz: 0.026, rotY: -0.23, color: 0xfef3c7 });
+  // 2) Alumbrado público (streetlights + warm night light pools) across Boulevard, neighborhood streets & Parque El Bosque
+  const lightPools = []; // { x, y, z, size }
+  const bulbHalos = [];  // { x, y, z, size }
+
+  function addStreetLampAt(px, pz, poleH, armRotY, isTwinArm = false, isParkGlobe = false) {
+    const gy = getWalkableGroundY(px, pz);
+    poles.push({ x: px, y: gy + poleH * 0.5, z: pz, sx: 0.022, sy: poleH, sz: 0.022, rotY: 0, color: isParkGlobe ? 0x1e293b : 0x475569 });
+    if (isParkGlobe) {
+      // Classic park globe lantern
+      lampBulbs.push({ x: px, y: gy + poleH + 0.025, z: pz, sx: 0.055, sy: 0.055, sz: 0.055, rotY: 0, color: 0xfef3c7 });
+      bulbHalos.push({ x: px, y: gy + poleH + 0.025, z: pz, size: 0.24 });
+      lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.05 });
+    } else if (isTwinArm) {
+      const cR = Math.cos(armRotY);
+      const sR = Math.sin(armRotY);
+      canopies.push({ x: px, y: gy + poleH, z: pz, sx: 0.28, sy: 0.016, sz: 0.018, rotY: armRotY, color: 0x64748b });
+      const b1x = px + 0.13 * cR;
+      const b1z = pz - 0.13 * sR;
+      const b2x = px - 0.13 * cR;
+      const b2z = pz + 0.13 * sR;
+      lampBulbs.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, sx: 0.042, sy: 0.016, sz: 0.028, rotY: armRotY, color: 0xfef3c7 });
+      lampBulbs.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, sx: 0.042, sy: 0.016, sz: 0.028, rotY: armRotY, color: 0xfef3c7 });
+      bulbHalos.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, size: 0.22 });
+      bulbHalos.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, size: 0.22 });
+      lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.45 });
+    } else {
+      // Single-arm neighborhood streetlight leaning toward the asphalt street
+      const cR = Math.cos(armRotY);
+      const sR = Math.sin(armRotY);
+      const armMidX = px + 0.075 * cR;
+      const armMidZ = pz - 0.075 * sR;
+      const tipX = px + 0.145 * cR;
+      const tipZ = pz - 0.145 * sR;
+      canopies.push({ x: armMidX, y: gy + poleH, z: armMidZ, sx: 0.16, sy: 0.015, sz: 0.016, rotY: armRotY, color: 0x64748b });
+      lampBulbs.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, sx: 0.040, sy: 0.016, sz: 0.026, rotY: armRotY, color: 0xfef3c7 });
+      bulbHalos.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, size: 0.21 });
+      lightPools.push({ x: tipX, y: getWalkableGroundY(tipX, tipZ) + 0.012, z: tipZ, size: 1.25 });
+    }
   }
+
+  const placedLampCoords = [];
+  function canPlaceLamp(px, pz, minSep = 2.0) {
+    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.85) return false;
+    for (let i = 0; i < placedLampCoords.length; i++) {
+      if (Math.hypot(px - placedLampCoords[i].x, pz - placedLampCoords[i].z) < minSep) return false;
+    }
+    return true;
+  }
+
+  // 2a) Calle 39 Boulevard twin-arm median lamps
+  for (let wz = -14.0; wz <= 14.0; wz += 2.6) {
+    const bx = getBoulevardCenterX(wz);
+    if (!canPlaceLamp(bx, wz, 2.2)) continue;
+    addStreetLampAt(bx, wz, 0.48, -0.23, true, false);
+    placedLampCoords.push({ x: bx, z: wz });
+  }
+
+  // 2b) Neighborhood streetlamp posts along all discovered avenues & cross streets
+  trafficLanes.forEach((lane) => {
+    if (lane.isMain || lane.totalLen < 5.0) return;
+    let sideToggle = 1;
+    for (let d = 1.6; d < lane.totalLen - 1.6; d += 3.2) {
+      const p = sampleLanePoint(lane, d);
+      const cR = Math.cos(p.rotY);
+      const sR = Math.sin(p.rotY);
+      // Step laterally off asphalt onto sidewalk curb
+      const side = sideToggle;
+      sideToggle *= -1;
+      let curbX = p.x + side * 0.30 * cR;
+      let curbZ = p.z - side * 0.30 * sR;
+      let ok = false;
+      for (let off = 0.24; off <= 0.48; off += 0.06) {
+        const tx = p.x + side * off * cR;
+        const tz = p.z - side * off * sR;
+        const g = worldToNavGrid(tx, tz);
+        if (g.gx >= 1 && g.gx < NAV_RES - 1 && g.gz >= 1 && g.gz < NAV_RES - 1) {
+          const cIdx = g.gz * NAV_RES + g.gx;
+          if (roadGrid[cIdx] === 0 && obstacleGrid[cIdx] === 0) {
+            curbX = tx;
+            curbZ = tz;
+            ok = true;
+            break;
+          }
+        }
+      }
+      if (!ok || !canPlaceLamp(curbX, curbZ, 2.2)) continue;
+      // Arm points back from curb toward the street center
+      const armRot = Math.atan2(-(p.z - curbZ), p.x - curbX);
+      addStreetLampAt(curbX, curbZ, 0.44, armRot, false, false);
+      placedLampCoords.push({ x: curbX, z: curbZ });
+    }
+  });
+
+  // 2c) Classic globe park lamps inside & around Parque El Bosque walkways
+  const parkLampSpots = [
+    { x: -5.2, z: -4.1 },
+    { x: -3.0, z: -4.3 },
+    { x: -0.9, z: -3.8 },
+    { x: -5.4, z: -1.8 },
+    { x: -3.2, z: -1.9 },
+    { x: -1.0, z: -1.5 },
+    { x: -5.2, z: 0.6 },
+    { x: -2.8, z: 0.9 },
+    { x: -0.9, z: 0.7 },
+  ];
+  parkLampSpots.forEach((sp) => {
+    if (!isInCentralPark(sp.x, sp.z) || isInMiniPlanche(sp.x, sp.z, 0.25)) return;
+    if (!canPlaceLamp(sp.x, sp.z, 1.4)) return;
+    addStreetLampAt(sp.x, sp.z, 0.36, 0, false, true);
+    placedLampCoords.push({ x: sp.x, z: sp.z });
+  });
 
   // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly on the sidewalk curb beside Calle 39 (never in the lane!)
   const busStopZs = [-6.2, -1.6, 4.8];
@@ -3029,6 +3144,7 @@ function populateStreetDetails() {
   const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.45 });
   const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.12 });
   const bulbMat = new THREE.MeshStandardMaterial({ roughness: 0.2, emissive: 0xfde68a, emissiveIntensity: 0.65 });
+  streetLampBulbMat = bulbMat;
 
   streetDetailsGroup = new THREE.Group();
   [
@@ -3039,7 +3155,424 @@ function populateStreetDetails() {
   ].forEach((m) => {
     if (m) streetDetailsGroup.add(m);
   });
+
+  // Soft warm radial glow pools on streets/park paths + glowing lamp halos (1 draw call each, toggled at Dusk/Night!)
+  const glowCanvas = document.createElement("canvas");
+  glowCanvas.width = 128;
+  glowCanvas.height = 128;
+  const gctx = glowCanvas.getContext("2d");
+  const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0.0, "rgba(255, 232, 163, 0.95)");
+  grad.addColorStop(0.32, "rgba(255, 200, 102, 0.55)");
+  grad.addColorStop(0.70, "rgba(255, 175, 70, 0.16)");
+  grad.addColorStop(1.0, "rgba(255, 160, 50, 0.0)");
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, 128, 128);
+  const glowTex = new THREE.CanvasTexture(glowCanvas);
+  glowTex.colorSpace = THREE.SRGBColorSpace;
+
+  streetLightHaloMat = new THREE.MeshBasicMaterial({
+    map: glowTex,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  if (lightPools.length > 0) {
+    const poolGeo = new THREE.PlaneGeometry(1, 1);
+    poolGeo.rotateX(-Math.PI * 0.5);
+    streetLightHaloMesh = new THREE.InstancedMesh(poolGeo, streetLightHaloMat, lightPools.length);
+    for (let i = 0; i < lightPools.length; i++) {
+      const lp = lightPools[i];
+      mDummy.position.set(lp.x, lp.y, lp.z);
+      mDummy.rotation.set(0, 0, 0);
+      mDummy.scale.set(lp.size, 1, lp.size);
+      mDummy.updateMatrix();
+      streetLightHaloMesh.setMatrixAt(i, mDummy.matrix);
+    }
+    streetLightHaloMesh.instanceMatrix.needsUpdate = true;
+    streetLightHaloMesh.visible = false;
+    streetDetailsGroup.add(streetLightHaloMesh);
+  }
+
+  if (bulbHalos.length > 0) {
+    const bulbGeo = new THREE.SphereGeometry(0.5, 8, 8);
+    streetLightBulbHaloMesh = new THREE.InstancedMesh(bulbGeo, streetLightHaloMat, bulbHalos.length);
+    for (let i = 0; i < bulbHalos.length; i++) {
+      const bh = bulbHalos[i];
+      mDummy.position.set(bh.x, bh.y, bh.z);
+      mDummy.rotation.set(0, 0, 0);
+      mDummy.scale.setScalar(bh.size);
+      mDummy.updateMatrix();
+      streetLightBulbHaloMesh.setMatrixAt(i, mDummy.matrix);
+    }
+    streetLightBulbHaloMesh.instanceMatrix.needsUpdate = true;
+    streetLightBulbHaloMesh.visible = false;
+    streetDetailsGroup.add(streetLightBulbHaloMesh);
+  }
+
   scene.add(streetDetailsGroup);
+}
+
+// =========================================================================
+// PHASE 4: DAY/DUSK/NIGHT CYCLE, STROLLING NEIGHBORS, FAUNA & LANDMARKS
+// =========================================================================
+let timeOfDayMode = "day"; // "day" | "dusk" | "night"
+
+function applyTimeOfDay(mode) {
+  timeOfDayMode = mode;
+  if (mode === "dusk") {
+    // Soft cinematic golden-rose Costa Rican sunset
+    scene.background.setHex(0xe2a784);
+    scene.fog.color.setHex(0xdca88a);
+    hemiLight.color.setHex(0xffe1be);
+    hemiLight.groundColor.setHex(0x43354a);
+    hemiLight.intensity = 0.94;
+    sunLight.color.setHex(0xffb47a);
+    sunLight.intensity = 1.32;
+    sunLight.position.set(-28, 17, 22);
+    renderer.toneMappingExposure = 1.02;
+    if (neighborhoodWindowGlassMat) {
+      neighborhoodWindowGlassMat.emissive.setHex(0xffb74d);
+      neighborhoodWindowGlassMat.emissiveIntensity = 0.72;
+    }
+    if (streetLampBulbMat) streetLampBulbMat.emissiveIntensity = 2.1;
+    if (streetLightHaloMat) streetLightHaloMat.opacity = 0.42;
+    if (streetLightHaloMesh) streetLightHaloMesh.visible = true;
+    if (streetLightBulbHaloMesh) streetLightBulbHaloMesh.visible = true;
+    nightGlowLights.forEach((l) => { l.intensity = 1.1; });
+  } else if (mode === "night") {
+    // Crisp moonlit night with glowing golden windows & readable streets/park
+    scene.background.setHex(0x111c33);
+    scene.fog.color.setHex(0x16223c);
+    hemiLight.color.setHex(0x8aa4c8);
+    hemiLight.groundColor.setHex(0x25334a);
+    hemiLight.intensity = 0.78;
+    sunLight.color.setHex(0xa8ccf8);
+    sunLight.intensity = 0.68;
+    sunLight.position.set(-18, 34, -22);
+    renderer.toneMappingExposure = 0.98;
+    if (neighborhoodWindowGlassMat) {
+      neighborhoodWindowGlassMat.emissive.setHex(0xffc966);
+      neighborhoodWindowGlassMat.emissiveIntensity = 1.25;
+    }
+    if (streetLampBulbMat) streetLampBulbMat.emissiveIntensity = 3.4;
+    if (streetLightHaloMat) streetLightHaloMat.opacity = 0.78;
+    if (streetLightHaloMesh) streetLightHaloMesh.visible = true;
+    if (streetLightBulbHaloMesh) streetLightBulbHaloMesh.visible = true;
+    nightGlowLights.forEach((l) => { l.intensity = 2.3; });
+  } else {
+    // Crisp Costa Rican daylight
+    scene.background.setHex(0xcbe5f6);
+    scene.fog.color.setHex(0xd9ebf7);
+    hemiLight.color.setHex(0xf0f9ff);
+    hemiLight.groundColor.setHex(0x3b593f);
+    hemiLight.intensity = 1.05;
+    sunLight.color.setHex(0xfff6e0);
+    sunLight.intensity = 1.65;
+    sunLight.position.set(22, 38, 18);
+    renderer.toneMappingExposure = 1.06;
+    if (neighborhoodWindowGlassMat) {
+      neighborhoodWindowGlassMat.emissive.setHex(0x000000);
+      neighborhoodWindowGlassMat.emissiveIntensity = 0;
+    }
+    if (streetLampBulbMat) streetLampBulbMat.emissiveIntensity = 0.65;
+    if (streetLightHaloMat) streetLightHaloMat.opacity = 0;
+    if (streetLightHaloMesh) streetLightHaloMesh.visible = false;
+    if (streetLightBulbHaloMesh) streetLightBulbHaloMesh.visible = false;
+    nightGlowLights.forEach((l) => { l.intensity = 0; });
+  }
+}
+
+function createElBosqueLandmarks() {
+  const landmarkGroup = new THREE.Group();
+
+  // 1) Costa Rican Octagonal Park Kiosk (Glorieta) in Parque El Bosque
+  const kioskSpot = findNearestWalkable(-4.65, -2.55, 1.5);
+  if (isInCentralPark(kioskSpot.x, kioskSpot.z)) {
+    const kGroup = new THREE.Group();
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe7e2d8, roughness: 0.85 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a2d, roughness: 0.78 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0xb8482f, roughness: 0.68 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.35 });
+
+    // Raised octagonal stone base
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.09, 8), stoneMat);
+    base.position.y = 0.045;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    kGroup.add(base);
+
+    // 8 slim wooden pillars + decorative iron railing
+    const pillarGeo = new THREE.CylinderGeometry(0.018, 0.022, 0.34, 6);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      const p = new THREE.Mesh(pillarGeo, woodMat);
+      p.position.set(Math.cos(ang) * 0.35, 0.25, Math.sin(ang) * 0.35);
+      p.castShadow = true;
+      kGroup.add(p);
+    }
+    const rail = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.012, 6, 8), railMat);
+    rail.rotation.x = Math.PI * 0.5;
+    rail.position.y = 0.16;
+    kGroup.add(rail);
+
+    // Warm terracotta octagonal peaked roof + finial
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.22, 8), roofMat);
+    roof.position.y = 0.52;
+    roof.castShadow = true;
+    kGroup.add(roof);
+
+    // Warm golden kiosk lantern light (activates at Dusk/Night)
+    const kLight = new THREE.PointLight(0xffb74d, 0, 3.2, 1.8);
+    kLight.position.set(0, 0.34, 0);
+    kGroup.add(kLight);
+    nightGlowLights.push(kLight);
+
+    kGroup.position.set(kioskSpot.x, kioskSpot.y, kioskSpot.z);
+    landmarkGroup.add(kGroup);
+  }
+
+  // 2) Waving Guía y Scout Flagpole right beside the Central Park Base Camp
+  const campCenter = zoneWorldPositions.get("fogon") || new THREE.Vector3(-2.4, DEFAULT_GROUND_Y, -1.6);
+  const flagSpot = findNearestWalkable(campCenter.x - 0.55, campCenter.z - 0.45, 1.4);
+  const flagGroup = new THREE.Group();
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.65 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.72, 8), poleMat);
+  pole.position.y = 0.36;
+  pole.castShadow = true;
+  flagGroup.add(pole);
+
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.6, roughness: 0.3 }));
+  finial.position.y = 0.73;
+  flagGroup.add(finial);
+
+  // Costa Rica Guía y Scout tricolor/scarf flag
+  const flagCanvas = document.createElement("canvas");
+  flagCanvas.width = 64;
+  flagCanvas.height = 40;
+  const fctx = flagCanvas.getContext("2d");
+  fctx.fillStyle = "#16a34a";
+  fctx.fillRect(0, 0, 64, 40);
+  fctx.fillStyle = "#0033a0";
+  fctx.fillRect(0, 0, 64, 14);
+  fctx.fillStyle = "#facc15";
+  fctx.fillRect(0, 14, 64, 4);
+  fctx.beginPath();
+  fctx.arc(32, 27, 7, 0, Math.PI * 2);
+  fctx.fill();
+  const flagTex = new THREE.CanvasTexture(flagCanvas);
+  flagTex.colorSpace = THREE.SRGBColorSpace;
+  const flagMat = new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.6 });
+  scoutFlagCloth = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.15, 6, 2), flagMat);
+  scoutFlagCloth.position.set(0.125, 0.62, 0);
+  flagGroup.add(scoutFlagCloth);
+
+  flagGroup.position.set(flagSpot.x, flagSpot.y, flagSpot.z);
+  landmarkGroup.add(flagGroup);
+
+  // 3) Golden-Bronze Cross on the real El Bosque Church roof
+  if (churchPeakPos) {
+    const crossGroup = new THREE.Group();
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.32, metalness: 0.65 });
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.34, 0.036), goldMat);
+    vBar.position.y = 0.17;
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.036, 0.036), goldMat);
+    hBar.position.y = 0.24;
+    crossGroup.add(vBar, hBar);
+    crossGroup.position.set(churchPeakPos.x, churchPeakPos.y, churchPeakPos.z);
+    crossGroup.rotation.y = -0.23;
+    landmarkGroup.add(crossGroup);
+  }
+
+  // Warm ambient night glow lights at Central Park campfire & Boulevard
+  const campNightLight = new THREE.PointLight(0xff9e44, 0, 4.5, 1.6);
+  campNightLight.position.set(campCenter.x, campCenter.y + 0.45, campCenter.z);
+  landmarkGroup.add(campNightLight);
+  nightGlowLights.push(campNightLight);
+
+  const blvdLight = new THREE.PointLight(0xfde68a, 0, 5.0, 1.5);
+  blvdLight.position.set(getBoulevardCenterX(-1.5), 1.75, -1.5);
+  landmarkGroup.add(blvdLight);
+  nightGlowLights.push(blvdLight);
+
+  scene.add(landmarkGroup);
+}
+
+function initNeighborhoodWalkers() {
+  const rng = createSeededRng(33109);
+  const shirtColors = [0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899, 0x14b8a6, 0xf97316];
+  const pantsColors = [0x1e293b, 0x334155, 0x475569, 0x3f3f46];
+  const skinColors = [0xf1c27d, 0xe0ac69, 0xc68642, 0xffdbac];
+
+  const routes = [
+    // Park perimeter & internal footpaths
+    [
+      { x: -4.8, z: -3.6 },
+      { x: -1.4, z: -3.4 },
+      { x: -1.2, z: 0.4 },
+      { x: -4.9, z: 0.2 },
+    ],
+    [
+      { x: -3.6, z: -4.1 },
+      { x: -2.0, z: -2.2 },
+      { x: -3.2, z: -0.6 },
+      { x: -5.1, z: -2.0 },
+    ],
+    // Boulevard Calle 39 pedestrian stroll
+    [
+      { x: getBoulevardCenterX(-7.5) - 0.55, z: -7.5 },
+      { x: getBoulevardCenterX(5.5) - 0.55, z: 5.5 },
+    ],
+    [
+      { x: getBoulevardCenterX(6.0) + 0.55, z: 6.0 },
+      { x: getBoulevardCenterX(-6.5) + 0.55, z: -6.5 },
+    ],
+  ];
+
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const headGeo = new THREE.SphereGeometry(0.5, 8, 8);
+  const walkerGroup = new THREE.Group();
+  neighborhoodWalkers.length = 0;
+
+  for (let i = 0; i < 10; i++) {
+    const route = routes[i % routes.length];
+    const g = new THREE.Group();
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColors[i % shirtColors.length], roughness: 0.72 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColors[i % pantsColors.length], roughness: 0.8 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColors[i % skinColors.length], roughness: 0.7 });
+
+    const legs = new THREE.Mesh(boxGeo, pantsMat);
+    legs.scale.set(0.042, 0.068, 0.032);
+    legs.position.y = 0.034;
+    const torso = new THREE.Mesh(boxGeo, shirtMat);
+    torso.scale.set(0.052, 0.066, 0.036);
+    torso.position.y = 0.098;
+    const head = new THREE.Mesh(headGeo, skinMat);
+    head.scale.setScalar(0.042);
+    head.position.y = 0.152;
+    g.add(legs, torso, head);
+    g.castShadow = true;
+
+    walkerGroup.add(g);
+    neighborhoodWalkers.push({
+      mesh: g,
+      route,
+      segIdx: Math.floor(rng() * route.length),
+      t: rng(),
+      speed: 0.24 + rng() * 0.12,
+      phase: rng() * Math.PI * 2,
+    });
+  }
+  scene.add(walkerGroup);
+}
+
+function updateNeighborhoodWalkers(dt, elapsed) {
+  for (let i = 0; i < neighborhoodWalkers.length; i++) {
+    const w = neighborhoodWalkers[i];
+    const p0 = w.route[w.segIdx];
+    const p1 = w.route[(w.segIdx + 1) % w.route.length];
+    const segLen = Math.max(0.2, Math.hypot(p1.x - p0.x, p1.z - p0.z));
+    w.t += (w.speed * dt) / segLen;
+    if (w.t >= 1) {
+      w.t -= 1;
+      w.segIdx = (w.segIdx + 1) % w.route.length;
+    }
+    const a = w.route[w.segIdx];
+    const b = w.route[(w.segIdx + 1) % w.route.length];
+    const wx = a.x + (b.x - a.x) * w.t;
+    const wz = a.z + (b.z - a.z) * w.t;
+    const gy = getWalkableGroundY(wx, wz);
+    const bob = Math.abs(Math.sin(elapsed * 7.5 + w.phase)) * 0.012;
+    w.mesh.position.set(wx, gy + bob, wz);
+    w.mesh.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
+  }
+}
+
+function initParkFauna() {
+  const rng = createSeededRng(91204);
+  const faunaGroup = new THREE.Group();
+  parkFauna.length = 0;
+
+  const wingGeo = new THREE.BoxGeometry(1, 0.08, 0.35);
+  const birdColors = [0x38bdf8, 0xfacc15, 0xf8fafc, 0x94a3b8];
+  const butterflyColors = [0x3b82f6, 0xf59e0b, 0xec4899, 0xa855f7, 0x22c55e];
+
+  // 8 soaring birds circling gracefully over Parque El Bosque treetops
+  for (let i = 0; i < 8; i++) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: birdColors[i % birdColors.length], roughness: 0.6 });
+    const wingL = new THREE.Mesh(wingGeo, mat);
+    wingL.scale.set(0.055, 0.08, 0.028);
+    wingL.position.x = -0.026;
+    const wingR = new THREE.Mesh(wingGeo, mat);
+    wingR.scale.set(0.055, 0.08, 0.028);
+    wingR.position.x = 0.026;
+    g.add(wingL, wingR);
+    faunaGroup.add(g);
+
+    parkFauna.push({
+      kind: "bird",
+      mesh: g,
+      wingL,
+      wingR,
+      cx: -3.0 + (rng() - 0.5) * 3.0,
+      cz: -1.8 + (rng() - 0.5) * 3.0,
+      radius: 1.4 + rng() * 2.2,
+      baseY: 2.35 + rng() * 0.85,
+      ang: rng() * Math.PI * 2,
+      speed: (0.35 + rng() * 0.25) * (rng() > 0.5 ? 1 : -1),
+      phase: rng() * Math.PI * 2,
+    });
+  }
+
+  // 6 colorful Costa Rican Morpho / tropical butterflies fluttering near park flowers
+  for (let i = 0; i < 6; i++) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: butterflyColors[i % butterflyColors.length], roughness: 0.4, side: THREE.DoubleSide });
+    const wingL = new THREE.Mesh(wingGeo, mat);
+    wingL.scale.set(0.028, 0.06, 0.024);
+    wingL.position.x = -0.013;
+    const wingR = new THREE.Mesh(wingGeo, mat);
+    wingR.scale.set(0.028, 0.06, 0.024);
+    wingR.position.x = 0.013;
+    g.add(wingL, wingR);
+    faunaGroup.add(g);
+
+    parkFauna.push({
+      kind: "butterfly",
+      mesh: g,
+      wingL,
+      wingR,
+      cx: -3.1 + (rng() - 0.5) * 3.6,
+      cz: -1.6 + (rng() - 0.5) * 3.6,
+      radius: 0.35 + rng() * 0.55,
+      baseY: 1.38 + rng() * 0.22,
+      ang: rng() * Math.PI * 2,
+      speed: 1.1 + rng() * 0.7,
+      phase: rng() * Math.PI * 2,
+    });
+  }
+
+  scene.add(faunaGroup);
+}
+
+function updateParkFauna(dt, elapsed) {
+  for (let i = 0; i < parkFauna.length; i++) {
+    const f = parkFauna[i];
+    f.ang += f.speed * dt;
+    const x = f.cx + Math.cos(f.ang) * f.radius;
+    const z = f.cz + Math.sin(f.ang) * f.radius;
+    const y = f.baseY + Math.sin(elapsed * (f.kind === "bird" ? 1.8 : 4.2) + f.phase) * (f.kind === "bird" ? 0.12 : 0.06);
+    f.mesh.position.set(x, y, z);
+    f.mesh.rotation.y = Math.atan2(-Math.sin(f.ang) * f.speed, Math.cos(f.ang) * f.speed);
+
+    const flap = Math.sin(elapsed * (f.kind === "bird" ? 10 : 18) + f.phase) * (f.kind === "bird" ? 0.45 : 0.75);
+    f.wingL.rotation.z = flap;
+    f.wingR.rotation.z = -flap;
+  }
 }
 
 function findNearestWalkable(wx, wz, maxRadius = 6.0) {
@@ -3595,6 +4128,12 @@ loader.load(
           } else {
             const blockHash = Math.abs(Math.sin(Math.floor(cx * 0.22) * 12.9898 + Math.floor(cz * 0.22) * 78.233));
             tmp.copy(blockHash > 0.35 ? cRoofWarm : cRoofGreen);
+            // Auto-detect exact peak of the Church OBJ roof (southeast of Parque El Bosque)
+            if (cx > 0.4 && cx < 6.5 && cz > -0.5 && cz < 6.0 && cy > 1.72) {
+              if (!churchPeakPos || cy > churchPeakPos.y) {
+                churchPeakPos = new THREE.Vector3(cx, cy, cz);
+              }
+            }
           }
         }
 
@@ -3624,10 +4163,22 @@ loader.load(
     // Populate surrounding urban blocks with dense Costa Rican houses, 2-story, pulperías, sodas & floristerías
     populateNeighborhoodBuildings();
 
+    // Keep every street & park 100% open for walking (no stretched house edge or OBJ tree pinching a street!)
+    for (let idx = 0; idx < NAV_RES * NAV_RES; idx++) {
+      if (roadGrid[idx] === 1 || parkGrid[idx] === 1) {
+        obstacleGrid[idx] = 0;
+      }
+    }
+
     // Phase 3: Parked cars (house cocheras + Parque El Bosque perimeter), live moving traffic & street details
     populateParkedVehicles();
     initTrafficVehicles();
     populateStreetDetails();
+
+    // Phase 4: El Bosque landmarks (Kiosco, Scout Flag, Church Cross), strolling neighbors & park fauna
+    createElBosqueLandmarks();
+    initNeighborhoodWalkers();
+    initParkFauna();
 
     // Initialize 3D white volumetric Fog of War, Central Park camp, Comunidad Viva NPCs & peers
     initFogOfWar();
@@ -4454,6 +5005,17 @@ if (toggleLabelsBtn) {
     labelDisplayMode =
       labelDisplayMode === "compact" ? "hidden" : labelDisplayMode === "hidden" ? "normal" : "compact";
     applyLabelDisplayMode();
+  });
+}
+
+// Day / Dusk / Night cycle selector button
+const toggleTimeBtn = document.getElementById("toggle-time-btn");
+if (toggleTimeBtn) {
+  toggleTimeBtn.addEventListener("click", () => {
+    const nextMode = timeOfDayMode === "day" ? "dusk" : timeOfDayMode === "dusk" ? "night" : "day";
+    applyTimeOfDay(nextMode);
+    toggleTimeBtn.textContent =
+      nextMode === "day" ? "☀️ Día" : nextMode === "dusk" ? "🌅 Tarde" : "🌙 Noche";
   });
 }
 
@@ -5973,6 +6535,16 @@ document.querySelectorAll("[data-signal]").forEach((btn) => {
 
 // --- COLLISION-AWARE MOVEMENT HELPER ---
 function tryMovePlayer(dx, dz) {
+  const stepLen = Math.hypot(dx, dz);
+  if (stepLen < 1e-6) return false;
+
+  // Auto-unstuck: if player somehow grazed an obstacle corner, gently nudge to nearest walkable cell
+  if (!isWalkable(playerPos.x, playerPos.z, 0.02)) {
+    const safe = findNearestWalkable(playerPos.x, playerPos.z, 0.65);
+    playerPos.x = THREE.MathUtils.lerp(playerPos.x, safe.x, 0.45);
+    playerPos.z = THREE.MathUtils.lerp(playerPos.z, safe.z, 0.45);
+  }
+
   const nextX = playerPos.x + dx;
   const nextZ = playerPos.z + dz;
   if (isWalkable(nextX, nextZ)) {
@@ -5980,12 +6552,28 @@ function tryMovePlayer(dx, dz) {
     playerPos.z = nextZ;
     return true;
   }
-  // Smooth wall sliding along X or Z axis
-  if (Math.abs(dx) > 1e-5 && isWalkable(nextX, playerPos.z)) {
+
+  // Smooth 360° angular wall-sliding (handles El Bosque's 13.2° tilted streets & corners effortlessly!)
+  const baseAng = Math.atan2(dz, dx);
+  const slideAngles = [0.32, -0.32, 0.64, -0.64, 0.96, -0.96, 1.28, -1.28];
+  for (let i = 0; i < slideAngles.length; i++) {
+    const off = slideAngles[i];
+    const scale = Math.max(0.35, Math.cos(off));
+    const sx = Math.cos(baseAng + off) * stepLen * scale;
+    const sz = Math.sin(baseAng + off) * stepLen * scale;
+    if (isWalkable(playerPos.x + sx, playerPos.z + sz)) {
+      playerPos.x += sx;
+      playerPos.z += sz;
+      return true;
+    }
+  }
+
+  // Fallback axis slide with zero clearance for tight curb corners
+  if (Math.abs(dx) > 1e-5 && isWalkable(nextX, playerPos.z, 0)) {
     playerPos.x = nextX;
     return true;
   }
-  if (Math.abs(dz) > 1e-5 && isWalkable(playerPos.x, nextZ)) {
+  if (Math.abs(dz) > 1e-5 && isWalkable(playerPos.x, nextZ, 0)) {
     playerPos.z = nextZ;
     return true;
   }
@@ -6049,6 +6637,13 @@ function animate() {
 
   // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
   updateTrafficVehicles(dt);
+
+  // Phase 4: Strolling neighborhood walkers, park birds/butterflies & gentle Scout flag wave
+  updateNeighborhoodWalkers(dt, elapsed);
+  updateParkFauna(dt, elapsed);
+  if (scoutFlagCloth) {
+    scoutFlagCloth.rotation.y = Math.sin(elapsed * 3.4) * 0.16;
+  }
 
   // Smooth Q/E keyboard map rotation
   if (keysDown.has("q")) targetAzimuth -= 1.6 * dt;

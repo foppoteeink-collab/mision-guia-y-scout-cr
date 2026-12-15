@@ -1882,15 +1882,13 @@ body.cinema-fullscreen .compass-widget {
   transition: transform 0.06s linear;
 }
 
-/* Clean-view / compact floating labels modes */
-#markers-layer.labels-compact .map-marker,
-#markers-layer.labels-compact .peer-label {
+/* Clean-view / compact floating labels modes (covers zone-marker, peer-label & community markers) */
+#markers-layer.labels-compact > * {
   font-size: 9px !important;
   padding: 2px 6px !important;
-  opacity: 0.82;
+  opacity: 0.84;
 }
 
-#markers-layer.labels-hidden .map-marker,
-#markers-layer.labels-hidden .peer-label {
+#markers-layer.labels-hidden > * {
   display: none !important;
 }
