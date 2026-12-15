@@ -9,7 +9,7 @@
   <title>Misión Guía y Scout CR — El Bosque (Modo Estrategia)</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=11" />
+  <link rel="stylesheet" href="styles.css?v=15" />
   <script type="importmap">
     {
       "imports": {
@@ -49,6 +49,36 @@
       <div class="form-group">
         <label for="player-name-input">Tu nombre o apodo Guía y Scout</label>
         <input id="player-name-input" type="text" value="Juan Diego" maxlength="24" />
+      </div>
+
+      <div class="form-group">
+        <label>Elige tu Avatar Oficial (Guías y Scouts de CR)</label>
+        <div class="avatar-picker" id="avatar-picker">
+          <button type="button" class="avatar-choice active" data-avatar="scout">
+            <span class="avatar-emoji">🏕️</span>
+            <strong>Scout</strong>
+            <small>Uniforme Azul CR + Sombrero</small>
+          </button>
+          <button type="button" class="avatar-choice" data-avatar="guia">
+            <span class="avatar-emoji">⚜️</span>
+            <strong>Guía</strong>
+            <small>Uniforme Azul CR + Boina</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="entry-role-select">Rol</label>
+          <select id="entry-role-select">
+            <option value="joven" selected>🎒 Joven Guía / Scout</option>
+            <option value="dirigente">🧭 Dirigente (Aprobar)</option>
+          </select>
+        </div>
+        <div class="form-group hidden" id="leader-pin-group">
+          <label for="leader-pin-input">PIN Dirigente (demo: 1915)</label>
+          <input id="leader-pin-input" type="password" maxlength="8" placeholder="1915" value="1915" />
+        </div>
       </div>
 
       <div class="form-row">
@@ -132,11 +162,12 @@
 
   <!-- Side Panel -->
   <aside class="side-panel" id="side-panel">
-    <div class="panel-tabs panel-tabs-4">
+    <div class="panel-tabs panel-tabs-5">
       <button class="tab-btn active" data-tab="missions">🎯 Misiones</button>
       <button class="tab-btn" data-tab="games">🎮 Juegos</button>
       <button class="tab-btn" data-tab="tree">🌳 Eras</button>
       <button class="tab-btn" data-tab="badges">🏅 Grupo</button>
+      <button class="tab-btn" data-tab="settings">⚙️ Ajustes</button>
     </div>
 
     <div class="panel-body" id="tab-missions">
@@ -243,10 +274,81 @@
         <button class="btn-mini" data-signal="🆘 ¡Necesito ayuda aquí!">🆘 Ayuda</button>
       </div>
       <div id="badges-grid" class="badges-grid"></div>
-      <h3 class="section-title" style="margin-top: 14px;">📖 Bitácora Real y Honor Guía y Scout</h3>
-      <p class="section-hint">Evidencias reales y buenas acciones registradas por tus compañeros Guías y Scouts.</p>
+
+      <div class="impact-card" id="impact-card">
+        <div class="group-config-head">
+          <h4>📊 Impacto Real del Grupo</h4>
+          <button id="copy-impact-btn" class="btn-mini">📋 Copiar Reporte</button>
+        </div>
+        <div id="impact-grid" class="impact-grid"></div>
+      </div>
+
+      <div class="bitacora-header-row">
+        <h3 class="section-title" style="margin: 0;">📖 Bitácora Real y Honor</h3>
+        <div class="bitacora-filters" id="bitacora-filters">
+          <button class="btn-mini active" data-bfilter="all">Todas</button>
+          <button class="btn-mini" data-bfilter="pending">⏳ Pend.</button>
+          <button class="btn-mini" data-bfilter="approved">✅ Aprob.</button>
+        </div>
+      </div>
+      <p class="section-hint" id="bitacora-hint">Evidencias reales y buenas acciones registradas por tus compañeros Guías y Scouts.</p>
       <div id="bitacora-list" class="bitacora-list"></div>
-      <button id="reset-progress-btn" class="btn-secondary">Reiniciar mapa del grupo</button>
+    </div>
+
+    <div class="panel-body hidden" id="tab-settings">
+      <h3 class="section-title">⚙️ Ajustes del Juego y Grupo</h3>
+      <p class="section-hint">Personaliza tu experiencia, la pañoleta oficial y herramientas de demostración.</p>
+
+      <div class="group-config-card">
+        <div class="group-config-head">
+          <h4>👤 Tu Perfil Actual</h4>
+          <button id="settings-change-profile-btn" class="btn-mini">🔄 Cambiar</button>
+        </div>
+        <p id="settings-profile-summary" class="section-hint" style="margin:0;">Cargando perfil...</p>
+      </div>
+
+      <div class="group-config-card">
+        <div class="group-config-head">
+          <h4>🧣 Pañoleta Oficial del Grupo</h4>
+          <button id="save-scarf-btn" class="btn-mini">💾 Aplicar al Grupo</button>
+        </div>
+        <div class="scarf-picker-row">
+          <label>Color base <input type="color" id="scarf-primary-input" value="#16a34a" /></label>
+          <label>Borde <input type="color" id="scarf-border-input" value="#facc15" /></label>
+        </div>
+      </div>
+
+      <div class="group-config-card">
+        <div class="group-config-head">
+          <h4>🔊 Audio y Pantalla</h4>
+        </div>
+        <div class="settings-btn-grid">
+          <button id="settings-sound-btn" class="btn-mini">🔊 Sonido: Activado</button>
+          <button id="settings-fog-btn" class="btn-mini">👁️ Alternar Niebla</button>
+          <button id="settings-fs-btn" class="btn-mini">⛶ Pantalla Completa</button>
+        </div>
+      </div>
+
+      <div class="group-config-card demo-card" id="demo-tools-card">
+        <div class="group-config-head">
+          <h4>🎬 Modo Demostración (Presentaciones)</h4>
+          <span class="status-chip approved" id="demo-role-pill">🧭 Dirigente</span>
+        </div>
+        <p class="section-hint" id="demo-tools-hint" style="margin-bottom:8px;">
+          Herramientas rápidas para demostrar el crecimiento diario del Roble de Sabana y misiones del barrio en vivo.
+        </p>
+        <div class="settings-btn-stack">
+          <button id="demo-next-day-btn" class="btn-primary">⏩ Simular Día Siguiente (Roble de Sabana)</button>
+          <button id="demo-clear-cooldowns-btn" class="btn-mini">⏱️ Reactivar todas las Misiones del Barrio</button>
+        </div>
+      </div>
+
+      <div class="group-config-card" style="border-color: rgba(239,68,68,0.32);">
+        <div class="group-config-head">
+          <h4>⚠️ Zona de Reinicio</h4>
+        </div>
+        <button id="reset-progress-btn" class="btn-secondary" style="margin-top:0;">🔄 Reiniciar mapa y progreso del grupo</button>
+      </div>
     </div>
   </aside>
 
@@ -339,6 +441,125 @@
     </div>
   </div>
 
+  <!-- Interactive 3-Step First Aid Minigame Modal (Cyclist Rescue) -->
+  <div id="first-aid-modal" class="modal-backdrop hidden">
+    <div class="entry-card first-aid-card">
+      <div class="entry-header">
+        <span class="entry-emblem" id="fa-step-icon">💧</span>
+        <div>
+          <h2 id="fa-title">Primeros Auxilios — Ciclista</h2>
+          <p id="fa-subtitle">Paso 1 de 3: Limpia la herida pasando tu dedo o mouse</p>
+        </div>
+      </div>
+
+      <div class="fa-steps-bar" id="fa-steps-bar">
+        <span class="fa-step-pill active" data-fa-step="0">1. 💧 Limpiar</span>
+        <span class="fa-step-pill" data-fa-step="1">2. 🧴 Desinfectar</span>
+        <span class="fa-step-pill" data-fa-step="2">3. 🩹 Vendar</span>
+      </div>
+
+      <div class="fa-canvas-wrap">
+        <canvas id="fa-canvas" width="340" height="230"></canvas>
+        <div id="fa-tool-badge" class="fa-tool-badge">💧 Pasa el dedo o mouse sobre la herida</div>
+      </div>
+
+      <div class="fa-progress-row">
+        <div class="progress-track" style="flex:1;">
+          <div id="fa-progress-bar" class="progress-fill" style="width:0%;"></div>
+        </div>
+        <strong id="fa-progress-pct">0%</strong>
+      </div>
+
+      <div style="margin-top: 10px; display: flex; justify-content: flex-end; gap: 8px;">
+        <button id="fa-close-btn" class="btn-mini">Pausar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Recycling Sort Minigame Modal -->
+  <div id="recycle-modal" class="modal-backdrop hidden">
+    <div class="entry-card first-aid-card">
+      <div class="entry-header">
+        <span class="entry-emblem">♻️</span>
+        <div>
+          <h2>Clasificación de Reciclaje (CR)</h2>
+          <p id="rc-subtitle">Toca el contenedor correcto para cada residuo recogido</p>
+        </div>
+      </div>
+
+      <div class="rc-item-stage" id="rc-item-stage">
+        <span class="rc-item-icon" id="rc-item-icon">🧴</span>
+        <strong id="rc-item-name">Botella Plástica</strong>
+        <small id="rc-item-count">Residuo 1 de 5</small>
+      </div>
+
+      <div class="rc-bins-grid" id="rc-bins-grid">
+        <button class="rc-bin bin-blue" data-bin="plastic">
+          <span>🔵</span>
+          <strong>Plástico / Aluminio</strong>
+          <small>Botellas, latas</small>
+        </button>
+        <button class="rc-bin bin-gray" data-bin="paper">
+          <span>⚪</span>
+          <strong>Papel / Cartón</strong>
+          <small>Cajas, hojas limpias</small>
+        </button>
+        <button class="rc-bin bin-brown" data-bin="organic">
+          <span>🟤</span>
+          <strong>Orgánico</strong>
+          <small>Cáscaras, restos</small>
+        </button>
+        <button class="rc-bin bin-black" data-bin="ordinary">
+          <span>⚫</span>
+          <strong>Ordinario</strong>
+          <small>Servilletas sucias</small>
+        </button>
+      </div>
+
+      <div id="rc-feedback" class="ev-mode-banner is-honor hidden" style="margin-top:8px;"></div>
+
+      <div style="margin-top: 10px; display: flex; justify-content: flex-end;">
+        <button id="rc-close-btn" class="btn-mini">Pausar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive 4-Day Roble de Sabana Tree Care Modal -->
+  <div id="tree-care-modal" class="modal-backdrop hidden">
+    <div class="entry-card first-aid-card">
+      <div class="entry-header">
+        <span class="entry-emblem" id="tc-icon">🌱</span>
+        <div>
+          <h2 id="tc-title">Cuidado Diario — Roble de Sabana</h2>
+          <p id="tc-subtitle">Día 1 de 4: Limpia la maleza alrededor del brote</p>
+        </div>
+      </div>
+
+      <div class="tc-days-bar" id="tc-days-bar">
+        <span class="fa-step-pill active" data-tc-day="0">Día 1 🌱</span>
+        <span class="fa-step-pill" data-tc-day="1">Día 2 💧</span>
+        <span class="fa-step-pill" data-tc-day="2">Día 3 🪵</span>
+        <span class="fa-step-pill" data-tc-day="3">Día 4 🌸</span>
+      </div>
+
+      <div class="fa-canvas-wrap">
+        <canvas id="tc-canvas" width="340" height="230"></canvas>
+        <div id="tc-tool-badge" class="fa-tool-badge">🌿 Pasa el dedo o mouse sobre la base</div>
+      </div>
+
+      <div class="fa-progress-row">
+        <div class="progress-track" style="flex:1;">
+          <div id="tc-progress-bar" class="progress-fill" style="width:0%;"></div>
+        </div>
+        <strong id="tc-progress-pct">0%</strong>
+      </div>
+
+      <div style="margin-top: 10px; display: flex; justify-content: flex-end;">
+        <button id="tc-close-btn" class="btn-mini">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Fase 4 Challenge Modal (Juego de Kim, Duelo de Nudos & Rally de Claves) -->
   <div id="challenge-modal" class="modal-backdrop hidden">
     <div class="entry-card evidence-card">
@@ -372,13 +593,15 @@
       <button id="toggle-panel-btn" class="btn-mini">◀ Panel</button>
       <button id="toggle-sprint-btn" class="btn-mini" title="Activar/desactivar trote (ideal para celular)">🏃 Trotar</button>
       <button id="toggle-fog-btn" class="btn-mini" title="Ocultar o mostrar la niebla para inspeccionar todo el mapa">👁️ Libre</button>
+      <button id="toggle-labels-btn" class="btn-mini" title="Cambiar entre etiquetas normales, compactas o vista limpia">🏷️ Etiquetas</button>
       <button id="zoom-in-btn" class="btn-mini" title="Acercar">＋</button>
       <button id="zoom-out-btn" class="btn-mini" title="Alejar">－</button>
       <button id="center-player-btn" class="btn-mini" title="Centrar en mí">📍</button>
+      <button id="toggle-sound-btn" class="btn-mini" title="Activar o silenciar efectos de sonido scout">🔊</button>
       <button id="fullscreen-btn" class="btn-mini" title="Pantalla completa">⛶</button>
     </div>
   </footer>
 
-  <script type="module" src="app.js?v=13"></script>
+  <script type="module" src="app.js?v=17"></script>
 </body>
 </html>

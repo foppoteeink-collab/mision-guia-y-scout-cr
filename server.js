@@ -4,6 +4,9 @@ const path = require("path");
 
 const PORT = process.env.PORT || 8765;
 const ROOT = __dirname;
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data", "groups");
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -18,9 +21,338 @@ const MIME_TYPES = {
 
 // Live Multiplayer Rooms by Group Number: Map<groupNum, { clients: Map<id, res>, players: Map<id, data> }>
 const rooms = new Map();
+// Persistent Group States cached in memory + flushed atomically to disk
+const groupStates = new Map();
+const pendingSaves = new Map();
+
+function normalizeGroupId(raw) {
+  const cleaned = String(raw || "10").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16);
+  return cleaned || "10";
+}
+
+function createDefaultGroupState() {
+  return {
+    version: 1,
+    updatedAt: Date.now(),
+    xp: 0,
+    communityPoints: 0,
+    completedZones: [],
+    completedEvents: [],
+    eventCooldowns: {},
+    completedBranchMissions: [],
+    groupMissionProgress: {},
+    checkedSteps: {},
+    bitacora: [],
+    fogReveals: [], // Array of [x, z, r] quantized world points
+    treeState: {
+      stage: 0, // 0: Brote, 1: Limpio, 2: Regado, 3: Protegido, 4: Florecido 🌸
+      lastCareDate: null, // "YYYY-MM-DD"
+      treesBloomed: 0,
+    },
+    groupConfig: {
+      scarfPrimary: "#16a34a",
+      scarfBorder: "#facc15",
+      leaderPin: "1915",
+    },
+  };
+}
+
+function sanitizeStateForClient(state) {
+  const cfg = state.groupConfig || {};
+  return {
+    ...state,
+    groupConfig: {
+      scarfPrimary: cfg.scarfPrimary || "#16a34a",
+      scarfBorder: cfg.scarfBorder || "#facc15",
+    },
+  };
+}
+
+function computeImpactMetrics(groupNum, state) {
+  const entries = Array.isArray(state.bitacora) ? state.bitacora : [];
+  const approvedCount = entries.filter((e) => e.status === "approved").length;
+  const pendingCount = entries.filter((e) => !e.status || e.status === "pending").length;
+  const realPhotoCount = entries.filter((e) => Boolean(e.thumb)).length;
+  const honorCount = entries.filter((e) => (e.mode || "").includes("Honor")).length;
+  const minigameCount = entries.filter((e) => (e.mode || "").includes("Minijuego")).length;
+  const uniqueAuthors = new Set(entries.map((e) => e.author).filter(Boolean)).size;
+  const byBranch = {};
+  entries.forEach((e) => {
+    const b = e.branch || "General";
+    byBranch[b] = (byBranch[b] || 0) + 1;
+  });
+  const estimatedServiceHours = Math.round(((entries.length - minigameCount) * 0.5 + (state.communityPoints || 0) / 40) * 10) / 10;
+  return {
+    group: normalizeGroupId(groupNum),
+    xp: state.xp || 0,
+    communityPoints: state.communityPoints || 0,
+    totalEntries: entries.length,
+    approvedCount,
+    pendingCount,
+    realPhotoCount,
+    honorCount,
+    minigameCount,
+    uniqueParticipants: uniqueAuthors,
+    completedZonesCount: (state.completedZones || []).length,
+    completedEventsCount: (state.completedEvents || []).length,
+    fogCellsExplored: (state.fogReveals || []).length,
+    estimatedServiceHours: Math.max(0, estimatedServiceHours),
+    byBranch,
+    updatedAt: state.updatedAt || Date.now(),
+  };
+}
+
+function groupFilePath(groupNum) {
+  return path.join(DATA_DIR, `group_${normalizeGroupId(groupNum)}.json`);
+}
+
+function getGroupState(groupNum) {
+  const key = normalizeGroupId(groupNum);
+  if (groupStates.has(key)) return groupStates.get(key);
+
+  const filePath = groupFilePath(key);
+  let loaded = createDefaultGroupState();
+  try {
+    if (fs.existsSync(filePath)) {
+      const raw = fs.readFileSync(filePath, "utf8");
+      const parsed = JSON.parse(raw);
+      loaded = { ...createDefaultGroupState(), ...parsed };
+      if (!Array.isArray(loaded.fogReveals)) loaded.fogReveals = [];
+      if (!Array.isArray(loaded.bitacora)) loaded.bitacora = [];
+    }
+  } catch (err) {
+    console.warn(`Could not read group state for ${key}:`, err.message);
+  }
+  groupStates.set(key, loaded);
+  return loaded;
+}
+
+function flushGroupToDisk(groupNum) {
+  const key = normalizeGroupId(groupNum);
+  const state = groupStates.get(key);
+  if (!state) return;
+  const filePath = groupFilePath(key);
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(state), "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    console.error(`Failed saving group ${key}:`, err.message);
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function scheduleSaveGroup(groupNum, immediate = false) {
+  const key = normalizeGroupId(groupNum);
+  if (pendingSaves.has(key)) {
+    clearTimeout(pendingSaves.get(key));
+    pendingSaves.delete(key);
+  }
+  if (immediate) {
+    flushGroupToDisk(key);
+    return;
+  }
+  const timer = setTimeout(() => {
+    pendingSaves.delete(key);
+    flushGroupToDisk(key);
+  }, 250);
+  pendingSaves.set(key, timer);
+}
+
+function fogCellKey(x, z) {
+  return `${Math.round(x * 2)},${Math.round(z * 2)}`;
+}
+
+function appendFogReveals(state, reveals) {
+  if (!Array.isArray(reveals) || reveals.length === 0) return [];
+  const existing = new Set();
+  for (let i = 0; i < state.fogReveals.length; i++) {
+    const pt = state.fogReveals[i];
+    existing.add(fogCellKey(pt[0], pt[1]));
+  }
+  const added = [];
+  for (let i = 0; i < reveals.length; i++) {
+    const pt = reveals[i];
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const x = Math.round(Number(pt[0]) * 100) / 100;
+    const z = Math.round(Number(pt[1]) * 100) / 100;
+    const r = Math.min(40, Math.max(8, Math.round(Number(pt[2]) || 20)));
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    const k = fogCellKey(x, z);
+    if (!existing.has(k) && state.fogReveals.length < 6000) {
+      existing.add(k);
+      const entry = [x, z, r];
+      state.fogReveals.push(entry);
+      added.push(entry);
+    }
+  }
+  return added;
+}
+
+function mergeGroupState(groupNum, payload) {
+  const current = getGroupState(groupNum);
+  const incoming = payload.state || payload.patch || {};
+
+  // XP & Community Points: support additive deltas for concurrent completions,
+  // or monotonic max when syncing offline local state.
+  if (typeof payload.xpDelta === "number" && payload.xpDelta > 0) {
+    current.xp += Math.round(payload.xpDelta);
+  } else if (typeof incoming.xp === "number") {
+    current.xp = Math.max(current.xp, Math.round(incoming.xp));
+  }
+
+  if (typeof payload.communityPointsDelta === "number" && payload.communityPointsDelta > 0) {
+    current.communityPoints += Math.round(payload.communityPointsDelta);
+  } else if (typeof incoming.communityPoints === "number") {
+    current.communityPoints = Math.max(current.communityPoints, Math.round(incoming.communityPoints));
+  }
+
+  // Union arrays
+  const unionStrings = (baseArr, addArr) => {
+    if (!Array.isArray(addArr)) return baseArr;
+    const set = new Set(Array.isArray(baseArr) ? baseArr : []);
+    addArr.forEach((v) => {
+      if (typeof v === "string" && v.length > 0 && v.length <= 80) set.add(v);
+    });
+    return Array.from(set);
+  };
+
+  current.completedZones = unionStrings(current.completedZones, incoming.completedZones);
+  current.completedEvents = unionStrings(current.completedEvents, incoming.completedEvents);
+  current.completedBranchMissions = unionStrings(
+    current.completedBranchMissions,
+    incoming.completedBranchMissions
+  );
+
+  // Event cooldowns (keep latest timestamp per event, or clear in Demo Mode)
+  if (payload.clearCooldowns) {
+    current.eventCooldowns = {};
+  } else if (incoming.eventCooldowns && typeof incoming.eventCooldowns === "object") {
+    for (const [evtId, ts] of Object.entries(incoming.eventCooldowns)) {
+      const n = Number(ts);
+      if (Number.isFinite(n)) {
+        current.eventCooldowns[evtId] = Math.max(current.eventCooldowns[evtId] || 0, n);
+      }
+    }
+  }
+
+  // Shared 4-day Roble de Sabana Tree State
+  if (incoming.treeState && typeof incoming.treeState === "object") {
+    current.treeState = current.treeState || { stage: 0, lastCareDate: null, treesBloomed: 0 };
+    const inc = incoming.treeState;
+    if (payload.replaceTreeState) {
+      current.treeState = {
+        stage: Math.max(0, Math.min(4, Math.round(Number(inc.stage) || 0))),
+        lastCareDate: inc.lastCareDate ? String(inc.lastCareDate).slice(0, 16) : null,
+        treesBloomed: Math.max(current.treeState.treesBloomed || 0, Math.round(Number(inc.treesBloomed) || 0)),
+      };
+    } else {
+      current.treeState.treesBloomed = Math.max(
+        current.treeState.treesBloomed || 0,
+        Math.round(Number(inc.treesBloomed) || 0)
+      );
+      if (typeof inc.stage === "number" && inc.stage > (current.treeState.stage || 0)) {
+        current.treeState.stage = Math.min(4, Math.round(inc.stage));
+      }
+      if (inc.lastCareDate && (!current.treeState.lastCareDate || inc.lastCareDate > current.treeState.lastCareDate)) {
+        current.treeState.lastCareDate = String(inc.lastCareDate).slice(0, 16);
+      }
+    }
+  }
+
+  // Group mission progress (support additive deltas or monotonic max)
+  if (payload.groupMissionDeltas && typeof payload.groupMissionDeltas === "object") {
+    for (const [mId, delta] of Object.entries(payload.groupMissionDeltas)) {
+      const d = Math.max(0, Math.round(Number(delta) || 0));
+      if (d > 0) {
+        current.groupMissionProgress[mId] = (current.groupMissionProgress[mId] || 0) + d;
+      }
+    }
+  } else if (incoming.groupMissionProgress && typeof incoming.groupMissionProgress === "object") {
+    for (const [mId, count] of Object.entries(incoming.groupMissionProgress)) {
+      const c = Math.max(0, Math.round(Number(count) || 0));
+      current.groupMissionProgress[mId] = Math.max(current.groupMissionProgress[mId] || 0, c);
+    }
+  }
+
+  // Checked steps (replace per key if explicit update, otherwise union)
+  if (incoming.checkedSteps && typeof incoming.checkedSteps === "object") {
+    for (const [stepKey, steps] of Object.entries(incoming.checkedSteps)) {
+      if (!Array.isArray(steps)) continue;
+      if (payload.replaceCheckedSteps) {
+        current.checkedSteps[stepKey] = steps.map(Number).filter(Number.isFinite);
+      } else {
+        const merged = new Set([...(current.checkedSteps[stepKey] || []), ...steps.map(Number)]);
+        current.checkedSteps[stepKey] = Array.from(merged).filter(Number.isFinite);
+      }
+    }
+  }
+
+  // Bitácora entries (deduplicated by id or signature, newest first, capped at 40)
+  const incomingEntries = Array.isArray(payload.bitacoraEntries)
+    ? payload.bitacoraEntries
+    : Array.isArray(incoming.bitacora)
+    ? incoming.bitacora
+    : [];
+
+  if (incomingEntries.length > 0) {
+    const byKey = new Map();
+    const entryKey = (item) =>
+      item.id || `${item.title || ""}|${item.author || ""}|${item.date || ""}|${item.xp || 0}|${(item.note || "").slice(0, 32)}`;
+
+    current.bitacora.forEach((item) => byKey.set(entryKey(item), item));
+    incomingEntries.forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const sanitized = {
+        id: String(item.id || `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 48),
+        ts: Number(item.ts) || Date.now(),
+        icon: String(item.icon || "⚜️").slice(0, 8),
+        title: String(item.title || "Actividad Guía y Scout").slice(0, 120),
+        author: String(item.author || "Scout").slice(0, 32),
+        branch: String(item.branch || "").slice(0, 48),
+        mode: String(item.mode || "⚜️ Honor Guía y Scout").slice(0, 48),
+        note: String(item.note || "").slice(0, 400),
+        thumb:
+          typeof item.thumb === "string" && item.thumb.startsWith("data:image/") && item.thumb.length < 180000
+            ? item.thumb
+            : null,
+        xp: Math.max(0, Math.round(Number(item.xp) || 0)),
+        date: String(item.date || new Date().toLocaleDateString("es-CR")).slice(0, 24),
+        status: ["pending", "approved", "needs_review"].includes(item.status) ? item.status : "pending",
+        reviewedBy: item.reviewedBy ? String(item.reviewedBy).slice(0, 32) : null,
+        reviewedAt: item.reviewedAt ? Number(item.reviewedAt) : null,
+        reviewNote: item.reviewNote ? String(item.reviewNote).slice(0, 160) : null,
+      };
+      const k = entryKey(sanitized);
+      if (!byKey.has(k)) {
+        byKey.set(k, sanitized);
+      }
+    });
+
+    current.bitacora = Array.from(byKey.values())
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+      .slice(0, 40);
+  }
+
+  // Fog reveals
+  if (Array.isArray(payload.fogReveals)) {
+    appendFogReveals(current, payload.fogReveals);
+  } else if (Array.isArray(incoming.fogReveals)) {
+    appendFogReveals(current, incoming.fogReveals);
+  }
+
+  current.version = (current.version || 1) + 1;
+  current.updatedAt = Date.now();
+  scheduleSaveGroup(groupNum);
+  return current;
+}
 
 function getRoom(groupNum) {
-  const key = String(groupNum || "10");
+  const key = normalizeGroupId(groupNum);
   if (!rooms.has(key)) {
     rooms.set(key, { clients: new Map(), players: new Map() });
   }
@@ -57,19 +389,34 @@ setInterval(() => {
   }
 }, 5000);
 
-function readJsonBody(req, cb) {
+function readJsonBody(req, cb, maxBytes = 64 * 1024) {
   let body = "";
+  let aborted = false;
   req.on("data", (chunk) => {
+    if (aborted) return;
     body += chunk;
-    if (body.length > 64 * 1024) req.destroy();
+    if (body.length > maxBytes) {
+      aborted = true;
+      cb(null, "Payload too large");
+      req.destroy();
+    }
   });
   req.on("end", () => {
+    if (aborted) return;
     try {
       cb(JSON.parse(body || "{}"));
     } catch {
-      cb(null);
+      cb(null, "Invalid JSON");
     }
   });
+}
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(JSON.stringify(obj));
 }
 
 const server = http.createServer((req, res) => {
@@ -78,9 +425,10 @@ const server = http.createServer((req, res) => {
 
   // --- LIVE MULTIPLAYER SSE STREAM ---
   if (pathname === "/api/events" && req.method === "GET") {
-    const groupNum = urlObj.searchParams.get("group") || "10";
+    const groupNum = normalizeGroupId(urlObj.searchParams.get("group"));
     const clientId = urlObj.searchParams.get("id") || `c_${Date.now()}`;
     const room = getRoom(groupNum);
+    const sharedState = getGroupState(groupNum);
 
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -89,12 +437,203 @@ const server = http.createServer((req, res) => {
       "Access-Control-Allow-Origin": "*",
     });
     res.write(`event: roster\ndata: ${JSON.stringify(Array.from(room.players.values()))}\n\n`);
+    res.write(
+      `event: group_state\ndata: ${JSON.stringify({
+        group: groupNum,
+        fromClientId: null,
+        state: sanitizeStateForClient(sharedState),
+      })}\n\n`
+    );
     room.clients.set(clientId, res);
 
     req.on("close", () => {
       room.clients.delete(clientId);
       room.players.delete(clientId);
       broadcast(groupNum, "roster", Array.from(room.players.values()));
+    });
+    return;
+  }
+
+  // --- SHARED PERSISTENT GROUP STATE: GET ---
+  if (pathname === "/api/group/state" && req.method === "GET") {
+    const groupNum = normalizeGroupId(urlObj.searchParams.get("group"));
+    const sharedState = getGroupState(groupNum);
+    sendJson(res, 200, { ok: true, group: groupNum, state: sanitizeStateForClient(sharedState) });
+    return;
+  }
+
+  // --- IMPACT METRICS REPORT FOR DIRIGENTES & RSE ---
+  if (pathname === "/api/group/impact" && req.method === "GET") {
+    const groupNum = normalizeGroupId(urlObj.searchParams.get("group"));
+    const sharedState = getGroupState(groupNum);
+    sendJson(res, 200, { ok: true, impact: computeImpactMetrics(groupNum, sharedState) });
+    return;
+  }
+
+  // --- DIRIGENTE PIN CHECK & EVIDENCE REVIEW ---
+  if (pathname === "/api/group/review" && req.method === "POST") {
+    readJsonBody(req, (data, err) => {
+      if (err || !data || !data.entryId) {
+        sendJson(res, 400, { ok: false, error: err || "Missing entryId" });
+        return;
+      }
+      const groupNum = normalizeGroupId(data.group);
+      const current = getGroupState(groupNum);
+      const expectedPin = (current.groupConfig && current.groupConfig.leaderPin) || "1915";
+      if (String(data.pin || "").trim() !== expectedPin) {
+        sendJson(res, 403, { ok: false, error: "PIN de Dirigente incorrecto" });
+        return;
+      }
+      const target = (current.bitacora || []).find((e) => e.id === data.entryId);
+      if (!target) {
+        sendJson(res, 404, { ok: false, error: "Registro no encontrado en la bitácora" });
+        return;
+      }
+      const nextStatus = data.status === "needs_review" ? "needs_review" : "approved";
+      const wasApproved = target.status === "approved";
+      target.status = nextStatus;
+      target.reviewedBy = String(data.reviewer || "Dirigente").slice(0, 32);
+      target.reviewedAt = Date.now();
+      target.reviewNote = data.reviewNote ? String(data.reviewNote).slice(0, 160) : null;
+
+      let bonusXp = 0;
+      if (nextStatus === "approved" && !wasApproved) {
+        bonusXp = 25;
+        current.xp += bonusXp;
+      }
+
+      current.version = (current.version || 1) + 1;
+      current.updatedAt = Date.now();
+      scheduleSaveGroup(groupNum);
+
+      const safeState = sanitizeStateForClient(current);
+      broadcast(groupNum, "group_state", {
+        group: groupNum,
+        fromClientId: data.clientId || null,
+        author: target.reviewedBy,
+        summary:
+          nextStatus === "approved"
+            ? `✅ Aprobó "${target.title}" de ${target.author}${bonusXp ? ` (+${bonusXp} XP)` : ""}`
+            : `🔄 Pidió mejorar "${target.title}" de ${target.author}`,
+        state: safeState,
+      });
+      sendJson(res, 200, { ok: true, group: groupNum, bonusXp, state: safeState });
+    });
+    return;
+  }
+
+  // --- OFFICIAL GROUP NECKERCHIEF / CONFIG UPDATE ---
+  if (pathname === "/api/group/config" && req.method === "POST") {
+    readJsonBody(req, (data, err) => {
+      if (err || !data) {
+        sendJson(res, 400, { ok: false, error: err || "Bad request" });
+        return;
+      }
+      const groupNum = normalizeGroupId(data.group);
+      const current = getGroupState(groupNum);
+      current.groupConfig = current.groupConfig || {
+        scarfPrimary: "#16a34a",
+        scarfBorder: "#facc15",
+        leaderPin: "1915",
+      };
+      const hexRe = /^#[0-9a-fA-F]{6}$/;
+      if (typeof data.scarfPrimary === "string" && hexRe.test(data.scarfPrimary)) {
+        current.groupConfig.scarfPrimary = data.scarfPrimary;
+      }
+      if (typeof data.scarfBorder === "string" && hexRe.test(data.scarfBorder)) {
+        current.groupConfig.scarfBorder = data.scarfBorder;
+      }
+      current.version = (current.version || 1) + 1;
+      current.updatedAt = Date.now();
+      scheduleSaveGroup(groupNum);
+
+      const safeState = sanitizeStateForClient(current);
+      broadcast(groupNum, "group_state", {
+        group: groupNum,
+        fromClientId: data.clientId || null,
+        author: data.author ? String(data.author).slice(0, 32) : "Grupo",
+        summary: `🧣 Actualizó los colores oficiales de la pañoleta del Grupo ${groupNum}`,
+        state: safeState,
+      });
+      sendJson(res, 200, { ok: true, group: groupNum, state: safeState });
+    });
+    return;
+  }
+
+  // --- SHARED PERSISTENT GROUP STATE: MERGE & BROADCAST ---
+  if (pathname === "/api/group/state" && req.method === "POST") {
+    readJsonBody(
+      req,
+      (data, err) => {
+        if (err || !data) {
+          sendJson(res, 400, { ok: false, error: err || "Bad request" });
+          return;
+        }
+        const groupNum = normalizeGroupId(data.group);
+        const updated = mergeGroupState(groupNum, data);
+        const safeState = sanitizeStateForClient(updated);
+        broadcast(groupNum, "group_state", {
+          group: groupNum,
+          fromClientId: data.clientId || null,
+          author: data.author ? String(data.author).slice(0, 32) : null,
+          summary: data.summary ? String(data.summary).slice(0, 140) : null,
+          state: safeState,
+        });
+        sendJson(res, 200, { ok: true, group: groupNum, state: safeState });
+      },
+      2 * 1024 * 1024
+    );
+    return;
+  }
+
+  // --- SHARED FOG OF WAR INCREMENTAL REVEAL ---
+  if (pathname === "/api/group/fog" && req.method === "POST") {
+    readJsonBody(
+      req,
+      (data, err) => {
+        if (err || !data || !Array.isArray(data.reveals)) {
+          sendJson(res, 400, { ok: false, error: err || "Bad request" });
+          return;
+        }
+        const groupNum = normalizeGroupId(data.group);
+        const current = getGroupState(groupNum);
+        const added = appendFogReveals(current, data.reveals);
+        if (added.length > 0) {
+          current.version = (current.version || 1) + 1;
+          current.updatedAt = Date.now();
+          scheduleSaveGroup(groupNum);
+          broadcast(groupNum, "fog_reveal", {
+            group: groupNum,
+            fromClientId: data.clientId || null,
+            reveals: added,
+          });
+        }
+        sendJson(res, 200, { ok: true, added: added.length, total: current.fogReveals.length });
+      },
+      256 * 1024
+    );
+    return;
+  }
+
+  // --- SHARED GROUP STATE RESET ---
+  if (pathname === "/api/group/reset" && req.method === "POST") {
+    readJsonBody(req, (data, err) => {
+      if (err || !data) {
+        sendJson(res, 400, { ok: false, error: err || "Bad request" });
+        return;
+      }
+      const groupNum = normalizeGroupId(data.group);
+      const fresh = createDefaultGroupState();
+      groupStates.set(groupNum, fresh);
+      scheduleSaveGroup(groupNum, true);
+      const safeFresh = sanitizeStateForClient(fresh);
+      broadcast(groupNum, "group_reset", {
+        group: groupNum,
+        fromClientId: data.clientId || null,
+        author: data.author ? String(data.author).slice(0, 32) : "Dirigente",
+        state: safeFresh,
+      });
+      sendJson(res, 200, { ok: true, group: groupNum, state: safeFresh });
     });
     return;
   }
@@ -107,12 +646,14 @@ const server = http.createServer((req, res) => {
         res.end("Bad request");
         return;
       }
-      const groupNum = String(data.group || "10");
+      const groupNum = normalizeGroupId(data.group);
       const room = getRoom(groupNum);
       room.players.set(data.id, {
         id: data.id,
         name: String(data.name || "Scout").slice(0, 24),
         branch: data.branch || "tropa",
+        avatarType: data.avatarType === "guia" ? "guia" : "scout",
+        role: data.role === "dirigente" ? "dirigente" : "joven",
         x: Number(data.x) || 0,
         y: Number(data.y) || 1.05,
         z: Number(data.z) || 0,
@@ -121,8 +662,7 @@ const server = http.createServer((req, res) => {
         lastSeen: Date.now(),
       });
       broadcast(groupNum, "roster", Array.from(room.players.values()));
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, count: room.players.size }));
+      sendJson(res, 200, { ok: true, count: room.players.size });
     });
     return;
   }
@@ -135,7 +675,7 @@ const server = http.createServer((req, res) => {
         res.end("Bad request");
         return;
       }
-      const groupNum = String(data.group || "10");
+      const groupNum = normalizeGroupId(data.group);
       broadcast(groupNum, "signal", {
         fromId: data.id,
         name: String(data.name || "Scout").slice(0, 24),
@@ -144,8 +684,7 @@ const server = http.createServer((req, res) => {
         z: Number(data.z) || 0,
         ts: Date.now(),
       });
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
+      sendJson(res, 200, { ok: true });
     });
     return;
   }
@@ -175,4 +714,5 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Misión Guía y Scout CR Live Server running on http://0.0.0.0:${PORT}`);
+  console.log(`Persistent Group Data Dir: ${DATA_DIR}`);
 });

@@ -12,6 +12,14 @@ import {
 } from "./data.js";
 import { createMinigamesController } from "./minigames.js";
 import { createCommunityController } from "./community.js";
+import { createZoneChallengesController } from "./zone_challenges.js";
+import {
+  isAudioMuted,
+  playClickPop,
+  playScoutWhistle,
+  playSuccessFanfare,
+  toggleAudioMute,
+} from "./audio.js";
 
 // Register Offline PWA Service Worker + Auto-update so phones NEVER stay stuck on an old cached UI!
 if ("serviceWorker" in navigator) {
@@ -86,6 +94,12 @@ let pendingEvidenceMediaData = null;
 let terrainBounds = null;
 let terrainMeshRoot = null;
 let neighborhoodGroup = new THREE.Group();
+let neighborhoodBuildings = [];
+let parkedVehiclesGroup = new THREE.Group();
+let trafficGroup = new THREE.Group();
+let streetDetailsGroup = new THREE.Group();
+const trafficVehicles = [];
+let trafficLanes = [];
 let mapCenter = new THREE.Vector3();
 let mapSize = new THREE.Vector3();
 let mapRadius = 21;
@@ -119,6 +133,28 @@ const entryModal = document.getElementById("entry-modal");
 const playerNameInput = document.getElementById("player-name-input");
 const groupNumberInput = document.getElementById("group-number-input");
 const entryBranchSelect = document.getElementById("entry-branch-select");
+const entryRoleSelect = document.getElementById("entry-role-select");
+const leaderPinGroup = document.getElementById("leader-pin-group");
+const leaderPinInput = document.getElementById("leader-pin-input");
+const avatarPickerEl = document.getElementById("avatar-picker");
+const scarfPrimaryInput = document.getElementById("scarf-primary-input");
+const scarfBorderInput = document.getElementById("scarf-border-input");
+const saveScarfBtn = document.getElementById("save-scarf-btn");
+const impactGridEl = document.getElementById("impact-grid");
+const copyImpactBtn = document.getElementById("copy-impact-btn");
+const bitacoraFiltersEl = document.getElementById("bitacora-filters");
+const bitacoraHintEl = document.getElementById("bitacora-hint");
+const toggleSoundBtn = document.getElementById("toggle-sound-btn");
+const settingsProfileSummaryEl = document.getElementById("settings-profile-summary");
+const settingsChangeProfileBtn = document.getElementById("settings-change-profile-btn");
+const settingsSoundBtn = document.getElementById("settings-sound-btn");
+const settingsFogBtn = document.getElementById("settings-fog-btn");
+const settingsFsBtn = document.getElementById("settings-fs-btn");
+const demoRolePillEl = document.getElementById("demo-role-pill");
+const demoToolsHintEl = document.getElementById("demo-tools-hint");
+const demoNextDayBtn = document.getElementById("demo-next-day-btn");
+const demoClearCooldownsBtn = document.getElementById("demo-clear-cooldowns-btn");
+let activeBitacoraFilter = "all";
 const liveStatusPillEl = document.getElementById("live-status-pill");
 const hudGroupTag = document.getElementById("hud-group-tag");
 const hudPlayerSubtitle = document.getElementById("hud-player-subtitle");
@@ -230,68 +266,151 @@ let isClickSprinting = false;
 let lastClickTime = 0;
 let playerLabelEl = null;
 let scarfMesh = null;
+let scarfBorderMesh = null;
 let playerAvatarMesh = null;
 
-function createScoutAvatar(colorHex, isSelf = false) {
+function getGroupScarfColors() {
+  const cfg = (state && state.groupConfig) || {};
+  return {
+    primary: cfg.scarfPrimary || "#16a34a",
+    border: cfg.scarfBorder || "#facc15",
+  };
+}
+
+function createScoutAvatar(colorHex, isSelf = false, options = {}) {
+  const avatarType = options.avatarType === "guia" ? "guia" : "scout";
+  const isDirigente = options.role === "dirigente";
+  const scarfPrimaryColor = options.scarfPrimary || colorHex || 0x16a34a;
+  const scarfBorderColor = options.scarfBorder || 0xfacc15;
+
   const g = new THREE.Group();
   const body = new THREE.Group();
   g.add(body);
 
+  // Official Guías y Scouts de Costa Rica institutional blue (#0033A0)
+  const officialBlue = 0x0033a0;
+  const guideLightGray = 0xd1d5db;
+  const navyPants = 0x1e293b;
+
   // Legs (pivoted at hip for walking stride)
-  const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
-  const legGeo = new THREE.BoxGeometry(0.2, 0.48, 0.2);
+  const legMat = new THREE.MeshStandardMaterial({
+    color: avatarType === "guia" ? 0x334155 : navyPants,
+    roughness: 0.85,
+  });
+  const legGeo = new THREE.BoxGeometry(0.19, 0.48, 0.19);
   legGeo.translate(0, -0.24, 0);
 
   const legL = new THREE.Mesh(legGeo, legMat);
-  legL.position.set(-0.14, 0.5, 0);
+  legL.position.set(-0.13, 0.5, 0);
   legL.castShadow = true;
 
   const legR = new THREE.Mesh(legGeo, legMat);
-  legR.position.set(0.14, 0.5, 0);
+  legR.position.set(0.13, 0.5, 0);
   legR.castShadow = true;
   body.add(legL, legR);
 
-  // Uniform shirt (khaki/olive)
+  // Guía official culotte / skirt detail
+  if (avatarType === "guia") {
+    const skirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.34, 0.28, 12),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 })
+    );
+    skirt.position.y = 0.48;
+    skirt.castShadow = true;
+    body.add(skirt);
+  }
+
+  // Official Uniform Shirt / Blouse (Azul Institucional CR #0033A0)
   const torso = new THREE.Mesh(
-    new THREE.BoxGeometry(0.52, 0.62, 0.32),
-    new THREE.MeshStandardMaterial({ color: 0xc4a97d, roughness: 0.8 })
+    new THREE.BoxGeometry(avatarType === "guia" ? 0.48 : 0.52, 0.6, 0.3),
+    new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.72 })
   );
   torso.position.y = 0.82;
   torso.castShadow = true;
   body.add(torso);
 
+  // Collar / Chest pocket detail (light gray trim for Guía, brass/blue pockets for Scout)
+  if (avatarType === "guia") {
+    const collarTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.1, 0.32),
+      new THREE.MeshStandardMaterial({ color: guideLightGray, roughness: 0.7 })
+    );
+    collarTrim.position.set(0, 1.07, 0.01);
+    body.add(collarTrim);
+  } else {
+    const pocketMat = new THREE.MeshStandardMaterial({ color: 0x00267a, roughness: 0.75 });
+    const pL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.04), pocketMat);
+    pL.position.set(-0.13, 0.84, 0.16);
+    const pR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.04), pocketMat);
+    pR.position.set(0.13, 0.84, 0.16);
+    body.add(pL, pR);
+  }
+
+  // Belt
+  const belt = new THREE.Mesh(
+    new THREE.BoxGeometry(0.53, 0.07, 0.33),
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6 })
+  );
+  belt.position.y = 0.56;
+  body.add(belt);
+
   // Arms (pivoted at shoulder)
-  const armMat = new THREE.MeshStandardMaterial({ color: 0xc4a97d, roughness: 0.8 });
-  const armGeo = new THREE.BoxGeometry(0.16, 0.46, 0.16);
+  const armMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.74 });
+  const armGeo = new THREE.BoxGeometry(0.15, 0.45, 0.15);
   armGeo.translate(0, -0.2, 0);
 
   const armL = new THREE.Mesh(armGeo, armMat);
-  armL.position.set(-0.34, 1.04, 0);
+  armL.position.set(avatarType === "guia" ? -0.32 : -0.34, 1.04, 0);
   armL.castShadow = true;
 
   const armR = new THREE.Mesh(armGeo, armMat);
-  armR.position.set(0.34, 1.04, 0);
+  armR.position.set(avatarType === "guia" ? 0.32 : 0.34, 1.04, 0);
   armR.castShadow = true;
   body.add(armL, armR);
 
   // Scout backpack (mochila)
   const pack = new THREE.Mesh(
-    new THREE.BoxGeometry(0.4, 0.48, 0.22),
-    new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.9 })
+    new THREE.BoxGeometry(0.38, 0.46, 0.22),
+    new THREE.MeshStandardMaterial({ color: avatarType === "guia" ? 0x1d4ed8 : 0x3f6212, roughness: 0.88 })
   );
   pack.position.set(0, 0.86, -0.24);
   pack.castShadow = true;
   body.add(pack);
 
-  // Branch neckerchief (pañoleta)
-  const scarf = new THREE.Mesh(
-    new THREE.ConeGeometry(0.32, 0.36, 4),
-    new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6 })
+  // Official Group Neckerchief (Pañoleta bicapa: borde + color principal)
+  const scarfBorder = new THREE.Mesh(
+    new THREE.ConeGeometry(0.35, 0.39, 4),
+    new THREE.MeshStandardMaterial({ color: scarfBorderColor, roughness: 0.55 })
   );
-  scarf.position.set(0, 1.02, 0.12);
+  scarfBorder.position.set(0, 1.01, 0.115);
+  scarfBorder.rotation.x = Math.PI;
+  body.add(scarfBorder);
+
+  const scarf = new THREE.Mesh(
+    new THREE.ConeGeometry(0.28, 0.33, 4),
+    new THREE.MeshStandardMaterial({ color: scarfPrimaryColor, roughness: 0.55 })
+  );
+  scarf.position.set(0, 1.03, 0.135);
   scarf.rotation.x = Math.PI;
   body.add(scarf);
-  if (isSelf) scarfMesh = scarf;
+
+  // Woggle / Turco (golden ring for Dirigente, brown leather for youth)
+  const woggle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.06, 0.022, 8, 12),
+    new THREE.MeshStandardMaterial({
+      color: isDirigente ? 0xfbbf24 : 0x78350f,
+      metalness: isDirigente ? 0.65 : 0.1,
+      roughness: 0.4,
+    })
+  );
+  woggle.position.set(0, 1.04, 0.2);
+  woggle.rotation.x = Math.PI / 2;
+  body.add(woggle);
+
+  if (isSelf) {
+    scarfMesh = scarf;
+    scarfBorderMesh = scarfBorder;
+  }
 
   // Head
   const head = new THREE.Mesh(
@@ -302,21 +421,56 @@ function createScoutAvatar(colorHex, isSelf = false) {
   head.castShadow = true;
   body.add(head);
 
-  // Scout hat (sombrero)
-  const hatMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.85 });
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.05, 16), hatMat);
-  brim.position.y = 1.54;
-  brim.castShadow = true;
-  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.21, 16), hatMat);
-  crown.position.y = 1.66;
-  crown.castShadow = true;
-  body.add(brim, crown);
+  if (avatarType === "guia") {
+    // Guía hairstyle (ponytail) + Official Guía Beret (Boina azul + emblema dorado)
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.85 });
+    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), hairMat);
+    hairBack.position.set(0, 1.37, -0.07);
+    body.add(hairBack);
 
-  // Selection ring underneath (Age of Empires style)
+    const ponytail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 10), hairMat);
+    ponytail.position.set(0, 1.24, -0.24);
+    ponytail.rotation.x = -0.35;
+    ponytail.castShadow = true;
+    body.add(ponytail);
+
+    const beret = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.23, 0.12, 16),
+      new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.7 })
+    );
+    beret.position.set(0.03, 1.56, -0.01);
+    beret.rotation.z = -0.14;
+    beret.castShadow = true;
+    body.add(beret);
+
+    const emblem = new THREE.Mesh(
+      new THREE.SphereGeometry(0.05, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.5, roughness: 0.3 })
+    );
+    emblem.position.set(0.02, 1.56, 0.22);
+    body.add(emblem);
+  } else {
+    // Scout classic wide-brim campaign hat (Sombrero Scout)
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.85 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.05, 16), hatMat);
+    brim.position.y = 1.54;
+    brim.castShadow = true;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.21, 16), hatMat);
+    crown.position.y = 1.66;
+    crown.castShadow = true;
+    const hatBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.245, 0.245, 0.045, 16),
+      new THREE.MeshStandardMaterial({ color: isDirigente ? 0xfbbf24 : 0x0033a0, roughness: 0.5 })
+    );
+    hatBand.position.y = 1.58;
+    body.add(brim, crown, hatBand);
+  }
+
+  // Selection ring underneath (Age of Empires style — gold for Dirigente/Self, sky blue for peers)
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.46, 0.62, 24),
     new THREE.MeshBasicMaterial({
-      color: isSelf ? 0xf59e0b : 0x38bdf8,
+      color: isDirigente ? 0xfbbf24 : isSelf ? 0xf59e0b : 0x38bdf8,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.9,
@@ -327,8 +481,50 @@ function createScoutAvatar(colorHex, isSelf = false) {
   g.add(ring);
 
   g.scale.setScalar(AVATAR_SCALE);
-  g.userData = { body, legL, legR, armL, armR, ring, walkPhase: 0 };
+  g.userData = {
+    body,
+    legL,
+    legR,
+    armL,
+    armR,
+    ring,
+    scarf,
+    scarfBorder,
+    avatarType,
+    role: isDirigente ? "dirigente" : "joven",
+    walkPhase: 0,
+  };
   return g;
+}
+
+function rebuildPlayerAvatar() {
+  if (playerAvatarMesh) {
+    playerGroup.remove(playerAvatarMesh);
+  }
+  const scarfColors = getGroupScarfColors();
+  playerAvatarMesh = createScoutAvatar(BRANCH_COLORS[session.branch], true, {
+    avatarType: session.avatarType || "scout",
+    role: session.role || "joven",
+    scarfPrimary: scarfColors.primary,
+    scarfBorder: scarfColors.border,
+  });
+  playerGroup.add(playerAvatarMesh);
+}
+
+function applyGroupScarfColorsToAllAvatars() {
+  const { primary, border } = getGroupScarfColors();
+  const updateAvatarScarf = (av) => {
+    if (!av || !av.userData) return;
+    if (av.userData.scarf && av.userData.scarf.material) {
+      av.userData.scarf.material.color.set(primary);
+    }
+    if (av.userData.scarfBorder && av.userData.scarfBorder.material) {
+      av.userData.scarfBorder.material.color.set(border);
+    }
+  };
+  updateAvatarScarf(playerAvatarMesh);
+  peerActors.forEach((p) => updateAvatarScarf(p.mesh));
+  remotePlayers.forEach((rp) => updateAvatarScarf(rp.mesh));
 }
 
 function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
@@ -356,8 +552,7 @@ function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
   }
 }
 
-playerAvatarMesh = createScoutAvatar(BRANCH_COLORS[session.branch], true);
-playerGroup.add(playerAvatarMesh);
+rebuildPlayerAvatar();
 scene.add(playerGroup);
 
 // Click-to-move destination indicator
@@ -476,9 +671,10 @@ function buildNavigationGrid(rootObj) {
       const maxGz = Math.min(NAV_RES - 1, Math.ceil(Math.max(g0z, g1z, g2z)));
 
       const onBlvd = isOnBoulevard(cx, cz, 0.72);
-      // Keep the Boulevard freely crossable (don't turn its tree row into a solid wall)
-      const isObstacle = triMaxY > OBSTACLE_HEIGHT_THRESHOLD && !onBlvd;
-      const isRoad = !isObstacle && triMaxY >= ROAD_MIN_Y && !isInCentralPark(cx, cz);
+      const inCentralPark = isInCentralPark(cx, cz);
+      // Keep the Boulevard & Parque El Bosque tree canopies freely walkable underneath!
+      const isObstacle = triMaxY > OBSTACLE_HEIGHT_THRESHOLD && !onBlvd && !inCentralPark;
+      const isRoad = !isObstacle && triMaxY >= ROAD_MIN_Y && !inCentralPark;
       const smallTri = maxGx - minGx <= 1 && maxGz - minGz <= 1;
 
       for (let gz = minGz; gz <= maxGz; gz++) {
@@ -491,7 +687,7 @@ function buildNavigationGrid(rootObj) {
             obstacleGrid[idx] = 1;
           } else {
             if (isRoad) roadGrid[idx] = 1;
-            const cappedY = onBlvd ? Math.min(triAvgY, 1.2) : triAvgY;
+            const cappedY = onBlvd || inCentralPark ? Math.min(triAvgY, 1.18) : triAvgY;
             if (cappedY > groundHeightGrid[idx]) {
               groundHeightGrid[idx] = cappedY;
             }
@@ -692,9 +888,49 @@ function populateCostaRicanTrees() {
     }
   }
 
+  // 3) Lush green corridor along Río Tiribí / Quebrada Méndez (southwest & outer green rim)
+  const rimStep = 1.25;
+  for (let wx = mapCenter.x - mapRadius * 0.94; wx <= mapCenter.x + mapRadius * 0.94; wx += rimStep) {
+    for (let wz = mapCenter.z - mapRadius * 0.94; wz <= mapCenter.z + mapRadius * 0.94; wz += rimStep) {
+      const jx = wx + (rng() - 0.5) * 0.7;
+      const jz = wz + (rng() - 0.5) * 0.7;
+      const dist = Math.hypot(jx - mapCenter.x, jz - mapCenter.z);
+      if (dist < mapRadius * 0.80 || dist > mapRadius * 0.94) continue;
+      if (isInAnyPark(jx, jz) || isNearRoad(jx, jz, 0.34)) continue;
+
+      const { gx, gz } = worldToNavGrid(jx, jz);
+      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
+      const idx = gz * NAV_RES + gx;
+      if (obstacleGrid[idx] === 1 || roadGrid[idx] === 1) continue;
+
+      // Extra lush density on the south/west Río Tiribí & Quebrada Méndez side
+      const isRiverSide = jz > mapCenter.z + 2.0 || jx < mapCenter.x - 4.0;
+      if (rng() > (isRiverSide ? 0.62 : 0.28)) continue;
+
+      const speciesRoll = rng();
+      const species =
+        speciesRoll < 0.38
+          ? "ficus"
+          : speciesRoll < 0.68
+            ? "roble_sabana"
+            : speciesRoll < 0.88
+              ? "poro"
+              : "cipres";
+      trees.push({
+        x: jx,
+        y: getWalkableGroundY(jx, jz),
+        z: jz,
+        species,
+        scale: 0.95 + rng() * 0.45,
+      });
+    }
+  }
+
   if (trees.length === 0) return;
 
-  const trunkGeo = new THREE.CylinderGeometry(0.032, 0.052, 0.52, 7);
+  // Realistic Costa Rican tree scale: taller than 1-story houses (~0.30), framing 2-story (~0.55),
+  // with clean trunk headroom so the player avatar (~0.17) walks comfortably underneath canopies!
+  const trunkGeo = new THREE.CylinderGeometry(0.022, 0.036, 0.34, 7);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4c35, roughness: 0.92 });
   const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
   trunkMesh.castShadow = true;
@@ -703,18 +939,18 @@ function populateCostaRicanTrees() {
   const cipresTrees = trees.filter((t) => t.species === "cipres");
   const floweringTrees = trees.filter((t) => t.species === "roble_sabana" || t.species === "poro");
 
-  const canopyGeo = new THREE.DodecahedronGeometry(0.28, 1);
+  const canopyGeo = new THREE.DodecahedronGeometry(0.19, 1);
   const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
   const canopyMesh = broadTrees.length > 0 ? new THREE.InstancedMesh(canopyGeo, canopyMat, broadTrees.length) : null;
   if (canopyMesh) canopyMesh.castShadow = true;
 
-  const cipresGeo = new THREE.ConeGeometry(0.18, 0.62, 8);
+  const cipresGeo = new THREE.ConeGeometry(0.12, 0.42, 8);
   const cipresMat = new THREE.MeshStandardMaterial({ color: 0x1e5631, roughness: 0.88 });
   const cipresMesh = cipresTrees.length > 0 ? new THREE.InstancedMesh(cipresGeo, cipresMat, cipresTrees.length) : null;
   if (cipresMesh) cipresMesh.castShadow = true;
 
   // Blossom crown accents for Roble de Sabana (pink/white) and Poró (coral-orange)
-  const blossomGeo = new THREE.DodecahedronGeometry(0.19, 0);
+  const blossomGeo = new THREE.DodecahedronGeometry(0.13, 0);
   const blossomMat = new THREE.MeshStandardMaterial({ roughness: 0.75 });
   const blossomMesh = floweringTrees.length > 0 ? new THREE.InstancedMesh(blossomGeo, blossomMat, floweringTrees.length) : null;
 
@@ -725,22 +961,23 @@ function populateCostaRicanTrees() {
   let fIdx = 0;
 
   trees.forEach((t, i) => {
-    const h = 0.52 * t.scale;
+    const s = t.scale * 0.9;
+    const h = 0.34 * s;
     tDummy.position.set(t.x, t.y + h * 0.5, t.z);
     tDummy.rotation.set(0, rng() * Math.PI * 2, 0);
-    tDummy.scale.set(t.scale, t.scale, t.scale);
+    tDummy.scale.set(s, s, s);
     tDummy.updateMatrix();
     trunkMesh.setMatrixAt(i, tDummy.matrix);
 
     if (t.species === "cipres" && cipresMesh) {
       tDummy.position.set(t.x, t.y + h * 0.95, t.z);
-      tDummy.scale.set(t.scale, t.scale * 1.15, t.scale);
+      tDummy.scale.set(s, s * 1.12, s);
       tDummy.updateMatrix();
       cipresMesh.setMatrixAt(cIdx++, tDummy.matrix);
     } else if (canopyMesh) {
-      const widen = t.species === "ficus" ? 1.32 : 1.05;
-      tDummy.position.set(t.x, t.y + h + 0.12 * t.scale, t.z);
-      tDummy.scale.set(t.scale * widen, t.scale * 0.78, t.scale * widen);
+      const widen = t.species === "ficus" ? 1.25 : 1.04;
+      tDummy.position.set(t.x, t.y + h + 0.08 * s, t.z);
+      tDummy.scale.set(s * widen, s * 0.78, s * widen);
       tDummy.updateMatrix();
       canopyMesh.setMatrixAt(bIdx, tDummy.matrix);
 
@@ -751,8 +988,8 @@ function populateCostaRicanTrees() {
       bIdx++;
 
       if (blossomMesh && (t.species === "roble_sabana" || t.species === "poro")) {
-        tDummy.position.set(t.x + 0.04 * t.scale, t.y + h + 0.29 * t.scale, t.z - 0.03 * t.scale);
-        tDummy.scale.set(t.scale * 1.15, t.scale * 0.7, t.scale * 1.15);
+        tDummy.position.set(t.x + 0.025 * s, t.y + h + 0.19 * s, t.z - 0.02 * s);
+        tDummy.scale.set(s * 1.12, s * 0.68, s * 1.12);
         tDummy.updateMatrix();
         blossomMesh.setMatrixAt(fIdx, tDummy.matrix);
         // Roble de Sabana: vibrant pink/white blossoms; Poró: bright coral-red blossoms
@@ -855,32 +1092,237 @@ function stampBuildingObstacle(wx, wz, halfW, halfD) {
   }
 }
 
+function createWallPlasterTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+
+  // Warm near-white base so InstancedMesh instanceColor tints walls cleanly
+  ctx.fillStyle = "#f4f3ef";
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Subtle Costa Rican stucco / repello plaster grain
+  for (let y = 0; y < 128; y += 2) {
+    for (let x = 0; x < 128; x += 2) {
+      const n = ((x * 37 + y * 91) ^ (x * 13)) & 15;
+      if (n < 4) {
+        ctx.fillStyle = "rgba(0,0,0,0.03)";
+        ctx.fillRect(x, y, 2, 2);
+      } else if (n > 13) {
+        ctx.fillStyle = "rgba(255,255,255,0.04)";
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+  }
+
+  // Subtle shadow band right below the roof eaves (top 8%)
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 12);
+  topGrad.addColorStop(0, "rgba(20, 20, 25, 0.16)");
+  topGrad.addColorStop(1, "rgba(20, 20, 25, 0)");
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(0, 0, 128, 12);
+
+  // Concrete bottom plinth (zócalo) along bottom 16% of wall
+  ctx.fillStyle = "#d5d3cd";
+  ctx.fillRect(0, 108, 128, 20);
+  ctx.fillStyle = "rgba(0,0,0,0.12)";
+  ctx.fillRect(0, 107, 128, 2);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function createRoofCorrugatedTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#eeeeee";
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Corrugated zinc / tile ribs running down the roof slope
+  for (let x = 0; x < 128; x += 8) {
+    ctx.fillStyle = "rgba(0,0,0,0.13)";
+    ctx.fillRect(x, 0, 2, 128);
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    ctx.fillRect(x + 2, 0, 2, 128);
+  }
+  // Subtle horizontal sheet/tile overlap lines
+  for (let y = 0; y < 128; y += 24) {
+    ctx.fillStyle = "rgba(0,0,0,0.08)";
+    ctx.fillRect(0, y, 128, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+function createGarageDoorTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#e8ecf0";
+  ctx.fillRect(0, 0, 64, 64);
+
+  // Horizontal rolling-shutter / sectional garage door slats
+  for (let y = 0; y < 64; y += 8) {
+    ctx.fillStyle = "rgba(30, 41, 59, 0.22)";
+    ctx.fillRect(0, y, 64, 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.32)";
+    ctx.fillRect(0, y + 2, 64, 1);
+  }
+  // Subtle recessed handle near bottom center
+  ctx.fillStyle = "rgba(30, 41, 59, 0.45)";
+  ctx.fillRect(26, 48, 12, 3);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createGableRoofGeometry() {
+  const hw = 0.535;
+  const hd = 0.535;
+  const positions = [];
+  const uvs = [];
+  const pushTri = (a, b, c, ua, ub, uc) => {
+    positions.push(...a, ...b, ...c);
+    uvs.push(...ua, ...ub, ...uc);
+  };
+  const pushQuad = (a, b, c, d) => {
+    pushTri(a, b, c, [0, 0], [1, 0], [1, 1]);
+    pushTri(a, c, d, [0, 0], [1, 1], [0, 1]);
+  };
+
+  // Front slope (+Z)
+  pushQuad([-hw, 0, hd], [hw, 0, hd], [hw, 1, 0], [-hw, 1, 0]);
+  // Back slope (-Z)
+  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-hw, 1, 0], [hw, 1, 0]);
+  // Right gable (+X)
+  pushTri([hw, 0, hd], [hw, 0, -hd], [hw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
+  // Left gable (-X)
+  pushTri([-hw, 0, -hd], [-hw, 0, hd], [-hw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
+  // Bottom cap (-Y)
+  pushQuad([-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createShedRoofGeometry() {
+  const hw = 0.535;
+  const hd = 0.535;
+  const fH = 0.24;
+  const bH = 1.0;
+  const positions = [];
+  const uvs = [];
+  const pushTri = (a, b, c, ua, ub, uc) => {
+    positions.push(...a, ...b, ...c);
+    uvs.push(...ua, ...ub, ...uc);
+  };
+  const pushQuad = (a, b, c, d) => {
+    pushTri(a, b, c, [0, 0], [1, 0], [1, 1]);
+    pushTri(a, c, d, [0, 0], [1, 1], [0, 1]);
+  };
+
+  // Sloped top facing street (+Z is lower, -Z is higher)
+  pushQuad([-hw, fH, hd], [hw, fH, hd], [hw, bH, -hd], [-hw, bH, -hd]);
+  // Front fascia (+Z)
+  pushQuad([-hw, 0, hd], [hw, 0, hd], [hw, fH, hd], [-hw, fH, hd]);
+  // Back fascia (-Z)
+  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-hw, bH, -hd], [hw, bH, -hd]);
+  // Right side (+X)
+  pushQuad([hw, 0, hd], [hw, 0, -hd], [hw, bH, -hd], [hw, fH, hd]);
+  // Left side (-X)
+  pushQuad([-hw, 0, -hd], [-hw, 0, hd], [-hw, fH, hd], [-hw, bH, -hd]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createHipRoofGeometry() {
+  const hw = 0.535;
+  const hd = 0.535;
+  const rw = 0.24;
+  const positions = [];
+  const uvs = [];
+  const pushTri = (a, b, c, ua, ub, uc) => {
+    positions.push(...a, ...b, ...c);
+    uvs.push(...ua, ...ub, ...uc);
+  };
+  const pushQuad = (a, b, c, d) => {
+    pushTri(a, b, c, [0, 0], [1, 0], [1, 1]);
+    pushTri(a, c, d, [0, 0], [1, 1], [0, 1]);
+  };
+
+  // Front trapezoid (+Z)
+  pushQuad([-hw, 0, hd], [hw, 0, hd], [rw, 1, 0], [-rw, 1, 0]);
+  // Back trapezoid (-Z)
+  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-rw, 1, 0], [rw, 1, 0]);
+  // Right triangle (+X)
+  pushTri([hw, 0, hd], [hw, 0, -hd], [rw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
+  // Left triangle (-X)
+  pushTri([-hw, 0, -hd], [-hw, 0, hd], [-rw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
+  // Bottom cap (-Y)
+  pushQuad([-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function populateNeighborhoodBuildings() {
   const rng = createSeededRng(42010);
   const buildings = [];
+  const gapPatios = [];
 
-  // Align entire urban lot grid to the exact El Bosque street angle (~13.2 deg)
-  // so every row of houses runs DEAD PARALLEL to the streets and fills entire blocks wall-to-wall!
-  const STREET_ANGLE = 0.23; // ~13.2 degrees matching El Bosque's N-S & E-W street grid
+  // Align urban lot grid to the exact El Bosque street angle (~13.2 deg)
+  const STREET_ANGLE = 0.23;
   const cosA = Math.cos(STREET_ANGLE);
   const sinA = Math.sin(STREET_ANGLE);
-  const step = 0.44; // Finer street-aligned lot grid so even narrow corners get filled!
+  const step = 0.44;
   const maxR = mapRadius * 0.87;
 
-  // Snapshot original terrain obstacles so adjacent row-houses don't block each other during placement
+  // Snapshot original terrain obstacles so adjacent houses don't block each other during placement
   const origObstacles = new Uint8Array(obstacleGrid);
+
+  function gridToWorld(u, v) {
+    return {
+      x: mapCenter.x + u * cosA - v * sinA,
+      z: mapCenter.z + u * sinA + v * cosA,
+    };
+  }
 
   function isPointFreeForExpand(px, pz) {
     if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > maxR) return false;
-    if (isInAnyPark(px, pz) || isOnBoulevard(px, pz, 0.98) || isInMiniPlanche(px, pz, 0.35)) return false;
-    if (isNearRoad(px, pz, 0.1)) return false; // Preserve generous wider street & sidewalk clearance!
+    if (isInAnyPark(px, pz) || isOnBoulevard(px, pz, 0.96) || isInMiniPlanche(px, pz, 0.35)) return false;
+    if (isNearRoad(px, pz, 0.075)) return false;
     const { gx, gz } = worldToNavGrid(px, pz);
     if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
     const idx = gz * NAV_RES + gx;
     return origObstacles[idx] === 0 && parkGrid[idx] === 0 && roadGrid[idx] === 0;
   }
 
-  function isRotatedLotClear(wx, wz, halfW, halfD, roadMargin = 0.015) {
+  function isRotatedLotClear(wx, wz, halfW, halfD, roadMargin = 0.065) {
     const testOffsets = [
       [0, 0],
       [halfW, 0], [-halfW, 0], [0, halfD], [0, -halfD],
@@ -917,13 +1359,55 @@ function populateNeighborhoodBuildings() {
     return true;
   }
 
-  // Measure how far an edge building can stretch toward an adjacent street curb (up to maxExtra)
-  function measureEdgeStretch(wx, wz, dirU, dirV, startDist, maxExtra = 0.34) {
+  // Cast rays in all 4 street-aligned directions to orient each house's facade toward the nearest street
+  function detectStreetFacing(wx, wz) {
+    const dirs = [
+      { name: "+V", du: 0, dv: 1, rotY: -STREET_ANGLE, axisU: false },
+      { name: "-V", du: 0, dv: -1, rotY: -STREET_ANGLE + Math.PI, axisU: false },
+      { name: "+U", du: 1, dv: 0, rotY: -STREET_ANGLE + Math.PI * 0.5, axisU: true },
+      { name: "-U", du: -1, dv: 0, rotY: -STREET_ANGLE - Math.PI * 0.5, axisU: true },
+    ];
+    let bestU = 99;
+    let bestV = 99;
+    let bestDir = dirs[0];
+    let bestDist = 99;
+
+    for (const d of dirs) {
+      let hitDist = 99;
+      for (let dist = 0.22; dist <= 2.6; dist += 0.12) {
+        const lu = d.du * dist;
+        const lv = d.dv * dist;
+        const px = wx + lu * cosA - lv * sinA;
+        const pz = wz + lu * sinA + lv * cosA;
+        const { gx, gz } = worldToNavGrid(px, pz);
+        if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) break;
+        if (roadGrid[gz * NAV_RES + gx] === 1) {
+          hitDist = dist;
+          break;
+        }
+      }
+      if (d.axisU) bestU = Math.min(bestU, hitDist);
+      else bestV = Math.min(bestV, hitDist);
+      if (hitDist < bestDist) {
+        bestDist = hitDist;
+        bestDir = d;
+      }
+    }
+
+    return {
+      frontDir: bestDir.name,
+      facingRotY: bestDir.rotY,
+      axisU: bestDir.axisU,
+      distToRoad: bestDist,
+      isCorner: bestU < 1.15 && bestV < 1.15,
+    };
+  }
+
+  function measureEdgeStretch(wx, wz, dirU, dirV, startDist, maxExtra = 0.38) {
     let extra = 0;
     const inc = 0.04;
     while (extra + inc <= maxExtra) {
       const dist = startDist + extra + inc;
-      // Sample 3 points along the advancing edge so we never clip a street or corner
       let ok = true;
       for (const perp of [-0.14, 0, 0.14]) {
         const lu = dirU * dist - dirV * perp;
@@ -942,7 +1426,6 @@ function populateNeighborhoodBuildings() {
   }
 
   function stampRotatedBuilding(wx, wz, halfW, halfD) {
-    // Sample rotated footprint onto obstacleGrid for 100% solid collision
     const steps = 4;
     for (let su = -steps; su <= steps; su++) {
       for (let sv = -steps; sv <= steps; sv++) {
@@ -963,227 +1446,1600 @@ function populateNeighborhoodBuildings() {
     z: mapCenter.z + z.posRatio.z * mapSize.z,
   }));
 
-  // Track placed (iu, iv) grid slots so we only stretch outer-edge buildings toward streets!
-  const placedSlots = new Map();
+  function isNearZoneKeepout(wx, wz, pad = 0.56) {
+    for (let i = 0; i < zoneKeepout.length; i++) {
+      if (Math.hypot(wx - zoneKeepout[i].x, wz - zoneKeepout[i].z) < pad) return true;
+    }
+    return false;
+  }
+
+  // Pass 1: Collect valid candidate grid cells aligned to El Bosque streets
+  const validCells = new Map();
   const spanCount = Math.ceil((maxR * 1.15) / step);
 
   for (let iu = -spanCount; iu <= spanCount; iu++) {
     for (let iv = -spanCount; iv <= spanCount; iv++) {
-      const u = iu * step;
-      const v = iv * step;
-      const wx = mapCenter.x + u * cosA - v * sinA;
-      const wz = mapCenter.z + u * sinA + v * cosA;
-
+      const { x: wx, z: wz } = gridToWorld(iu * step, iv * step);
       if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > maxR) continue;
-      if (isInAnyPark(wx, wz) || isOnBoulevard(wx, wz, 0.95) || isInMiniPlanche(wx, wz, 0.35)) continue;
+      if (isInAnyPark(wx, wz) || isOnBoulevard(wx, wz, 0.94) || isInMiniPlanche(wx, wz, 0.35)) continue;
+      if (isNearZoneKeepout(wx, wz, 0.56)) continue;
+      if (!isRotatedLotClear(wx, wz, 0.18, 0.18, 0.065)) continue;
 
-      let nearZone = false;
-      for (let i = 0; i < zoneKeepout.length; i++) {
-        if (Math.hypot(wx - zoneKeepout[i].x, wz - zoneKeepout[i].z) < 0.58) {
-          nearZone = true;
-          break;
-        }
-      }
-      if (nearZone) continue;
-
-      if (!isRotatedLotClear(wx, wz, 0.19, 0.19, 0.095)) continue;
-
-      const nearStreet = isNearRoad(wx, wz, 0.55);
-      const roll = rng();
-
-      // Base full-lot footprint (0.455 on 0.44 grid -> wall-to-wall with zero gaps!)
-      let type = "house";
-      let w = 0.455;
-      let d = 0.455;
-      let h = 0.28 + rng() * 0.12;
-      let hasGarden = false;
-
-      if (nearStreet && roll > 0.88) {
-        type = "pulperia";
-        h = 0.36 + rng() * 0.08;
-      } else if (nearStreet && roll > 0.80) {
-        type = "soda";
-        h = 0.34 + rng() * 0.08;
-      } else if (nearStreet && roll > 0.73) {
-        type = "floristeria";
-        h = 0.32 + rng() * 0.06;
-      } else if (roll > 0.52) {
-        type = "two_story";
-        h = 0.52 + rng() * 0.22;
-      } else if (roll > 0.32) {
-        type = "house_garden";
-        d = 0.37;
-        h = 0.28 + rng() * 0.1;
-        hasGarden = true;
-      }
-
-      const baseY = getWalkableGroundY(wx, wz);
-      const bObj = { iu, iv, x: wx, y: baseY, z: wz, w, d, h, type, hasGarden, seed: rng(), rotY: -STREET_ANGLE };
-      buildings.push(bObj);
-      placedSlots.set(`${iu},${iv}`, bObj);
+      const facing = detectStreetFacing(wx, wz);
+      validCells.set(`${iu},${iv}`, { iu, iv, x: wx, z: wz, facing, claimed: false });
     }
   }
 
-  // Pass 2: Stretch outer-edge buildings flush to the sidewalk/curb so ZERO green border strips remain!
+  // Pass 2 (Option A1): Merge adjacent cells into varied lot sizes (2x2, 2x1, 1x2, 1x1)
+  const occupiedSlots = new Map();
+
+  for (const [, cell] of validCells) {
+    if (cell.claimed) continue;
+    const { iu, iv } = cell;
+    const kR = `${iu + 1},${iv}`;
+    const kD = `${iu},${iv + 1}`;
+    const kRD = `${iu + 1},${iv + 1}`;
+    const cR = validCells.get(kR);
+    const cD = validCells.get(kD);
+    const cRD = validCells.get(kRD);
+
+    let spanU = 1;
+    let spanV = 1;
+    const mergeRoll = rng();
+
+    if (
+      mergeRoll < 0.075 &&
+      cR && !cR.claimed &&
+      cD && !cD.claimed &&
+      cRD && !cRD.claimed
+    ) {
+      spanU = 2;
+      spanV = 2;
+    } else if (mergeRoll < 0.24 && cR && !cR.claimed && cR.facing.frontDir === cell.facing.frontDir) {
+      spanU = 2;
+      spanV = 1;
+    } else if (mergeRoll < 0.38 && cD && !cD.claimed && cD.facing.frontDir === cell.facing.frontDir) {
+      spanU = 1;
+      spanV = 2;
+    }
+
+    // Claim cells belonging to this lot
+    const cellsInLot = [];
+    for (let du = 0; du < spanU; du++) {
+      for (let dv = 0; dv < spanV; dv++) {
+        const c = validCells.get(`${iu + du},${iv + dv}`);
+        if (c) {
+          c.claimed = true;
+          cellsInLot.push(c);
+        }
+      }
+    }
+
+    // Center of merged lot
+    const centerU = (iu + (spanU - 1) * 0.5) * step;
+    const centerV = (iv + (spanV - 1) * 0.5) * step;
+    const { x: wx, z: wz } = gridToWorld(centerU, centerV);
+    const facing = detectStreetFacing(wx, wz);
+    const nearStreet = facing.distToRoad < 0.95;
+    const isMerged = spanU > 1 || spanV > 1;
+    const isBigBlock = spanU === 2 && spanV === 2;
+
+    // Assign one of 6 distinct Costa Rican archetypes (calibrated to real El Bosque satellite photo:
+    // predominantly 1-2 story pitched-roof houses, very few tall apartment blocks!)
+    const roll = rng();
+    let type = "casa_clasica";
+    let shopKind = null;
+    if ((isBigBlock && roll > 0.55) || (isMerged && nearStreet && roll > 0.92)) {
+      type = "apartamentos";
+    } else if ((facing.isCorner && roll > 0.35) || (nearStreet && roll > 0.86)) {
+      type = "comercio";
+      const sRoll = rng();
+      if (sRoll < 0.34) shopKind = "pulperia";
+      else if (sRoll < 0.62) shopKind = "soda";
+      else if (sRoll < 0.82) shopKind = "panaderia";
+      else shopKind = "floristeria";
+    } else if (nearStreet && roll < 0.27) {
+      type = "casa_jardin";
+    } else if (nearStreet && roll < 0.44) {
+      type = "casa_cochera";
+    } else if (roll > 0.72) {
+      type = "casa_dos_pisos";
+    } else if (!nearStreet && roll < 0.24) {
+      type = "casa_jardin";
+    } else {
+      type = "casa_clasica";
+    }
+
+    // Base lot footprint in (U, V) space (slight 0.015 overlap seals wall-to-wall seams)
+    const lotW_U = spanU * step + 0.015;
+    const lotD_V = spanV * step + 0.015;
+
+    let h = 0.28 + rng() * 0.11;
+    if (type === "apartamentos") h = 0.66 + rng() * 0.24;
+    else if (type === "casa_dos_pisos") h = 0.50 + rng() * 0.14;
+    else if (type === "comercio") h = 0.34 + rng() * 0.10;
+    else if (type === "casa_cochera") h = 0.29 + rng() * 0.08;
+    else if (type === "casa_jardin") h = 0.27 + rng() * 0.09;
+
+    const roofRoll = rng();
+    let roofStyle = "gable";
+    if (type === "apartamentos" || type === "comercio") {
+      roofStyle = "flat_parapet";
+    } else if (type === "casa_dos_pisos") {
+      roofStyle = roofRoll < 0.55 ? "shed" : "gable";
+    } else if (roofRoll < 0.42) {
+      roofStyle = "gable";
+    } else if (roofRoll < 0.76) {
+      roofStyle = "shed";
+    } else {
+      roofStyle = "hip";
+    }
+
+    // Keep house & storefront foundations flush with raised gray sidewalks (never sunken behind curbs!)
+    const baseY = Math.max(getWalkableGroundY(wx, wz), 1.135);
+    const bObj = {
+      iu,
+      iv,
+      spanU,
+      spanV,
+      x: wx,
+      y: baseY,
+      z: wz,
+      lotU: lotW_U,
+      lotV: lotD_V,
+      h,
+      type,
+      shopKind,
+      roofStyle,
+      facing,
+      facingRotY: facing.facingRotY,
+      hasGarden: type === "casa_jardin" || shopKind === "floristeria",
+      hasCarport: type === "casa_cochera",
+      carportPos: null,
+      seed: rng(),
+      seed2: rng(),
+    };
+
+    buildings.push(bObj);
+    for (let du = 0; du < spanU; du++) {
+      for (let dv = 0; dv < spanV; dv++) {
+        occupiedSlots.set(`${iu + du},${iv + dv}`, bObj);
+      }
+    }
+  }
+
+  // Pass 3: Stretch outer-edge lots flush to sidewalks/curbs so no dead border strips remain
   buildings.forEach((b) => {
-    const extPosU = !placedSlots.has(`${b.iu + 1},${b.iv}`) ? measureEdgeStretch(b.x, b.z, 1, 0, b.w * 0.5, 0.34) : 0;
-    const extNegU = !placedSlots.has(`${b.iu - 1},${b.iv}`) ? measureEdgeStretch(b.x, b.z, -1, 0, b.w * 0.5, 0.34) : 0;
-    const extPosV = !placedSlots.has(`${b.iu},${b.iv + 1}`) ? measureEdgeStretch(b.x, b.z, 0, 1, b.d * 0.5, 0.34) : 0;
-    const extNegV = !placedSlots.has(`${b.iu},${b.iv - 1}`) ? measureEdgeStretch(b.x, b.z, 0, -1, b.d * 0.5, 0.34) : 0;
+    let freePosU = true;
+    let freeNegU = true;
+    for (let dv = 0; dv < b.spanV; dv++) {
+      if (occupiedSlots.has(`${b.iu + b.spanU},${b.iv + dv}`)) freePosU = false;
+      if (occupiedSlots.has(`${b.iu - 1},${b.iv + dv}`)) freeNegU = false;
+    }
+    let freePosV = true;
+    let freeNegV = true;
+    for (let du = 0; du < b.spanU; du++) {
+      if (occupiedSlots.has(`${b.iu + du},${b.iv + b.spanV}`)) freePosV = false;
+      if (occupiedSlots.has(`${b.iu + du},${b.iv - 1}`)) freeNegV = false;
+    }
+
+    const extPosU = freePosU ? measureEdgeStretch(b.x, b.z, 1, 0, b.lotU * 0.5, 0.36) : 0;
+    const extNegU = freeNegU ? measureEdgeStretch(b.x, b.z, -1, 0, b.lotU * 0.5, 0.36) : 0;
+    const extPosV = freePosV ? measureEdgeStretch(b.x, b.z, 0, 1, b.lotV * 0.5, 0.36) : 0;
+    const extNegV = freeNegV ? measureEdgeStretch(b.x, b.z, 0, -1, b.lotV * 0.5, 0.36) : 0;
 
     const shiftU = (extPosU - extNegU) * 0.5;
     const shiftV = (extPosV - extNegV) * 0.5;
     b.x += shiftU * cosA - shiftV * sinA;
     b.z += shiftU * sinA + shiftV * cosA;
-    b.w += extPosU + extNegU;
-    b.d += extPosV + extNegV;
+    b.lotU += extPosU + extNegU;
+    b.lotV += extPosV + extNegV;
 
-    stampRotatedBuilding(b.x, b.z, b.w * 0.48, b.d * 0.48);
+    // Oriented local width (along street) & depth (front-to-back toward street +Z)
+    b.fw = b.facing.axisU ? b.lotV : b.lotU;
+    b.fd = b.facing.axisU ? b.lotU : b.lotV;
+
+    stampRotatedBuilding(b.x, b.z, b.lotU * 0.48, b.lotV * 0.48);
   });
+
+  // Pass 4 (Option A1): Fill leftover interior/corner gaps with walled patios, tapias & pocket green lots
+  for (let iu = -spanCount; iu <= spanCount; iu++) {
+    for (let iv = -spanCount; iv <= spanCount; iv++) {
+      if (occupiedSlots.has(`${iu},${iv}`)) continue;
+      // Only fill gaps that touch at least one existing building
+      const hasNeighbor =
+        occupiedSlots.has(`${iu + 1},${iv}`) ||
+        occupiedSlots.has(`${iu - 1},${iv}`) ||
+        occupiedSlots.has(`${iu},${iv + 1}`) ||
+        occupiedSlots.has(`${iu},${iv - 1}`);
+      if (!hasNeighbor) continue;
+
+      const { x: wx, z: wz } = gridToWorld(iu * step, iv * step);
+      if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > maxR) continue;
+      if (isInAnyPark(wx, wz) || isOnBoulevard(wx, wz, 0.94) || isInMiniPlanche(wx, wz, 0.35)) continue;
+      if (isNearZoneKeepout(wx, wz, 0.56)) continue;
+
+      const { gx, gz } = worldToNavGrid(wx, wz);
+      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
+      const idx = gz * NAV_RES + gx;
+      if (origObstacles[idx] === 1 || parkGrid[idx] === 1 || roadGrid[idx] === 1) continue;
+      if (isNearRoad(wx, wz, 0.08)) continue;
+
+      const baseY = Math.max(getWalkableGroundY(wx, wz), 1.13);
+      gapPatios.push({
+        x: wx,
+        y: baseY,
+        z: wz,
+        w: step * 0.98,
+        d: step * 0.98,
+        rotY: -STREET_ANGLE,
+        isGreen: rng() < 0.62,
+        hasTree: rng() < 0.55,
+        seed: rng(),
+      });
+    }
+  }
 
   if (buildings.length === 0) return;
 
-  const houseWalls = [0xf5ede0, 0xedd9bc, 0xdce8d5, 0xf2dfd5, 0xebf2f7, 0xf7f2ea, 0xeadbc7];
-  // Warm Costa Rican roof palette (terracotta, zinc red, cacao brown, forest-green zinc, warm ochre) — ZERO gray roofs!
-  const houseRoofs = [0xb8523a, 0xc25d3e, 0x9b2c2c, 0x7c5338, 0x2f6b4f, 0xb97a3d];
-  const twoStoryWalls = [0xebe5da, 0xf0e7d8, 0xe2e8f0, 0xf3eadc];
-  const twoStoryRoofs = [0x8b3a2b, 0x2c5e47, 0x7c4a2d, 0xa13d32];
+  // Save metadata for Phase 2 (doors/windows) & Phase 3 (parked cars in cocheras)
+  neighborhoodBuildings = buildings;
 
-  const wallGeo = new THREE.BoxGeometry(1, 1, 1);
-  const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.04 });
-  const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, buildings.length);
-  wallMesh.castShadow = true;
-  wallMesh.receiveShadow = true;
+  // Color palettes calibrated to real El Bosque (San Francisco de Dos Ríos) — varied Costa Rican facades!
+  const houseWalls = [
+    0xf6efe4, // warm cream
+    0xf5e5b8, // pastel yellow
+    0xf0d5c0, // soft peach terracotta
+    0xdbe9f2, // sky pastel blue
+    0xd8e9d9, // mint sage
+    0xebd9c0, // warm sand
+    0xf4e0d8, // dusty rose cream
+    0xf8f3eb, // bright stucco white
+    0xe6e1ee, // soft lavender gray
+    0xf2e4c9, // butter beige
+  ];
+  const twoStoryWalls = [0xefe8dd, 0xf3e4c6, 0xdde8f0, 0xf1d9cc, 0xdce9df, 0xebe4d8];
+  const twoStoryUpperWalls = [0xf8f4ec, 0xf4e8d2, 0xe8eff5, 0xf5e5db, 0xe6efe8];
+  const aptWalls = [0xeee8df, 0xe4e9ef, 0xf0e5d6, 0xe4ede8];
+  // Authentic El Bosque roofscape: terracotta/red-orange clay, rust-red, weathered light zinc, cacao brown & green zinc
+  const roofPalette = [0xc45638, 0xb8482f, 0xd06542, 0x9b302a, 0xcbd1d7, 0xb7c0c8, 0x7c5338, 0x2f6b4f, 0xb97a3d];
+  const flatRoofColors = [0x9ca3ab, 0x8e8982, 0x858e96];
+  const tapiaColors = [0xe8e2d6, 0xddd6c7, 0xece7dc];
+  const shrubColors = [0x2e7d32, 0x3b8c42, 0x43a047, 0x2a6f3d];
+  const flowerColors = [0xe11d48, 0xf59e0b, 0xec4899, 0xf97316, 0xa855f7];
+  const doorColors = [0x6b3e26, 0x5c3317, 0x2b4c6f, 0x7c2d12, 0x2f5a44, 0x475569, 0x8a4b2a];
+  const windowGlassColors = [0x1e3a5f, 0x234569, 0x274c72, 0x1b3454];
+  const windowFrameColors = [0xf8fafc, 0xf1f5f9, 0x334155, 0x57534e, 0x78350f];
+  const garageColors = [0xe2e8f0, 0xcbd5e1, 0xd9d2c5, 0x94a3b8, 0x64748b];
 
-  const roofGeo = new THREE.BoxGeometry(1.06, 0.055, 1.06);
-  const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.08 });
-  const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, buildings.length);
-  roofMesh.castShadow = true;
-  roofMesh.receiveShadow = true;
+  // Collect instanced element descriptors so every archetype renders in minimal draw calls
+  const wallBoxes = [];       // { x, y, z, sx, sy, sz, rotY, color }
+  const gableRoofs = [];      // { x, y, z, sx, sy, sz, rotY, color }
+  const shedRoofs = [];       // { x, y, z, sx, sy, sz, rotY, color }
+  const hipRoofs = [];        // { x, y, z, sx, sy, sz, rotY, color }
+  const flatSlabs = [];       // { x, y, z, sx, sy, sz, rotY, color }
+  const trimBoxes = [];       // { x, y, z, sx, sy, sz, rotY, color } (parapets, bands, pillars, signboards, tapias)
+  const awningBoxes = [];     // { x, y, z, sx, sy, sz, rotY, color }
+  const groundPads = [];      // { x, y, z, sx, sy, sz, rotY, color } (lawns, driveways, walkways, patios)
+  const foliageSpheres = [];  // { x, y, z, sx, sy, sz, rotY, color } (garden shrubs, flowers, backyard trees)
+  // Phase 2: 3D instanced doors, framed windows, garage doors & storefronts (Option C1 Hybrid)
+  const windowFrames = [];    // { x, y, z, sx, sy, sz, rotY, color }
+  const windowGlass = [];     // { x, y, z, sx, sy, sz, rotY, color }
+  const doorBoxes = [];       // { x, y, z, sx, sy, sz, rotY, color }
+  const garageDoorBoxes = []; // { x, y, z, sx, sy, sz, rotY, color }
 
-  const commercial = buildings.filter((b) => ["pulperia", "soda", "floristeria"].includes(b.type));
-  const awningGeo = new THREE.BoxGeometry(1.04, 0.055, 0.16);
-  const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.6 });
-  const awningMesh = commercial.length > 0 ? new THREE.InstancedMesh(awningGeo, awningMat, commercial.length) : null;
+  // Helper to convert local (lx, lz) in building's street-facing space into world (wx, wz)
+  function localToWorld(b, lx, lz) {
+    const c = Math.cos(b.facingRotY);
+    const s = Math.sin(b.facingRotY);
+    return {
+      x: b.x + lx * c + lz * s,
+      z: b.z - lx * s + lz * c,
+    };
+  }
 
-  const gardened = buildings.filter((b) => b.hasGarden || b.type === "floristeria");
-  const gardenGeo = new THREE.BoxGeometry(1.0, 0.04, 0.14);
-  const gardenMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
-  const gardenMesh = gardened.length > 0 ? new THREE.InstancedMesh(gardenGeo, gardenMat, gardened.length) : null;
-
-  const tall = buildings.filter((b) => b.type === "two_story");
-  const bandGeo = new THREE.BoxGeometry(1.02, 0.045, 1.02);
-  const bandMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
-  const bandMesh = tall.length > 0 ? new THREE.InstancedMesh(bandGeo, bandMat, tall.length) : null;
-
-  const mDummy = new THREE.Object3D();
-  const cTmp = new THREE.Color();
-  let cIdx = 0;
-  let gIdx = 0;
-  let tIdx = 0;
-
-  buildings.forEach((b, i) => {
-    const rY = b.rotY || 0;
-    const cR = Math.cos(-rY);
-    const sR = Math.sin(-rY);
-
-    mDummy.position.set(b.x, b.y + b.h * 0.5, b.z);
-    mDummy.rotation.set(0, rY, 0);
-    mDummy.scale.set(b.w, b.h, b.d);
-    mDummy.updateMatrix();
-    wallMesh.setMatrixAt(i, mDummy.matrix);
-
-    if (b.type === "two_story") {
-      cTmp.setHex(twoStoryWalls[Math.floor(b.seed * twoStoryWalls.length)]);
-    } else if (b.type === "pulperia") {
-      cTmp.setHex(0xfaf5e8);
-    } else if (b.type === "soda") {
-      cTmp.setHex(0xfef3c7);
-    } else if (b.type === "floristeria") {
-      cTmp.setHex(0xf0fdf4);
+  function pushRoof(b, cx, cz, baseY, sx, sz, roofH, style, color) {
+    if (style === "gable") {
+      gableRoofs.push({ x: cx, y: baseY, z: cz, sx, sy: roofH, sz, rotY: b.facingRotY, color });
+    } else if (style === "shed") {
+      shedRoofs.push({ x: cx, y: baseY, z: cz, sx, sy: roofH, sz, rotY: b.facingRotY, color });
+    } else if (style === "hip") {
+      hipRoofs.push({ x: cx, y: baseY, z: cz, sx, sy: roofH, sz, rotY: b.facingRotY, color });
     } else {
-      cTmp.setHex(houseWalls[Math.floor(b.seed * houseWalls.length)]);
+      flatSlabs.push({ x: cx, y: baseY + 0.02, z: cz, sx: sx * 1.03, sy: 0.04, sz: sz * 1.03, rotY: b.facingRotY, color });
     }
-    wallMesh.setColorAt(i, cTmp);
+  }
 
-    // Roof (aligned with street grid)
-    mDummy.position.set(b.x, b.y + b.h + 0.028, b.z);
-    mDummy.rotation.set(0, rY, 0);
-    mDummy.scale.set(b.w, 1, b.d);
-    mDummy.updateMatrix();
-    roofMesh.setMatrixAt(i, mDummy.matrix);
+  // Push a 3D framed window flush on a facade (localZ is the outer wall face; dirSign = +1 front, -1 back)
+  function pushWindow(b, lx, ly, localZ, w, h, dirSign = 1, frameColor = 0xf8fafc, glassColor = 0x1e3a5f) {
+    const fPos = localToWorld(b, lx, localZ + dirSign * 0.008);
+    const gPos = localToWorld(b, lx, localZ + dirSign * 0.013);
+    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.018, sy: h + 0.018, sz: 0.014, rotY: b.facingRotY, color: frameColor });
+    windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.010, rotY: b.facingRotY, color: glassColor });
+  }
 
-    if (b.type === "two_story") {
-      cTmp.setHex(twoStoryRoofs[Math.floor(b.seed * twoStoryRoofs.length)]);
-    } else if (b.type === "pulperia") {
-      cTmp.setHex(0x9b2c2c);
-    } else if (b.type === "soda") {
-      cTmp.setHex(0xb45309);
-    } else if (b.type === "floristeria") {
-      cTmp.setHex(0x2f6b4f);
-    } else {
-      cTmp.setHex(houseRoofs[Math.floor(b.seed * houseRoofs.length)]);
+  // Push a 3D framed window on a side wall (localX is side wall face; sideSign = +1 right, -1 left)
+  function pushSideWindow(b, localX, ly, lz, w, h, sideSign = 1, frameColor = 0xf8fafc, glassColor = 0x1e3a5f) {
+    const fPos = localToWorld(b, localX + sideSign * 0.008, lz);
+    const gPos = localToWorld(b, localX + sideSign * 0.013, lz);
+    const rot = b.facingRotY + Math.PI * 0.5;
+    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.016, sy: h + 0.016, sz: 0.014, rotY: rot, color: frameColor });
+    windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.010, rotY: rot, color: glassColor });
+  }
+
+  // Push a 3D entry door with clean frame & optional small entry awning (tejadillo)
+  function pushDoor(b, lx, baseY, localZ, w, h, doorColor = 0x6b3e26, frameColor = 0xf1f5f9, withCanopy = false, canopyColor = 0x7c5338) {
+    const fPos = localToWorld(b, lx, localZ + 0.007);
+    const dPos = localToWorld(b, lx, localZ + 0.012);
+    windowFrames.push({ x: fPos.x, y: baseY + h * 0.5, z: fPos.z, sx: w + 0.016, sy: h + 0.010, sz: 0.014, rotY: b.facingRotY, color: frameColor });
+    doorBoxes.push({ x: dPos.x, y: baseY + h * 0.5, z: dPos.z, sx: w, sy: h, sz: 0.012, rotY: b.facingRotY, color: doorColor });
+    if (withCanopy) {
+      const cPos = localToWorld(b, lx, localZ + 0.032);
+      trimBoxes.push({ x: cPos.x, y: baseY + h + 0.018, z: cPos.z, sx: w + 0.055, sy: 0.018, sz: 0.058, rotY: b.facingRotY, color: canopyColor });
     }
-    roofMesh.setColorAt(i, cTmp);
+  }
 
-    // Storefront awning (rotated along front facade)
-    if (awningMesh && ["pulperia", "soda", "floristeria"].includes(b.type)) {
-      const fOff = b.d * 0.51;
-      mDummy.position.set(b.x - fOff * sR, b.y + b.h * 0.68, b.z + fOff * cR);
-      mDummy.rotation.set(0, rY, 0);
-      mDummy.scale.set(b.w, 1, 1);
-      mDummy.updateMatrix();
-      awningMesh.setMatrixAt(cIdx, mDummy.matrix);
-      if (b.type === "pulperia") cTmp.setHex(b.seed > 0.5 ? 0x2563eb : 0xdc2626);
-      else if (b.type === "soda") cTmp.setHex(0xd97706);
-      else cTmp.setHex(0xdb2777);
-      awningMesh.setColorAt(cIdx, cTmp);
-      cIdx++;
-    }
+  // Push a corrugated metallic garage door (portón de cochera)
+  function pushGarageDoor(b, lx, baseY, localZ, w, h, color = 0xe2e8f0) {
+    const gPos = localToWorld(b, lx, localZ + 0.010);
+    garageDoorBoxes.push({ x: gPos.x, y: baseY + h * 0.5, z: gPos.z, sx: w, sy: h, sz: 0.016, rotY: b.facingRotY, color });
+  }
 
-    // Front garden strip or vibrant flower planters (rotated along front facade)
-    if (gardenMesh && (b.hasGarden || b.type === "floristeria")) {
-      const gOff = b.d * 0.5 + 0.05;
-      mDummy.position.set(b.x - gOff * sR, b.y + 0.02, b.z + gOff * cR);
-      mDummy.rotation.set(0, rY, 0);
-      mDummy.scale.set(b.w, 1, 1);
-      mDummy.updateMatrix();
-      gardenMesh.setMatrixAt(gIdx, mDummy.matrix);
-      cTmp.setHex(b.type === "floristeria" ? 0xe11d48 : 0x3b8c42);
-      gardenMesh.setColorAt(gIdx, cTmp);
-      gIdx++;
-    }
+  buildings.forEach((b) => {
+    const wallColor =
+      b.type === "apartamentos"
+        ? aptWalls[Math.floor(b.seed * aptWalls.length)]
+        : b.type === "casa_dos_pisos"
+          ? twoStoryWalls[Math.floor(b.seed * twoStoryWalls.length)]
+          : b.type === "comercio"
+            ? b.shopKind === "pulperia"
+              ? 0xfaf3e0
+              : b.shopKind === "soda"
+                ? 0xfef3c7
+                : b.shopKind === "panaderia"
+                  ? 0xfce7d6
+                  : 0xecfdf5
+            : houseWalls[Math.floor(b.seed * houseWalls.length)];
 
-    // Second-floor window/trim band on 2-story houses & buildings
-    if (bandMesh && b.type === "two_story") {
-      mDummy.position.set(b.x, b.y + b.h * 0.65, b.z);
-      mDummy.rotation.set(0, rY, 0);
-      mDummy.scale.set(b.w, 1, b.d);
-      mDummy.updateMatrix();
-      bandMesh.setMatrixAt(tIdx++, mDummy.matrix);
+    const roofColor = roofPalette[Math.floor(b.seed2 * roofPalette.length)];
+    const tapiaColor = tapiaColors[Math.floor(b.seed * tapiaColors.length)];
+    const doorColor = doorColors[Math.floor(b.seed * doorColors.length)];
+    const glassColor = windowGlassColors[Math.floor(b.seed2 * windowGlassColors.length)];
+    const frameColor = windowFrameColors[Math.floor(b.seed * windowFrameColors.length)];
+    const garageColor = garageColors[Math.floor(b.seed2 * garageColors.length)];
+
+    if (b.type === "casa_clasica") {
+      // 1-story Costa Rican house with pitched/sloped/hip roof + door & framed windows
+      wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      const roofH = b.roofStyle === "shed" ? 0.11 + b.seed * 0.04 : 0.13 + b.seed * 0.05;
+      pushRoof(b, b.x, b.z, b.y + b.h, b.fw, b.fd, roofH, b.roofStyle, roofColor);
+
+      const frontZ = b.fd * 0.5;
+      const doorH = Math.min(0.145, b.h * 0.54);
+      const winY = b.y + b.h * 0.54;
+      const isWideWin = b.seed2 > 0.48;
+      const winH = isWideWin ? Math.min(0.082, b.h * 0.30) : Math.min(0.105, b.h * 0.38);
+      const hasCanopy = b.seed > 0.52;
+
+      if (b.fw > 0.72) {
+        // Wide merged classic house: centered door (some double-width) + 2 varied flanking windows
+        pushDoor(b, 0, b.y, frontZ, b.seed2 > 0.65 ? 0.11 : 0.082, doorH, doorColor, frameColor, hasCanopy, roofColor);
+        pushWindow(b, -b.fw * 0.28, winY, frontZ, isWideWin ? 0.15 : 0.10, winH, 1, frameColor, glassColor);
+        pushWindow(b, b.fw * 0.28, winY, frontZ, isWideWin ? 0.15 : 0.10, winH, 1, frameColor, glassColor);
+      } else {
+        // Standard house: offset door + either 1 wide horizontal window or 2 slim vertical windows
+        const doorSide = b.seed > 0.5 ? -1 : 1;
+        pushDoor(b, doorSide * b.fw * 0.24, b.y, frontZ, 0.072, doorH, doorColor, frameColor, hasCanopy, roofColor);
+        if (isWideWin) {
+          pushWindow(b, -doorSide * b.fw * 0.17, winY, frontZ, Math.min(0.145, b.fw * 0.34), winH, 1, frameColor, glassColor);
+        } else {
+          const baseX = -doorSide * b.fw * 0.18;
+          pushWindow(b, baseX - 0.036, winY, frontZ, 0.052, winH, 1, frameColor, glassColor);
+          pushWindow(b, baseX + 0.036, winY, frontZ, 0.052, winH, 1, frameColor, glassColor);
+        }
+      }
+      // Corner buildings get side windows on both exposed side walls so corners never look blank
+      if (b.facing.isCorner && b.fd > 0.34) {
+        const sWinW = Math.min(0.13, b.fd * 0.30);
+        pushSideWindow(b, b.fw * 0.5, winY, 0, sWinW, winH, 1, frameColor, glassColor);
+        pushSideWindow(b, -b.fw * 0.5, winY, 0, sWinW, winH, -1, frameColor, glassColor);
+      }
+    } else if (b.type === "casa_jardin") {
+      // Set back from street with front lawn, low tapia/verja, walkway, door, windows & garden shrubs/flowers
+      const gardenDepth = Math.min(b.fd * 0.34, 0.22);
+      const houseDepth = Math.max(0.24, b.fd - gardenDepth);
+      const houseOffZ = -gardenDepth * 0.5;
+      const gardenOffZ = b.fd * 0.5 - gardenDepth * 0.5;
+      const hPos = localToWorld(b, 0, houseOffZ);
+      const gPos = localToWorld(b, 0, gardenOffZ);
+
+      // House body + pitched roof
+      wallBoxes.push({ x: hPos.x, y: b.y + b.h * 0.5, z: hPos.z, sx: b.fw, sy: b.h, sz: houseDepth, rotY: b.facingRotY, color: wallColor });
+      pushRoof(b, hPos.x, hPos.z, b.y + b.h, b.fw, houseDepth, 0.12 + b.seed * 0.04, b.roofStyle, roofColor);
+
+      // Centered front door (aligned to stone walkway!) + symmetric left & right windows
+      const frontWallZ = houseOffZ + houseDepth * 0.5;
+      const doorH = Math.min(0.14, b.h * 0.54);
+      const winY = b.y + b.h * 0.54;
+      const winH = Math.min(0.09, b.h * 0.34);
+      pushDoor(b, 0, b.y, frontWallZ, 0.074, doorH, doorColor, frameColor);
+      if (b.fw > 0.42) {
+        const winW = Math.min(0.115, b.fw * 0.22);
+        pushWindow(b, -b.fw * 0.29, winY, frontWallZ, winW, winH, 1, frameColor, glassColor);
+        pushWindow(b, b.fw * 0.29, winY, frontWallZ, winW, winH, 1, frameColor, glassColor);
+      }
+
+      // Front grass lawn pad
+      groundPads.push({ x: gPos.x, y: b.y + 0.012, z: gPos.z, sx: b.fw * 0.98, sy: 0.024, sz: gardenDepth, rotY: b.facingRotY, color: 0x4b9b47 });
+      // Stone walkway from street gate to front door
+      groundPads.push({ x: gPos.x, y: b.y + 0.018, z: gPos.z, sx: Math.min(0.11, b.fw * 0.22), sy: 0.026, sz: gardenDepth * 0.96, rotY: b.facingRotY, color: 0xd6d3cd });
+
+      // Low front perimeter tapia/verja (left & right of pedestrian gate)
+      const wallZ = b.fd * 0.5 - 0.02;
+      const segW = b.fw * 0.34;
+      const lWall = localToWorld(b, -b.fw * 0.5 + segW * 0.5, wallZ);
+      const rWall = localToWorld(b, b.fw * 0.5 - segW * 0.5, wallZ);
+      trimBoxes.push({ x: lWall.x, y: b.y + 0.05, z: lWall.z, sx: segW, sy: 0.10, sz: 0.032, rotY: b.facingRotY, color: tapiaColor });
+      trimBoxes.push({ x: rWall.x, y: b.y + 0.05, z: rWall.z, sx: segW, sy: 0.10, sz: 0.032, rotY: b.facingRotY, color: tapiaColor });
+
+      // Front garden shrubs, flowers & occasional small ornamental yard tree on wider lots
+      const shL = localToWorld(b, -b.fw * 0.31, gardenOffZ);
+      const shR = localToWorld(b, b.fw * 0.31, gardenOffZ);
+      const isWideYard = b.fw > 0.68;
+      foliageSpheres.push({
+        x: shL.x,
+        y: b.y + (isWideYard ? 0.11 : 0.065),
+        z: shL.z,
+        sx: isWideYard ? 0.145 : 0.095,
+        sy: isWideYard ? 0.155 : 0.085,
+        sz: isWideYard ? 0.145 : 0.095,
+        rotY: 0,
+        color: shrubColors[Math.floor(b.seed * shrubColors.length)],
+      });
+      foliageSpheres.push({
+        x: shR.x,
+        y: b.y + 0.06,
+        z: shR.z,
+        sx: 0.09,
+        sy: 0.075,
+        sz: 0.09,
+        rotY: 0,
+        color: b.seed2 > 0.40 ? flowerColors[Math.floor(b.seed2 * flowerColors.length)] : shrubColors[0],
+      });
+    } else if (b.type === "casa_cochera") {
+      // House with covered front carport / cochera, metallic garage door, entry door & window
+      const carDepth = Math.min(b.fd * 0.38, 0.24);
+      const houseDepth = Math.max(0.24, b.fd - carDepth);
+      const houseOffZ = -carDepth * 0.5;
+      const carOffZ = b.fd * 0.5 - carDepth * 0.5;
+      const hPos = localToWorld(b, 0, houseOffZ);
+      const cPos = localToWorld(b, 0, carOffZ);
+      b.carportPos = { x: cPos.x, y: b.y + 0.02, z: cPos.z, w: b.fw * 0.62, d: carDepth };
+
+      // Main house body + roof
+      wallBoxes.push({ x: hPos.x, y: b.y + b.h * 0.5, z: hPos.z, sx: b.fw, sy: b.h, sz: houseDepth, rotY: b.facingRotY, color: wallColor });
+      pushRoof(b, hPos.x, hPos.z, b.y + b.h, b.fw, houseDepth, 0.12, b.roofStyle, roofColor);
+
+      // Concrete driveway slab
+      groundPads.push({ x: cPos.x, y: b.y + 0.014, z: cPos.z, sx: b.fw * 0.96, sy: 0.026, sz: carDepth, rotY: b.facingRotY, color: 0xcbd0d6 });
+
+      // Covered carport overhang roof + 2 slim corner pillars
+      const cpRoofW = b.fw * 0.64;
+      const cpSign = b.seed > 0.5 ? 1 : -1;
+      const cpX = cpSign * b.fw * 0.16;
+      const cpCenter = localToWorld(b, cpX, carOffZ);
+      b.carportPos = { x: cpCenter.x, y: b.y + 0.025, z: cpCenter.z, w: cpRoofW, d: carDepth };
+      const cpH = b.h * 0.72;
+      flatSlabs.push({ x: cpCenter.x, y: b.y + cpH, z: cpCenter.z, sx: cpRoofW, sy: 0.028, sz: carDepth * 1.02, rotY: b.facingRotY, color: roofColor });
+
+      const p1 = localToWorld(b, cpX - cpRoofW * 0.44, b.fd * 0.5 - 0.03);
+      const p2 = localToWorld(b, cpX + cpRoofW * 0.44, b.fd * 0.5 - 0.03);
+      trimBoxes.push({ x: p1.x, y: b.y + cpH * 0.5, z: p1.z, sx: 0.026, sy: cpH, sz: 0.026, rotY: b.facingRotY, color: 0x475569 });
+      trimBoxes.push({ x: p2.x, y: b.y + cpH * 0.5, z: p2.z, sx: 0.026, sy: cpH, sz: 0.026, rotY: b.facingRotY, color: 0x475569 });
+
+      // Corrugated metallic garage door under carport + pedestrian door/window on the other side
+      const frontWallZ = houseOffZ + houseDepth * 0.5;
+      pushGarageDoor(b, cpX, b.y, frontWallZ, cpRoofW * 0.78, cpH * 0.84, garageColor);
+      pushDoor(b, -cpSign * b.fw * 0.34, b.y, frontWallZ, 0.068, Math.min(0.14, b.h * 0.54), doorColor, frameColor);
+    } else if (b.type === "casa_dos_pisos") {
+      // 2-story house with stepped/recessed upper floor, balcony & windows on both levels
+      const h1 = b.h * 0.52;
+      const h2 = b.h * 0.48;
+      // Ground floor
+      wallBoxes.push({ x: b.x, y: b.y + h1 * 0.5, z: b.z, sx: b.fw, sy: h1, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      // Floor slab molding between 1st and 2nd level
+      trimBoxes.push({ x: b.x, y: b.y + h1 + 0.012, z: b.z, sx: b.fw * 1.03, sy: 0.026, sz: b.fd * 1.03, rotY: b.facingRotY, color: 0xd6cfc2 });
+
+      // Ground floor door & windows
+      const frontZ = b.fd * 0.5;
+      const doorH = Math.min(0.14, h1 * 0.56);
+      const winY1 = b.y + h1 * 0.54;
+      const winH1 = Math.min(0.088, h1 * 0.36);
+      pushDoor(b, -b.fw * 0.22, b.y, frontZ, 0.072, doorH, doorColor, frameColor);
+      pushWindow(b, b.fw * 0.18, winY1, frontZ, Math.min(0.14, b.fw * 0.32), winH1, 1, frameColor, glassColor);
+
+      // Second floor: recessed back (front balcony) or L-offset to one side
+      const isLShape = b.seed2 > 0.55;
+      const w2 = isLShape ? b.fw * 0.72 : b.fw * 0.94;
+      const d2 = isLShape ? b.fd * 0.86 : b.fd * 0.70;
+      const offX2 = isLShape ? (b.seed > 0.5 ? 1 : -1) * (b.fw - w2) * 0.48 : 0;
+      const offZ2 = -(b.fd - d2) * 0.48;
+      const p2 = localToWorld(b, offX2, offZ2);
+
+      const upperWallColor = b.seed > 0.45 ? twoStoryUpperWalls[Math.floor(b.seed2 * twoStoryUpperWalls.length)] : wallColor;
+      wallBoxes.push({ x: p2.x, y: b.y + h1 + h2 * 0.5, z: p2.z, sx: w2, sy: h2, sz: d2, rotY: b.facingRotY, color: upperWallColor });
+      pushRoof(b, p2.x, p2.z, b.y + h1 + h2, w2, d2, 0.11, b.roofStyle, roofColor);
+
+      // Second floor windows (front + side windows so upper volume never looks blank)
+      const frontZ2 = offZ2 + d2 * 0.5;
+      const winY2 = b.y + h1 + h2 * 0.52;
+      const winH2 = Math.min(0.10, h2 * 0.42);
+      if (w2 > 0.48) {
+        pushWindow(b, offX2 - w2 * 0.24, winY2, frontZ2, Math.min(0.125, w2 * 0.28), winH2, 1, frameColor, glassColor);
+        pushWindow(b, offX2 + w2 * 0.24, winY2, frontZ2, Math.min(0.125, w2 * 0.28), winH2, 1, frameColor, glassColor);
+      } else {
+        pushWindow(b, offX2, winY2, frontZ2, w2 * 0.48, winH2, 1, frameColor, glassColor);
+      }
+      if (d2 > 0.32) {
+        pushSideWindow(b, offX2 + w2 * 0.5, winY2, offZ2, Math.min(0.11, d2 * 0.30), winH2 * 0.9, 1, frameColor, glassColor);
+        pushSideWindow(b, offX2 - w2 * 0.5, winY2, offZ2, Math.min(0.11, d2 * 0.30), winH2 * 0.9, -1, frameColor, glassColor);
+      }
+
+      // Front balcony railing along the exposed 1st-floor terrace
+      const railPos = localToWorld(b, 0, b.fd * 0.5 - 0.025);
+      trimBoxes.push({ x: railPos.x, y: b.y + h1 + 0.055, z: railPos.z, sx: b.fw * 0.94, sy: 0.07, sz: 0.022, rotY: b.facingRotY, color: 0x475569 });
+    } else if (b.type === "comercio") {
+      // Pulpería / Soda / Panadería / Floristería with signboard, colorful awning, display window & door
+      wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      flatSlabs.push({ x: b.x, y: b.y + b.h + 0.018, z: b.z, sx: b.fw * 1.03, sy: 0.036, sz: b.fd * 1.03, rotY: b.facingRotY, color: flatRoofColors[0] });
+
+      const signColor =
+        b.shopKind === "pulperia"
+          ? 0xdc2626
+          : b.shopKind === "soda"
+            ? 0xd97706
+            : b.shopKind === "panaderia"
+              ? 0x9a3412
+              : 0x059669;
+      const signPos = localToWorld(b, 0, b.fd * 0.5 - 0.015);
+      trimBoxes.push({ x: signPos.x, y: b.y + b.h + 0.065, z: signPos.z, sx: b.fw * 1.01, sy: 0.09, sz: 0.038, rotY: b.facingRotY, color: signColor });
+
+      // Front storefront awning facing the street
+      const awningColor =
+        b.shopKind === "pulperia"
+          ? b.seed > 0.5
+            ? 0x2563eb
+            : 0xdc2626
+          : b.shopKind === "soda"
+            ? 0xea580c
+            : b.shopKind === "panaderia"
+              ? 0xb45309
+              : 0xdb2777;
+      const awPos = localToWorld(b, 0, b.fd * 0.5 + 0.055);
+      awningBoxes.push({ x: awPos.x, y: b.y + b.h * 0.66, z: awPos.z, sx: b.fw * 0.98, sy: 0.045, sz: 0.13, rotY: b.facingRotY, color: awningColor });
+
+      // Wide storefront display window + shop entrance door under the awning
+      const frontZ = b.fd * 0.5;
+      pushDoor(b, -b.fw * 0.28, b.y, frontZ, 0.082, Math.min(0.16, b.h * 0.52), 0x334155, 0xf8fafc);
+      pushWindow(b, b.fw * 0.14, b.y + b.h * 0.34, frontZ, b.fw * 0.46, b.h * 0.36, 1, 0xf8fafc, 0x1e4068);
+
+      // Corner shops also get side storefront windows facing the intersecting street
+      if (b.facing.isCorner && b.fd > 0.34) {
+        pushSideWindow(b, b.fw * 0.5, b.y + b.h * 0.38, 0, b.fd * 0.44, b.h * 0.34, 1, 0xf8fafc, 0x1e4068);
+        pushSideWindow(b, -b.fw * 0.5, b.y + b.h * 0.38, 0, b.fd * 0.44, b.h * 0.34, -1, 0xf8fafc, 0x1e4068);
+      }
+
+      // Floristería gets vibrant front flower planters
+      if (b.shopKind === "floristeria") {
+        const fl1 = localToWorld(b, -b.fw * 0.3, b.fd * 0.5 + 0.04);
+        const fl2 = localToWorld(b, b.fw * 0.3, b.fd * 0.5 + 0.04);
+        foliageSpheres.push({ x: fl1.x, y: b.y + 0.05, z: fl1.z, sx: 0.08, sy: 0.07, sz: 0.08, rotY: 0, color: 0xe11d48 });
+        foliageSpheres.push({ x: fl2.x, y: b.y + 0.05, z: fl2.z, sx: 0.08, sy: 0.07, sz: 0.08, rotY: 0, color: 0xf59e0b });
+      }
+    } else if (b.type === "apartamentos") {
+      // 2-3 story apartment building with floor bands, parapet, rooftop box & ordered window grid
+      wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      const flatColor = flatRoofColors[Math.floor(b.seed2 * flatRoofColors.length)];
+      flatSlabs.push({ x: b.x, y: b.y + b.h + 0.015, z: b.z, sx: b.fw * 0.98, sy: 0.03, sz: b.fd * 0.98, rotY: b.facingRotY, color: flatColor });
+
+      // Raised parapet walls along front & back edges
+      const pF = localToWorld(b, 0, b.fd * 0.5 - 0.02);
+      const pB = localToWorld(b, 0, -b.fd * 0.5 + 0.02);
+      trimBoxes.push({ x: pF.x, y: b.y + b.h + 0.045, z: pF.z, sx: b.fw, sy: 0.065, sz: 0.035, rotY: b.facingRotY, color: wallColor });
+      trimBoxes.push({ x: pB.x, y: b.y + b.h + 0.045, z: pB.z, sx: b.fw, sy: 0.065, sz: 0.035, rotY: b.facingRotY, color: wallColor });
+
+      // Horizontal floor slab bands (1/3 and 2/3 height)
+      trimBoxes.push({ x: b.x, y: b.y + b.h * 0.34, z: b.z, sx: b.fw * 1.025, sy: 0.028, sz: b.fd * 1.025, rotY: b.facingRotY, color: 0xcbd5e1 });
+      trimBoxes.push({ x: b.x, y: b.y + b.h * 0.68, z: b.z, sx: b.fw * 1.025, sy: 0.028, sz: b.fd * 1.025, rotY: b.facingRotY, color: 0xcbd5e1 });
+
+      // Lobby entrance door + neat 3-floor window grid on front & back facades
+      const frontZ = b.fd * 0.5;
+      const backZ = -b.fd * 0.5;
+      pushDoor(b, 0, b.y, frontZ, 0.11, Math.min(0.16, b.h * 0.24), 0x334155, 0xf8fafc);
+
+      const cols = Math.max(2, Math.min(4, Math.floor(b.fw / 0.22)));
+      const floorYs = [b.y + b.h * 0.18, b.y + b.h * 0.51, b.y + b.h * 0.84];
+      const winW = Math.min(0.11, (b.fw / cols) * 0.52);
+      const winH = b.h * 0.17;
+      for (let f = 0; f < floorYs.length; f++) {
+        for (let c = 0; c < cols; c++) {
+          const lx = -b.fw * 0.36 + (cols > 1 ? (c / (cols - 1)) * (b.fw * 0.72) : 0);
+          // Skip center ground-floor slot where lobby door sits
+          if (!(f === 0 && Math.abs(lx) < 0.08)) {
+            pushWindow(b, lx, floorYs[f], frontZ, winW, winH, 1, frameColor, glassColor);
+          }
+          pushWindow(b, lx, floorYs[f], backZ, winW, winH, -1, frameColor, glassColor);
+        }
+      }
+
+      // Rooftop stairwell / water tank penthouse box
+      const rtPos = localToWorld(b, (b.seed - 0.5) * b.fw * 0.35, -b.fd * 0.15);
+      trimBoxes.push({ x: rtPos.x, y: b.y + b.h + 0.085, z: rtPos.z, sx: b.fw * 0.28, sy: 0.12, sz: b.fd * 0.28, rotY: b.facingRotY, color: 0xdbe2ea });
     }
   });
 
-  wallMesh.instanceMatrix.needsUpdate = true;
-  if (wallMesh.instanceColor) wallMesh.instanceColor.needsUpdate = true;
-  roofMesh.instanceMatrix.needsUpdate = true;
-  if (roofMesh.instanceColor) roofMesh.instanceColor.needsUpdate = true;
-  if (awningMesh) {
-    awningMesh.instanceMatrix.needsUpdate = true;
-    if (awningMesh.instanceColor) awningMesh.instanceColor.needsUpdate = true;
+  // Add Option A1 gap-fill walled patios & pocket green lots
+  gapPatios.forEach((p) => {
+    groundPads.push({
+      x: p.x,
+      y: p.y + 0.012,
+      z: p.z,
+      sx: p.w,
+      sy: 0.024,
+      sz: p.d,
+      rotY: p.rotY,
+      color: p.isGreen ? 0x4f984b : 0xcfc9be,
+    });
+    // Low perimeter tapia on two edges to enclose backyard/patio cleanly
+    const cR = Math.cos(p.rotY);
+    const sR = Math.sin(p.rotY);
+    const tColor = tapiaColors[Math.floor(p.seed * tapiaColors.length)];
+    trimBoxes.push({
+      x: p.x + (p.d * 0.46) * sR,
+      y: p.y + 0.055,
+      z: p.z + (p.d * 0.46) * cR,
+      sx: p.w,
+      sy: 0.11,
+      sz: 0.032,
+      rotY: p.rotY,
+      color: tColor,
+    });
+    if (p.hasTree) {
+      foliageSpheres.push({
+        x: p.x,
+        y: p.y + 0.14,
+        z: p.z,
+        sx: 0.18,
+        sy: 0.17,
+        sz: 0.18,
+        rotY: 0,
+        color: shrubColors[Math.floor(p.seed * shrubColors.length)],
+      });
+    }
+  });
+
+  // Helper to bake a list of transforms/colors into one InstancedMesh
+  const mDummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+
+  function buildInstanced(list, geo, mat, castShadow = true, receiveShadow = true) {
+    if (list.length === 0) return null;
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      mDummy.position.set(it.x, it.y, it.z);
+      mDummy.rotation.set(0, it.rotY || 0, 0);
+      mDummy.scale.set(it.sx, it.sy, it.sz);
+      mDummy.updateMatrix();
+      mesh.setMatrixAt(i, mDummy.matrix);
+      cTmp.setHex(it.color);
+      mesh.setColorAt(i, cTmp);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    return mesh;
   }
-  if (gardenMesh) {
-    gardenMesh.instanceMatrix.needsUpdate = true;
-    if (gardenMesh.instanceColor) gardenMesh.instanceColor.needsUpdate = true;
-  }
-  if (bandMesh) bandMesh.instanceMatrix.needsUpdate = true;
+
+  // Procedural Canvas textures (Option C1)
+  const wallTex = createWallPlasterTexture();
+  const roofTex = createRoofCorrugatedTexture();
+  const garageTex = createGarageDoorTexture();
+
+  const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const gableGeo = createGableRoofGeometry();
+  const shedGeo = createShedRoofGeometry();
+  const hipGeo = createHipRoofGeometry();
+  const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
+
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.86, metalness: 0.03 });
+  const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.72, metalness: 0.10 });
+  const flatRoofMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04 });
+  const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.08 });
+  const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.04 });
+  const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
+  const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.02 });
+  const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.08 });
+  const windowGlassMat = new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.55 });
+  const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.06 });
+  const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.55, metalness: 0.25 });
 
   neighborhoodGroup = new THREE.Group();
-  neighborhoodGroup.add(wallMesh, roofMesh);
-  if (awningMesh) neighborhoodGroup.add(awningMesh);
-  if (gardenMesh) neighborhoodGroup.add(gardenMesh);
-  if (bandMesh) neighborhoodGroup.add(bandMesh);
+  const meshes = [
+    buildInstanced(wallBoxes, unitBoxGeo, wallMat, true, true),
+    buildInstanced(gableRoofs, gableGeo, roofMat, true, true),
+    buildInstanced(shedRoofs, shedGeo, roofMat, true, true),
+    buildInstanced(hipRoofs, hipGeo, roofMat, true, true),
+    buildInstanced(flatSlabs, unitBoxGeo, flatRoofMat, true, true),
+    buildInstanced(trimBoxes, unitBoxGeo, trimMat, true, true),
+    buildInstanced(awningBoxes, unitBoxGeo, awningMat, true, true),
+    buildInstanced(groundPads, unitBoxGeo, groundPadMat, false, true),
+    buildInstanced(foliageSpheres, shrubGeo, foliageMat, true, true),
+    buildInstanced(windowFrames, unitBoxGeo, windowFrameMat, false, true),
+    buildInstanced(windowGlass, unitBoxGeo, windowGlassMat, false, false),
+    buildInstanced(doorBoxes, unitBoxGeo, doorMat, false, true),
+    buildInstanced(garageDoorBoxes, unitBoxGeo, garageMat, false, true),
+  ];
+
+  meshes.forEach((m) => {
+    if (m) neighborhoodGroup.add(m);
+  });
+
   scene.add(neighborhoodGroup);
+}
+
+// =========================================================================
+// PHASE 3: PARKED CARS (PARK PERIMETER + HOUSE COCHERAS) & LIVE TRAFFIC
+// =========================================================================
+const VEHICLE_COLORS = [
+  0xdc2626, // red
+  0x2563eb, // royal blue
+  0xe2e8f0, // silver white
+  0x475569, // metallic charcoal
+  0xf8fafc, // pearl white
+  0x0f766e, // teal
+  0xd97706, // warm gold/amber
+  0x1e3a8a, // navy
+  0x94a3b8, // silver gray
+  0x7f1d1d, // burgundy
+  0x3f6212, // olive green
+  0x0284c7, // sky metallic
+  0xd6cbb8, // champagne beige
+];
+
+function populateParkedVehicles() {
+  const rng = createSeededRng(88421);
+  const parked = []; // { x, y, z, rotY, color, style }
+
+  const pickParkedStyle = () => {
+    const r = rng();
+    if (r < 0.34) return "sedan";
+    if (r < 0.56) return "hatchback";
+    if (r < 0.78) return "suv";
+    if (r < 0.93) return "pickup";
+    return "taxi";
+  };
+
+  // 1) Parked cars inside house cocheras (~24% of casa_cochera lots for a natural, uncrowded feel)
+  for (let i = 0; i < neighborhoodBuildings.length; i++) {
+    const b = neighborhoodBuildings[i];
+    if (!b.hasCarport || !b.carportPos) continue;
+    if (rng() > 0.24) continue;
+    const flip = rng() > 0.45 ? 0 : Math.PI;
+    const style = pickParkedStyle();
+    parked.push({
+      x: b.carportPos.x,
+      y: b.carportPos.y,
+      z: b.carportPos.z,
+      rotY: b.facingRotY + flip,
+      color: style === "taxi" ? 0xdc2626 : VEHICLE_COLORS[Math.floor(rng() * VEHICLE_COLORS.length)],
+      style,
+    });
+  }
+
+  // 2) Parallel-parked cars strictly ON the gray asphalt street curb around Parque El Bosque (NEVER on park grass!)
+  const STREET_ANGLE = 0.23;
+  const parkCurbCandidates = [];
+
+  // Scan the exact tilted perimeter of Central Park in roadGrid so every car sits 100% on asphalt
+  const minX = mapCenter.x - mapSize.x * 0.5;
+  const minZ = mapCenter.z - mapSize.z * 0.5;
+  for (let gz = 2; gz < NAV_RES - 2; gz++) {
+    const wz = minZ + (gz / (NAV_RES - 1)) * mapSize.z;
+    if (wz < CENTRAL_PARK_BOUNDS.minZ - 1.2 || wz > CENTRAL_PARK_BOUNDS.maxZ + 1.2) continue;
+    for (let gx = 2; gx < NAV_RES - 2; gx++) {
+      const wx = minX + (gx / (NAV_RES - 1)) * mapSize.x;
+      if (wx < CENTRAL_PARK_BOUNDS.minX - 1.2 || wx > CENTRAL_PARK_BOUNDS.maxX + 1.2) continue;
+      const idx = gz * NAV_RES + gx;
+      if (roadGrid[idx] !== 1 || obstacleGrid[idx] === 1 || parkGrid[idx] === 1 || isInAnyPark(wx, wz)) continue;
+
+      // Must be right next to Central Park (curbside) while staying 100% on asphalt
+      const nearParkN = parkGrid[(gz + 2) * NAV_RES + gx] === 1;
+      const nearParkS = parkGrid[(gz - 2) * NAV_RES + gx] === 1;
+      const nearParkW = parkGrid[gz * NAV_RES + (gx + 2)] === 1;
+      const nearParkE = parkGrid[gz * NAV_RES + (gx - 2)] === 1;
+      if (!nearParkN && !nearParkS && !nearParkW && !nearParkE) continue;
+
+      // Verify all 4 corners + generous 0.18 margin around car are strictly on raised asphalt & outside ALL parks
+      const cornersOk = [
+        [0, 0], [0.18, 0], [-0.18, 0], [0, 0.18], [0, -0.18],
+      ].every(([dx, dz]) => {
+        const c = worldToNavGrid(wx + dx, wz + dz);
+        if (c.gx < 1 || c.gx >= NAV_RES - 1 || c.gz < 1 || c.gz >= NAV_RES - 1) return false;
+        const cIdx = c.gz * NAV_RES + c.gx;
+        return (
+          roadGrid[cIdx] === 1 &&
+          parkGrid[cIdx] === 0 &&
+          obstacleGrid[cIdx] === 0 &&
+          !isInAnyPark(wx + dx, wz + dz)
+        );
+      });
+      if (!cornersOk) continue;
+
+      const rotY = nearParkN || nearParkS ? -STREET_ANGLE + Math.PI * 0.5 : -STREET_ANGLE;
+      parkCurbCandidates.push({ x: wx, z: wz, rotY });
+    }
+  }
+
+  let parkCurbCount = 0;
+  for (let i = 0; i < parkCurbCandidates.length && parkCurbCount < 7; i++) {
+    const spot = parkCurbCandidates[i];
+    if (rng() > 0.22) continue;
+
+    // Keep generous spacing between parked cars around the park
+    let tooClose = false;
+    for (let j = 0; j < parked.length; j++) {
+      if (Math.hypot(spot.x - parked[j].x, spot.z - parked[j].z) < 1.15) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+
+    const style = pickParkedStyle();
+    parked.push({
+      x: spot.x,
+      y: getWalkableGroundY(spot.x, spot.z) + 0.008,
+      z: spot.z,
+      rotY: spot.rotY,
+      color: style === "taxi" ? 0xdc2626 : VEHICLE_COLORS[Math.floor(rng() * VEHICLE_COLORS.length)],
+      style,
+    });
+    parkCurbCount++;
+  }
+
+  if (parked.length === 0) return;
+
+  const bodies = [];
+  const cabins = [];
+  const windows = [];
+  const wheels = [];
+  const accents = [];
+
+  parked.forEach((car) => {
+    const isSUV = car.style === "suv";
+    const isPickup = car.style === "pickup";
+    const isHatch = car.style === "hatchback";
+    const isTaxi = car.style === "taxi";
+
+    const len = isPickup ? 0.23 : isSUV ? 0.215 : isHatch ? 0.175 : 0.20;
+    const wid = isPickup || isSUV ? 0.104 : 0.095;
+    const bodyH = isPickup || isSUV ? 0.048 : 0.042;
+    const cabH = isSUV ? 0.044 : isPickup ? 0.042 : 0.036;
+    const cabLen = isSUV ? len * 0.68 : isPickup ? len * 0.38 : isHatch ? len * 0.62 : len * 0.50;
+    const cabOffZ = isPickup ? len * 0.08 : isHatch ? -len * 0.08 : isSUV ? -len * 0.06 : -len * 0.03;
+    const cR = Math.cos(car.rotY);
+    const sR = Math.sin(car.rotY);
+    const toW = (lx, lz) => ({ x: car.x + lx * cR + lz * sR, z: car.z - lx * sR + lz * cR });
+
+    // Lower chassis
+    bodies.push({ x: car.x, y: car.y + 0.018 + bodyH * 0.5, z: car.z, sx: wid, sy: bodyH, sz: len, rotY: car.rotY, color: car.color });
+    // Upper cabin
+    const cp = toW(0, cabOffZ);
+    cabins.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH * 0.5, z: cp.z, sx: wid * 0.88, sy: cabH, sz: cabLen, rotY: car.rotY, color: car.color });
+    // Dark tinted glass band around cabin
+    windows.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH * 0.46, z: cp.z, sx: wid * 0.90, sy: cabH * 0.62, sz: cabLen * 1.03, rotY: car.rotY, color: 0x1e293b });
+
+    // Style-specific details: pickup bed, SUV roof rack, Costa Rican red taxi yellow roof sign
+    if (isPickup) {
+      const bedP = toW(0, -len * 0.26);
+      accents.push({ x: bedP.x, y: car.y + 0.018 + bodyH + 0.004, z: bedP.z, sx: wid * 0.84, sy: 0.012, sz: len * 0.38, rotY: car.rotY, color: 0x334155 });
+    } else if (isSUV) {
+      accents.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH + 0.008, z: cp.z, sx: wid * 0.72, sy: 0.010, sz: cabLen * 0.82, rotY: car.rotY, color: 0x334155 });
+    } else if (isTaxi) {
+      accents.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH + 0.012, z: cp.z, sx: 0.044, sy: 0.018, sz: 0.022, rotY: car.rotY, color: 0xfacc15 });
+    }
+
+    // 4 dark wheels
+    const wxOff = wid * 0.48;
+    const wzOff = len * 0.30;
+    [[-wxOff, wzOff], [wxOff, wzOff], [-wxOff, -wzOff], [wxOff, -wzOff]].forEach(([lx, lz]) => {
+      const wp = toW(lx, lz);
+      wheels.push({ x: wp.x, y: car.y + 0.018, z: wp.z, sx: 0.022, sy: 0.036, sz: 0.044, rotY: car.rotY, color: 0x1e293b });
+    });
+
+    // Front headlights (warm white) & rear taillights (red)
+    const hl = toW(0, len * 0.502);
+    const tl = toW(0, -len * 0.502);
+    accents.push({ x: hl.x, y: car.y + 0.036, z: hl.z, sx: wid * 0.78, sy: 0.014, sz: 0.008, rotY: car.rotY, color: 0xfef9c3 });
+    accents.push({ x: tl.x, y: car.y + 0.036, z: tl.z, sx: wid * 0.78, sy: 0.014, sz: 0.008, rotY: car.rotY, color: 0xef4444 });
+  });
+
+  const mDummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+  function makeInst(list, mat, castShadow = true) {
+    if (list.length === 0) return null;
+    const mesh = new THREE.InstancedMesh(boxGeo, mat, list.length);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      mDummy.position.set(it.x, it.y, it.z);
+      mDummy.rotation.set(0, it.rotY, 0);
+      mDummy.scale.set(it.sx, it.sy, it.sz);
+      mDummy.updateMatrix();
+      mesh.setMatrixAt(i, mDummy.matrix);
+      cTmp.setHex(it.color);
+      mesh.setColorAt(i, cTmp);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    return mesh;
+  }
+
+  const carPaintMat = new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.32 });
+  const glassMat = new THREE.MeshStandardMaterial({ roughness: 0.15, metalness: 0.55 });
+  const wheelMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.05 });
+  const accentMat = new THREE.MeshStandardMaterial({ roughness: 0.30, metalness: 0.15 });
+
+  parkedVehiclesGroup = new THREE.Group();
+  [
+    makeInst(bodies, carPaintMat, true),
+    makeInst(cabins, carPaintMat, true),
+    makeInst(windows, glassMat, false),
+    makeInst(wheels, wheelMat, false),
+    makeInst(accents, accentMat, false),
+  ].forEach((m) => {
+    if (m) parkedVehiclesGroup.add(m);
+  });
+  scene.add(parkedVehiclesGroup);
+}
+
+function createTrafficVehicleMesh(kind, colorHex) {
+  const g = new THREE.Group();
+  const paintMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.32, metalness: 0.34 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.58 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 0.65 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.55 });
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+
+  const addBox = (sx, sy, sz, x, y, z, mat, cast = true) => {
+    const m = new THREE.Mesh(unitBox, mat);
+    m.scale.set(sx, sy, sz);
+    m.position.set(x, y, z);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+
+  if (kind === "bus") {
+    // Costa Rican urban bus (San José style: long body, stripe, panoramic glass, roof AC units)
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.38, metalness: 0.18 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.36, metalness: 0.24 });
+    addBox(0.14, 0.075, 0.48, 0, 0.06, 0, stripeMat);
+    addBox(0.138, 0.085, 0.476, 0, 0.138, 0, whiteMat);
+    addBox(0.143, 0.056, 0.44, 0, 0.135, 0.01, glassMat, false);
+    addBox(0.115, 0.058, 0.015, 0, 0.135, 0.238, glassMat, false);
+    // Roof AC pods
+    addBox(0.08, 0.02, 0.11, 0, 0.188, 0.06, whiteMat, false);
+    addBox(0.08, 0.02, 0.09, 0, 0.188, -0.10, whiteMat, false);
+    // Wheels
+    [[-0.068, 0.14], [0.068, 0.14], [-0.068, -0.14], [0.068, -0.14]].forEach(([wx, wz]) => {
+      addBox(0.024, 0.044, 0.056, wx, 0.022, wz, wheelMat, false);
+    });
+    addBox(0.11, 0.018, 0.01, 0, 0.055, 0.242, headMat, false);
+    addBox(0.11, 0.018, 0.01, 0, 0.055, -0.242, tailMat, false);
+  } else if (kind === "truck") {
+    // Delivery truck (colored cab + tall white cargo box)
+    const cargoMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.52, metalness: 0.12 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45 });
+    // Cab (front +Z)
+    addBox(0.12, 0.105, 0.11, 0, 0.075, 0.125, paintMat);
+    addBox(0.123, 0.042, 0.06, 0, 0.098, 0.148, glassMat, false);
+    // Cargo box (rear -Z)
+    addBox(0.132, 0.135, 0.245, 0, 0.095, -0.058, cargoMat);
+    addBox(0.134, 0.02, 0.247, 0, 0.115, -0.058, trimMat, false);
+    // Wheels
+    [[-0.064, 0.12], [0.064, 0.12], [-0.064, -0.11], [0.064, -0.11]].forEach(([wx, wz]) => {
+      addBox(0.024, 0.042, 0.052, wx, 0.021, wz, wheelMat, false);
+    });
+    addBox(0.10, 0.016, 0.01, 0, 0.048, 0.182, headMat, false);
+    addBox(0.11, 0.016, 0.01, 0, 0.042, -0.182, tailMat, false);
+  } else if (kind === "pickup") {
+    // Pickup / 4x4 truck with dark bed & rollbar
+    const bedMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+    addBox(0.112, 0.048, 0.245, 0, 0.046, 0, paintMat);
+    addBox(0.102, 0.046, 0.095, 0, 0.092, 0.025, paintMat);
+    addBox(0.105, 0.032, 0.098, 0, 0.090, 0.025, glassMat, false);
+    addBox(0.096, 0.014, 0.095, 0, 0.068, -0.068, bedMat, false);
+    // Rollbar behind cab
+    addBox(0.096, 0.038, 0.012, 0, 0.092, -0.028, bedMat, false);
+    [[-0.056, 0.074], [0.056, 0.074], [-0.056, -0.074], [0.056, -0.074]].forEach(([wx, wz]) => {
+      addBox(0.022, 0.04, 0.048, wx, 0.02, wz, wheelMat, false);
+    });
+    addBox(0.092, 0.015, 0.008, 0, 0.048, 0.124, headMat, false);
+    addBox(0.092, 0.015, 0.008, 0, 0.048, -0.124, tailMat, false);
+  } else if (kind === "suv") {
+    // Family 4x4 SUV with roof rack & rear spare tire
+    const rackMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+    addBox(0.11, 0.050, 0.23, 0, 0.046, 0, paintMat);
+    addBox(0.10, 0.046, 0.155, 0, 0.092, -0.018, paintMat);
+    addBox(0.103, 0.032, 0.158, 0, 0.090, -0.018, glassMat, false);
+    addBox(0.082, 0.010, 0.12, 0, 0.120, -0.018, rackMat, false);
+    addBox(0.044, 0.044, 0.018, 0, 0.062, -0.120, wheelMat, false);
+    [[-0.055, 0.07], [0.055, 0.07], [-0.055, -0.07], [0.055, -0.07]].forEach(([wx, wz]) => {
+      addBox(0.022, 0.04, 0.048, wx, 0.02, wz, wheelMat, false);
+    });
+    addBox(0.090, 0.015, 0.008, 0, 0.048, 0.116, headMat, false);
+    addBox(0.090, 0.015, 0.008, 0, 0.048, -0.116, tailMat, false);
+  } else if (kind === "taxi") {
+    // Iconic Costa Rican Red Taxi with yellow door triangle & glowing yellow TAXI roof sign
+    const taxiRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.30, metalness: 0.34 });
+    const taxiYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.45 });
+    addBox(0.102, 0.044, 0.215, 0, 0.042, 0, taxiRedMat);
+    addBox(0.09, 0.038, 0.112, 0, 0.082, -0.008, taxiRedMat);
+    addBox(0.093, 0.026, 0.116, 0, 0.080, -0.008, glassMat, false);
+    // Yellow TAXI roof sign + yellow side door emblem
+    addBox(0.046, 0.020, 0.024, 0, 0.110, -0.004, taxiYellowMat, false);
+    addBox(0.105, 0.018, 0.032, 0, 0.046, 0.01, taxiYellowMat, false);
+    [[-0.051, 0.064], [0.051, 0.064], [-0.051, -0.064], [0.051, -0.064]].forEach(([wx, wz]) => {
+      addBox(0.020, 0.036, 0.044, wx, 0.018, wz, wheelMat, false);
+    });
+    addBox(0.084, 0.014, 0.008, 0, 0.042, 0.109, headMat, false);
+    addBox(0.084, 0.014, 0.008, 0, 0.042, -0.109, tailMat, false);
+  } else if (kind === "moto") {
+    // Costa Rican delivery motorcycle with rider & colorful thermal delivery box
+    const riderMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
+    const helmetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    const boxMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45 });
+    addBox(0.030, 0.036, 0.115, 0, 0.036, 0, paintMat);
+    addBox(0.018, 0.034, 0.034, 0, 0.017, 0.044, wheelMat, false);
+    addBox(0.018, 0.034, 0.034, 0, 0.017, -0.044, wheelMat, false);
+    addBox(0.036, 0.046, 0.034, 0, 0.074, 0.008, riderMat);
+    addBox(0.028, 0.028, 0.028, 0, 0.108, 0.012, helmetMat, false);
+    // Thermal delivery box on rear rack
+    addBox(0.046, 0.044, 0.046, 0, 0.072, -0.042, boxMat);
+    addBox(0.022, 0.012, 0.008, 0, 0.048, 0.060, headMat, false);
+  } else if (kind === "hatchback") {
+    // Compact urban hatchback
+    addBox(0.098, 0.042, 0.182, 0, 0.040, 0, paintMat);
+    addBox(0.088, 0.038, 0.114, 0, 0.078, -0.016, paintMat);
+    addBox(0.091, 0.026, 0.118, 0, 0.076, -0.016, glassMat, false);
+    [[-0.049, 0.056], [0.049, 0.056], [-0.049, -0.056], [0.049, -0.056]].forEach(([wx, wz]) => {
+      addBox(0.019, 0.034, 0.042, wx, 0.017, wz, wheelMat, false);
+    });
+    addBox(0.080, 0.014, 0.008, 0, 0.040, 0.093, headMat, false);
+    addBox(0.080, 0.014, 0.008, 0, 0.040, -0.093, tailMat, false);
+  } else {
+    // Sedan car
+    addBox(0.102, 0.044, 0.215, 0, 0.042, 0, paintMat);
+    addBox(0.09, 0.038, 0.112, 0, 0.082, -0.008, paintMat);
+    addBox(0.093, 0.026, 0.116, 0, 0.080, -0.008, glassMat, false);
+    [[-0.051, 0.064], [0.051, 0.064], [-0.051, -0.064], [0.051, -0.064]].forEach(([wx, wz]) => {
+      addBox(0.020, 0.036, 0.044, wx, 0.018, wz, wheelMat, false);
+    });
+    addBox(0.084, 0.014, 0.008, 0, 0.042, 0.109, headMat, false);
+    addBox(0.084, 0.014, 0.008, 0, 0.042, -0.109, tailMat, false);
+  }
+
+  return g;
+}
+
+function initTrafficVehicles() {
+  const rng = createSeededRng(55902);
+  const STREET_ANGLE = 0.23;
+  const cosA = Math.cos(STREET_ANGLE);
+  const sinA = Math.sin(STREET_ANGLE);
+  const maxR = mapRadius * 0.92;
+
+  function isStrictAsphalt(wx, wz) {
+    if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > maxR) return false;
+    const { gx, gz } = worldToNavGrid(wx, wz);
+    if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
+    const idx = gz * NAV_RES + gx;
+    return roadGrid[idx] === 1 && parkGrid[idx] === 0 && obstacleGrid[idx] === 0 && !isInAnyPark(wx, wz);
+  }
+
+  // Re-center every waypoint onto the exact geometric midpoint of the gray asphalt road
+  // so vehicles, yellow dashes & crosswalks NEVER drift onto sidewalks or curbs!
+  function recenterAndSmoothLane(rawPts) {
+    if (rawPts.length < 4) return [];
+    const centered = [];
+    for (let i = 0; i < rawPts.length; i++) {
+      const p = rawPts[i];
+      const prev = rawPts[Math.max(0, i - 1)];
+      const next = rawPts[Math.min(rawPts.length - 1, i + 1)];
+      let tx = next.x - prev.x;
+      let tz = next.z - prev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen;
+      tz /= tLen;
+      // Perpendicular unit vector
+      const nx = -tz;
+      const nz = tx;
+
+      // If raw point drifted slightly off asphalt, search laterally first to lock back onto asphalt
+      let baseX = p.x;
+      let baseZ = p.z;
+      if (!isStrictAsphalt(baseX, baseZ)) {
+        let found = false;
+        for (let off = 0.04; off <= 0.36; off += 0.04) {
+          if (isStrictAsphalt(p.x + nx * off, p.z + nz * off)) {
+            baseX = p.x + nx * off;
+            baseZ = p.z + nz * off;
+            found = true;
+            break;
+          }
+          if (isStrictAsphalt(p.x - nx * off, p.z - nz * off)) {
+            baseX = p.x - nx * off;
+            baseZ = p.z - nz * off;
+            found = true;
+            break;
+          }
+        }
+        if (!found) continue;
+      }
+
+      // Measure asphalt half-widths to both curbs
+      let posD = 0;
+      while (posD + 0.035 <= 0.52 && isStrictAsphalt(baseX + nx * (posD + 0.035), baseZ + nz * (posD + 0.035))) {
+        posD += 0.035;
+      }
+      let negD = 0;
+      while (negD + 0.035 <= 0.52 && isStrictAsphalt(baseX - nx * (negD + 0.035), baseZ - nz * (negD + 0.035))) {
+        negD += 0.035;
+      }
+      const roadWidth = posD + negD;
+      if (roadWidth < 0.16) continue; // Skip narrow non-road slivers
+
+      const shift = (posD - negD) * 0.5;
+      centered.push({ x: baseX + nx * shift, z: baseZ + nz * shift });
+    }
+
+    if (centered.length < 6) return [];
+
+    // Two gentle Laplacian smoothing passes for silky-smooth curves without curb drift
+    let pts = centered;
+    for (let pass = 0; pass < 2; pass++) {
+      const nextPts = [pts[0]];
+      for (let i = 1; i < pts.length - 1; i++) {
+        const sx = pts[i - 1].x * 0.22 + pts[i].x * 0.56 + pts[i + 1].x * 0.22;
+        const sz = pts[i - 1].z * 0.22 + pts[i].z * 0.56 + pts[i + 1].z * 0.22;
+        nextPts.push(isStrictAsphalt(sx, sz) ? { x: sx, z: sz } : pts[i]);
+      }
+      nextPts.push(pts[pts.length - 1]);
+      pts = nextPts;
+    }
+    return pts;
+  }
+
+  const lanes = [];
+
+  // 1) Boulevard (Calle 39) twin arteries — full rim-to-rim & snapped to exact asphalt centerlines
+  const blvdEastRaw = [];
+  const blvdWestRaw = [];
+  for (let wz = -18.5; wz <= 18.5; wz += 0.55) {
+    const bx = getBoulevardCenterX(wz);
+    if (Math.hypot(bx - mapCenter.x, wz - mapCenter.z) > maxR) continue;
+    blvdEastRaw.push({ x: bx + 0.34, z: wz });
+    blvdWestRaw.push({ x: bx - 0.34, z: wz });
+  }
+  const blvdNorthPts = recenterAndSmoothLane(blvdEastRaw).reverse();
+  const blvdSouthPts = recenterAndSmoothLane(blvdWestRaw);
+  if (blvdNorthPts.length >= 10) lanes.push({ id: "blvd_n", pts: blvdNorthPts, isMain: true });
+  if (blvdSouthPts.length >= 10) lanes.push({ id: "blvd_s", pts: blvdSouthPts, isMain: true });
+
+  // 2) Trace continuous, curve-following street corridors that reach near the outer rim
+  // so vehicles NEVER teleport or pop in/out in the middle of the neighborhood!
+  function scanFullCorridors(isAxisU) {
+    const found = [];
+    const scanStep = 0.36;
+    const alongStep = 0.40;
+    const limit = maxR * 0.98;
+
+    for (let perp = -limit; perp <= limit; perp += scanStep) {
+      let currentRun = [];
+      let missCount = 0;
+      let curPerp = perp;
+
+      for (let along = -limit; along <= limit; along += alongStep) {
+        const u = isAxisU ? along : curPerp;
+        const v = isAxisU ? curPerp : along;
+        let wx = mapCenter.x + u * cosA - v * sinA;
+        let wz = mapCenter.z + u * sinA + v * cosA;
+        let ok = isStrictAsphalt(wx, wz);
+
+        // Allow gentle lateral tracking (±0.18) so slightly curved El Bosque streets stay continuous
+        if (!ok) {
+          for (const dPerp of [0.09, -0.09, 0.18, -0.18]) {
+            const tp = curPerp + dPerp;
+            const tu = isAxisU ? along : tp;
+            const tv = isAxisU ? tp : along;
+            const tx = mapCenter.x + tu * cosA - tv * sinA;
+            const tz = mapCenter.z + tu * sinA + tv * cosA;
+            if (isStrictAsphalt(tx, tz)) {
+              curPerp = tp;
+              wx = tx;
+              wz = tz;
+              ok = true;
+              break;
+            }
+          }
+        }
+
+        if (ok) {
+          currentRun.push({ x: wx, z: wz });
+          missCount = 0;
+        } else {
+          missCount++;
+          // Bridge single-cell intersection gaps (<= 1 step), break on real dead-ends
+          if (missCount > 1) {
+            if (currentRun.length >= 20) {
+              found.push({ pts: currentRun, perp });
+            }
+            currentRun = [];
+            curPerp = perp;
+            missCount = 0;
+          }
+        }
+      }
+      if (currentRun.length >= 20) {
+        found.push({ pts: currentRun, perp });
+      }
+    }
+
+    // Recenter each candidate onto true asphalt and keep long corridors reaching outer zones
+    const refined = [];
+    for (const cand of found) {
+      const cleanPts = recenterAndSmoothLane(cand.pts);
+      if (cleanPts.length < 16) continue;
+      const startR = Math.hypot(cleanPts[0].x - mapCenter.x, cleanPts[0].z - mapCenter.z);
+      const endR = Math.hypot(cleanPts[cleanPts.length - 1].x - mapCenter.x, cleanPts[cleanPts.length - 1].z - mapCenter.z);
+      if (startR < mapRadius * 0.52 || endR < mapRadius * 0.52) continue;
+      refined.push({ pts: cleanPts, perp: cand.perp, score: cleanPts.length });
+    }
+
+    refined.sort((a, b) => b.score - a.score);
+    const chosen = [];
+    const maxCorridors = isAxisU ? 4 : 3;
+    for (let i = 0; i < refined.length && chosen.length < maxCorridors; i++) {
+      const cand = refined[i];
+      if (chosen.some((c) => Math.abs(c.perp - cand.perp) < 2.1)) continue;
+      chosen.push(cand);
+    }
+    return chosen;
+  }
+
+  const ewCorridors = scanFullCorridors(true);
+  const nsCorridors = scanFullCorridors(false);
+
+  ewCorridors.forEach((c, idx) => {
+    const rev = idx % 2 === 1;
+    lanes.push({ id: `ew_${idx}`, pts: rev ? c.pts.slice().reverse() : c.pts, isMain: false });
+  });
+  nsCorridors.forEach((c, idx) => {
+    const rev = idx % 2 === 1;
+    lanes.push({ id: `ns_${idx}`, pts: rev ? c.pts.slice().reverse() : c.pts, isMain: false });
+  });
+
+  // Compute cumulative arc lengths for each lane
+  lanes.forEach((lane) => {
+    const cum = [0];
+    let total = 0;
+    for (let i = 1; i < lane.pts.length; i++) {
+      total += Math.hypot(lane.pts[i].x - lane.pts[i - 1].x, lane.pts[i].z - lane.pts[i - 1].z);
+      cum.push(total);
+    }
+    lane.cum = cum;
+    lane.totalLen = total;
+  });
+
+  trafficLanes = lanes;
+  trafficGroup = new THREE.Group();
+  trafficVehicles.length = 0;
+
+  const busColors = [0x1d4ed8, 0xdc2626, 0x059669, 0xd97706];
+  const motoBoxColors = [0xf97316, 0x16a34a, 0xef4444, 0xeab308];
+
+  // Rich Costa Rican vehicle mix across the calm neighborhood fleet
+  let vehicleIdx = 0;
+  const crossRoster = ["taxi", "suv", "truck", "moto", "pickup", "hatchback", "sedan"];
+
+  lanes.forEach((lane) => {
+    if (lane.totalLen < 8.0) return;
+    const count = lane.isMain ? 2 : 1;
+    for (let k = 0; k < count; k++) {
+      let kind = "sedan";
+      let speed = 0.78 + rng() * 0.24;
+      let color = VEHICLE_COLORS[Math.floor(rng() * VEHICLE_COLORS.length)];
+
+      if (lane.isMain && k === 0) {
+        kind = "bus";
+        speed = 0.54 + rng() * 0.10;
+        color = busColors[Math.floor(rng() * busColors.length)];
+      } else if (lane.isMain && k === 1) {
+        kind = lane.id === "blvd_n" ? "taxi" : "truck";
+        speed = kind === "truck" ? 0.58 + rng() * 0.10 : 0.84 + rng() * 0.16;
+      } else {
+        kind = crossRoster[vehicleIdx % crossRoster.length];
+        vehicleIdx++;
+        if (kind === "truck") speed = 0.58 + rng() * 0.12;
+        else if (kind === "moto") {
+          speed = 0.96 + rng() * 0.18;
+          color = motoBoxColors[Math.floor(rng() * motoBoxColors.length)];
+        } else if (kind === "pickup" || kind === "suv") speed = 0.74 + rng() * 0.18;
+      }
+
+      const mesh = createTrafficVehicleMesh(kind, color);
+      const startDist = ((k + 0.25 + rng() * 0.35) / count) * lane.totalLen;
+      trafficGroup.add(mesh);
+      trafficVehicles.push({
+        lane,
+        kind,
+        mesh,
+        dist: startDist,
+        baseSpeed: speed,
+        curSpeed: speed,
+      });
+    }
+  });
+
+  scene.add(trafficGroup);
+}
+
+function sampleLanePoint(lane, dist) {
+  const d = ((dist % lane.totalLen) + lane.totalLen) % lane.totalLen;
+  const pts = lane.pts;
+  const cum = lane.cum;
+  let seg = 0;
+  for (let i = 1; i < cum.length; i++) {
+    if (cum[i] >= d) {
+      seg = i - 1;
+      break;
+    }
+  }
+  const segLen = Math.max(1e-5, cum[seg + 1] - cum[seg]);
+  const t = (d - cum[seg]) / segLen;
+  const p0 = pts[seg];
+  const p1 = pts[seg + 1];
+  const x = p0.x + (p1.x - p0.x) * t;
+  const z = p0.z + (p1.z - p0.z) * t;
+  const rotY = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+  return { x, z, rotY };
+}
+
+function updateTrafficVehicles(dt) {
+  if (trafficVehicles.length === 0) return;
+
+  for (let i = 0; i < trafficVehicles.length; i++) {
+    const v = trafficVehicles[i];
+    const pose = sampleLanePoint(v.lane, v.dist);
+    const fwdX = Math.sin(pose.rotY);
+    const fwdZ = Math.cos(pose.rotY);
+
+    let targetSpeed = v.baseSpeed;
+
+    // 1) Courtesy stop if the player is crossing directly in front of the vehicle
+    const toPlayerX = playerPos.x - pose.x;
+    const toPlayerZ = playerPos.z - pose.z;
+    const pDist = Math.hypot(toPlayerX, toPlayerZ);
+    if (pDist < 0.78) {
+      const forwardDot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / Math.max(0.001, pDist);
+      if (forwardDot > 0.45) {
+        targetSpeed = 0;
+      }
+    }
+
+    // 2) Safe following distance from another vehicle ahead in the same lane
+    if (targetSpeed > 0) {
+      for (let j = 0; j < trafficVehicles.length; j++) {
+        if (i === j || trafficVehicles[j].lane !== v.lane) continue;
+        const other = trafficVehicles[j];
+        let gap = other.dist - v.dist;
+        if (gap < 0) gap += v.lane.totalLen;
+        if (gap > 0 && gap < 0.85) {
+          targetSpeed = Math.min(targetSpeed, other.curSpeed * 0.85);
+          if (gap < 0.48) targetSpeed = 0;
+        }
+      }
+    }
+
+    v.curSpeed = THREE.MathUtils.lerp(v.curSpeed, targetSpeed, Math.min(1, dt * 6.0));
+    v.dist = (v.dist + v.curSpeed * dt) % v.lane.totalLen;
+
+    const nextPose = sampleLanePoint(v.lane, v.dist);
+    const gy = getWalkableGroundY(nextPose.x, nextPose.z);
+    v.mesh.position.set(nextPose.x, gy + 0.006, nextPose.z);
+    v.mesh.rotation.y = nextPose.rotY;
+
+    // Smooth entry/exit scale right at the outer map rim so vehicles NEVER pop in/out abruptly
+    const fadeMargin = 1.25;
+    const edgeDist = Math.min(v.dist, v.lane.totalLen - v.dist);
+    const rimT = THREE.MathUtils.clamp(edgeDist / fadeMargin, 0, 1);
+    const smoothScale = rimT * rimT * (3 - 2 * rimT);
+    v.mesh.visible = smoothScale > 0.03;
+    v.mesh.scale.setScalar(Math.max(0.01, smoothScale));
+  }
+}
+
+function populateStreetDetails() {
+  const markings = [];   // dashed lane lines & white zebra crosswalks (flat on asphalt)
+  const poles = [];      // streetlights, bus-stop posts, bench legs
+  const canopies = [];   // bus stop roofs, bench seats, lamp arms
+  const lampBulbs = [];  // warm glowing streetlamp heads
+
+  // 1) Dashed lane lines along all discovered trafficLanes (yellow on Calle 39 Boulevard, white on neighborhood streets)
+  trafficLanes.forEach((lane) => {
+    if (lane.totalLen < 4.0) return;
+    const isBlvd = lane.isMain;
+    const dashStep = 0.72;
+    const dashColor = isBlvd ? 0xfacc15 : 0xe2e8f0;
+
+    for (let d = 0.6; d < lane.totalLen - 0.6; d += dashStep) {
+      const p = sampleLanePoint(lane, d);
+      const { gx, gz } = worldToNavGrid(p.x, p.z);
+      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
+      const idx = gz * NAV_RES + gx;
+      if (roadGrid[idx] !== 1 || parkGrid[idx] === 1 || obstacleGrid[idx] === 1) continue;
+
+      const gy = getWalkableGroundY(p.x, p.z);
+      markings.push({
+        x: p.x,
+        y: gy + 0.004,
+        z: p.z,
+        sx: isBlvd ? 0.024 : 0.018,
+        sy: 0.004,
+        sz: 0.24,
+        rotY: p.rotY,
+        color: dashColor,
+      });
+    }
+
+    // Add white zebra crosswalks at regular intervals along the main Boulevard & major avenues
+    if (isBlvd || lane.id === "ew_0" || lane.id === "ew_1") {
+      const cwStep = isBlvd ? 4.4 : 5.2;
+      for (let d = 2.2; d < lane.totalLen - 2.2; d += cwStep) {
+        const p = sampleLanePoint(lane, d);
+        const { gx, gz } = worldToNavGrid(p.x, p.z);
+        if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
+        const idx = gz * NAV_RES + gx;
+        if (roadGrid[idx] !== 1 || parkGrid[idx] === 1 || obstacleGrid[idx] === 1) continue;
+        const gy = getWalkableGroundY(p.x, p.z);
+        const cR = Math.cos(p.rotY);
+        const sR = Math.sin(p.rotY);
+        // 4 crisp white zebra bars across the lane
+        for (let b = -1.5; b <= 1.5; b += 1.0) {
+          const lx = b * 0.068;
+          markings.push({
+            x: p.x + lx * cR,
+            y: gy + 0.005,
+            z: p.z - lx * sR,
+            sx: 0.036,
+            sy: 0.004,
+            sz: 0.22,
+            rotY: p.rotY,
+            color: 0xf8fafc,
+          });
+        }
+      }
+    }
+  });
+
+  // 2) Streetlights (postes de alumbrado público) along Calle 39 Boulevard median & Parque El Bosque corners
+  for (let wz = -13.5; wz <= 13.5; wz += 3.6) {
+    const bx = getBoulevardCenterX(wz);
+    if (Math.hypot(bx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.84) continue;
+    const gy = getWalkableGroundY(bx, wz);
+    const poleH = 0.44;
+    poles.push({ x: bx, y: gy + poleH * 0.5, z: wz, sx: 0.022, sy: poleH, sz: 0.022, rotY: 0, color: 0x475569 });
+    // Twin horizontal lamp arms extending over both boulevard lanes
+    canopies.push({ x: bx, y: gy + poleH, z: wz, sx: 0.24, sy: 0.016, sz: 0.018, rotY: -0.23, color: 0x64748b });
+    lampBulbs.push({ x: bx + 0.11, y: gy + poleH - 0.01, z: wz, sx: 0.036, sy: 0.014, sz: 0.026, rotY: -0.23, color: 0xfef3c7 });
+    lampBulbs.push({ x: bx - 0.11, y: gy + poleH - 0.01, z: wz, sx: 0.036, sy: 0.014, sz: 0.026, rotY: -0.23, color: 0xfef3c7 });
+  }
+
+  // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly on the sidewalk curb beside Calle 39 (never in the lane!)
+  const busStopZs = [-6.2, -1.6, 4.8];
+  busStopZs.forEach((wz, idx) => {
+    const dir = idx % 2 === 0 ? 1 : -1;
+    // Start at boulevard center and step outward past the asphalt edge onto the sidewalk curb
+    let bx = getBoulevardCenterX(wz) + dir * 0.68;
+    for (let stepOut = 0.62; stepOut <= 0.96; stepOut += 0.06) {
+      const testX = getBoulevardCenterX(wz) + dir * stepOut;
+      const g = worldToNavGrid(testX, wz);
+      if (g.gx >= 1 && g.gx < NAV_RES - 1 && g.gz >= 1 && g.gz < NAV_RES - 1) {
+        const cIdx = g.gz * NAV_RES + g.gx;
+        if (roadGrid[cIdx] === 0 && obstacleGrid[cIdx] === 0) {
+          bx = testX;
+          break;
+        }
+      }
+    }
+    const { gx, gz } = worldToNavGrid(bx, wz);
+    if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return;
+    if (obstacleGrid[gz * NAV_RES + gx] === 1 || roadGrid[gz * NAV_RES + gx] === 1) return;
+    const gy = getWalkableGroundY(bx, wz);
+    const rotY = -0.23;
+    const cR = Math.cos(rotY);
+    const sR = Math.sin(rotY);
+    // Shelter roof (blue/slate metal) + 2 posts + wooden bench
+    canopies.push({ x: bx, y: gy + 0.21, z: wz, sx: 0.12, sy: 0.018, sz: 0.32, rotY, color: 0x1d4ed8 });
+    poles.push({ x: bx + 0.12 * sR, y: gy + 0.105, z: wz + 0.12 * cR, sx: 0.018, sy: 0.21, sz: 0.018, rotY, color: 0x475569 });
+    poles.push({ x: bx - 0.12 * sR, y: gy + 0.105, z: wz - 0.12 * cR, sx: 0.018, sy: 0.21, sz: 0.018, rotY, color: 0x475569 });
+    canopies.push({ x: bx, y: gy + 0.055, z: wz, sx: 0.05, sy: 0.018, sz: 0.22, rotY, color: 0x92400e });
+  });
+
+  // 4) Wooden park benches around Parque El Bosque's central clearings & footpaths
+  const benchSpots = [
+    { x: -3.2, z: -2.4, rotY: -0.23 },
+    { x: -1.6, z: -2.6, rotY: -0.23 + Math.PI * 0.5 },
+    { x: -4.4, z: -1.3, rotY: -0.23 + Math.PI * 0.5 },
+    { x: -2.1, z: 0.15, rotY: -0.23 },
+    { x: -4.6, z: -3.4, rotY: -0.23 },
+  ];
+  benchSpots.forEach((b) => {
+    if (!isInCentralPark(b.x, b.z) || isInMiniPlanche(b.x, b.z, 0.25)) return;
+    const gy = getWalkableGroundY(b.x, b.z);
+    // Bench seat & backrest (warm cedar wood) + dark iron legs
+    canopies.push({ x: b.x, y: gy + 0.042, z: b.z, sx: 0.17, sy: 0.016, sz: 0.055, rotY: b.rotY, color: 0x92400e });
+    canopies.push({ x: b.x, y: gy + 0.072, z: b.z, sx: 0.17, sy: 0.032, sz: 0.014, rotY: b.rotY, color: 0x78350f });
+    poles.push({ x: b.x, y: gy + 0.021, z: b.z, sx: 0.14, sy: 0.042, sz: 0.045, rotY: b.rotY, color: 0x334155 });
+  });
+
+  const mDummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+  function makeInst(list, mat, castShadow = false) {
+    if (list.length === 0) return null;
+    const mesh = new THREE.InstancedMesh(boxGeo, mat, list.length);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      mDummy.position.set(it.x, it.y, it.z);
+      mDummy.rotation.set(0, it.rotY || 0, 0);
+      mDummy.scale.set(it.sx, it.sy, it.sz);
+      mDummy.updateMatrix();
+      mesh.setMatrixAt(i, mDummy.matrix);
+      cTmp.setHex(it.color);
+      mesh.setColorAt(i, cTmp);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    return mesh;
+  }
+
+  const markMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
+  const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.45 });
+  const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.12 });
+  const bulbMat = new THREE.MeshStandardMaterial({ roughness: 0.2, emissive: 0xfde68a, emissiveIntensity: 0.65 });
+
+  streetDetailsGroup = new THREE.Group();
+  [
+    makeInst(markings, markMat, false),
+    makeInst(poles, poleMat, true),
+    makeInst(canopies, canopyMat, true),
+    makeInst(lampBulbs, bulbMat, false),
+  ].forEach((m) => {
+    if (m) streetDetailsGroup.add(m);
+  });
+  scene.add(streetDetailsGroup);
 }
 
 function findNearestWalkable(wx, wz, maxRadius = 6.0) {
@@ -1215,6 +3071,7 @@ let fogVisible = true;
 let inBattleFogMode = false;
 let minigames = null;
 let community = null;
+let zoneChallenges = null;
 const fogLayerMeshes = [];
 const fogLayerMaterials = [];
 let cloudPuffMesh = null;
@@ -1330,12 +3187,7 @@ function initFogOfWar() {
   // 2) Instanced 3D white cumulus cloud puffs across the circular map
   initVolumetricCloudPuffs();
 
-  if (state.fogDataUrl) {
-    loadFogFromDataUrl(state.fogDataUrl);
-  } else {
-    fogLoaded = true;
-    syncCloudPuffsFromFogCanvas(true);
-  }
+  reloadGroupFogVisuals();
 }
 
 function initVolumetricCloudPuffs() {
@@ -1403,7 +3255,7 @@ function syncCloudPuffsFromFogCanvas(instant = false) {
   }
 }
 
-function loadFogFromDataUrl(dataUrl) {
+function loadFogFromDataUrl(dataUrl, onDone = null) {
   fogLoaded = false;
   const img = new Image();
   img.onload = () => {
@@ -1411,12 +3263,104 @@ function loadFogFromDataUrl(dataUrl) {
     fogCtx.clearRect(0, 0, FOG_RES, FOG_RES);
     fogCtx.drawImage(img, 0, 0, FOG_RES, FOG_RES);
     fogLoaded = true;
+    if (Array.isArray(state.fogReveals) && state.fogReveals.length > 0) {
+      applyFogReveals(state.fogReveals, true);
+    }
     paintFogReveal(playerPos.x, playerPos.z, 20);
     if (fogTexture) fogTexture.needsUpdate = true;
     syncCloudPuffsFromFogCanvas(true);
     updateExplorePercentage();
+    if (onDone) onDone();
   };
   img.src = dataUrl;
+}
+
+function fogCellKeyLocal(x, z) {
+  return `${Math.round(x * 2)},${Math.round(z * 2)}`;
+}
+
+let appliedFogCells = new Set();
+let pendingFogReveals = [];
+let fogSyncTimer = null;
+
+function applyFogReveals(reveals, syncCloudsNow = false) {
+  if (!terrainBounds || inBattleFogMode || !Array.isArray(reveals) || reveals.length === 0) return;
+  let changed = false;
+  for (let i = 0; i < reveals.length; i++) {
+    const pt = reveals[i];
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const x = Number(pt[0]);
+    const z = Number(pt[1]);
+    const r = Number(pt[2]) || 20;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    const key = fogCellKeyLocal(x, z);
+    if (!appliedFogCells.has(key)) {
+      appliedFogCells.add(key);
+      paintFogReveal(x, z, r);
+      changed = true;
+    }
+  }
+  if (changed) {
+    if (syncCloudsNow) syncCloudPuffsFromFogCanvas(true);
+    updateExplorePercentage();
+  }
+}
+
+function reloadGroupFogVisuals() {
+  if (!terrainBounds || inBattleFogMode) return;
+  appliedFogCells.clear();
+  resetFogCanvas();
+  if (state.fogDataUrl) {
+    loadFogFromDataUrl(state.fogDataUrl);
+  } else {
+    fogLoaded = true;
+    if (Array.isArray(state.fogReveals) && state.fogReveals.length > 0) {
+      applyFogReveals(state.fogReveals, true);
+    }
+    revealAtWorldPos(playerPos.x, playerPos.z, true);
+    syncCloudPuffsFromFogCanvas(true);
+    updateExplorePercentage();
+  }
+}
+
+function flushPendingFogReveals() {
+  if (fogSyncTimer) {
+    clearTimeout(fogSyncTimer);
+    fogSyncTimer = null;
+  }
+  if (pendingFogReveals.length === 0) return;
+  const batch = pendingFogReveals.splice(0, pendingFogReveals.length);
+  fetch("/api/group/fog", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      group: session.groupNumber,
+      clientId: CLIENT_ID,
+      reveals: batch,
+    }),
+  }).catch(() => {
+    hasPendingOfflineSync = true;
+  });
+}
+
+function queueFogRevealForServer(worldX, worldZ, radiusPx = 20, immediate = false) {
+  const x = Math.round(worldX * 100) / 100;
+  const z = Math.round(worldZ * 100) / 100;
+  const key = fogCellKeyLocal(x, z);
+  state.fogReveals = Array.isArray(state.fogReveals) ? state.fogReveals : [];
+  if (!appliedFogCells.has(key)) {
+    appliedFogCells.add(key);
+    const entry = [x, z, radiusPx];
+    if (state.fogReveals.length < 6000) {
+      state.fogReveals.push(entry);
+    }
+    pendingFogReveals.push(entry);
+  }
+  if (immediate) {
+    flushPendingFogReveals();
+  } else if (!fogSyncTimer && pendingFogReveals.length > 0) {
+    fogSyncTimer = setTimeout(flushPendingFogReveals, 700);
+  }
 }
 
 function resetFogCanvas() {
@@ -1477,6 +3421,7 @@ function revealAtWorldPos(worldX, worldZ, forceSave = false) {
   if (forceSave || (dist > 0.55 && now - lastFogSaveTime > 350)) {
     lastRevealPos = { x: worldX, z: worldZ };
     lastFogSaveTime = now;
+    queueFogRevealForServer(worldX, worldZ, 20, forceSave);
     state.fogDataUrl = fogCanvas.toDataURL("image/png");
     saveGroupState();
     updateExplorePercentage();
@@ -1575,9 +3520,12 @@ loader.load(
       const worldV0 = new THREE.Vector3();
       const worldV1 = new THREE.Vector3();
       const worldV2 = new THREE.Vector3();
+      const edge1 = new THREE.Vector3();
+      const edge2 = new THREE.Vector3();
+      const faceNormal = new THREE.Vector3();
 
-      // OBJLoader outputs non-indexed triangles: color per triangle using centroid so huge park lawn triangles
-      // (whose corner vertices sit at the park perimeter) are classified cleanly!
+      // OBJLoader outputs non-indexed triangles: keep original street/terrain coloring intact,
+      // and use true world-space face normals ONLY for elevated buildings/trees (> OBSTACLE_HEIGHT_THRESHOLD).
       for (let i = 0; i < posAttr.count; i += 3) {
         if (i + 2 >= posAttr.count) break;
         worldV0.fromBufferAttribute(posAttr, i).applyMatrix4(child.matrixWorld);
@@ -1587,34 +3535,66 @@ loader.load(
         const cx = (worldV0.x + worldV1.x + worldV2.x) / 3;
         const cy = (worldV0.y + worldV1.y + worldV2.y) / 3;
         const cz = (worldV0.z + worldV1.z + worldV2.z) / 3;
-        const upDot = normAttr
+        const origUpDot = normAttr
           ? (Math.abs(normAttr.getY(i)) + Math.abs(normAttr.getY(i + 1)) + Math.abs(normAttr.getY(i + 2))) / 3
           : 1;
+
         const inPark = isInAnyPark(cx, cz);
         const onBlvd = isOnBoulevard(cx, cz, 0.72);
 
         if (cy < 0.72) {
           tmp.copy(cPlaque);
         } else if (inPark && cy <= OBSTACLE_HEIGHT_THRESHOLD) {
-          // Inside parks: main park lawn slab is at Y ≈ 1.157 (< 1.160) -> vibrant green grass;
-          // raised internal footpaths (Y ≈ 1.162..1.31) -> concrete gray!
           tmp.copy(cy < 1.16 ? cParkGrass : cParkPath);
+          // Rasterize every green park / park-footpath triangle directly onto parkGrid & clear roadGrid
+          // so NO parked or moving vehicle can ever spawn on any corner of a giant park triangle!
+          const pMinX = mapCenter.x - mapSize.x * 0.5;
+          const pMinZ = mapCenter.z - mapSize.z * 0.5;
+          const pScaleX = (NAV_RES - 1) / mapSize.x;
+          const pScaleZ = (NAV_RES - 1) / mapSize.z;
+          const pg0x = (worldV0.x - pMinX) * pScaleX;
+          const pg0z = (worldV0.z - pMinZ) * pScaleZ;
+          const pg1x = (worldV1.x - pMinX) * pScaleX;
+          const pg1z = (worldV1.z - pMinZ) * pScaleZ;
+          const pg2x = (worldV2.x - pMinX) * pScaleX;
+          const pg2z = (worldV2.z - pMinZ) * pScaleZ;
+          const gx0 = Math.max(0, Math.floor(Math.min(pg0x, pg1x, pg2x)));
+          const gx1 = Math.min(NAV_RES - 1, Math.ceil(Math.max(pg0x, pg1x, pg2x)));
+          const gz0 = Math.max(0, Math.floor(Math.min(pg0z, pg1z, pg2z)));
+          const gz1 = Math.min(NAV_RES - 1, Math.ceil(Math.max(pg0z, pg1z, pg2z)));
+          const smallParkTri = gx1 - gx0 <= 1 && gz1 - gz0 <= 1;
+          for (let pgz = gz0; pgz <= gz1; pgz++) {
+            for (let pgx = gx0; pgx <= gx1; pgx++) {
+              if (!smallParkTri && !pointInTri2D(pgx + 0.5, pgz + 0.5, pg0x, pg0z, pg1x, pg1z, pg2x, pg2z)) {
+                continue;
+              }
+              const pIdx = pgz * NAV_RES + pgx;
+              parkGrid[pIdx] = 1;
+              roadGrid[pIdx] = 0;
+            }
+          }
         } else if (cy < ROAD_MIN_Y) {
           tmp.copy(cUrbanBlock);
         } else if (cy <= OBSTACLE_HEIGHT_THRESHOLD) {
-          // Streets & Boulevard twin roadways -> asphalt gray
-          tmp.copy(upDot > 0.65 ? cStreet : cStreetCurb);
+          // Exact original street & curb coloring
+          tmp.copy(origUpDot > 0.65 ? cStreet : cStreetCurb);
         } else {
-          // Elevated features (>1.32): trees vs urban houses/buildings
-          const isOrganicCanopy = upDot > 0.22 && upDot < 0.88;
-          if (inPark || onBlvd || isOrganicCanopy) {
+          // Elevated features (>1.32): use true world-space geometric normal for Church, buildings & OBJ trees
+          edge1.subVectors(worldV1, worldV0);
+          edge2.subVectors(worldV2, worldV0);
+          faceNormal.crossVectors(edge1, edge2);
+          const nLen = faceNormal.length();
+          const worldUpDot = nLen > 1e-8 ? Math.abs(faceNormal.y / nLen) : 1;
+
+          const isSlopedCanopy = worldUpDot > 0.12 && worldUpDot < 0.76;
+          if (inPark || onBlvd || isSlopedCanopy) {
             const canopyT = THREE.MathUtils.clamp((cy - 1.32) / 0.9, 0, 1);
             tmp.copy(cTreeLow).lerp(cTreeHigh, canopyT);
-          } else if (upDot <= 0.22) {
+          } else if (worldUpDot <= 0.25) {
             tmp.copy(cWall);
           } else {
-            const blockHash = Math.abs(Math.sin(Math.floor(cx * 0.7) * 12.9898 + Math.floor(cz * 0.7) * 78.233));
-            tmp.copy(blockHash > 0.45 ? cRoofWarm : cRoofGreen);
+            const blockHash = Math.abs(Math.sin(Math.floor(cx * 0.22) * 12.9898 + Math.floor(cz * 0.22) * 78.233));
+            tmp.copy(blockHash > 0.35 ? cRoofWarm : cRoofGreen);
           }
         }
 
@@ -1643,6 +3623,11 @@ loader.load(
 
     // Populate surrounding urban blocks with dense Costa Rican houses, 2-story, pulperías, sodas & floristerías
     populateNeighborhoodBuildings();
+
+    // Phase 3: Parked cars (house cocheras + Parque El Bosque perimeter), live moving traffic & street details
+    populateParkedVehicles();
+    initTrafficVehicles();
+    populateStreetDetails();
 
     // Initialize 3D white volumetric Fog of War, Central Park camp, Comunidad Viva NPCs & peers
     initFogOfWar();
@@ -1872,42 +3857,80 @@ function createCommunityEvents() {
     markersLayer,
     walkPlayerTo,
     getPlayerPos: () => playerPos,
+    getCameraYaw: () => cameraYaw,
+    playClickPop,
+    playSuccessFanfare,
     getBaseCampPos: () => zoneWorldPositions.get("fogon") || findNearestWalkable(-2.2, -1.2),
     getCooldownMap: () => state.eventCooldowns || {},
     setCooldownTimestamp: (evtId, ts) => {
       state.eventCooldowns = state.eventCooldowns || {};
       state.eventCooldowns[evtId] = ts;
       saveGroupState();
+      pushGroupUpdate({
+        patch: { eventCooldowns: { [evtId]: ts } },
+      });
     },
-    onOpenValidationModal: (evt, displayName) => {
+    getTreeState: () => state.treeState || { stage: 0, lastCareDate: null, treesBloomed: 0 },
+    setTreeState: (nextTreeState, replace = false) => {
+      state.treeState = {
+        stage: nextTreeState.stage || 0,
+        lastCareDate: nextTreeState.lastCareDate || null,
+        treesBloomed: nextTreeState.treesBloomed || 0,
+      };
+      saveGroupState();
+      pushGroupUpdate({
+        replaceTreeState: replace,
+        summary:
+          state.treeState.stage >= 4
+            ? "🌸 ¡El Roble de Sabana del grupo floreció!"
+            : `🌿 Cuidó el Roble de Sabana (Etapa ${state.treeState.stage}/4)`,
+        patch: { treeState: state.treeState },
+      });
+    },
+    onOpenValidationModal: (evt, displayName, customTitle = null) => {
       openCommunityEventModal({
         ...evt,
         title:
-          evt.npcType === "elder"
+          customTitle ||
+          (evt.npcType === "elder"
             ? `Acompañamiento Seguro: ${displayName} hasta su casa`
             : evt.npcType === "dog"
             ? `Rescate de ${displayName} hasta su familia`
-            : evt.title,
+            : evt.title),
       });
     },
     onStateChanged: () => renderAllUI(),
   });
   community.initEvents();
+  zoneChallenges = createZoneChallengesController({
+    showMapToast,
+    playClickPop,
+    playSuccessFanfare,
+  });
 }
 
 function syncCommunityEventVisuals() {
-  if (community) community.syncCooldownVisibility();
+  if (community) {
+    community.syncCooldownVisibility();
+    community.syncTreeGrowthVisuals();
+  }
 }
 
 function createSimulatedPeers() {
   if (!terrainBounds) return;
 
+  const scarfColors = getGroupScarfColors();
   SIMULATED_PEERS.forEach((p, idx) => {
     const rawX = mapCenter.x + p.posRatio.x * mapSize.x;
     const rawZ = mapCenter.z + p.posRatio.z * mapSize.z;
     const startPos = findNearestWalkable(rawX, rawZ, 5.0);
+    const peerAvatarType = p.name.startsWith("Sofía") || p.name.startsWith("Valeria") ? "guia" : "scout";
 
-    const mesh = createScoutAvatar(BRANCH_COLORS[p.branch], false);
+    const mesh = createScoutAvatar(BRANCH_COLORS[p.branch], false, {
+      avatarType: peerAvatarType,
+      scarfPrimary: scarfColors.primary,
+      scarfBorder: scarfColors.border,
+    });
     mesh.position.copy(startPos);
     scene.add(mesh);
 
@@ -2409,6 +4432,31 @@ if (toggleFogBtn) {
   });
 }
 
+// 3-state floating labels control: Compacto (default for cleaner park view) -> Ocultas (Vista limpia) -> Normal
+const toggleLabelsBtn = document.getElementById("toggle-labels-btn");
+let labelDisplayMode = "compact"; // "compact" | "hidden" | "normal"
+function applyLabelDisplayMode() {
+  if (!markersLayer) return;
+  markersLayer.classList.toggle("labels-compact", labelDisplayMode === "compact");
+  markersLayer.classList.toggle("labels-hidden", labelDisplayMode === "hidden");
+  if (toggleLabelsBtn) {
+    toggleLabelsBtn.textContent =
+      labelDisplayMode === "compact"
+        ? "🏷️ Compacto"
+        : labelDisplayMode === "hidden"
+          ? "🏞️ Limpia"
+          : "🏷️ Normal";
+  }
+}
+applyLabelDisplayMode();
+if (toggleLabelsBtn) {
+  toggleLabelsBtn.addEventListener("click", () => {
+    labelDisplayMode =
+      labelDisplayMode === "compact" ? "hidden" : labelDisplayMode === "hidden" ? "normal" : "compact";
+    applyLabelDisplayMode();
+  });
+}
+
 // Interactive Scout Compass & Map Orientation Controls
 const rotLeftBtn = document.getElementById("rot-left-btn");
 const rotRightBtn = document.getElementById("rot-right-btn");
@@ -2425,11 +4473,28 @@ if (compassDialEl) compassDialEl.addEventListener("click", alignNorth);
 function loadSession() {
   try {
     const saved = localStorage.getItem(SESSION_KEY);
-    if (saved) return JSON.parse(saved);
+    if (saved) {
+      return {
+        playerName: "Juan Diego",
+        groupNumber: 10,
+        branch: "tropa",
+        avatarType: "scout",
+        role: "joven",
+        leaderPin: "",
+        ...JSON.parse(saved),
+      };
+    }
   } catch {
     // ignore
   }
-  return { playerName: "Juan Diego", groupNumber: 10, branch: "tropa" };
+  return {
+    playerName: "Juan Diego",
+    groupNumber: 10,
+    branch: "tropa",
+    avatarType: "scout",
+    role: "joven",
+    leaderPin: "",
+  };
 }
 
 function saveSession() {
@@ -2442,6 +4507,8 @@ function groupStorageKey(groupNum) {
 
 function createDefaultGroupState() {
   return {
+    version: 0,
+    updatedAt: 0,
     xp: 0,
     communityPoints: 0,
     completedZones: [],
@@ -2451,9 +4518,21 @@ function createDefaultGroupState() {
     groupMissionProgress: {},
     checkedSteps: {},
     bitacora: [],
+    fogReveals: [],
     fogDataUrl: null,
+    treeState: {
+      stage: 0,
+      lastCareDate: null,
+      treesBloomed: 0,
+    },
+    groupConfig: {
+      scarfPrimary: "#16a34a",
+      scarfBorder: "#facc15",
+    },
   };
 }
+
+let hasPendingOfflineSync = false;
 
 function loadGroupState(groupNum) {
   try {
@@ -2466,41 +4545,198 @@ function loadGroupState(groupNum) {
 }
 
 function saveGroupState() {
-  localStorage.setItem(groupStorageKey(session.groupNumber), JSON.stringify(state));
+  try {
+    localStorage.setItem(groupStorageKey(session.groupNumber), JSON.stringify(state));
+  } catch {
+    // If localStorage is near quota due to legacy fogDataUrl, drop fogDataUrl (fogReveals is compact!)
+    try {
+      const compact = { ...state, fogDataUrl: null };
+      localStorage.setItem(groupStorageKey(session.groupNumber), JSON.stringify(compact));
+    } catch {
+      // ignore
+    }
+  }
 }
+
+function syncAllWorldPropsFromState() {
+  if (!terrainBounds) return;
+  ZONES.forEach((z) => {
+    const prop = zoneCampProps.get(z.id);
+    if (prop) prop.visible = (state.completedZones || []).includes(z.id);
+  });
+  syncCampUpgrades();
+  syncCommunityEventVisuals();
+}
+
+function applyServerGroupState(serverState, meta = null) {
+  if (!serverState || typeof serverState !== "object") return;
+  const incomingFog = Array.isArray(serverState.fogReveals) ? serverState.fogReveals : [];
+
+  state.version = serverState.version || state.version || 1;
+  state.updatedAt = serverState.updatedAt || Date.now();
+  state.xp = typeof serverState.xp === "number" ? serverState.xp : state.xp;
+  state.communityPoints =
+    typeof serverState.communityPoints === "number" ? serverState.communityPoints : state.communityPoints;
+  state.completedZones = Array.isArray(serverState.completedZones) ? serverState.completedZones : [];
+  state.completedEvents = Array.isArray(serverState.completedEvents) ? serverState.completedEvents : [];
+  state.eventCooldowns = serverState.eventCooldowns || {};
+  state.completedBranchMissions = Array.isArray(serverState.completedBranchMissions)
+    ? serverState.completedBranchMissions
+    : [];
+  state.groupMissionProgress = serverState.groupMissionProgress || {};
+  state.checkedSteps = serverState.checkedSteps || {};
+  state.bitacora = Array.isArray(serverState.bitacora) ? serverState.bitacora : [];
+  state.fogReveals = incomingFog;
+  if (serverState.treeState && typeof serverState.treeState === "object") {
+    state.treeState = {
+      stage: Number(serverState.treeState.stage) || 0,
+      lastCareDate: serverState.treeState.lastCareDate || null,
+      treesBloomed: Number(serverState.treeState.treesBloomed) || 0,
+    };
+  }
+  if (serverState.groupConfig && typeof serverState.groupConfig === "object") {
+    state.groupConfig = {
+      scarfPrimary: serverState.groupConfig.scarfPrimary || "#16a34a",
+      scarfBorder: serverState.groupConfig.scarfBorder || "#facc15",
+    };
+    applyGroupScarfColorsToAllAvatars();
+  }
+
+  if (terrainBounds && !inBattleFogMode && fogLoaded && incomingFog.length > 0) {
+    applyFogReveals(incomingFog, false);
+    state.fogDataUrl = fogCanvas.toDataURL("image/png");
+  }
+
+  saveGroupState();
+  syncAllWorldPropsFromState();
+  renderAllUI();
+
+  if (meta && meta.fromClientId && meta.fromClientId !== CLIENT_ID && meta.summary) {
+    const who = meta.author ? `${meta.author}: ` : "";
+    showMapToast(`🌐 ${who}${meta.summary}`, 3400);
+    if (meta.summary.includes("✅")) playSuccessFanfare();
+  }
+}
+
+function pushGroupUpdate(payload) {
+  return fetch("/api/group/state", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      group: session.groupNumber,
+      clientId: CLIENT_ID,
+      author: session.playerName,
+      ...payload,
+    }),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && data.ok && data.state) {
+        hasPendingOfflineSync = false;
+        applyServerGroupState(data.state);
+      }
+    })
+    .catch(() => {
+      hasPendingOfflineSync = true;
+    });
+}
+
+function syncLocalStateWithServer() {
+  const hasLocalProgress =
+    hasPendingOfflineSync ||
+    (state.xp || 0) > 0 ||
+    (state.bitacora || []).length > 0 ||
+    (state.fogReveals || []).length > 0 ||
+    (state.completedZones || []).length > 0;
+
+  if (hasLocalProgress) {
+    // Merge any offline progress cleanly into the shared group state
+    const { fogDataUrl, ...shareableState } = state;
+    pushGroupUpdate({ state: shareableState });
+  } else {
+    fetch(`/api/group/state?group=${encodeURIComponent(session.groupNumber)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.ok && data.state) {
+          applyServerGroupState(data.state);
+        }
+      })
+      .catch(() => {});
+  }
+}
+
+// Entry Modal: Avatar Picker & Role/PIN toggle
+let selectedEntryAvatar = session.avatarType || "scout";
+
+function syncEntryModalInputs() {
+  if (playerNameInput) playerNameInput.value = session.playerName || "Juan Diego";
+  if (groupNumberInput) groupNumberInput.value = session.groupNumber || 10;
+  if (entryBranchSelect) entryBranchSelect.value = session.branch || "tropa";
+  selectedEntryAvatar = session.avatarType || "scout";
+  if (avatarPickerEl) {
+    avatarPickerEl.querySelectorAll("[data-avatar]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.avatar === selectedEntryAvatar);
+    });
+  }
+  if (entryRoleSelect) entryRoleSelect.value = session.role || "joven";
+  if (leaderPinGroup) {
+    leaderPinGroup.classList.toggle("hidden", (entryRoleSelect && entryRoleSelect.value) !== "dirigente");
+  }
+  if (leaderPinInput && session.leaderPin) leaderPinInput.value = session.leaderPin;
+}
+
+if (avatarPickerEl) {
+  avatarPickerEl.querySelectorAll("[data-avatar]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedEntryAvatar = btn.dataset.avatar === "guia" ? "guia" : "scout";
+      avatarPickerEl.querySelectorAll("[data-avatar]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.avatar === selectedEntryAvatar);
+      });
+      playClickPop();
+    });
+  });
+}
+
+if (entryRoleSelect) {
+  entryRoleSelect.addEventListener("change", () => {
+    if (leaderPinGroup) {
+      leaderPinGroup.classList.toggle("hidden", entryRoleSelect.value !== "dirigente");
+    }
+  });
+}
+
+syncEntryModalInputs();
 
 document.getElementById("enter-camp-btn").addEventListener("click", () => {
   const name = playerNameInput.value.trim() || "Scout";
   const gNum = Math.max(1, parseInt(groupNumberInput.value, 10) || 10);
   const branch = entryBranchSelect.value;
+  const role = entryRoleSelect ? entryRoleSelect.value : "joven";
+  const leaderPin = role === "dirigente" && leaderPinInput ? leaderPinInput.value.trim() || "1915" : "";
 
-  session = { playerName: name, groupNumber: gNum, branch };
+  session = {
+    playerName: name,
+    groupNumber: gNum,
+    branch,
+    avatarType: selectedEntryAvatar,
+    role,
+    leaderPin,
+  };
   saveSession();
   state = loadGroupState(gNum);
 
-  if (scarfMesh) {
-    scarfMesh.material.color.setHex(BRANCH_COLORS[branch]);
-  }
+  rebuildPlayerAvatar();
+  applyGroupScarfColorsToAllAvatars();
+
   if (playerLabelEl) {
-    playerLabelEl.textContent = `${session.playerName} (Tú)`;
+    const roleIcon = role === "dirigente" ? "🧭 " : "";
+    playerLabelEl.textContent = `${roleIcon}${session.playerName} (Tú)`;
   }
 
   // Reload group fog & props
   if (terrainBounds) {
-    resetFogCanvas();
-    if (state.fogDataUrl) {
-      loadFogFromDataUrl(state.fogDataUrl);
-    } else {
-      fogLoaded = true;
-      revealAtWorldPos(playerPos.x, playerPos.z, true);
-      syncCloudPuffsFromFogCanvas(true);
-    }
-    ZONES.forEach((z) => {
-      const prop = zoneCampProps.get(z.id);
-      if (prop) prop.visible = state.completedZones.includes(z.id);
-    });
-    syncCampUpgrades();
-    syncCommunityEventVisuals();
+    reloadGroupFogVisuals();
+    syncAllWorldPropsFromState();
   }
 
   entryModal.classList.add("hidden");
@@ -2509,27 +4745,39 @@ document.getElementById("enter-camp-btn").addEventListener("click", () => {
     sidePanel.classList.add("collapsed");
     togglePanelBtn.textContent = "🎯 Menú";
   }
+  playClickPop();
   connectLiveRoom();
   renderAllUI();
 });
 
 document.getElementById("change-group-btn").addEventListener("click", () => {
+  syncEntryModalInputs();
   entryModal.classList.remove("hidden");
 });
 
 document.getElementById("reset-progress-btn").addEventListener("click", () => {
+  const confirmed = window.confirm(
+    `¿Seguro que quieres reiniciar el mapa, campamento y bitácora compartida del Grupo ${session.groupNumber} para todos los compañeros?`
+  );
+  if (!confirmed) return;
+
   state = createDefaultGroupState();
+  appliedFogCells.clear();
+  pendingFogReveals.length = 0;
   saveGroupState();
-  resetFogCanvas();
-  revealAtWorldPos(playerPos.x, playerPos.z, true);
-  syncCloudPuffsFromFogCanvas(true);
-  ZONES.forEach((z) => {
-    const prop = zoneCampProps.get(z.id);
-    if (prop) prop.visible = false;
-  });
-  syncCampUpgrades();
-  syncCommunityEventVisuals();
+  reloadGroupFogVisuals();
+  syncAllWorldPropsFromState();
   renderAllUI();
+
+  fetch("/api/group/reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      group: session.groupNumber,
+      clientId: CLIENT_ID,
+      author: session.playerName,
+    }),
+  }).catch(() => {});
 });
 
 // --- FASE 2: REAL-WORLD EVIDENCE & HONOR SCOUT MODAL ---
@@ -2672,8 +4920,9 @@ if (evSubmitBtn) {
         ? "Evidencia real adjuntada con éxito."
         : "Misión completada y confirmada por Honor Guía y Scout.");
 
-    state.bitacora = state.bitacora || [];
-    state.bitacora.unshift({
+    const bitacoraEntry = {
+      id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      ts: Date.now(),
       icon: cfg.icon,
       title: cfg.title,
       author: session.playerName,
@@ -2683,14 +4932,31 @@ if (evSubmitBtn) {
       thumb: pendingEvidenceMediaData && pendingEvidenceMediaData.startsWith("data:image") ? pendingEvidenceMediaData : null,
       xp: totalXp,
       date: new Date().toLocaleDateString("es-CR"),
-    });
-    if (state.bitacora.length > 20) state.bitacora.pop();
+      status: session.role === "dirigente" ? "approved" : "pending",
+      reviewedBy: session.role === "dirigente" ? session.playerName : null,
+    };
+    state.bitacora = state.bitacora || [];
+    state.bitacora.unshift(bitacoraEntry);
+    if (state.bitacora.length > 40) state.bitacora.pop();
 
     saveGroupState();
+    pushGroupUpdate({
+      summary: `${cfg.icon || "⚜️"} ${cfg.title} (+${totalXp} XP)`,
+      xpDelta: totalXp,
+      communityPointsDelta: commPts,
+      patch: {
+        completedZones: state.completedZones,
+        completedEvents: state.completedEvents,
+        completedBranchMissions: state.completedBranchMissions,
+      },
+      groupMissionDeltas: cfg.kind === "group" ? { [cfg.id]: 1 } : undefined,
+      bitacoraEntries: [bitacoraEntry],
+    });
     renderAllUI();
     evidenceModal.classList.add("hidden");
     pendingEvidenceAction = null;
 
+    playSuccessFanfare();
     showMapToast(
       `🎉 ¡Registrado! +${totalXp} XP${commPts ? ` • +${commPts} pts Comunidad` : ""}${
         bonusXp ? " (incluye +50 XP Evidencia Real)" : ""
@@ -2749,7 +5015,9 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 
 function renderAllUI() {
   hudGroupTag.textContent = `Grupo ${session.groupNumber}`;
-  hudPlayerSubtitle.textContent = `El Bosque (700m) • ${BRANCH_LABELS[session.branch]}`;
+  const avatarLabel = session.avatarType === "guia" ? "⚜️ Guía" : "🏕️ Scout";
+  const roleLabel = session.role === "dirigente" ? " • 🧭 Dirigente" : "";
+  hudPlayerSubtitle.textContent = `${avatarLabel}${roleLabel} • ${BRANCH_LABELS[session.branch]}`;
   document.getElementById("group-panel-title").textContent = `Grupo ${session.groupNumber} — Compañeros y Logros`;
 
   const era = getCurrentEra();
@@ -2812,7 +5080,7 @@ function renderAllUI() {
           ? `🔒 Requiere ${zone.requiredXp} XP para desbloquear`
           : isCompleted
           ? "🏅 Insignia Obtenida"
-          : "Completar Misión y Ganar Insignia"
+          : "🎮 Practicar Reto y Ganar Insignia"
       }
     </button>
   `;
@@ -2825,6 +5093,10 @@ function renderAllUI() {
       else arr.delete(idx);
       state.checkedSteps[stepKey] = Array.from(arr);
       saveGroupState();
+      pushGroupUpdate({
+        replaceCheckedSteps: true,
+        patch: { checkedSteps: { [stepKey]: state.checkedSteps[stepKey] } },
+      });
       renderAllUI();
     });
   });
@@ -2832,19 +5104,26 @@ function renderAllUI() {
   const completeBtn = document.getElementById("complete-mission-btn");
   if (completeBtn && !isCompleted && !isLocked) {
     completeBtn.addEventListener("click", () => {
-      openEvidenceModal({
-        kind: "zone",
-        id: zone.id,
-        icon: zone.icon,
-        title: mission.title,
-        subtitle: `Insignia Individual: ${zone.badgeName} • +${zone.xpReward} XP`,
-        story: mission.summary,
-        evidenceType: zone.evidenceType || "media",
-        evidencePrompt: zone.evidencePrompt,
-        submitLabel: "🏅 Validar y Ganar Insignia",
-        xpReward: zone.xpReward,
-        communityPoints: 15,
-      });
+      const launchEvidence = () =>
+        openEvidenceModal({
+          kind: "zone",
+          id: zone.id,
+          icon: zone.icon,
+          title: mission.title,
+          subtitle: `Insignia Individual: ${zone.badgeName} • +${zone.xpReward} XP`,
+          story: mission.summary,
+          evidenceType: zone.evidenceType || "media",
+          evidencePrompt: zone.evidencePrompt,
+          submitLabel: "🏅 Validar y Ganar Insignia",
+          xpReward: zone.xpReward,
+          communityPoints: 15,
+        });
+
+      if (zoneChallenges) {
+        zoneChallenges.startZoneChallenge(zone, launchEvidence);
+      } else {
+        launchEvidence();
+      }
     });
   }
 
@@ -3045,29 +5324,310 @@ function renderAllUI() {
     `;
   }).join("");
 
+  // Sync Settings Tab summary & Demo Mode availability
+  if (settingsProfileSummaryEl) {
+    const avText = session.avatarType === "guia" ? "⚜️ Guía" : "🏕️ Scout";
+    const rlText = session.role === "dirigente" ? "🧭 Dirigente" : "🎒 Joven";
+    const ts = state.treeState || { stage: 0, treesBloomed: 0 };
+    settingsProfileSummaryEl.textContent = `${session.playerName} • ${avText} • ${rlText} • Grupo ${session.groupNumber} • 🌿 Roble: Etapa ${ts.stage}/4 (${ts.treesBloomed || 0} florecidos)`;
+  }
+  if (settingsSoundBtn) {
+    settingsSoundBtn.textContent = isAudioMuted() ? "🔇 Sonido: Silenciado" : "🔊 Sonido: Activado";
+  }
+  const isLeader = session.role === "dirigente";
+  if (demoRolePillEl) {
+    demoRolePillEl.textContent = isLeader ? "🧭 Dirigente" : "🔒 Solo Dirigente";
+    demoRolePillEl.className = `status-chip ${isLeader ? "approved" : "pending"}`;
+  }
+  if (demoToolsHintEl) {
+    demoToolsHintEl.textContent = isLeader
+      ? "Herramientas activas para demostrar en vivo el crecimiento diario del Roble y las misiones del barrio."
+      : "Entra con Rol 🧭 Dirigente (PIN demo: 1915) desde Cambiar Perfil para activar los botones de demostración.";
+  }
+  if (demoNextDayBtn) demoNextDayBtn.disabled = !isLeader;
+  if (demoClearCooldownsBtn) demoClearCooldownsBtn.disabled = !isLeader;
+
+  // Sync Official Group Neckerchief inputs
+  const scarfColors = getGroupScarfColors();
+  if (scarfPrimaryInput) scarfPrimaryInput.value = scarfColors.primary;
+  if (scarfBorderInput) scarfBorderInput.value = scarfColors.border;
+
+  // Render Impact Real del Grupo card
+  const allEntries = state.bitacora || [];
+  const approvedCount = allEntries.filter((e) => e.status === "approved").length;
+  const pendingCount = allEntries.filter((e) => !e.status || e.status === "pending").length;
+  const realPhotoCount = allEntries.filter((e) => Boolean(e.thumb)).length;
+  const minigameCount = allEntries.filter((e) => (e.mode || "").includes("Minijuego")).length;
+  const estHours = Math.max(
+    0,
+    Math.round(((allEntries.length - minigameCount) * 0.5 + (state.communityPoints || 0) / 40) * 10) / 10
+  );
+
+  if (impactGridEl) {
+    impactGridEl.innerHTML = `
+      <div class="impact-metric"><strong>${approvedCount} / ${allEntries.length}</strong><span>✅ Evidencias aprobadas (${pendingCount} pend.)</span></div>
+      <div class="impact-metric"><strong>${estHours} h</strong><span>⏱️ Servicio comunitario est.</span></div>
+      <div class="impact-metric"><strong>${realPhotoCount} 📸</strong><span>Fotos reales verificables</span></div>
+      <div class="impact-metric"><strong>${state.communityPoints || 0} pts</strong><span>🏘️ Impacto en el Barrio</span></div>
+    `;
+  }
+
+  if (bitacoraHintEl) {
+    bitacoraHintEl.textContent =
+      session.role === "dirigente"
+        ? "🧭 Modo Dirigente activo: puedes aprobar evidencias (+25 XP) o pedir mejora en vivo."
+        : "Evidencias reales y buenas acciones registradas por tu Grupo Guía y Scout.";
+  }
+
   if (bitacoraListEl) {
-    const entries = state.bitacora || [];
-    if (entries.length === 0) {
-      bitacoraListEl.innerHTML = `<div class="bitacora-item"><p>Aún no hay registros. Completa una buena acción en <strong>🏘️ Barrio</strong> o sube una evidencia real.</p></div>`;
+    const filtered = allEntries.filter((item) => {
+      if (activeBitacoraFilter === "pending") return !item.status || item.status === "pending";
+      if (activeBitacoraFilter === "approved") return item.status === "approved";
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      bitacoraListEl.innerHTML = `<div class="bitacora-item"><p>No hay registros en este filtro todavía.</p></div>`;
     } else {
-      bitacoraListEl.innerHTML = entries
-        .slice(0, 8)
-        .map(
-          (item) => `
-          <div class="bitacora-item">
-            <div class="bitacora-item-head">
-              <span>${item.icon} ${item.title}</span>
-              <span>${item.mode}</span>
+      bitacoraListEl.innerHTML = filtered
+        .slice(0, 12)
+        .map((item) => {
+          const st = item.status || "pending";
+          const statusChip =
+            st === "approved"
+              ? `<span class="status-chip approved">✅ Aprobada${item.reviewedBy ? ` (${item.reviewedBy})` : ""}</span>`
+              : st === "needs_review"
+              ? `<span class="status-chip needs_review">🔄 Mejorar${item.reviewedBy ? ` (${item.reviewedBy})` : ""}</span>`
+              : `<span class="status-chip pending">⏳ Pendiente</span>`;
+
+          const leaderBtns =
+            session.role === "dirigente" && item.id
+              ? `
+                <div class="dirigente-actions">
+                  ${
+                    st !== "approved"
+                      ? `<button class="btn-mini btn-approve" data-review-id="${item.id}" data-review-status="approved">✅ Aprobar (+25 XP)</button>`
+                      : ""
+                  }
+                  ${
+                    st !== "needs_review"
+                      ? `<button class="btn-mini btn-review" data-review-id="${item.id}" data-review-status="needs_review">🔄 Pedir mejora</button>`
+                      : ""
+                  }
+                </div>
+              `
+              : "";
+
+          return `
+            <div class="bitacora-item">
+              <div class="bitacora-item-head">
+                <span>${item.icon} ${item.title}</span>
+                ${statusChip}
+              </div>
+              <p>${item.note}</p>
+              <p style="margin-top:3px;opacity:0.75;">${item.author} • ${item.mode} • +${item.xp} XP • ${item.date}</p>
+              ${item.thumb ? `<img class="bitacora-thumb" src="${item.thumb}" alt="Evidencia" />` : ""}
+              ${leaderBtns}
             </div>
-            <p>${item.note}</p>
-            <p style="margin-top:3px;opacity:0.75;">${item.author} • +${item.xp} XP • ${item.date}</p>
-            ${item.thumb ? `<img class="bitacora-thumb" src="${item.thumb}" alt="Evidencia" />` : ""}
-          </div>
-        `
-        )
+          `;
+        })
         .join("");
+
+      if (session.role === "dirigente") {
+        bitacoraListEl.querySelectorAll("[data-review-id]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            reviewBitacoraEntry(btn.dataset.reviewId, btn.dataset.reviewStatus);
+          });
+        });
+      }
     }
   }
+}
+
+function reviewBitacoraEntry(entryId, status) {
+  fetch("/api/group/review", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      group: session.groupNumber,
+      clientId: CLIENT_ID,
+      entryId,
+      status,
+      reviewer: session.playerName,
+      pin: session.leaderPin || "1915",
+    }),
+  })
+    .then((r) => r.json())
+    .then((data) => {
+      if (!data.ok) {
+        showMapToast(`🔒 ${data.error || "No se pudo validar el PIN de Dirigente"}`, 3200);
+        return;
+      }
+      applyServerGroupState(data.state);
+      if (status === "approved") {
+        playSuccessFanfare();
+        showMapToast(`✅ Evidencia aprobada${data.bonusXp ? ` (+${data.bonusXp} XP al grupo)` : ""}`, 2800);
+      } else {
+        playClickPop();
+        showMapToast("🔄 Se marcó para mejora y se notificó al grupo", 2600);
+      }
+    })
+    .catch(() => {
+      showMapToast("📴 Necesitas conexión al servidor para aprobar evidencias del grupo", 2800);
+    });
+}
+
+if (saveScarfBtn) {
+  saveScarfBtn.addEventListener("click", () => {
+    const scarfPrimary = scarfPrimaryInput ? scarfPrimaryInput.value : "#16a34a";
+    const scarfBorder = scarfBorderInput ? scarfBorderInput.value : "#facc15";
+    state.groupConfig = { scarfPrimary, scarfBorder };
+    saveGroupState();
+    applyGroupScarfColorsToAllAvatars();
+    playClickPop();
+    showMapToast(`🧣 Pañoleta oficial aplicada al Grupo ${session.groupNumber}`, 2600);
+
+    fetch("/api/group/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        group: session.groupNumber,
+        clientId: CLIENT_ID,
+        author: session.playerName,
+        scarfPrimary,
+        scarfBorder,
+      }),
+    }).catch(() => {});
+  });
+}
+
+if (copyImpactBtn) {
+  copyImpactBtn.addEventListener("click", () => {
+    const entries = state.bitacora || [];
+    const approved = entries.filter((e) => e.status === "approved").length;
+    const photos = entries.filter((e) => Boolean(e.thumb)).length;
+    const estHours = Math.max(
+      0,
+      Math.round((entries.length * 0.5 + (state.communityPoints || 0) / 40) * 10) / 10
+    );
+    const report = [
+      `⚜️ REPORTE DE IMPACTO — GRUPO ${session.groupNumber} (Guías y Scouts de CR)`,
+      `📅 Fecha: ${new Date().toLocaleDateString("es-CR")}`,
+      `🌟 Era actual: ${getCurrentEra().name} (${state.xp} XP)`,
+      `🗺️ Exploración El Bosque: ${exploreDisplayEl ? exploreDisplayEl.textContent : "—"}`,
+      `🏘️ Impacto Comunitario: ${state.communityPoints || 0} pts (~${estHours} horas de servicio)`,
+      `✅ Evidencias aprobadas por Dirigente: ${approved} de ${entries.length} (${photos} fotos reales)`,
+      `🏅 Insignias de Zona: ${(state.completedZones || []).length} / ${ZONES.length}`,
+    ].join("\n");
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(report)
+        .then(() => {
+          playClickPop();
+          showMapToast("📋 ¡Reporte de Impacto copiado! Listo para WhatsApp o Patrocinadores", 3200);
+        })
+        .catch(() => showMapToast(report, 5000));
+    } else {
+      showMapToast("📋 Reporte listo en consola", 2600);
+    }
+  });
+}
+
+if (bitacoraFiltersEl) {
+  bitacoraFiltersEl.querySelectorAll("[data-bfilter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeBitacoraFilter = btn.dataset.bfilter || "all";
+      bitacoraFiltersEl.querySelectorAll("[data-bfilter]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.bfilter === activeBitacoraFilter);
+      });
+      renderAllUI();
+    });
+  });
+}
+
+if (toggleSoundBtn) {
+  toggleSoundBtn.textContent = isAudioMuted() ? "🔇" : "🔊";
+  toggleSoundBtn.addEventListener("click", () => {
+    const nowMuted = toggleAudioMute();
+    toggleSoundBtn.textContent = nowMuted ? "🔇" : "🔊";
+    if (settingsSoundBtn) {
+      settingsSoundBtn.textContent = nowMuted ? "🔇 Sonido: Silenciado" : "🔊 Sonido: Activado";
+    }
+    showMapToast(nowMuted ? "🔇 Sonidos silenciados" : "🔊 Sonidos Guías y Scouts activados", 1800);
+  });
+}
+
+if (settingsChangeProfileBtn) {
+  settingsChangeProfileBtn.addEventListener("click", () => {
+    syncEntryModalInputs();
+    entryModal.classList.remove("hidden");
+  });
+}
+
+if (settingsSoundBtn) {
+  settingsSoundBtn.addEventListener("click", () => {
+    if (toggleSoundBtn) toggleSoundBtn.click();
+  });
+}
+
+if (settingsFogBtn) {
+  settingsFogBtn.addEventListener("click", () => {
+    const btn = document.getElementById("toggle-fog-btn");
+    if (btn) btn.click();
+  });
+}
+
+if (settingsFsBtn) {
+  settingsFsBtn.addEventListener("click", () => {
+    const btn = document.getElementById("fullscreen-btn");
+    if (btn) btn.click();
+  });
+}
+
+if (demoNextDayBtn) {
+  demoNextDayBtn.addEventListener("click", () => {
+    if (session.role !== "dirigente") {
+      showMapToast("🔒 Entra en Modo Dirigente (PIN: 1915) para usar controles de demostración", 2800);
+      return;
+    }
+    const cur = state.treeState || { stage: 0, lastCareDate: null, treesBloomed: 0 };
+    const nextStage = cur.stage >= 4 ? 0 : cur.stage;
+    state.treeState = {
+      stage: nextStage,
+      lastCareDate: null,
+      treesBloomed: cur.treesBloomed || 0,
+    };
+    saveGroupState();
+    syncCommunityEventVisuals();
+    renderAllUI();
+    playClickPop();
+    pushGroupUpdate({
+      replaceTreeState: true,
+      summary: `⏩ Simuló el día siguiente para el Roble de Sabana (listo Día ${nextStage + 1}/4)`,
+      patch: { treeState: state.treeState },
+    });
+    showMapToast(`⏩ Día simulado: ¡el Roble de Sabana está listo para el Día ${nextStage + 1}/4!`, 3400);
+  });
+}
+
+if (demoClearCooldownsBtn) {
+  demoClearCooldownsBtn.addEventListener("click", () => {
+    if (session.role !== "dirigente") {
+      showMapToast("🔒 Entra en Modo Dirigente (PIN: 1915) para usar controles de demostración", 2800);
+      return;
+    }
+    state.eventCooldowns = {};
+    saveGroupState();
+    if (community) community.clearAllCooldowns();
+    renderAllUI();
+    playClickPop();
+    pushGroupUpdate({
+      clearCooldowns: true,
+      summary: "⏱️ Reactivó todas las misiones del barrio para demostración",
+    });
+    showMapToast("⏱️ ¡Todas las misiones de Comunidad Viva reactivadas al instante!", 3000);
+  });
 }
 
 function initMinigames() {
@@ -3110,20 +5670,14 @@ function initMinigames() {
     },
     onExitBattleFog: () => {
       inBattleFogMode = false;
-      resetFogCanvas();
-      if (state.fogDataUrl) {
-        loadFogFromDataUrl(state.fogDataUrl);
-      } else {
-        fogLoaded = true;
-        revealAtWorldPos(playerPos.x, playerPos.z, true);
-        syncCloudPuffsFromFogCanvas(true);
-      }
+      reloadGroupFogVisuals();
     },
     onAwardReward: (xp, commPts, icon, title, note) => {
       state.xp += xp;
       state.communityPoints = (state.communityPoints || 0) + commPts;
-      state.bitacora = state.bitacora || [];
-      state.bitacora.unshift({
+      const bitacoraEntry = {
+        id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        ts: Date.now(),
         icon,
         title,
         author: session.playerName,
@@ -3133,10 +5687,19 @@ function initMinigames() {
         thumb: null,
         xp,
         date: new Date().toLocaleDateString("es-CR"),
-      });
-      if (state.bitacora.length > 20) state.bitacora.pop();
+      };
+      state.bitacora = state.bitacora || [];
+      state.bitacora.unshift(bitacoraEntry);
+      if (state.bitacora.length > 40) state.bitacora.pop();
       saveGroupState();
+      pushGroupUpdate({
+        summary: `${icon} ${title} (+${xp} XP)`,
+        xpDelta: xp,
+        communityPointsDelta: commPts,
+        bitacoraEntries: [bitacoraEntry],
+      });
       renderAllUI();
+      playSuccessFanfare();
       showMapToast(`🏆 ¡${title}! +${xp} XP • +${commPts} pts Comunidad`, 3600);
     },
   });
@@ -3219,6 +5782,8 @@ function connectLiveRoom() {
     liveEventSource.addEventListener("open", () => {
       updateLiveStatusPill(true);
       syncSelfToServer(true);
+      syncLocalStateWithServer();
+      flushPendingFogReveals();
     });
 
     liveEventSource.addEventListener("error", () => {
@@ -3236,18 +5801,27 @@ function connectLiveRoom() {
           activeIds.add(p.id);
           let rp = remotePlayers.get(p.id);
           if (!rp) {
-            const mesh = createScoutAvatar(BRANCH_COLORS[p.branch] || 0x22c55e, false);
+            const scarfColors = getGroupScarfColors();
+            const mesh = createScoutAvatar(BRANCH_COLORS[p.branch] || 0x22c55e, false, {
+              avatarType: p.avatarType === "guia" ? "guia" : "scout",
+              role: p.role === "dirigente" ? "dirigente" : "joven",
+              scarfPrimary: scarfColors.primary,
+              scarfBorder: scarfColors.border,
+            });
             mesh.position.set(p.x, p.y, p.z);
             scene.add(mesh);
             const label = document.createElement("div");
             label.className = "peer-label";
-            label.style.borderColor = "#22c55e";
-            label.textContent = `🟢 ${p.name}`;
+            label.style.borderColor = p.role === "dirigente" ? "#fbbf24" : "#22c55e";
+            const badgePrefix = p.role === "dirigente" ? "🧭" : p.avatarType === "guia" ? "⚜️" : "🟢";
+            label.textContent = `${badgePrefix} ${p.name}`;
             markersLayer.appendChild(label);
             rp = {
               id: p.id,
               name: p.name,
               branch: p.branch,
+              avatarType: p.avatarType || "scout",
+              role: p.role || "joven",
               mesh,
               label,
               targetPos: new THREE.Vector3(p.x, p.y, p.z),
@@ -3263,7 +5837,8 @@ function connectLiveRoom() {
             rp.moving = Boolean(p.moving);
             if (rp.name !== p.name) {
               rp.name = p.name;
-              rp.label.textContent = `🟢 ${p.name}`;
+              const badgePrefix = rp.role === "dirigente" ? "🧭" : rp.avatarType === "guia" ? "⚜️" : "🟢";
+              rp.label.textContent = `${badgePrefix} ${p.name}`;
             }
           }
           // Real teammate footsteps also reveal shared group Fog of War!
@@ -3291,7 +5866,57 @@ function connectLiveRoom() {
     liveEventSource.addEventListener("signal", (e) => {
       try {
         const sig = JSON.parse(e.data);
+        if (sig.fromId !== CLIENT_ID) playScoutWhistle();
         showMapToast(`${sig.name}: ${sig.text}`, 3600);
+      } catch {
+        // ignore
+      }
+    });
+
+    liveEventSource.addEventListener("group_state", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (String(msg.group) !== String(session.groupNumber)) return;
+        applyServerGroupState(msg.state, msg);
+      } catch {
+        // ignore
+      }
+    });
+
+    liveEventSource.addEventListener("fog_reveal", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (String(msg.group) !== String(session.groupNumber)) return;
+        if (msg.fromClientId === CLIENT_ID) return;
+        if (Array.isArray(msg.reveals) && msg.reveals.length > 0) {
+          state.fogReveals = Array.isArray(state.fogReveals) ? state.fogReveals : [];
+          msg.reveals.forEach((pt) => {
+            if (state.fogReveals.length < 6000) state.fogReveals.push(pt);
+          });
+          applyFogReveals(msg.reveals, false);
+          if (terrainBounds && !inBattleFogMode && fogLoaded) {
+            state.fogDataUrl = fogCanvas.toDataURL("image/png");
+          }
+          saveGroupState();
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    liveEventSource.addEventListener("group_reset", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (String(msg.group) !== String(session.groupNumber)) return;
+        if (msg.fromClientId === CLIENT_ID) return;
+        state = createDefaultGroupState();
+        appliedFogCells.clear();
+        pendingFogReveals.length = 0;
+        saveGroupState();
+        reloadGroupFogVisuals();
+        syncAllWorldPropsFromState();
+        renderAllUI();
+        showMapToast(`🔄 ${msg.author || "Un dirigente"} reinició el mapa del Grupo ${session.groupNumber}`, 3600);
       } catch {
         // ignore
       }
@@ -3315,6 +5940,8 @@ function syncSelfToServer(force = false, moving = false) {
       group: session.groupNumber,
       name: session.playerName,
       branch: session.branch,
+      avatarType: session.avatarType || "scout",
+      role: session.role || "joven",
       x: playerPos.x,
       y: playerPos.y,
       z: playerPos.z,
@@ -3327,6 +5954,7 @@ function syncSelfToServer(force = false, moving = false) {
 document.querySelectorAll("[data-signal]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const text = btn.dataset.signal;
+    playScoutWhistle();
     showMapToast(`Tú: ${text}`, 2400);
     fetch("/api/signal", {
       method: "POST",
@@ -3418,6 +6046,9 @@ function animate() {
     campFlameMesh.scale.y = 0.9 + Math.sin(elapsed * 11) * 0.16;
     campFlameMesh.scale.x = 0.95 + Math.cos(elapsed * 8) * 0.08;
   }
+
+  // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
+  updateTrafficVehicles(dt);
 
   // Smooth Q/E keyboard map rotation
   if (keysDown.has("q")) targetAzimuth -= 1.6 * dt;
