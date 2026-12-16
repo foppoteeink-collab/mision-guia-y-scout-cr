@@ -841,22 +841,22 @@ export function populateStreetDetails({
 
   function addStreetLampAt(px, pz, poleH, armRotY, isTwinArm = false, isParkGlobe = false) {
     const gy = getWalkableGroundY(px, pz);
-    poles.push({ x: px, y: gy + poleH * 0.5, z: pz, sx: 0.022, sy: poleH, sz: 0.022, rotY: 0, color: isParkGlobe ? 0x1e293b : 0x475569 });
+    poles.push({ x: px, y: gy + poleH * 0.5, z: pz, sx: 0.036, sy: poleH, sz: 0.036, rotY: 0, color: isParkGlobe ? 0x1e293b : 0x64748b });
     if (isParkGlobe) {
       // Classic park globe lantern
-      lampBulbs.push({ x: px, y: gy + poleH + 0.025, z: pz, sx: 0.055, sy: 0.055, sz: 0.055, rotY: 0, color: 0xfef3c7 });
+      lampBulbs.push({ x: px, y: gy + poleH + 0.035, z: pz, sx: 0.085, sy: 0.085, sz: 0.085, rotY: 0, color: 0xfef3c7 });
       bulbHalos.push({ x: px, y: gy + poleH + 0.025, z: pz, size: 0.24 });
       lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.05 });
     } else if (isTwinArm) {
       const cR = Math.cos(armRotY);
       const sR = Math.sin(armRotY);
-      canopies.push({ x: px, y: gy + poleH, z: pz, sx: 0.28, sy: 0.016, sz: 0.018, rotY: armRotY, color: 0x64748b });
+      canopies.push({ x: px, y: gy + poleH, z: pz, sx: 0.34, sy: 0.026, sz: 0.028, rotY: armRotY, color: 0x94a3b8 });
       const b1x = px + 0.13 * cR;
       const b1z = pz - 0.13 * sR;
       const b2x = px - 0.13 * cR;
       const b2z = pz + 0.13 * sR;
-      lampBulbs.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, sx: 0.042, sy: 0.016, sz: 0.028, rotY: armRotY, color: 0xfef3c7 });
-      lampBulbs.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, sx: 0.042, sy: 0.016, sz: 0.028, rotY: armRotY, color: 0xfef3c7 });
+      lampBulbs.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, sx: 0.068, sy: 0.026, sz: 0.046, rotY: armRotY, color: 0xfef3c7 });
+      lampBulbs.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, sx: 0.068, sy: 0.026, sz: 0.046, rotY: armRotY, color: 0xfef3c7 });
       bulbHalos.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, size: 0.22 });
       bulbHalos.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, size: 0.22 });
       lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.45 });
@@ -868,8 +868,8 @@ export function populateStreetDetails({
       const armMidZ = pz - 0.075 * sR;
       const tipX = px + 0.145 * cR;
       const tipZ = pz - 0.145 * sR;
-      canopies.push({ x: armMidX, y: gy + poleH, z: armMidZ, sx: 0.16, sy: 0.015, sz: 0.016, rotY: armRotY, color: 0x64748b });
-      lampBulbs.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, sx: 0.040, sy: 0.016, sz: 0.026, rotY: armRotY, color: 0xfef3c7 });
+      canopies.push({ x: armMidX, y: gy + poleH, z: armMidZ, sx: 0.20, sy: 0.024, sz: 0.026, rotY: armRotY, color: 0x94a3b8 });
+      lampBulbs.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, sx: 0.064, sy: 0.024, sz: 0.042, rotY: armRotY, color: 0xfef3c7 });
       bulbHalos.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, size: 0.21 });
       lightPools.push({ x: tipX, y: getWalkableGroundY(tipX, tipZ) + 0.012, z: tipZ, size: 1.25 });
     }
@@ -888,7 +888,7 @@ export function populateStreetDetails({
   for (let wz = -14.0; wz <= 14.0; wz += 2.6) {
     const bx = getBoulevardCenterX(wz);
     if (!canPlaceLamp(bx, wz, 2.2)) continue;
-    addStreetLampAt(bx, wz, 0.48, -0.23, true, false);
+    addStreetLampAt(bx, wz, 0.56, -0.23, true, false);
     placedLampCoords.push({ x: bx, z: wz });
   }
 
@@ -896,7 +896,7 @@ export function populateStreetDetails({
   trafficLanes.forEach((lane) => {
     if (lane.isMain || lane.totalLen < 5.0) return;
     let sideToggle = 1;
-    for (let d = 1.6; d < lane.totalLen - 1.6; d += 3.2) {
+    for (let d = 1.4; d < lane.totalLen - 1.4; d += 2.6) {
       const p = sampleLanePoint(lane, d);
       const cR = Math.cos(p.rotY);
       const sR = Math.sin(p.rotY);
@@ -920,10 +920,10 @@ export function populateStreetDetails({
           }
         }
       }
-      if (!ok || !canPlaceLamp(curbX, curbZ, 2.2)) continue;
+      if (!ok || !canPlaceLamp(curbX, curbZ, 1.85)) continue;
       // Arm points back from curb toward the street center
       const armRot = Math.atan2(-(p.z - curbZ), p.x - curbX);
-      addStreetLampAt(curbX, curbZ, 0.44, armRot, false, false);
+      addStreetLampAt(curbX, curbZ, 0.50, armRot, false, false);
       placedLampCoords.push({ x: curbX, z: curbZ });
     }
   });

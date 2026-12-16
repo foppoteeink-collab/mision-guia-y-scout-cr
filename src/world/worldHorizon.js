@@ -507,7 +507,7 @@ export function createValleCentralHorizon({
   // 3) DENSE STREET-ALIGNED NEIGHBORING BARRIOS (EXTENDING EL BOSQUE ORGANICALLY)
   // =========================================================================
   const distantHouses = [];
-  const blockStep = 1.45;
+  const blockStep = 1.28;
   const maxHouseR = mapRadius * 2.15;
   const gridSpan = Math.ceil(maxHouseR / blockStep);
 
@@ -521,8 +521,10 @@ export function createValleCentralHorizon({
       const wx = cx + lu * cosS - lv * sinS;
       const wz = cz + lu * sinS + lv * cosS;
 
+      const halfBox = mapRadius * 0.74;
+      const insideMainMap = Math.abs(wx - cx) < halfBox && Math.abs(wz - cz) < halfBox;
       const r = Math.hypot(wx - cx, wz - cz);
-      if (r < mapRadius * 1.015 || r > maxHouseR) continue;
+      if (insideMainMap || r > maxHouseR) continue;
 
       const ang = Math.atan2(wz - cz, wx - cx);
       const riverArc = getRiverArcWeight(ang);
@@ -537,8 +539,8 @@ export function createValleCentralHorizon({
       const blockCluster = fbm2D(wx * 0.08 + 2.5, wz * 0.08 - 1.7, 2);
       const isNearUrban = r < mapRadius * 1.45 && riverArc < 0.45;
       const keepProb = isNearUrban
-        ? 0.62 + 0.30 * urbanWeight
-        : (0.28 + 0.45 * distFade) * (blockCluster > 0.44 ? 1.0 : 0.25);
+        ? 0.78 + 0.20 * urbanWeight
+        : (0.36 + 0.48 * distFade) * (blockCluster > 0.42 ? 1.0 : 0.32);
 
       if (rng() > keepProb) continue;
 
