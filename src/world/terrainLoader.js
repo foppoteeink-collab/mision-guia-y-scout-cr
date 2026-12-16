@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import {
   MAP_WORLD_SIZE,
   NAV_RES,
@@ -213,7 +214,7 @@ export function clearRoadAndParkObstacles(roadGrid, parkGrid, obstacleGrid) {
 // --- LOAD 3D MAP MODEL (700m x 700m EL BOSQUE + NEIGHBORHOOD) ---
 export function loadTerrainModel({
   scene,
-  modelUrl = "./assets/el_bosque_terraprinter.com.obj",
+  modelUrl = "./assets/el_bosque.glb",
   buildNavigationGrid,
   getNavData = null,
   isInAnyPark,
@@ -224,7 +225,10 @@ export function loadTerrainModel({
   onLoaded = null,
   onError = null,
 }) {
-  const loader = new OBJLoader();
+  const loader = new GLTFLoader();
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath("./draco/");
+  loader.setDRACOLoader(dracoLoader);
 
   const handleError = (err) => {
     console.error("[terrainLoader] Error al cargar o procesar el modelo 3D OBJ:", err);
@@ -235,8 +239,11 @@ export function loadTerrainModel({
 
   loader.load(
     modelUrl,
-    (obj) => {
+    (gltf) => {
       try {
+        const obj = gltf.scene;
+        obj.traverse((c) => { if (c.isMesh && c.geometry?.index) c.geometry = c.geometry.toNonIndexed(); });
+        dracoLoader.dispose();
         const terrainInfo = normalizeTerrainObject(obj, MAP_WORLD_SIZE);
 
         // Build fast O(1) collision, road, park-cluster & street-height grid FIRST so coloring knows every park

@@ -369,6 +369,53 @@ export function updateRemotePlayers(dt, elapsed) {
     });
 }
 
+function openConfirmModal({
+  title = "Confirmar acción",
+  subtitle = "Esta acción afecta al progreso compartido del grupo",
+  message = "",
+  confirmLabel = "Confirmar",
+}) {
+  const modal = document.getElementById("confirm-modal");
+  const titleEl = document.getElementById("confirm-modal-title");
+  const subtitleEl = document.getElementById("confirm-modal-subtitle");
+  const msgEl = document.getElementById("confirm-modal-message");
+  const cancelBtn = document.getElementById("confirm-cancel-btn");
+  const okBtn = document.getElementById("confirm-ok-btn");
+
+  if (!modal || !cancelBtn || !okBtn) {
+    return Promise.resolve(false);
+  }
+
+  if (titleEl) titleEl.textContent = title;
+  if (subtitleEl) subtitleEl.textContent = subtitle;
+  if (msgEl) msgEl.textContent = message;
+  okBtn.textContent = confirmLabel;
+  modal.classList.remove("hidden");
+
+  return new Promise((resolve) => {
+    const cleanup = (accepted) => {
+      modal.classList.add("hidden");
+      cancelBtn.removeEventListener("click", onCancel);
+      okBtn.removeEventListener("click", onConfirm);
+      modal.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKeyDown);
+      resolve(accepted);
+    };
+    const onCancel = () => cleanup(false);
+    const onConfirm = () => cleanup(true);
+    const onBackdrop = (e) => {
+      if (e.target === modal) cleanup(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") cleanup(false);
+    };
+    cancelBtn.addEventListener("click", onCancel);
+    okBtn.addEventListener("click", onConfirm);
+    modal.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKeyDown);
+  });
+}
+
 // Scarf config, group reset and quick scout signals
 export function initMultiplayerControls() {
   if (saveScarfBtn) {
@@ -395,28 +442,34 @@ export function initMultiplayerControls() {
     });
   }
 
-  document.getElementById("reset-progress-btn").addEventListener("click", () => {
-    const confirmed = window.confirm(
-      `¿Seguro que quieres reiniciar el mapa, campamento y bitácora compartida del Grupo ${session.groupNumber} para todos los compañeros?`
-    );
-    if (!confirmed) return;
+  const resetBtn = document.getElementById("reset-progress-btn");
+  if (resetBtn) {
+    resetBtn.addEventListener("click", async () => {
+      const confirmed = await openConfirmModal({
+        title: `Reiniciar Grupo ${session.groupNumber}`,
+        subtitle: "Mapa, campamento y bitácora compartida",
+        message: `¿Seguro que quieres reiniciar el mapa, campamento y bitácora compartida del Grupo ${session.groupNumber} para todos los compañeros?`,
+        confirmLabel: "Sí, reiniciar grupo",
+      });
+      if (!confirmed) return;
 
-    setState(createDefaultGroupState());
-    saveGroupState();
-    reloadGroupFogVisuals();
-    syncAllWorldPropsFromState();
-    renderAllUI();
+      setState(createDefaultGroupState());
+      saveGroupState();
+      reloadGroupFogVisuals();
+      syncAllWorldPropsFromState();
+      renderAllUI();
 
-    fetch("/api/group/reset", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        group: session.groupNumber,
-        clientId: CLIENT_ID,
-        author: session.playerName,
-      }),
-    }).catch(() => {});
-  });
+      fetch("/api/group/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          group: session.groupNumber,
+          clientId: CLIENT_ID,
+          author: session.playerName,
+        }),
+      }).catch(() => {});
+    });
+  }
 
   document.querySelectorAll("[data-signal]").forEach((btn) => {
     btn.addEventListener("click", () => {

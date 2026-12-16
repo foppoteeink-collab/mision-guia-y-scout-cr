@@ -82,6 +82,9 @@ export function createNavigationSystem(options = {}) {
 
   // --- NAVIGATION & BUILDING COLLISION GRID (256x256 TRIANGLE RASTERIZER) ---
   function worldToNavGrid(wx, wz) {
+    if (!(mapSize.x > 0) || !(mapSize.z > 0)) {
+      return { gx: 0, gz: 0 };
+    }
     const minX = mapCenter.x - mapSize.x * 0.5;
     const minZ = mapCenter.z - mapSize.z * 0.5;
     const gx = Math.floor(((wx - minX) / mapSize.x) * (NAV_RES - 1));
@@ -98,6 +101,12 @@ export function createNavigationSystem(options = {}) {
     roadGrid.fill(0);
     parkGrid.fill(0);
     groundHeightGrid.fill(-1);
+
+    if (!(mapSize.x > 0) || !(mapSize.z > 0)) {
+      groundHeightGrid.fill(DEFAULT_GROUND_Y);
+      navGridReady = false;
+      return getNavData();
+    }
 
     const minX = mapCenter.x - mapSize.x * 0.5;
     const minZ = mapCenter.z - mapSize.z * 0.5;

@@ -143,8 +143,14 @@ export function createFogOfWarSystem({
 
   function worldToFogPixel(worldX, worldZ) {
     const { mapCenter, mapSize } = resolveBounds();
+    if (!mapSize || !(mapSize.x > 0) || !(mapSize.z > 0)) {
+      return { px: 0, py: 0 };
+    }
     const u = (worldX - (mapCenter.x - mapSize.x * 0.575)) / (mapSize.x * 1.15);
     const v = (worldZ - (mapCenter.z - mapSize.z * 0.575)) / (mapSize.z * 1.15);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      return { px: 0, py: 0 };
+    }
     return {
       px: THREE.MathUtils.clamp(Math.floor(u * FOG_RES), 0, FOG_RES - 1),
       py: THREE.MathUtils.clamp(Math.floor(v * FOG_RES), 0, FOG_RES - 1),
@@ -154,8 +160,9 @@ export function createFogOfWarSystem({
   function initVolumetricCloudPuffs() {
     const { mapCenter, mapRadius } = resolveBounds();
     cloudPuffs.length = 0;
+    const safeRadius = Number.isFinite(mapRadius) && mapRadius > 0.5 ? mapRadius : 21;
     const spacing = 1.25;
-    const maxR = mapRadius * 1.02;
+    const maxR = safeRadius * 1.02;
 
     for (let wx = mapCenter.x - maxR; wx <= mapCenter.x + maxR; wx += spacing) {
       for (let wz = mapCenter.z - maxR; wz <= mapCenter.z + maxR; wz += spacing) {
@@ -212,11 +219,15 @@ export function createFogOfWarSystem({
 
   function paintFogReveal(worldX, worldZ, radiusPx = 20) {
     const { terrainBounds, mapCenter, mapSize } = resolveBounds();
-    if (!terrainBounds) return;
+    if (!terrainBounds || !mapSize || !(mapSize.x > 0) || !(mapSize.z > 0)) return;
+    if (!Number.isFinite(worldX) || !Number.isFinite(worldZ) || !Number.isFinite(radiusPx) || radiusPx <= 0) {
+      return;
+    }
     const u = (worldX - (mapCenter.x - mapSize.x * 0.575)) / (mapSize.x * 1.15);
     const v = (worldZ - (mapCenter.z - mapSize.z * 0.575)) / (mapSize.z * 1.15);
     const px = u * FOG_RES;
     const py = v * FOG_RES;
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return;
 
     fogCtx.save();
     fogCtx.globalCompositeOperation = "destination-out";
@@ -416,7 +427,7 @@ export function createFogOfWarSystem({
     }
 
     const { terrainBounds, mapCenter, mapSize } = resolveBounds();
-    if (!terrainBounds) return;
+    if (!terrainBounds || !mapSize || !(mapSize.x > 0) || !(mapSize.z > 0)) return;
 
     fogTexture = new THREE.CanvasTexture(fogCanvas);
     fogTexture.minFilter = THREE.LinearFilter;

@@ -528,34 +528,70 @@ initHudControls();
 initMultiplayerControls();
 
 // --- 7) LOAD 3D MAP MODEL (700m x 700m EL BOSQUE + NEIGHBORHOOD) ---
-loadTerrainModel({
-  scene,
-  modelUrl: "./assets/el_bosque_terraprinter.com.obj",
-  buildNavigationGrid: nav.buildNavigationGrid,
-  getNavData: nav.getNavData,
-  isInAnyPark: nav.isInAnyPark,
-  pointInTri2D: nav.pointInTri2D,
-  parkGrid: nav.getNavData().parkGrid,
-  roadGrid: nav.getNavData().roadGrid,
-  onProgress: ({ total, percent }) => {
-    if (total > 0) {
-      loadingBar.style.width = `${percent}%`;
-      loadingStatus.textContent = `Descargando terreno 3D (${percent}%)...`;
-    }
-  },
-  onError: () => {
-    loadingStatus.textContent = "No se pudo cargar el terreno 3D. Revisa tu conexión.";
-  },
-  onLoaded: (info) => {
-    loadingStatus.textContent = "Calibrando escala 700m, calles y niebla blanca 3D...";
-    loadingBar.style.width = "100%";
+function startTerrainLoad(retryCount = 0) {
+  const modelUrl =
+    retryCount > 0
+      ? `./assets/el_bosque.glb?v=${Date.now()}`
+      : "./assets/el_bosque.glb";
 
-    rt.terrainMeshRoot = info.terrainMeshRoot;
-    rt.terrainBounds = info.terrainBounds;
-    mapCenter.copy(info.mapCenter);
-    mapSize.copy(info.mapSize);
-    rt.mapRadius = info.mapRadius;
-    rt.churchPeakPos = info.churchPeakPos;
+  loadTerrainModel({
+    scene,
+    modelUrl,
+    buildNavigationGrid: nav.buildNavigationGrid,
+    getNavData: nav.getNavData,
+    isInAnyPark: nav.isInAnyPark,
+    pointInTri2D: nav.pointInTri2D,
+    parkGrid: nav.getNavData().parkGrid,
+    roadGrid: nav.getNavData().roadGrid,
+    onProgress: ({ total, percent }) => {
+      if (total > 0) {
+        loadingBar.style.width = `${percent}%`;
+        loadingStatus.textContent = `Descargando terreno 3D (${percent}%)...`;
+      }
+    },
+    onError: () => {
+      loadingStatus.textContent = "No se pudo cargar el terreno 3D. Revisa tu conexión.";
+    },
+    onLoaded: (info) => {
+      const hasValidTerrain =
+        info &&
+        info.mapSize &&
+        Number.isFinite(info.mapRadius) &&
+        info.mapRadius > 0.5 &&
+        info.mapSize.x > 0.5 &&
+        info.mapSize.z > 0.5;
+
+      if (!hasValidTerrain) {
+        if (info && info.terrainMeshRoot && scene) {
+          scene.remove(info.terrainMeshRoot);
+        }
+        if (retryCount < 1) {
+          loadingStatus.textContent = "Actualizando caché del terreno 3D...";
+          const clearCaches =
+            "caches" in window
+              ? caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+              : Promise.resolve();
+          clearCaches
+            .catch(() => {})
+            .finally(() => {
+              startTerrainLoad(retryCount + 1);
+            });
+          return;
+        }
+        loadingStatus.textContent =
+          "El modelo 3D del terreno llegó vacío. Recarga la página para volver a descargarlo.";
+        return;
+      }
+
+      loadingStatus.textContent = "Calibrando escala 700m, calles y niebla blanca 3D...";
+      loadingBar.style.width = "100%";
+
+      rt.terrainMeshRoot = info.terrainMeshRoot;
+      rt.terrainBounds = info.terrainBounds;
+      mapCenter.copy(info.mapCenter);
+      mapSize.copy(info.mapSize);
+      rt.mapRadius = info.mapRadius;
+      rt.churchPeakPos = info.churchPeakPos;
 
     const navData = nav.getNavData();
 
@@ -673,11 +709,14 @@ loadTerrainModel({
 
     renderAllUI();
     initMinigames();
-    setTimeout(() => {
-      loadingOverlay.classList.add("hidden");
-    }, 300);
-  },
-});
+      setTimeout(() => {
+        loadingOverlay.classList.add("hidden");
+      }, 300);
+    },
+  });
+}
+
+startTerrainLoad(0);
 
 // --- 8) PROJECTION & ANIMATION LOOP ---
 const clock = new THREE.Clock();

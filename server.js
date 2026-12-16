@@ -2,7 +2,22 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
-const PORT = process.env.PORT || 8765;
+function getCliFlagValue(flag) {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  const prefixed = process.argv.find((arg) => arg.startsWith(`${flag}=`));
+  return prefixed ? prefixed.slice(flag.length + 1) : null;
+}
+
+const cliPort = Number(getCliFlagValue("--port"));
+const PORT =
+  (Number.isInteger(cliPort) && cliPort > 0 && cliPort <= 65535 ? cliPort : null) ||
+  Number(process.env.PORT) ||
+  3000;
+const HOST = getCliFlagValue("--host") || "0.0.0.0";
+const IS_DEV = process.env.NODE_ENV !== "production" && process.argv.includes("--dev");
 const ROOT = __dirname;
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data", "groups");
 
@@ -421,8 +436,10 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
+let viteServer = null;
+
 const server = http.createServer((req, res) => {
-  const urlObj = new URL(req.url, `http://${req.headers.host}`);
+  const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   const pathname = urlObj.pathname;
 
   // --- LIVE MULTIPLAYER SSE STREAM ---
@@ -436,7 +453,6 @@ const server = http.createServer((req, res) => {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
-      "Access-Control-Allow-Origin": "*",
     });
     res.write(`event: roster\ndata: ${JSON.stringify(Array.from(room.players.values()))}\n\n`);
     res.write(
@@ -691,7 +707,24 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // --- STATIC FILE SERVER ---
+  // --- UNKNOWN API ROUTE ---
+  if (pathname.startsWith("/api/")) {
+    sendJson(res, 404, { ok: false, error: "API route not found" });
+    return;
+  }
+
+  // --- DEV MODE: VITE MIDDLEWARE ---
+  if (viteServer) {
+    viteServer.middlewares(req, res, () => {
+      if (!res.writableEnded) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Not found");
+      }
+    });
+    return;
+  }
+
+  // --- PRODUCTION STATIC FILE SERVER ---
   let safePath;
   try {
     safePath = decodeURIComponent(pathname);
@@ -752,7 +785,42 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Misión Guía y Scout CR Live Server running on http://0.0.0.0:${PORT}`);
-  console.log(`Persistent Group Data Dir: ${DATA_DIR}`);
+async function startServer() {
+  if (IS_DEV) {
+    const { createServer: createViteServer } = await import("vite");
+    viteServer = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
+      appType: "spa",
+    });
+  }
+
+  server.listen(PORT, HOST, () => {
+    const modeLabel = IS_DEV ? "Dev (Vite + API)" : "Production (Static + API)";
+    console.log(`Misión Guía y Scout CR Live Server [${modeLabel}] running on http://${HOST}:${PORT}`);
+    console.log(`Persistent Group Data Dir: ${DATA_DIR}`);
+  });
+}
+
+function shutdown() {
+  server.close(async () => {
+    if (viteServer) {
+      try {
+        await viteServer.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+
+startServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
 });

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0d1f16" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Misión Guía y Scout CR — El Bosque (Modo Estrategia)</title>
   <link rel="manifest" href="manifest.json" />
@@ -565,6 +565,24 @@
       <div id="ch-body"></div>
       <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
         <button id="ch-close-btn" class="btn-mini">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Non-blocking In-App Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="entry-card evidence-card">
+      <div class="entry-header">
+        <span class="entry-emblem" id="confirm-modal-icon">⚠️</span>
+        <div>
+          <h2 id="confirm-modal-title">Confirmar acción</h2>
+          <p id="confirm-modal-subtitle">Esta acción afecta al progreso compartido del grupo</p>
+        </div>
+      </div>
+      <p id="confirm-modal-message" class="mission-desc"></p>
+      <div class="ev-actions">
+        <button type="button" id="confirm-cancel-btn" class="btn-mini">Cancelar</button>
+        <button type="button" id="confirm-ok-btn" class="btn-primary">Confirmar</button>
       </div>
     </div>
   </div>

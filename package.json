@@ -4,8 +4,9 @@
   "description": "Misión Guía y Scout CR — Plataforma 3D, Comunidad Viva, 5 Juegos Guías y Scouts, PWA Offline y Multijugador en Vivo",
   "main": "server.js",
   "scripts": {
-    "dev": "vite",
+    "dev": "node server.js --dev",
     "build": "vite build",
+    "lint": "node --check server.js && node -e \"const fs=require('fs'),p=require('path'),es=require('esbuild');const walk=d=>fs.readdirSync(d).flatMap(f=>{const x=p.join(d,f);return fs.statSync(x).isDirectory()?walk(x):x.endsWith('.js')?[x]:[];});for(const f of walk('src')){es.transformSync(fs.readFileSync(f,'utf8'),{loader:'js',sourcefile:f});}console.log('Lint OK');\"",
     "preview": "vite preview",
     "start": "node server.js"
   },
@@ -14,5 +15,8 @@
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }

@@ -15,7 +15,11 @@ import { createSeededRng } from "./geometry.js";
 // =========================================================================
 
 function smoothstep(edge0, edge1, x) {
-  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  const denom = edge1 - edge0;
+  if (!Number.isFinite(denom) || Math.abs(denom) < 1e-8) {
+    return x < edge0 ? 0 : 1;
+  }
+  const t = THREE.MathUtils.clamp((x - edge0) / denom, 0, 1);
   return t * t * (3 - 2 * t);
 }
 
@@ -207,9 +211,11 @@ export function createValleCentralHorizon({
   const group = new THREE.Group();
   group.name = "ValleCentralHorizon";
   const rng = createSeededRng(5062026);
+  const safeRadius = Number.isFinite(mapRadius) && mapRadius > 0.5 ? mapRadius : 21;
+  mapRadius = safeRadius;
 
-  const cx = mapCenter ? mapCenter.x : 0;
-  const cz = mapCenter ? mapCenter.z : 0;
+  const cx = mapCenter && Number.isFinite(mapCenter.x) ? mapCenter.x : 0;
+  const cz = mapCenter && Number.isFinite(mapCenter.z) ? mapCenter.z : 0;
   const STREET_ANGLE = 0.23; // Exact El Bosque street alignment (~13.2 deg)
   const cosS = Math.cos(STREET_ANGLE);
   const sinS = Math.sin(STREET_ANGLE);
