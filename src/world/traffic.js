@@ -877,7 +877,7 @@ export function populateStreetDetails({
 
   const placedLampCoords = [];
   function canPlaceLamp(px, pz, minSep = 2.0) {
-    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.85) return false;
+    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.99) return false;
     for (let i = 0; i < placedLampCoords.length; i++) {
       if (Math.hypot(px - placedLampCoords[i].x, pz - placedLampCoords[i].z) < minSep) return false;
     }
@@ -894,7 +894,7 @@ export function populateStreetDetails({
 
   // 2b) Neighborhood streetlamp posts along all discovered avenues & cross streets
   trafficLanes.forEach((lane) => {
-    if (lane.isMain || lane.totalLen < 5.0) return;
+    if (lane.isMain || lane.totalLen < 2.2) return;
     let sideToggle = 1;
     for (let d = 1.4; d < lane.totalLen - 1.4; d += 2.6) {
       const p = sampleLanePoint(lane, d);
@@ -927,6 +927,30 @@ export function populateStreetDetails({
       placedLampCoords.push({ x: curbX, z: curbZ });
     }
   });
+
+  // 2b-extra) Cobertura total de alumbrado en calles secundarias y perimetrales via roadGrid
+  const scanHalf = mapRadius * 0.72;
+  const dirs = [[0.38, 0], [-0.38, 0], [0, 0.38], [0, -0.38]];
+  for (let wx = mapCenter.x - scanHalf; wx <= mapCenter.x + scanHalf; wx += 1.05) {
+    for (let wz = mapCenter.z - scanHalf; wz <= mapCenter.z + scanHalf; wz += 1.05) {
+      if (isInCentralPark(wx, wz)) continue;
+      const g = worldToNavGrid(wx, wz);
+      if (g.gx < 1 || g.gx >= NAV_RES - 1 || g.gz < 1 || g.gz >= NAV_RES - 1) continue;
+      const cIdx = g.gz * NAV_RES + g.gx;
+      if (roadGrid[cIdx] !== 0 || obstacleGrid[cIdx] !== 0) continue;
+      let roadDir = null;
+      for (let k = 0; k < dirs.length; k++) {
+        const ng = worldToNavGrid(wx + dirs[k][0], wz + dirs[k][1]);
+        if (ng.gx >= 1 && ng.gx < NAV_RES - 1 && ng.gz >= 1 && ng.gz < NAV_RES - 1) {
+          if (roadGrid[ng.gz * NAV_RES + ng.gx] === 1) { roadDir = dirs[k]; break; }
+        }
+      }
+      if (!roadDir || !canPlaceLamp(wx, wz, 2.25)) continue;
+      const armRot = Math.atan2(-roadDir[1], roadDir[0]);
+      addStreetLampAt(wx, wz, 0.50, armRot, false, false);
+      placedLampCoords.push({ x: wx, z: wz });
+    }
+  }
 
   // 2c) Classic globe park lamps inside & around Parque El Bosque walkways
   const parkLampSpots = [

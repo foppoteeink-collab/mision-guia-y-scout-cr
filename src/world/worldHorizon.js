@@ -507,21 +507,21 @@ export function createValleCentralHorizon({
   // 3) DENSE STREET-ALIGNED NEIGHBORING BARRIOS (EXTENDING EL BOSQUE ORGANICALLY)
   // =========================================================================
   const distantHouses = [];
-  const blockStep = 1.28;
+  const blockStep = 1.02;
   const maxHouseR = mapRadius * 2.15;
   const gridSpan = Math.ceil(maxHouseR / blockStep);
 
   for (let iu = -gridSpan; iu <= gridSpan; iu++) {
     for (let iv = -gridSpan; iv <= gridSpan; iv++) {
       // Create natural Costa Rican street corridors every 4th row/column so houses form real blocks!
-      if (Math.abs(iu) % 4 === 0 || Math.abs(iv) % 5 === 0) continue;
+      if (Math.abs(iu) % 5 === 0 || Math.abs(iv) % 6 === 0) continue;
 
       const lu = iu * blockStep + (rng() - 0.5) * 0.28;
       const lv = iv * blockStep + (rng() - 0.5) * 0.28;
       const wx = cx + lu * cosS - lv * sinS;
       const wz = cz + lu * sinS + lv * cosS;
 
-      const halfBox = mapRadius * 0.74;
+      const halfBox = mapRadius * 0.705;
       const insideMainMap = Math.abs(wx - cx) < halfBox && Math.abs(wz - cz) < halfBox;
       const r = Math.hypot(wx - cx, wz - cz);
       if (insideMainMap || r > maxHouseR) continue;
@@ -532,15 +532,15 @@ export function createValleCentralHorizon({
       const wy = sampleValleHeight(wx, wz);
 
       // Keep river canyon floor & steep mountain peaks free of houses
-      if (wy < 0.94 || wy > 9.2) continue;
+      if (wy < 0.62 || wy > 9.5) continue;
 
       // Dense continuation on N/E/NW urban edges, cozy hillside neighborhoods on the far hills
       const distFade = 1.0 - smoothstep(mapRadius * 1.25, maxHouseR, r);
       const blockCluster = fbm2D(wx * 0.08 + 2.5, wz * 0.08 - 1.7, 2);
-      const isNearUrban = r < mapRadius * 1.45 && riverArc < 0.45;
+      const isNearUrban = r < mapRadius * 1.70 && (riverArc < 0.65 || wy > 0.82);
       const keepProb = isNearUrban
-        ? 0.78 + 0.20 * urbanWeight
-        : (0.36 + 0.48 * distFade) * (blockCluster > 0.42 ? 1.0 : 0.32);
+        ? 0.88 + 0.12 * urbanWeight
+        : (0.50 + 0.42 * distFade) * (blockCluster > 0.36 ? 1.0 : 0.45);
 
       if (rng() > keepProb) continue;
 
