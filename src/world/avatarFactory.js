@@ -36,6 +36,48 @@ export function applyGroupScarfColorsToAllAvatars({
   }
 }
 
+// Shared soft radial contact shadow geometry & material (anchors avatar feet to ground)
+let sharedContactShadowGeo = null;
+let sharedContactShadowMat = null;
+
+function getContactShadowResources() {
+  if (!sharedContactShadowGeo) {
+    sharedContactShadowGeo = new THREE.CircleGeometry(0.44, 24);
+  }
+  if (!sharedContactShadowMat) {
+    let shadowTex = null;
+    if (typeof document !== "undefined") {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 31);
+        grad.addColorStop(0, "rgba(8, 13, 23, 0.58)");
+        grad.addColorStop(0.55, "rgba(8, 13, 23, 0.30)");
+        grad.addColorStop(1, "rgba(8, 13, 23, 0.0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 64, 64);
+        shadowTex = new THREE.CanvasTexture(canvas);
+      }
+    }
+    sharedContactShadowMat = shadowTex
+      ? new THREE.MeshBasicMaterial({
+          map: shadowTex,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        })
+      : new THREE.MeshBasicMaterial({
+          color: 0x080d17,
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false,
+        });
+  }
+  return { geo: sharedContactShadowGeo, mat: sharedContactShadowMat };
+}
+
 // --- ARTICULATED SCOUT & GUÍA AVATAR ---
 export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   const avatarType = options.avatarType === "guia" ? "guia" : "scout";
@@ -45,6 +87,9 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
 
   const g = new THREE.Group();
   const body = new THREE.Group();
+  const upperBody = new THREE.Group();
+  upperBody.position.y = 0.52; // Waist pivot for velocity-proportional forward torso lean
+  body.add(upperBody);
   g.add(body);
 
   // Official Guías y Scouts de Costa Rica institutional blue (#0033A0)
@@ -85,9 +130,9 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     new THREE.BoxGeometry(avatarType === "guia" ? 0.48 : 0.52, 0.6, 0.3),
     new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.72 })
   );
-  torso.position.y = 0.82;
+  torso.position.y = 0.3;
   torso.castShadow = true;
-  body.add(torso);
+  upperBody.add(torso);
 
   // Collar / Chest pocket detail (light gray trim for Guía, brass/blue pockets for Scout)
   if (avatarType === "guia") {
@@ -95,15 +140,15 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
       new THREE.BoxGeometry(0.42, 0.1, 0.32),
       new THREE.MeshStandardMaterial({ color: guideLightGray, roughness: 0.7 })
     );
-    collarTrim.position.set(0, 1.07, 0.01);
-    body.add(collarTrim);
+    collarTrim.position.set(0, 0.55, 0.01);
+    upperBody.add(collarTrim);
   } else {
     const pocketMat = new THREE.MeshStandardMaterial({ color: 0x00267a, roughness: 0.75 });
     const pL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.04), pocketMat);
-    pL.position.set(-0.13, 0.84, 0.16);
+    pL.position.set(-0.13, 0.32, 0.16);
     const pR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.04), pocketMat);
-    pR.position.set(0.13, 0.84, 0.16);
-    body.add(pL, pR);
+    pR.position.set(0.13, 0.32, 0.16);
+    upperBody.add(pL, pR);
   }
 
   // Belt
@@ -111,8 +156,8 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     new THREE.BoxGeometry(0.53, 0.07, 0.33),
     new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6 })
   );
-  belt.position.y = 0.56;
-  body.add(belt);
+  belt.position.y = 0.04;
+  upperBody.add(belt);
 
   // Arms (pivoted at shoulder)
   const armMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.74 });
@@ -120,13 +165,13 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   armGeo.translate(0, -0.2, 0);
 
   const armL = new THREE.Mesh(armGeo, armMat);
-  armL.position.set(avatarType === "guia" ? -0.32 : -0.34, 1.04, 0);
+  armL.position.set(avatarType === "guia" ? -0.32 : -0.34, 0.52, 0);
   armL.castShadow = true;
 
   const armR = new THREE.Mesh(armGeo, armMat);
-  armR.position.set(avatarType === "guia" ? 0.32 : 0.34, 1.04, 0);
+  armR.position.set(avatarType === "guia" ? 0.32 : 0.34, 0.52, 0);
   armR.castShadow = true;
-  body.add(armL, armR);
+  upperBody.add(armL, armR);
 
   // Scout backpack (mochila)
   const pack = new THREE.Mesh(
@@ -136,26 +181,26 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
       roughness: 0.88,
     })
   );
-  pack.position.set(0, 0.86, -0.24);
+  pack.position.set(0, 0.34, -0.24);
   pack.castShadow = true;
-  body.add(pack);
+  upperBody.add(pack);
 
   // Official Group Neckerchief (Pañoleta bicapa: borde + color principal)
   const scarfBorder = new THREE.Mesh(
     new THREE.ConeGeometry(0.35, 0.39, 4),
     new THREE.MeshStandardMaterial({ color: scarfBorderColor, roughness: 0.55 })
   );
-  scarfBorder.position.set(0, 1.01, 0.115);
+  scarfBorder.position.set(0, 0.49, 0.115);
   scarfBorder.rotation.x = Math.PI;
-  body.add(scarfBorder);
+  upperBody.add(scarfBorder);
 
   const scarf = new THREE.Mesh(
     new THREE.ConeGeometry(0.28, 0.33, 4),
     new THREE.MeshStandardMaterial({ color: scarfPrimaryColor, roughness: 0.55 })
   );
-  scarf.position.set(0, 1.03, 0.135);
+  scarf.position.set(0, 0.51, 0.135);
   scarf.rotation.x = Math.PI;
-  body.add(scarf);
+  upperBody.add(scarf);
 
   // Woggle / Turco (golden ring for Dirigente, brown leather for youth)
   const woggle = new THREE.Mesh(
@@ -166,55 +211,55 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
       roughness: 0.4,
     })
   );
-  woggle.position.set(0, 1.04, 0.2);
+  woggle.position.set(0, 0.52, 0.2);
   woggle.rotation.x = Math.PI / 2;
-  body.add(woggle);
+  upperBody.add(woggle);
 
   // Head
   const head = new THREE.Mesh(
     new THREE.SphereGeometry(0.24, 14, 14),
     new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.7 })
   );
-  head.position.y = 1.36;
+  head.position.y = 0.84;
   head.castShadow = true;
-  body.add(head);
+  upperBody.add(head);
 
   if (avatarType === "guia") {
     // Guía hairstyle (ponytail) + Official Guía Beret (Boina azul + emblema dorado)
     const hairMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.85 });
     const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), hairMat);
-    hairBack.position.set(0, 1.37, -0.07);
-    body.add(hairBack);
+    hairBack.position.set(0, 0.85, -0.07);
+    upperBody.add(hairBack);
 
     const ponytail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 10), hairMat);
-    ponytail.position.set(0, 1.24, -0.24);
+    ponytail.position.set(0, 0.72, -0.24);
     ponytail.rotation.x = -0.35;
     ponytail.castShadow = true;
-    body.add(ponytail);
+    upperBody.add(ponytail);
 
     const beret = new THREE.Mesh(
       new THREE.CylinderGeometry(0.28, 0.23, 0.12, 16),
       new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.7 })
     );
-    beret.position.set(0.03, 1.56, -0.01);
+    beret.position.set(0.03, 1.04, -0.01);
     beret.rotation.z = -0.14;
     beret.castShadow = true;
-    body.add(beret);
+    upperBody.add(beret);
 
     const emblem = new THREE.Mesh(
       new THREE.SphereGeometry(0.05, 8, 8),
       new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.5, roughness: 0.3 })
     );
-    emblem.position.set(0.02, 1.56, 0.22);
-    body.add(emblem);
+    emblem.position.set(0.02, 1.04, 0.22);
+    upperBody.add(emblem);
   } else {
     // Scout classic wide-brim campaign hat (Sombrero Scout)
     const hatMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.85 });
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.05, 16), hatMat);
-    brim.position.y = 1.54;
+    brim.position.y = 1.02;
     brim.castShadow = true;
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.21, 16), hatMat);
-    crown.position.y = 1.66;
+    crown.position.y = 1.14;
     crown.castShadow = true;
     const hatBand = new THREE.Mesh(
       new THREE.CylinderGeometry(0.245, 0.245, 0.045, 16),
@@ -223,9 +268,17 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
         roughness: 0.5,
       })
     );
-    hatBand.position.y = 1.58;
-    body.add(brim, crown, hatBand);
+    hatBand.position.y = 1.06;
+    upperBody.add(brim, crown, hatBand);
   }
+
+  // Semitransparent circular contact shadow pinned right above the ground (y = 0.015, depthWrite: false)
+  const shadowRes = getContactShadowResources();
+  const contactShadow = new THREE.Mesh(shadowRes.geo, shadowRes.mat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.015;
+  contactShadow.renderOrder = 1;
+  g.add(contactShadow);
 
   // Selection ring underneath (Age of Empires style — gold for Dirigente/Self, sky blue for peers)
   const ring = new THREE.Mesh(
@@ -235,25 +288,31 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.9,
+      depthWrite: false,
     })
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
+  ring.renderOrder = 2;
   g.add(ring);
 
   g.scale.setScalar(AVATAR_SCALE);
   g.userData = {
     body,
+    upperBody,
+    torso,
     legL,
     legR,
     armL,
     armR,
     ring,
+    contactShadow,
     scarf,
     scarfBorder,
     avatarType,
     role: isDirigente ? "dirigente" : "joven",
     walkPhase: 0,
+    leanSpeed: 0,
   };
   return g;
 }
@@ -286,11 +345,30 @@ export function rebuildPlayerAvatar({
 }
 
 export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
-  const { body, legL, legR, armL, armR, ring } = avatar.userData;
+  if (!avatar || !avatar.userData) return;
+  const { body, upperBody, legL, legR, armL, armR, ring, contactShadow } = avatar.userData;
+  const safeDt = Math.min(Math.max(dt || 0.016, 0.001), 0.08);
+
+  // Smooth velocity ratio for subtle forward torso lean (proportional to jog/sprint speed)
+  const rawSpeedRatio =
+    typeof avatar.userData.speedRatio === "number"
+      ? avatar.userData.speedRatio
+      : isMoving
+        ? isSprinting
+          ? 1.0
+          : 0.48
+        : 0;
+  const leanAlpha = 1 - Math.exp(-12.5 * safeDt);
+  avatar.userData.leanSpeed = THREE.MathUtils.lerp(
+    avatar.userData.leanSpeed || 0,
+    THREE.MathUtils.clamp(rawSpeedRatio, 0, 1.15),
+    leanAlpha
+  );
+
   if (isMoving) {
     const strideFreq = isSprinting ? 14 : 9.5;
     const strideAmp = isSprinting ? 0.85 : 0.6;
-    avatar.userData.walkPhase += dt * strideFreq;
+    avatar.userData.walkPhase += safeDt * strideFreq;
     const p = avatar.userData.walkPhase;
     legL.rotation.x = Math.sin(p) * strideAmp;
     legR.rotation.x = -Math.sin(p) * strideAmp;
@@ -298,12 +376,24 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
     armR.rotation.x = Math.sin(p) * strideAmp * 0.75;
     body.position.y = Math.abs(Math.sin(p)) * 0.08;
   } else {
-    legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, 0, 0.2);
-    legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, 0, 0.2);
-    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, 0, 0.2);
-    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, 0, 0.2);
+    const settleAlpha = 1 - Math.exp(-13.0 * safeDt);
+    legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, 0, settleAlpha);
+    legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, 0, settleAlpha);
+    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, 0, settleAlpha);
+    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, 0, settleAlpha);
     body.position.y = Math.sin(elapsed * 2.4) * 0.025;
   }
+
+  if (upperBody) {
+    // Subtle forward lean proportional to velocity when trotting/running (+X tilts +Y forward along +Z)
+    upperBody.rotation.x = avatar.userData.leanSpeed * 0.16;
+  }
+
+  if (contactShadow) {
+    const shadowScale = 1 - Math.min(0.11, Math.max(0, body.position.y) * 0.85);
+    contactShadow.scale.set(shadowScale, shadowScale, 1);
+  }
+
   if (ring) {
     const pulse = 1 + Math.sin(elapsed * 3.2) * 0.05;
     ring.scale.set(pulse, pulse, 1);

@@ -47,10 +47,14 @@ export function createStrategyCameraController({
   getMapCenter,
   getMapRadius,
   getCurrentAzimuth,
+  getTargetAzimuth,
+  setTargetAzimuth,
   addTargetAzimuth,
   getCameraZoom,
+  setCameraZoom,
   zoomBy,
   onTapWalk,
+  isPlayerMoving,
   isUiBlocked,
   centerBtnEl = null,
   settingsEdgeBtnEl = null,
@@ -60,6 +64,22 @@ export function createStrategyCameraController({
 } = {}) {
   let followPlayer = true;
   let edgeScrollEnabled = loadEdgeScrollPref();
+  let cameraMode = "exploration"; // "exploration" | "minigame"
+  let minigameBounds = null;
+  let desiredZoomOverride = null;
+  let savedExplorationZoom = null;
+  let lastPointerWasTouch = isCoarsePointerDevice();
+
+  // Hold-to-walk live pointer state (left button held on ground without camera drag)
+  const holdWalk = {
+    pending: false,
+    active: false,
+    pointerId: null,
+    clientX: 0,
+    clientY: 0,
+    downTime: 0,
+  };
+  const HOLD_WALK_DELAY_MS = 155;
 
   // Free-camera desired position & inertial pan velocity (world X/Z)
   const freeTarget = camTarget.clone();
@@ -159,10 +179,93 @@ export function createStrategyCameraController({
     }
   }
 
+  function clampToMinigameBounds(vec) {
+    if (cameraMode !== "minigame") return;
+    const b = minigameBounds;
+    if (!b) {
+      const p = typeof getPlayerPos === "function" ? getPlayerPos() : null;
+      if (p) {
+        vec.x = p.x;
+        vec.z = p.z;
+      }
+      return;
+    }
+    if (typeof b.minX === "number" && typeof b.maxX === "number") {
+      vec.x = THREE.MathUtils.clamp(vec.x, Math.min(b.minX, b.maxX), Math.max(b.minX, b.maxX));
+    }
+    if (typeof b.minZ === "number" && typeof b.maxZ === "number") {
+      vec.z = THREE.MathUtils.clamp(vec.z, Math.min(b.minZ, b.maxZ), Math.max(b.minZ, b.maxZ));
+    }
+    if (b.min && b.max) {
+      if (typeof b.min.x === "number" && typeof b.max.x === "number") {
+        vec.x = THREE.MathUtils.clamp(vec.x, Math.min(b.min.x, b.max.x), Math.max(b.min.x, b.max.x));
+      }
+      if (typeof b.min.z === "number" && typeof b.max.z === "number") {
+        vec.z = THREE.MathUtils.clamp(vec.z, Math.min(b.min.z, b.max.z), Math.max(b.min.z, b.max.z));
+      }
+    }
+    if (typeof b.radius === "number" && b.radius >= 0) {
+      const c = b.center || (typeof b.x === "number" && typeof b.z === "number" ? b : getPlayerPos?.());
+      if (c) {
+        const dx = vec.x - c.x;
+        const dz = vec.z - c.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > b.radius && dist > 1e-5) {
+          const s = b.radius / dist;
+          vec.x = c.x + dx * s;
+          vec.z = c.z + dz * s;
+        } else if (b.radius === 0) {
+          vec.x = c.x;
+          vec.z = c.z;
+        }
+      }
+    }
+  }
+
+  function clampTargetBounds(vec) {
+    clampToWorldBounds(vec);
+    clampToMinigameBounds(vec);
+  }
+
+  function isPanLocked() {
+    if (cameraMode !== "minigame") return false;
+    if (!minigameBounds) return true;
+    if (minigameBounds.lockPan === true || minigameBounds.radius === 0) return true;
+    return false;
+  }
+
+  function isRotationLocked() {
+    if (cameraMode !== "minigame" || !minigameBounds) return false;
+    if (minigameBounds.lockRotation === true) return true;
+    if (typeof minigameBounds.azimuth === "number" && minigameBounds.allowRotation !== true) return true;
+    return false;
+  }
+
+  function clampZoomForMode(nextZoom) {
+    let z = THREE.MathUtils.clamp(nextZoom, 0.12, 2.2);
+    if (cameraMode === "minigame" && minigameBounds) {
+      if (minigameBounds.lockZoom === true && typeof minigameBounds.zoom === "number") {
+        return THREE.MathUtils.clamp(minigameBounds.zoom, 0.12, 2.2);
+      }
+      const minZ = typeof minigameBounds.minZoom === "number" ? minigameBounds.minZoom : 0.12;
+      const maxZ = typeof minigameBounds.maxZoom === "number" ? minigameBounds.maxZoom : 2.2;
+      z = THREE.MathUtils.clamp(z, minZ, maxZ);
+    }
+    return z;
+  }
+
+  function cancelHoldWalk() {
+    holdWalk.pending = false;
+    holdWalk.active = false;
+    holdWalk.pointerId = null;
+  }
+
   function enterFreeCamera() {
+    if (isPanLocked()) return;
     if (followPlayer) {
       followPlayer = false;
       freeTarget.copy(camTarget);
+      clampTargetBounds(freeTarget);
       syncCenterButtonUI();
     }
   }
@@ -177,9 +280,85 @@ export function createStrategyCameraController({
     const p = typeof getPlayerPos === "function" ? getPlayerPos() : null;
     if (p) {
       freeTarget.copy(p);
+      clampTargetBounds(freeTarget);
       if (snap) {
-        camTarget.copy(p);
+        camTarget.copy(freeTarget);
       }
+    }
+    syncCenterButtonUI();
+  }
+
+  function setCameraMode(mode, bounds = null) {
+    const nextMode = mode === "minigame" ? "minigame" : "exploration";
+    const wasMinigame = cameraMode === "minigame";
+
+    edgeDwellSec = 0;
+    edgeRamp = 0;
+    velX = 0;
+    velZ = 0;
+    clearEdgeGlowUI();
+    cancelHoldWalk();
+
+    if (nextMode === "minigame") {
+      if (!wasMinigame && typeof getCameraZoom === "function") {
+        savedExplorationZoom = getCameraZoom();
+      }
+      cameraMode = "minigame";
+      minigameBounds = bounds ? { ...bounds } : null;
+
+      if (minigameBounds && typeof minigameBounds.zoom === "number") {
+        desiredZoomOverride = clampZoomForMode(minigameBounds.zoom);
+      } else {
+        desiredZoomOverride = null;
+      }
+
+      if (
+        minigameBounds &&
+        typeof minigameBounds.azimuth === "number" &&
+        typeof setTargetAzimuth === "function"
+      ) {
+        const currAz =
+          typeof getTargetAzimuth === "function"
+            ? getTargetAzimuth()
+            : typeof getCurrentAzimuth === "function"
+              ? getCurrentAzimuth()
+              : 0;
+        let diff = (minigameBounds.azimuth - currAz + Math.PI) % (Math.PI * 2);
+        if (diff < 0) diff += Math.PI * 2;
+        diff -= Math.PI;
+        setTargetAzimuth(currAz + diff);
+      }
+
+      const fixedFocus =
+        minigameBounds && (minigameBounds.target || (minigameBounds.focusCenter && minigameBounds.center));
+      if (fixedFocus) {
+        followPlayer = false;
+        freeTarget.x = fixedFocus.x;
+        freeTarget.z = fixedFocus.z;
+        if (typeof fixedFocus.y === "number") freeTarget.y = fixedFocus.y;
+        clampTargetBounds(freeTarget);
+      } else {
+        followPlayer = true;
+        const p = typeof getPlayerPos === "function" ? getPlayerPos() : null;
+        if (p) freeTarget.copy(p);
+        clampTargetBounds(freeTarget);
+      }
+      if (minigameBounds && minigameBounds.snap) {
+        camTarget.copy(freeTarget);
+      } else {
+        clampTargetBounds(camTarget);
+      }
+    } else {
+      const snapBack = Boolean(bounds && bounds.snap);
+      cameraMode = "exploration";
+      minigameBounds = null;
+      if (savedExplorationZoom !== null) {
+        desiredZoomOverride = THREE.MathUtils.clamp(savedExplorationZoom, 0.12, 2.2);
+        savedExplorationZoom = null;
+      } else {
+        desiredZoomOverride = null;
+      }
+      focusOnPlayer({ snap: snapBack });
     }
     syncCenterButtonUI();
   }
@@ -202,6 +381,7 @@ export function createStrategyCameraController({
 
   // Convert screen-space pan delta (right, up) into camera-relative world XZ movement
   function applyScreenPan(screenRight, screenUp) {
+    if (isPanLocked()) return;
     const az = typeof getCurrentAzimuth === "function" ? getCurrentAzimuth() : 0;
     const fwdX = -Math.sin(az);
     const fwdZ = -Math.cos(az);
@@ -210,7 +390,7 @@ export function createStrategyCameraController({
 
     freeTarget.x += screenRight * rightX + screenUp * fwdX;
     freeTarget.z += screenRight * rightZ + screenUp * fwdZ;
-    clampToWorldBounds(freeTarget);
+    clampTargetBounds(freeTarget);
   }
 
   // Compute the unobstructed 3D viewport rect (between top HUD, bottom HUD, and open side panel)
@@ -244,13 +424,13 @@ export function createStrategyCameraController({
     return { left, right, top, bottom };
   }
 
-  // --- POINTER EVENTS (LEFT/MIDDLE DRAG PAN, RIGHT DRAG ROTATE, SHORT TAP WALK) ---
+  // --- POINTER EVENTS (LEFT/MIDDLE DRAG PAN, RIGHT DRAG ROTATE, HOLD-TO-WALK, SHORT TAP WALK) ---
   let dragState = {
     active: false,
     pointerId: null,
     pointerType: "mouse",
     button: 0,
-    mode: "none", // "pan" | "rotate" | "none"
+    mode: "none", // "pan" | "rotate" | "holdwalk" | "none"
     startX: 0,
     startY: 0,
     lastX: 0,
@@ -266,11 +446,14 @@ export function createStrategyCameraController({
   domElement.addEventListener("pointerdown", (e) => {
     // Allow left (0), middle (1), right (2)
     if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+    lastPointerWasTouch = e.pointerType === "touch";
+
     if (e.pointerType === "touch") {
       activeTouchCount++;
       if (activeTouchCount > 1) {
-        // Second finger down -> switch cleanly to 2-finger pinch/rotate, cancel 1-finger pan/tap
+        // Second finger down -> switch cleanly to 2-finger pinch/rotate, cancel 1-finger pan/tap/hold
         dragState.active = false;
+        cancelHoldWalk();
         suppressNextTap = true;
         return;
       }
@@ -280,6 +463,7 @@ export function createStrategyCameraController({
       e.preventDefault(); // Prevent browser autoscroll icon on middle-click pan
     }
 
+    const now = performance.now();
     dragState = {
       active: true,
       pointerId: e.pointerId,
@@ -290,9 +474,20 @@ export function createStrategyCameraController({
       startY: e.clientY,
       lastX: e.clientX,
       lastY: e.clientY,
-      lastTime: performance.now(),
+      lastTime: now,
       dragged: false,
     };
+
+    if (e.button === 0 && !(typeof isUiBlocked === "function" && isUiBlocked())) {
+      holdWalk.pending = true;
+      holdWalk.active = false;
+      holdWalk.pointerId = e.pointerId;
+      holdWalk.clientX = e.clientX;
+      holdWalk.clientY = e.clientY;
+      holdWalk.downTime = now;
+    } else {
+      cancelHoldWalk();
+    }
 
     if (dragState.mode === "pan") {
       velX = 0;
@@ -303,10 +498,13 @@ export function createStrategyCameraController({
   // Track mouse globally so leaving the canvas into HUD/panels immediately pauses edge-scroll
   window.addEventListener("pointermove", (e) => {
     if (e.pointerType === "mouse") {
+      lastPointerWasTouch = false;
       mouse.x = e.clientX;
       mouse.y = e.clientY;
       mouse.inWindow = true;
       mouse.overCanvas = e.target === domElement;
+    } else if (e.pointerType === "touch") {
+      lastPointerWasTouch = true;
     }
 
     if (!dragState.active || e.pointerId !== dragState.pointerId) return;
@@ -319,33 +517,55 @@ export function createStrategyCameraController({
     const totalMove = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
     const threshold = dragState.pointerType === "touch" ? 10 : 7;
 
-    if (dragState.mode === "none" && totalMove >= threshold) {
-      dragState.mode = "pan";
-      velX = 0;
-      velZ = 0;
+    if (holdWalk.pointerId === e.pointerId) {
+      holdWalk.clientX = e.clientX;
+      holdWalk.clientY = e.clientY;
     }
 
-    if (dragState.mode === "rotate") {
+    if (dragState.mode === "none") {
+      if (holdWalk.pending && now - holdWalk.downTime >= HOLD_WALK_DELAY_MS) {
+        holdWalk.pending = false;
+        holdWalk.active = true;
+        dragState.mode = "holdwalk";
+      } else if (totalMove >= threshold) {
+        if (isPanLocked()) {
+          holdWalk.pending = false;
+          holdWalk.active = true;
+          dragState.mode = "holdwalk";
+        } else {
+          cancelHoldWalk();
+          dragState.mode = "pan";
+          velX = 0;
+          velZ = 0;
+        }
+      }
+    }
+
+    if (dragState.mode === "holdwalk") {
       dragState.dragged = true;
-      if (typeof addTargetAzimuth === "function") {
+    } else if (dragState.mode === "rotate") {
+      dragState.dragged = true;
+      if (!isRotationLocked() && typeof addTargetAzimuth === "function") {
         addTargetAzimuth(-dx * 0.0085);
       }
     } else if (dragState.mode === "pan") {
       dragState.dragged = true;
-      enterFreeCamera();
-      const zoom = typeof getCameraZoom === "function" ? getCameraZoom() : 0.4;
-      // Scale pixel drag to world ground units so map feels anchored 1:1 under cursor/finger
-      const worldPerPx = (0.013 * Math.max(0.18, zoom) * 900) / Math.max(480, window.innerHeight);
-      const prevX = freeTarget.x;
-      const prevZ = freeTarget.z;
-      // Dragging canvas right moves camera target left; dragging down moves target up (world-grab feel)
-      applyScreenPan(-dx * worldPerPx, dy * worldPerPx);
+      if (!isPanLocked()) {
+        enterFreeCamera();
+        const zoom = typeof getCameraZoom === "function" ? getCameraZoom() : 0.4;
+        // Scale pixel drag to world ground units so map feels anchored 1:1 under cursor/finger
+        const worldPerPx = (0.013 * Math.max(0.18, zoom) * 900) / Math.max(480, window.innerHeight);
+        const prevX = freeTarget.x;
+        const prevZ = freeTarget.z;
+        // Dragging canvas right moves camera target left; dragging down moves target up (world-grab feel)
+        applyScreenPan(-dx * worldPerPx, dy * worldPerPx);
 
-      // Blend inertial velocity for smooth, controlled settle on release
-      const instVx = (freeTarget.x - prevX) / stepDt;
-      const instVz = (freeTarget.z - prevZ) / stepDt;
-      velX = THREE.MathUtils.lerp(velX, THREE.MathUtils.clamp(instVx, -12, 12), 0.35);
-      velZ = THREE.MathUtils.lerp(velZ, THREE.MathUtils.clamp(instVz, -12, 12), 0.35);
+        // Blend inertial velocity for smooth, controlled settle on release
+        const instVx = (freeTarget.x - prevX) / stepDt;
+        const instVz = (freeTarget.z - prevZ) / stepDt;
+        velX = THREE.MathUtils.lerp(velX, THREE.MathUtils.clamp(instVx, -12, 12), 0.35);
+        velZ = THREE.MathUtils.lerp(velZ, THREE.MathUtils.clamp(instVz, -12, 12), 0.35);
+      }
     }
 
     dragState.lastX = e.clientX;
@@ -359,13 +579,21 @@ export function createStrategyCameraController({
       if (activeTouchCount === 0 && suppressNextTap) {
         suppressNextTap = false;
         dragState.active = false;
+        cancelHoldWalk();
         return;
       }
     }
 
     if (!dragState.active || e.pointerId !== dragState.pointerId) return;
+    const wasHoldWalk = holdWalk.active || dragState.mode === "holdwalk";
+    cancelHoldWalk();
+
     const wasShortLeftTap =
-      dragState.button === 0 && !dragState.dragged && !suppressNextTap && e.target === domElement;
+      dragState.button === 0 &&
+      !dragState.dragged &&
+      !wasHoldWalk &&
+      !suppressNextTap &&
+      e.target === domElement;
     dragState.active = false;
 
     if (wasShortLeftTap && typeof onTapWalk === "function") {
@@ -378,6 +606,7 @@ export function createStrategyCameraController({
       activeTouchCount = Math.max(0, activeTouchCount - 1);
     }
     dragState.active = false;
+    cancelHoldWalk();
   });
 
   document.addEventListener("mouseleave", () => {
@@ -392,6 +621,7 @@ export function createStrategyCameraController({
     mouse.inWindow = false;
     mouse.overCanvas = false;
     dragState.active = false;
+    cancelHoldWalk();
     edgeDwellSec = 0;
     edgeRamp = 0;
     clearEdgeGlowUI();
@@ -408,6 +638,7 @@ export function createStrategyCameraController({
         e.preventDefault();
         suppressNextTap = true;
         dragState.active = false;
+        cancelHoldWalk();
 
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -416,9 +647,12 @@ export function createStrategyCameraController({
 
         if (lastPinchDist !== null && Math.abs(dist - lastPinchDist) > 1.8) {
           const factor = dist > lastPinchDist ? 0.965 : 1.036;
-          if (typeof zoomBy === "function") zoomBy(factor);
+          if (typeof zoomBy === "function") {
+            desiredZoomOverride = null;
+            zoomBy(factor);
+          }
         }
-        if (lastPinchAngle !== null && typeof addTargetAzimuth === "function") {
+        if (!isRotationLocked() && lastPinchAngle !== null && typeof addTargetAzimuth === "function") {
           let dAng = angle - lastPinchAngle;
           while (dAng > Math.PI) dAng -= Math.PI * 2;
           while (dAng < -Math.PI) dAng += Math.PI * 2;
@@ -449,6 +683,7 @@ export function createStrategyCameraController({
     (e) => {
       e.preventDefault();
       if (typeof zoomBy === "function") {
+        desiredZoomOverride = null;
         zoomBy(e.deltaY > 0 ? 1.08 : 0.92);
       }
     },
@@ -472,6 +707,7 @@ export function createStrategyCameraController({
     const tag = document.activeElement ? document.activeElement.tagName : "";
     if (["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
     if (e.code === "Space") {
+      if (cameraMode === "minigame") return;
       if (typeof isUiBlocked === "function" && isUiBlocked()) return;
       e.preventDefault();
       focusOnPlayer({ snap: false });
@@ -481,16 +717,77 @@ export function createStrategyCameraController({
   syncCenterButtonUI();
   syncSettingsButtonUI();
 
-  // --- PER-FRAME UPDATE (RCT EDGE-SCROLL + INERTIA + SMOOTH FOLLOW/FREE LERP) ---
+  // --- PER-FRAME UPDATE (RCT EDGE-SCROLL + INERTIA + EXPONENTIAL FOLLOW/FREE LERP) ---
   function update(dt) {
     const blocked = typeof isUiBlocked === "function" ? isUiBlocked() : false;
 
-    // 1) RollerCoaster Tycoon Edge-Scroll (PC mouse near any edge of the live 3D viewport)
+    // Promote left-click hold on ground to continuous hold-to-walk once dwell threshold passes
+    if (
+      holdWalk.pending &&
+      dragState.active &&
+      dragState.mode === "none" &&
+      !blocked &&
+      performance.now() - holdWalk.downTime >= HOLD_WALK_DELAY_MS
+    ) {
+      holdWalk.pending = false;
+      holdWalk.active = true;
+      dragState.mode = "holdwalk";
+    } else if (blocked && (holdWalk.pending || holdWalk.active)) {
+      cancelHoldWalk();
+    }
+
+    const playerWalking = typeof isPlayerMoving === "function" ? isPlayerMoving() : false;
+    const activelyPanning = dragState.active && dragState.mode === "pan";
+    const hasFixedMinigameFocus =
+      cameraMode === "minigame" &&
+      minigameBounds &&
+      Boolean(minigameBounds.target || (minigameBounds.focusCenter && minigameBounds.center));
+
+    // Automatically re-engage smooth player follow whenever the Scout walks (unless actively dragging pan or fixed arena camera)
+    if (playerWalking && !followPlayer && !activelyPanning && !hasFixedMinigameFocus) {
+      followPlayer = true;
+      velX = 0;
+      velZ = 0;
+      syncCenterButtonUI();
+    }
+
+    // Smoothly animate optimal zoom override when set by setCameraMode, and enforce minigame zoom bounds
+    if (typeof getCameraZoom === "function" && typeof setCameraZoom === "function") {
+      if (desiredZoomOverride !== null) {
+        const currZ = getCameraZoom();
+        const targetZ = clampZoomForMode(desiredZoomOverride);
+        const nextZ = THREE.MathUtils.lerp(currZ, targetZ, 1 - Math.exp(-9.0 * dt));
+        setCameraZoom(nextZ);
+        if (Math.abs(nextZ - targetZ) < 0.003) {
+          setCameraZoom(targetZ);
+          if (cameraMode === "exploration") desiredZoomOverride = null;
+        }
+      } else if (cameraMode === "minigame") {
+        const currZ = getCameraZoom();
+        const clampedZ = clampZoomForMode(currZ);
+        if (Math.abs(clampedZ - currZ) > 0.0005) {
+          setCameraZoom(clampedZ);
+        }
+      }
+    }
+
+    // 1) RollerCoaster Tycoon Edge-Scroll (disabled while player is walking, on touch/mobile, or in minigame mode)
     let edgeX = 0;
     let edgeY = 0;
     let bounds = null;
+    const allowEdgeScroll =
+      edgeScrollEnabled &&
+      cameraMode === "exploration" &&
+      !playerWalking &&
+      !holdWalk.active &&
+      !lastPointerWasTouch &&
+      !isCoarsePointerDevice() &&
+      mouse.inWindow &&
+      mouse.overCanvas &&
+      !dragState.active &&
+      !blocked;
 
-    if (edgeScrollEnabled && mouse.inWindow && mouse.overCanvas && !dragState.active && !blocked) {
+    if (allowEdgeScroll) {
       bounds = getPlayableViewportRect();
       const margin = 36; // Generous 36px rim around the unobstructed 3D viewport
 
@@ -539,25 +836,46 @@ export function createStrategyCameraController({
     }
 
     // 2) Smooth inertial glide after mouse/touch drag release
-    if (!followPlayer && !dragState.active && (Math.abs(velX) > 0.02 || Math.abs(velZ) > 0.02)) {
+    if (
+      !followPlayer &&
+      !isPanLocked() &&
+      !dragState.active &&
+      (Math.abs(velX) > 0.02 || Math.abs(velZ) > 0.02)
+    ) {
       freeTarget.x += velX * dt;
       freeTarget.z += velZ * dt;
-      clampToWorldBounds(freeTarget);
+      clampTargetBounds(freeTarget);
       const damping = Math.exp(-9.5 * dt);
       velX *= damping;
       velZ *= damping;
     }
 
-    // 3) Smoothly update camTarget depending on Follow vs Free mode
+    // 3) Exponentially smooth camTarget depending on Follow vs Free mode, strictly clamped to bounds
     const playerPos = typeof getPlayerPos === "function" ? getPlayerPos() : null;
     if (followPlayer && playerPos) {
-      camTarget.lerp(playerPos, Math.min(1, dt * 6.2));
-      freeTarget.copy(camTarget);
+      freeTarget.copy(playerPos);
+      clampTargetBounds(freeTarget);
+      const followAlpha = 1 - Math.exp(-8.5 * dt);
+      camTarget.lerp(freeTarget, followAlpha);
+      if (cameraMode !== "minigame") {
+        clampToWorldBounds(camTarget);
+      } else {
+        clampTargetBounds(camTarget);
+      }
     } else {
-      if (playerPos) {
+      if (playerPos && cameraMode !== "minigame") {
+        freeTarget.y = playerPos.y;
+      } else if (playerPos && cameraMode === "minigame") {
         freeTarget.y = playerPos.y;
       }
-      camTarget.lerp(freeTarget, Math.min(1, dt * 9.5));
+      clampTargetBounds(freeTarget);
+      const freeAlpha = 1 - Math.exp(-11.0 * dt);
+      camTarget.lerp(freeTarget, freeAlpha);
+      if (cameraMode !== "minigame") {
+        clampToWorldBounds(camTarget);
+      } else {
+        clampTargetBounds(camTarget);
+      }
     }
   }
 
@@ -565,6 +883,13 @@ export function createStrategyCameraController({
     update,
     focusOnPlayer,
     enterFreeCamera,
+    setCameraMode,
+    getCameraMode: () => cameraMode,
+    isRotationLocked,
+    clampZoomForMode,
+    isHoldWalking: () => holdWalk.active && !(typeof isUiBlocked === "function" && isUiBlocked()),
+    getHoldPointer: () => ({ x: holdWalk.clientX, y: holdWalk.clientY }),
+    cancelHoldWalk,
     isFollowingPlayer: () => followPlayer,
     isEdgeScrollEnabled: () => edgeScrollEnabled,
     setEdgeScrollEnabled,

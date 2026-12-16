@@ -52,6 +52,14 @@ export const rt = {
   selectedEntryAvatar: "scout",
   trafficLanes: [],
   trafficVehicles: [],
+  inMinigameArena: false,
+  arenaBounds: null,
+  arenaSavedPlayer: null,
+  arenaSavedTerrainRoot: null,
+  arenaHiddenObjects: [],
+  minigameSprinting: false,
+  enterMinigameArena: null,
+  exitMinigameArena: null,
 };
 
 // Shared collections / vectors (stable references)
@@ -99,15 +107,50 @@ export function bindDestRing(sceneRef) {
 }
 
 // --- Navigation passthroughs (keep original call signatures) ---
-export const isWalkable = (wx, wz, clearance) => nav.isWalkable(wx, wz, clearance);
-export const getWalkableGroundY = (wx, wz) => nav.getWalkableGroundY(wx, wz);
-export const findNearestWalkable = (wx, wz, maxRadius) => nav.findNearestWalkable(wx, wz, maxRadius);
-export const findWalkablePath = (sx, sz, tx, tz) => nav.findWalkablePath(sx, sz, tx, tz);
+export const isWalkable = (wx, wz, clearance = 0) => {
+  if (rt.inMinigameArena && rt.arenaBounds) {
+    const pad = Math.max(0.18, clearance || 0);
+    return (
+      wx >= rt.arenaBounds.minX + pad &&
+      wx <= rt.arenaBounds.maxX - pad &&
+      wz >= rt.arenaBounds.minZ + pad &&
+      wz <= rt.arenaBounds.maxZ - pad
+    );
+  }
+  return nav.isWalkable(wx, wz, clearance);
+};
+export const getWalkableGroundY = (wx, wz) => {
+  if (rt.inMinigameArena && rt.arenaBounds) {
+    return rt.arenaBounds.groundY ?? 0;
+  }
+  return nav.getWalkableGroundY(wx, wz);
+};
+export const findNearestWalkable = (wx, wz, maxRadius) => {
+  if (rt.inMinigameArena && rt.arenaBounds) {
+    const pad = 0.24;
+    const cx = THREE.MathUtils.clamp(wx, rt.arenaBounds.minX + pad, rt.arenaBounds.maxX - pad);
+    const cz = THREE.MathUtils.clamp(wz, rt.arenaBounds.minZ + pad, rt.arenaBounds.maxZ - pad);
+    return new THREE.Vector3(cx, rt.arenaBounds.groundY ?? 0, cz);
+  }
+  return nav.findNearestWalkable(wx, wz, maxRadius);
+};
+export const findWalkablePath = (sx, sz, tx, tz) => {
+  if (rt.inMinigameArena && rt.arenaBounds) {
+    const pad = 0.24;
+    const cx = THREE.MathUtils.clamp(tx, rt.arenaBounds.minX + pad, rt.arenaBounds.maxX - pad);
+    const cz = THREE.MathUtils.clamp(tz, rt.arenaBounds.minZ + pad, rt.arenaBounds.maxZ - pad);
+    return [new THREE.Vector3(cx, rt.arenaBounds.groundY ?? 0, cz)];
+  }
+  return nav.findWalkablePath(sx, sz, tx, tz);
+};
 export const worldToNavGrid = (wx, wz) => nav.worldToNavGrid(wx, wz);
-export const isInAnyPark = (wx, wz) => nav.isInAnyPark(wx, wz);
+export const isInAnyPark = (wx, wz) => (rt.inMinigameArena ? false : nav.isInAnyPark(wx, wz));
 
 // --- Fog of war passthroughs ---
-export const revealAtWorldPos = (x, z, forceSave) => fog.revealAtWorldPos(x, z, forceSave);
+export const revealAtWorldPos = (x, z, forceSave) => {
+  if (rt.inMinigameArena) return;
+  return fog.revealAtWorldPos(x, z, forceSave);
+};
 export const paintFogReveal = (x, z, r) => fog.paintFogReveal(x, z, r);
 export const applyFogReveals = (reveals, syncNow) => fog.applyFogReveals(reveals, syncNow);
 export const reloadGroupFogVisuals = () => fog.reloadGroupFogVisuals();

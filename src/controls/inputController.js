@@ -13,9 +13,79 @@ import {
   settingsEdgeScrollBtn,
 } from "../ui/domRefs.js";
 
-// --- PRO HYBRID CONTROLS: A* PATHFINDING + 360° ANALOG JOYSTICK + STRATEGY CAMERA BRIDGE ---
+// --- PRO HYBRID CONTROLS: ARCADE PHYSICS + STRING-PULLED A* + HOLD-TO-WALK + STRATEGY CAMERA BRIDGE ---
 const clickRaycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
+const groundFallbackPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const rayHitTemp = new THREE.Vector3();
+
+// Exponential arcade velocity state (~0.12s ramp-up, ~0.09s smooth brake)
+const ACCEL_TAU = 0.048;
+const DECEL_TAU = 0.036;
+const AVATAR_TURN_RATE = 16.5;
+const playerVelocity = { x: 0, z: 0 };
+let latestPlayerMoving = false;
+
+function lerpAngleShortest(current, target, alpha) {
+  let diff = (target - current + Math.PI) % (Math.PI * 2);
+  if (diff < 0) diff += Math.PI * 2;
+  diff -= Math.PI;
+  return current + diff * alpha;
+}
+
+function hasWalkableLineOfSight(ax, az, bx, bz) {
+  const dist = Math.hypot(bx - ax, bz - az);
+  if (dist < 1e-4) return true;
+  const stepSize = Math.min(0.18, (NAV_RES || 0.4) * 0.45);
+  const steps = Math.max(1, Math.ceil(dist / stepSize));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const px = ax + (bx - ax) * t;
+    const pz = az + (bz - az) * t;
+    if (!isWalkable(px, pz)) return false;
+  }
+  return true;
+}
+
+// Lightweight string-pulling to strip redundant A* staircase nodes for clean diagonal paths
+function smoothWalkablePath(startPos, rawPath) {
+  if (!Array.isArray(rawPath) || rawPath.length <= 1) return rawPath || [];
+  const pts = [startPos, ...rawPath];
+  const smoothed = [];
+  let anchorIdx = 0;
+
+  while (anchorIdx < pts.length - 1) {
+    let nextIdx = anchorIdx + 1;
+    for (let probe = pts.length - 1; probe > anchorIdx + 1; probe--) {
+      if (hasWalkableLineOfSight(pts[anchorIdx].x, pts[anchorIdx].z, pts[probe].x, pts[probe].z)) {
+        nextIdx = probe;
+        break;
+      }
+    }
+    smoothed.push(pts[nextIdx]);
+    anchorIdx = nextIdx;
+  }
+  return smoothed;
+}
+
+function raycastScreenToGround(clientX, clientY, allowPlaneFallback = false) {
+  if (!rt.terrainMeshRoot) return null;
+  pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+  pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+  clickRaycaster.setFromCamera(pointerNDC, camera);
+  const targets = [rt.terrainMeshRoot, rt.neighborhoodGroup].filter(Boolean);
+  const hits = clickRaycaster.intersectObjects(targets, true);
+  if (hits.length > 0) {
+    return rayHitTemp.copy(hits[0].point);
+  }
+  if (allowPlaneFallback) {
+    groundFallbackPlane.constant = -playerPos.y;
+    if (clickRaycaster.ray.intersectPlane(groundFallbackPlane, rayHitTemp)) {
+      return rayHitTemp;
+    }
+  }
+  return null;
+}
 
 // Glowing 3D breadcrumb path guide line
 const pathLineGeom = new THREE.BufferGeometry();
@@ -69,14 +139,26 @@ export function walkPlayerTo(x, z, sprint = false) {
     showMapToast("🧱 Edificio bloqueado — rodeando hacia la calle/acera cercana");
   }
 
-  rt.activePath = findWalkablePath(playerPos.x, playerPos.z, targetX, targetZ);
-  const finalPt = rt.activePath[rt.activePath.length - 1] || new THREE.Vector3(targetX, getWalkableGroundY(targetX, targetZ), targetZ);
+  const rawPath = findWalkablePath(playerPos.x, playerPos.z, targetX, targetZ);
+  rt.activePath = smoothWalkablePath(playerPos, rawPath);
+  const finalPt =
+    rt.activePath[rt.activePath.length - 1] ||
+    new THREE.Vector3(targetX, getWalkableGroundY(targetX, targetZ), targetZ);
   playerMoveTarget.copy(finalPt);
   rt.isMovingToTarget = true;
   rt.isClickSprinting = sprint;
   destRing.position.set(finalPt.x, finalPt.y + 0.04, finalPt.z);
   destRing.visible = true;
+  if (rt.strategyCamera && !rt.strategyCamera.isFollowingPlayer()) {
+    rt.strategyCamera.focusOnPlayer({ snap: false });
+  }
   updatePathVisual();
+}
+
+export function setCameraMode(mode, bounds = null) {
+  if (rt.strategyCamera && typeof rt.strategyCamera.setCameraMode === "function") {
+    rt.strategyCamera.setCameraMode(mode, bounds);
+  }
 }
 
 const joyContainer = document.getElementById("virtual-joystick");
@@ -126,8 +208,16 @@ function resetJoystick() {
 
 export const keysDown = new Set();
 
+function setCameraZoom(nextZoom) {
+  const clamped =
+    rt.strategyCamera && typeof rt.strategyCamera.clampZoomForMode === "function"
+      ? rt.strategyCamera.clampZoomForMode(nextZoom)
+      : THREE.MathUtils.clamp(nextZoom, 0.12, 2.2);
+  cameraState.zoom = clamped;
+}
+
 function zoomBy(factor) {
-  cameraState.zoom = THREE.MathUtils.clamp(cameraState.zoom * factor, 0.12, 2.2);
+  setCameraZoom(cameraState.zoom * factor);
 }
 
 function isAnyOverlayModalOpen() {
@@ -192,11 +282,17 @@ function initStrategyCamera() {
     getMapCenter: () => mapCenter,
     getMapRadius: () => rt.mapRadius,
     getCurrentAzimuth: () => cameraState.currentAzimuth,
+    getTargetAzimuth: () => cameraState.targetAzimuth,
+    setTargetAzimuth: (az) => {
+      cameraState.targetAzimuth = az;
+    },
     addTargetAzimuth: (delta) => {
       cameraState.targetAzimuth += delta;
     },
     getCameraZoom: () => cameraState.zoom,
+    setCameraZoom,
     zoomBy,
+    isPlayerMoving: () => latestPlayerMoving,
     isUiBlocked: () => !rt.terrainMeshRoot || isAnyOverlayModalOpen(),
     centerBtnEl: document.getElementById("center-player-btn"),
     settingsEdgeBtnEl: settingsEdgeScrollBtn,
@@ -204,23 +300,16 @@ function initStrategyCamera() {
     topHudEl: document.querySelector(".hud-top"),
     bottomHudEl: document.querySelector(".hud-bottom"),
     onTapWalk: (clientX, clientY) => {
-      if (!rt.terrainMeshRoot) return;
+      const hitPt = raycastScreenToGround(clientX, clientY, false);
+      if (!hitPt) return;
       const now = performance.now();
       const isDoubleClick = now - rt.lastClickTime < 340;
       rt.lastClickTime = now;
-
-      pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
-      pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
-      clickRaycaster.setFromCamera(pointerNDC, camera);
-      const targets = [rt.terrainMeshRoot, rt.neighborhoodGroup].filter(Boolean);
-      const hits = clickRaycaster.intersectObjects(targets, true);
-      if (hits.length > 0) {
-        walkPlayerTo(
-          hits[0].point.x,
-          hits[0].point.z,
-          isDoubleClick || keysDown.has("shift") || rt.isMobileSprintOn
-        );
-      }
+      walkPlayerTo(
+        hitPt.x,
+        hitPt.z,
+        isDoubleClick || keysDown.has("shift") || rt.isMobileSprintOn
+      );
     },
   });
 }
@@ -309,9 +398,19 @@ function initToolbarControls() {
   const rotLeftBtn = document.getElementById("rot-left-btn");
   const rotRightBtn = document.getElementById("rot-right-btn");
   const rotNorthBtn = document.getElementById("rot-north-btn");
-  if (rotLeftBtn) rotLeftBtn.addEventListener("click", () => { cameraState.targetAzimuth -= Math.PI / 4; });
-  if (rotRightBtn) rotRightBtn.addEventListener("click", () => { cameraState.targetAzimuth += Math.PI / 4; });
+  const canRotate = () => !(rt.strategyCamera && rt.strategyCamera.isRotationLocked());
+  if (rotLeftBtn) {
+    rotLeftBtn.addEventListener("click", () => {
+      if (canRotate()) cameraState.targetAzimuth -= Math.PI / 4;
+    });
+  }
+  if (rotRightBtn) {
+    rotRightBtn.addEventListener("click", () => {
+      if (canRotate()) cameraState.targetAzimuth += Math.PI / 4;
+    });
+  }
   function alignNorth() {
+    if (!canRotate()) return;
     cameraState.targetAzimuth = Math.abs(cameraState.targetAzimuth) < 0.05 ? DEFAULT_AZIMUTH : 0;
   }
   if (rotNorthBtn) rotNorthBtn.addEventListener("click", alignNorth);
@@ -346,7 +445,17 @@ export function tryMovePlayer(dx, dz) {
     return true;
   }
 
-  // Smooth 360° angular wall-sliding (handles El Bosque's 13.2° tilted streets & corners effortlessly!)
+  // Axis-decomposed wall-sliding: try moving strictly along dx first, then strictly along dz
+  if (Math.abs(dx) > 1e-6 && isWalkable(nextX, playerPos.z)) {
+    playerPos.x = nextX;
+    return true;
+  }
+  if (Math.abs(dz) > 1e-6 && isWalkable(playerPos.x, nextZ)) {
+    playerPos.z = nextZ;
+    return true;
+  }
+
+  // Smooth 360° angular tangent wall-sliding (handles El Bosque's 13.2° tilted building walls & corners!)
   const baseAng = Math.atan2(dz, dx);
   const slideAngles = [0.32, -0.32, 0.64, -0.64, 0.96, -0.96, 1.28, -1.28];
   for (let i = 0; i < slideAngles.length; i++) {
@@ -384,65 +493,112 @@ export function tryMovePlayer(dx, dz) {
   return false;
 }
 
-// Per-frame player locomotion: Q/E rotation, compass, joystick/WASD and A* tap-to-walk
+// Per-frame player locomotion: Q/E rotation, compass, camera-relative WASD/Joystick, Hold-to-Walk & String-Pulled A*
 export function updatePlayerMovement(dt) {
-    // Smooth Q/E keyboard map rotation
-    if (keysDown.has("q")) cameraState.targetAzimuth -= 1.6 * dt;
-    if (keysDown.has("e")) cameraState.targetAzimuth += 1.6 * dt;
-    cameraState.currentAzimuth = THREE.MathUtils.lerp(cameraState.currentAzimuth, cameraState.targetAzimuth, 0.14);
+  const safeDt = Math.min(Math.max(dt, 0.001), 0.08);
+  const rotLocked = Boolean(rt.strategyCamera && rt.strategyCamera.isRotationLocked());
 
-    // Update Scout Compass needle/dial live (World -Z = True North!)
-    if (compassDialEl) {
-      compassDialEl.style.transform = `rotate(${THREE.MathUtils.radToDeg(cameraState.currentAzimuth).toFixed(1)}deg)`;
+  // Smooth Q/E keyboard map rotation
+  if (!rotLocked) {
+    if (keysDown.has("q")) cameraState.targetAzimuth -= 1.6 * safeDt;
+    if (keysDown.has("e")) cameraState.targetAzimuth += 1.6 * safeDt;
+  }
+  cameraState.currentAzimuth = THREE.MathUtils.lerp(
+    cameraState.currentAzimuth,
+    cameraState.targetAzimuth,
+    1 - Math.exp(-10.5 * safeDt)
+  );
+
+  // Update Scout Compass needle/dial live (World -Z = True North!)
+  if (compassDialEl) {
+    compassDialEl.style.transform = `rotate(${THREE.MathUtils.radToDeg(cameraState.currentAzimuth).toFixed(1)}deg)`;
+  }
+
+  const isShiftDown = keysDown.has("shift") || rt.isMobileSprintOn;
+  let playerSprinting = false;
+  let hasMoveIntent = false;
+  let targetVx = 0;
+  let targetVz = 0;
+  let desiredYawDirX = 0;
+  let desiredYawDirZ = 0;
+  let pathArrivalClampDist = Infinity;
+  let activePathMode = false;
+
+  // 1) Camera-relative WASD / Arrow keys & 360° Virtual Joystick
+  let forwardInput = 0;
+  let rightInput = 0;
+  let analogFactor = 1.0;
+
+  if (joyInput.active && joyInput.mag >= 0.14) {
+    forwardInput = joyInput.y;
+    rightInput = joyInput.x;
+    analogFactor = joyInput.mag >= 0.76 ? 1.0 : 0.45 + 0.55 * joyInput.mag;
+  } else {
+    if (keysDown.has("w") || keysDown.has("arrowup")) forwardInput += 1;
+    if (keysDown.has("s") || keysDown.has("arrowdown")) forwardInput -= 1;
+    if (keysDown.has("d") || keysDown.has("arrowright")) rightInput += 1;
+    if (keysDown.has("a") || keysDown.has("arrowleft")) rightInput -= 1;
+    const keyMag = Math.hypot(forwardInput, rightInput);
+    if (keyMag > 1) {
+      forwardInput /= keyMag;
+      rightInput /= keyMag;
     }
+  }
 
-    // Player Movement (360° Virtual Joystick + Camera-relative WASD/Arrows + Smart A* Tap-to-Walk)
-    const isShiftDown = keysDown.has("shift") || rt.isMobileSprintOn;
-    let playerMoving = false;
-    let playerSprinting = false;
+  const camFwdX = -Math.sin(cameraState.currentAzimuth);
+  const camFwdZ = -Math.cos(cameraState.currentAzimuth);
+  const camRightX = Math.cos(cameraState.currentAzimuth);
+  const camRightZ = -Math.sin(cameraState.currentAzimuth);
+  const kx = forwardInput * camFwdX + rightInput * camRightX;
+  const kz = forwardInput * camFwdZ + rightInput * camRightZ;
+  const manualMag = Math.hypot(kx, kz);
 
-    let forwardInput = 0;
-    let rightInput = 0;
-    let analogFactor = 1.0;
-
-    if (joyInput.active && joyInput.mag >= 0.14) {
-      forwardInput = joyInput.y;
-      rightInput = joyInput.x;
-      analogFactor = joyInput.mag >= 0.76 ? 1.0 : 0.45 + 0.55 * joyInput.mag;
-    } else {
-      if (keysDown.has("w") || keysDown.has("arrowup")) forwardInput += 1;
-      if (keysDown.has("s") || keysDown.has("arrowdown")) forwardInput -= 1;
-      if (keysDown.has("d") || keysDown.has("arrowright")) rightInput += 1;
-      if (keysDown.has("a") || keysDown.has("arrowleft")) rightInput -= 1;
-    }
-
-    const camFwdX = -Math.sin(cameraState.currentAzimuth);
-    const camFwdZ = -Math.cos(cameraState.currentAzimuth);
-    const camRightX = Math.cos(cameraState.currentAzimuth);
-    const camRightZ = -Math.sin(cameraState.currentAzimuth);
-    const kx = forwardInput * camFwdX + rightInput * camRightX;
-    const kz = forwardInput * camFwdZ + rightInput * camRightZ;
-
-    if (Math.hypot(kx, kz) > 0.01) {
-      clearActivePath();
-      if (rt.strategyCamera && !rt.strategyCamera.isFollowingPlayer()) {
+  if (manualMag > 0.01) {
+    clearActivePath();
+    if (rt.strategyCamera) {
+      rt.strategyCamera.cancelHoldWalk();
+      if (!rt.strategyCamera.isFollowingPlayer()) {
         rt.strategyCamera.focusOnPlayer({ snap: false });
       }
-      playerSprinting = isShiftDown || (joyInput.active && joyInput.mag >= 0.76);
-      const baseSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED * analogFactor;
-      const speed = baseSpeed * dt;
-      const dir = new THREE.Vector3(kx, 0, kz).normalize();
-      const moved = tryMovePlayer(dir.x * speed, dir.z * speed);
-      playerMoving = moved;
-      playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
-      playerGroup.position.copy(playerPos);
-      playerGroup.rotation.y = Math.atan2(dir.x, dir.z);
-      if (moved) revealAtWorldPos(playerPos.x, playerPos.z);
-    } else if (rt.isMovingToTarget && rt.activePath.length > 0) {
-      const nextWp = rt.activePath[0];
-      const delta = new THREE.Vector3(nextWp.x - playerPos.x, 0, nextWp.z - playerPos.z);
-      const dist = delta.length();
-      if (dist < 0.14) {
+    }
+    playerSprinting = isShiftDown || (joyInput.active && joyInput.mag >= 0.76);
+    const maxSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED * analogFactor;
+    const dirX = kx / manualMag;
+    const dirZ = kz / manualMag;
+    targetVx = dirX * maxSpeed;
+    targetVz = dirZ * maxSpeed;
+    desiredYawDirX = dirX;
+    desiredYawDirZ = dirZ;
+    hasMoveIntent = true;
+  } else if (rt.strategyCamera && rt.strategyCamera.isHoldWalking()) {
+    // 2) Continuous Hold-to-Walk towards live cursor on ground
+    if (rt.isMovingToTarget) clearActivePath();
+    const ptr = rt.strategyCamera.getHoldPointer();
+    const groundPt = raycastScreenToGround(ptr.x, ptr.y, true);
+    if (groundPt) {
+      const dx = groundPt.x - playerPos.x;
+      const dz = groundPt.z - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.16) {
+        playerSprinting = isShiftDown;
+        const maxSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED;
+        const arrivalScale = THREE.MathUtils.clamp((dist - 0.14) / 0.42, 0, 1);
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+        targetVx = dirX * maxSpeed * arrivalScale;
+        targetVz = dirZ * maxSpeed * arrivalScale;
+        desiredYawDirX = dirX;
+        desiredYawDirZ = dirZ;
+        hasMoveIntent = arrivalScale > 0.02;
+      }
+    }
+  } else if (rt.isMovingToTarget && rt.activePath.length > 0) {
+    // 3) String-pulled A* Tap-to-Walk path following
+    while (rt.activePath.length > 0) {
+      const wp = rt.activePath[0];
+      const isFinal = rt.activePath.length === 1;
+      const reachRadius = isFinal ? 0.11 : 0.22;
+      if (Math.hypot(wp.x - playerPos.x, wp.z - playerPos.z) < reachRadius) {
         rt.activePath.shift();
         if (rt.activePath.length === 0) {
           clearActivePath();
@@ -450,40 +606,113 @@ export function updatePlayerMovement(dt) {
           updatePathVisual();
         }
       } else {
+        break;
+      }
+    }
+
+    if (rt.isMovingToTarget && rt.activePath.length > 0) {
+      activePathMode = true;
+      const nextWp = rt.activePath[0];
+      const isFinal = rt.activePath.length === 1;
+      const dx = nextWp.x - playerPos.x;
+      const dz = nextWp.z - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 1e-4) {
         playerSprinting = rt.isClickSprinting || isShiftDown;
-        const speed = Math.min(dist, (playerSprinting ? SPRINT_SPEED : WALK_SPEED) * dt);
-        delta.normalize();
+        const maxSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED;
+        const approachScale = isFinal ? THREE.MathUtils.clamp(dist / 0.34, 0.22, 1) : 1;
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+        targetVx = dirX * maxSpeed * approachScale;
+        targetVz = dirZ * maxSpeed * approachScale;
+        desiredYawDirX = dirX;
+        desiredYawDirZ = dirZ;
+        if (isFinal) pathArrivalClampDist = dist;
+        hasMoveIntent = true;
+      }
+    }
+  }
 
-        let moved = tryMovePlayer(delta.x * speed, delta.z * speed);
-        if (!moved) {
-          const baseAng = Math.atan2(delta.z, delta.x);
-          for (const offset of [0.55, -0.55, 1.1, -1.1, 1.55, -1.55]) {
-            const sx = Math.cos(baseAng + offset) * speed;
-            const sz = Math.sin(baseAng + offset) * speed;
-            if (tryMovePlayer(sx, sz)) {
-              moved = true;
-              break;
-            }
-          }
+  // Exponential acceleration (~0.12s start) & exponential braking (~0.09s stop)
+  const currSpeedBefore = Math.hypot(playerVelocity.x, playerVelocity.z);
+  const targetSpeed = Math.hypot(targetVx, targetVz);
+  const reversing =
+    currSpeedBefore > 0.15 &&
+    targetSpeed > 0.15 &&
+    playerVelocity.x * targetVx + playerVelocity.z * targetVz < 0;
+  const tau = !hasMoveIntent || targetSpeed < currSpeedBefore - 0.05 || reversing ? DECEL_TAU : ACCEL_TAU;
+  const velAlpha = 1 - Math.exp(-safeDt / tau);
+
+  playerVelocity.x = THREE.MathUtils.lerp(playerVelocity.x, targetVx, velAlpha);
+  playerVelocity.z = THREE.MathUtils.lerp(playerVelocity.z, targetVz, velAlpha);
+
+  let currSpeed = Math.hypot(playerVelocity.x, playerVelocity.z);
+  if (!hasMoveIntent && currSpeed < 0.035) {
+    playerVelocity.x = 0;
+    playerVelocity.z = 0;
+    currSpeed = 0;
+  }
+
+  let playerMoving = false;
+  if (currSpeed > 0.02) {
+    let stepX = playerVelocity.x * safeDt;
+    let stepZ = playerVelocity.z * safeDt;
+    const stepLen = Math.hypot(stepX, stepZ);
+    if (stepLen > pathArrivalClampDist && stepLen > 1e-6) {
+      const s = pathArrivalClampDist / stepLen;
+      stepX *= s;
+      stepZ *= s;
+    }
+
+    let moved = tryMovePlayer(stepX, stepZ);
+    if (!moved && activePathMode) {
+      const baseAng = Math.atan2(stepZ, stepX);
+      for (const offset of [0.55, -0.55, 1.1, -1.1, 1.55, -1.55]) {
+        const sx = Math.cos(baseAng + offset) * stepLen;
+        const sz = Math.sin(baseAng + offset) * stepLen;
+        if (tryMovePlayer(sx, sz)) {
+          moved = true;
+          break;
         }
-
-        if (!moved) {
-          // Skip jammed intermediate corner or cleanly re-path once instead of stopping dead!
-          if (rt.activePath.length > 1) {
-            rt.activePath.shift();
-            updatePathVisual();
-          } else {
-            clearActivePath();
-          }
-        } else {
-          playerMoving = true;
-          playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
-          playerGroup.position.copy(playerPos);
-          playerGroup.rotation.y = Math.atan2(delta.x, delta.z);
-          revealAtWorldPos(playerPos.x, playerPos.z);
+      }
+      if (!moved) {
+        if (rt.activePath.length > 1) {
+          rt.activePath.shift();
           updatePathVisual();
+        } else {
+          clearActivePath();
         }
       }
     }
-  return { playerMoving, playerSprinting };
+
+    if (moved) {
+      playerMoving = currSpeed > 0.14 || hasMoveIntent;
+      playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
+      playerGroup.position.copy(playerPos);
+      revealAtWorldPos(playerPos.x, playerPos.z);
+      if (activePathMode) updatePathVisual();
+    } else {
+      // Absorb momentum cleanly when pressed straight into an impassable perimeter
+      playerVelocity.x *= 0.35;
+      playerVelocity.z *= 0.35;
+      currSpeed = Math.hypot(playerVelocity.x, playerVelocity.z);
+    }
+  }
+
+  // Smooth shortest-angle avatar yaw interpolation (never 1-frame snap)
+  const rotVecX = hasMoveIntent ? desiredYawDirX : playerVelocity.x;
+  const rotVecZ = hasMoveIntent ? desiredYawDirZ : playerVelocity.z;
+  if (Math.hypot(rotVecX, rotVecZ) > 0.06) {
+    const targetYaw = Math.atan2(rotVecX, rotVecZ);
+    const turnAlpha = 1 - Math.exp(-AVATAR_TURN_RATE * safeDt);
+    playerGroup.rotation.y = lerpAngleShortest(playerGroup.rotation.y, targetYaw, turnAlpha);
+  }
+
+  // Feed normalized speed ratio to avatarFactory for velocity-proportional forward torso lean
+  if (rt.playerAvatarMesh && rt.playerAvatarMesh.userData) {
+    rt.playerAvatarMesh.userData.speedRatio = playerMoving ? currSpeed / SPRINT_SPEED : 0;
+  }
+
+  latestPlayerMoving = playerMoving;
+  return { playerMoving, playerSprinting: playerMoving && (playerSprinting || currSpeed > WALK_SPEED * 1.12) };
 }

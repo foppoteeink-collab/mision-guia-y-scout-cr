@@ -199,7 +199,181 @@ function createCommunityEvents() {
   });
 }
 
-// --- MINIJUEGOS (minigames.js wiring) ---
+// --- MINIJUEGOS (minigames.js wiring + Arena Isolation) ---
+function setMarkersLayerVisible(visible) {
+  if (!markersLayer) return;
+  markersLayer.style.display = visible ? "" : "none";
+}
+
+function snapCameraImmediate() {
+  if (!camera || !camTarget || !cameraState) return;
+  camera.position.set(
+    camTarget.x + Math.sin(cameraState.currentAzimuth) * ISO_HORIZ_DIST * cameraState.zoom,
+    camTarget.y + ISO_HEIGHT * cameraState.zoom,
+    camTarget.z + Math.cos(cameraState.currentAzimuth) * ISO_HORIZ_DIST * cameraState.zoom
+  );
+  camera.lookAt(camTarget);
+}
+
+export function enterMinigameArena(bounds = {}, cameraPreset = {}) {
+  if (!rt.inMinigameArena) {
+    rt.arenaSavedPlayer = {
+      pos: playerPos.clone(),
+      groupRotY: playerGroup.rotation.y,
+      avatarRotY: rt.playerAvatarMesh ? rt.playerAvatarMesh.rotation.y : 0,
+      groupScale: playerGroup.scale.clone(),
+      avatarScale: rt.playerAvatarMesh ? rt.playerAvatarMesh.scale.clone() : null,
+    };
+    rt.arenaSavedEnv = {
+      background: scene.background,
+      fog: scene.fog,
+    };
+    rt.arenaSavedTerrainRoot = rt.terrainMeshRoot;
+    const seen = new Set();
+    const recordAndHide = (obj) => {
+      if (!obj || seen.has(obj)) return;
+      if (obj.isLight || obj === playerGroup || obj === destRing || obj.userData?.isMinigameGroup) return;
+      seen.add(obj);
+      rt.arenaHiddenObjects.push({ obj, visible: obj.visible });
+      obj.visible = false;
+    };
+    scene.children.forEach(recordAndHide);
+    [
+      rt.terrainMeshRoot,
+      rt.neighborhoodGroup,
+      rt.campFlameMesh,
+      rt.scoutFlagCloth,
+      rt.streetLightHaloMesh,
+      rt.streetLightBulbHaloMesh,
+    ].forEach(recordAndHide);
+  }
+
+  rt.inMinigameArena = true;
+  document.body.classList.add("in-minigame-arena");
+
+  // Coherent Parque El Bosque sky & soft horizon fog (eliminates any black void)
+  const tod = rt.timeOfDayMode || "day";
+  if (tod === "night") {
+    scene.background = new THREE.Color(0x183040);
+    scene.fog = new THREE.Fog(0x1d394a, 22, 58);
+  } else if (tod === "dusk") {
+    scene.background = new THREE.Color(0xdfa37e);
+    scene.fog = new THREE.Fog(0xd8a386, 24, 60);
+  } else {
+    scene.background = new THREE.Color(0x95dfea);
+    scene.fog = new THREE.Fog(0xb2ebd9, 26, 66);
+  }
+
+  // Proportionally scale player avatar for the 14×8 court (~0.45 base scale, ~5× overworld)
+  if (typeof cameraPreset.targetAvatarScale === "number" && cameraPreset.targetAvatarScale > 0) {
+    const baseAvatarScale =
+      rt.arenaSavedPlayer?.avatarScale && rt.arenaSavedPlayer.avatarScale.x > 0.001
+        ? rt.arenaSavedPlayer.avatarScale.x
+        : rt.playerAvatarMesh && rt.playerAvatarMesh.scale.x > 0.001
+          ? rt.playerAvatarMesh.scale.x
+          : 0.09;
+    const mult = cameraPreset.targetAvatarScale / baseAvatarScale;
+    playerGroup.scale.setScalar(mult);
+  }
+  rt.arenaBounds = {
+    minX: bounds.minX ?? -7,
+    maxX: bounds.maxX ?? 7,
+    minZ: bounds.minZ ?? -4,
+    maxZ: bounds.maxZ ?? 4,
+    groundY: bounds.groundY ?? 0,
+  };
+  if (bounds.floorMesh) {
+    rt.terrainMeshRoot = bounds.floorMesh;
+  }
+
+  rt.isMovingToTarget = false;
+  rt.activePath = [];
+  if (destRing) destRing.visible = false;
+
+  setMarkersLayerVisible(false);
+
+  if (typeof cameraPreset.spawnX === "number" && typeof cameraPreset.spawnZ === "number") {
+    const py = rt.arenaBounds.groundY;
+    playerPos.set(cameraPreset.spawnX, py, cameraPreset.spawnZ);
+    playerGroup.position.copy(playerPos);
+    if (typeof cameraPreset.spawnRotY === "number") {
+      if (rt.playerAvatarMesh) rt.playerAvatarMesh.rotation.y = cameraPreset.spawnRotY;
+      else playerGroup.rotation.y = cameraPreset.spawnRotY;
+    }
+    camTarget.copy(playerPos);
+  }
+
+  const mergedCamBounds = {
+    minX: rt.arenaBounds.minX,
+    maxX: rt.arenaBounds.maxX,
+    minZ: rt.arenaBounds.minZ,
+    maxZ: rt.arenaBounds.maxZ,
+    ...cameraPreset,
+    snap: true,
+  };
+  if (typeof mergedCamBounds.zoom === "number") {
+    cameraState.zoom = mergedCamBounds.zoom;
+  }
+  if (rt.strategyCamera) {
+    rt.strategyCamera.setCameraMode("minigame", mergedCamBounds);
+  }
+  snapCameraImmediate();
+}
+
+export function exitMinigameArena() {
+  const wasArena = rt.inMinigameArena;
+  document.body.classList.remove("in-minigame-arena");
+  if (wasArena) {
+    if (rt.arenaSavedEnv) {
+      scene.background = rt.arenaSavedEnv.background;
+      scene.fog = rt.arenaSavedEnv.fog;
+      rt.arenaSavedEnv = null;
+    }
+    rt.terrainMeshRoot = rt.arenaSavedTerrainRoot;
+    rt.arenaSavedTerrainRoot = null;
+    for (const item of rt.arenaHiddenObjects) {
+      if (item && item.obj) item.obj.visible = item.visible;
+    }
+    rt.arenaHiddenObjects = [];
+    rt.inMinigameArena = false;
+    rt.arenaBounds = null;
+    rt.minigameSprinting = false;
+
+    if (rt.arenaSavedPlayer) {
+      rt.isMovingToTarget = false;
+      rt.activePath = [];
+      if (destRing) destRing.visible = false;
+      if (rt.arenaSavedPlayer.groupScale) {
+        playerGroup.scale.copy(rt.arenaSavedPlayer.groupScale);
+      } else {
+        playerGroup.scale.set(1, 1, 1);
+      }
+      if (rt.playerAvatarMesh && rt.arenaSavedPlayer.avatarScale) {
+        rt.playerAvatarMesh.scale.copy(rt.arenaSavedPlayer.avatarScale);
+      }
+      playerPos.copy(rt.arenaSavedPlayer.pos);
+      playerGroup.position.copy(playerPos);
+      playerGroup.rotation.y = rt.arenaSavedPlayer.groupRotY;
+      if (rt.playerAvatarMesh) {
+        rt.playerAvatarMesh.rotation.y = rt.arenaSavedPlayer.avatarRotY;
+      }
+      camTarget.copy(playerPos);
+      rt.arenaSavedPlayer = null;
+    }
+  }
+
+  setMarkersLayerVisible(true);
+  if (rt.strategyCamera) {
+    rt.strategyCamera.setCameraMode("exploration", { snap: wasArena });
+  }
+  if (wasArena) {
+    snapCameraImmediate();
+  }
+}
+
+rt.enterMinigameArena = enterMinigameArena;
+rt.exitMinigameArena = exitMinigameArena;
+
 function initMinigames() {
   rt.minigames = createMinigamesController({
     scene,
@@ -214,8 +388,25 @@ function initMinigames() {
     markersLayer,
     walkPlayerTo,
     getPlayerPos: () => playerPos,
+    getPlayerGroup: () => playerGroup,
+    getPlayerAvatarMesh: () => rt.playerAvatarMesh,
+    getCamera: () => camera,
+    getDomElement: () => renderer.domElement,
+    getTimeOfDay: () => rt.timeOfDayMode || "day",
+    setMinigameSprinting: (flag) => {
+      rt.minigameSprinting = Boolean(flag);
+    },
+    enterMinigameArena,
+    exitMinigameArena,
+    setMarkersLayerVisible,
+    setCameraMode: (mode, bounds) => {
+      if (rt.strategyCamera) {
+        rt.strategyCamera.setCameraMode(mode, bounds);
+      }
+    },
     onPlayerTeleport: (wx, wz) => {
       rt.isMovingToTarget = false;
+      rt.activePath = [];
       destRing.visible = false;
       const py = getWalkableGroundY(wx, wz);
       playerPos.set(wx, py, wz);
@@ -496,41 +687,52 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
-  // 3D white volumetric mist shaders + instanced cloud puffs (smooth dissolve as map is explored)
-  fog.updateFogVisuals(dt, elapsed);
+  if (!rt.inMinigameArena) {
+    // 3D white volumetric mist shaders + instanced cloud puffs (smooth dissolve as map is explored)
+    fog.updateFogVisuals(dt, elapsed);
 
-  // Animate Central Park campfire flame
-  if (rt.campFlameMesh) {
-    rt.campFlameMesh.scale.y = 0.9 + Math.sin(elapsed * 11) * 0.16;
-    rt.campFlameMesh.scale.x = 0.95 + Math.cos(elapsed * 8) * 0.08;
-  }
+    // Animate Central Park campfire flame
+    if (rt.campFlameMesh) {
+      rt.campFlameMesh.scale.y = 0.9 + Math.sin(elapsed * 11) * 0.16;
+      rt.campFlameMesh.scale.x = 0.95 + Math.cos(elapsed * 8) * 0.08;
+    }
 
-  // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
-  updateTrafficVehicles(dt, { trafficVehicles: rt.trafficVehicles, playerPos, nav });
+    // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
+    updateTrafficVehicles(dt, { trafficVehicles: rt.trafficVehicles, playerPos, nav });
 
-  // Phase 4: Strolling neighborhood walkers, park birds/butterflies & gentle Scout flag wave
-  updateNeighborhoodWalkers(dt, elapsed);
-  updateParkFauna(dt, elapsed);
-  if (rt.scoutFlagCloth) {
-    rt.scoutFlagCloth.rotation.y = Math.sin(elapsed * 3.4) * 0.16;
-  }
-  if (rt.valleHorizon) {
-    rt.valleHorizon.update(dt, elapsed);
+    // Phase 4: Strolling neighborhood walkers, park birds/butterflies & gentle Scout flag wave
+    updateNeighborhoodWalkers(dt, elapsed);
+    updateParkFauna(dt, elapsed);
+    if (rt.scoutFlagCloth) {
+      rt.scoutFlagCloth.rotation.y = Math.sin(elapsed * 3.4) * 0.16;
+    }
+    if (rt.valleHorizon) {
+      rt.valleHorizon.update(dt, elapsed);
+    }
   }
 
   // Player movement (Q/E rotation, compass, joystick/WASD, A* tap-to-walk)
   const { playerMoving, playerSprinting } = updatePlayerMovement(dt);
-  animateScoutAvatar(rt.playerAvatarMesh, playerMoving, playerSprinting, dt, elapsed);
-  syncSelfToServer(false, playerMoving);
+  animateScoutAvatar(
+    rt.playerAvatarMesh,
+    playerMoving || rt.minigameSprinting,
+    playerSprinting || rt.minigameSprinting,
+    dt,
+    elapsed
+  );
 
-  // Smoothly animate live connected multiplayer teammates
-  updateRemotePlayers(dt, elapsed);
+  if (!rt.inMinigameArena) {
+    syncSelfToServer(false, playerMoving);
 
-  // Auto-select zone when player walks close to a station
-  autoSelectNearbyZone();
+    // Smoothly animate live connected multiplayer teammates
+    updateRemotePlayers(dt, elapsed);
 
-  // Simulated group peers
-  updateSimulatedPeers(dt, elapsed);
+    // Auto-select zone when player walks close to a station
+    autoSelectNearbyZone();
+
+    // Simulated group peers
+    updateSimulatedPeers(dt, elapsed);
+  }
 
   // Smooth rotatable strategy isometric camera (Follow Scout OR Free Pan / RCT Edge-Scroll)
   if (rt.strategyCamera) {
@@ -546,11 +748,13 @@ function animate() {
   camera.position.lerp(desiredCam, 0.12);
   camera.lookAt(camTarget);
 
-  updateFloatingMarkers();
+  if (!rt.inMinigameArena) {
+    updateFloatingMarkers();
 
-  // Update playable 3D Comunidad Viva quests & anti-farming cooldowns
-  if (rt.community) {
-    rt.community.update(dt, elapsed, playerPos);
+    // Update playable 3D Comunidad Viva quests & anti-farming cooldowns
+    if (rt.community) {
+      rt.community.update(dt, elapsed, playerPos);
+    }
   }
 
   if (rt.minigames && rt.minigames.isActive()) {
