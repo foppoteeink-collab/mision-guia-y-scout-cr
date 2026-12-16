@@ -719,12 +719,14 @@ function startTerrainLoad(retryCount = 0) {
 startTerrainLoad(0);
 
 // --- 8) PROJECTION & ANIMATION LOOP ---
-const clock = new THREE.Clock();
+let lastFrameMs = performance.now();
+let elapsed = 0;
 
-function animate() {
+function animate(nowMs = performance.now()) {
   requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const elapsed = clock.elapsedTime;
+  const dt = Math.min(Math.max((nowMs - lastFrameMs) * 0.001, 0), 0.05);
+  lastFrameMs = nowMs;
+  elapsed += dt;
 
   if (!rt.inMinigameArena) {
     // 3D white volumetric mist shaders + instanced cloud puffs (smooth dissolve as map is explored)
