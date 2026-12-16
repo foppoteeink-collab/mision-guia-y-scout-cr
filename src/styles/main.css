@@ -2263,3 +2263,869 @@ body.in-minigame-arena .virtual-joystick {
 #markers-layer.labels-hidden > * {
   display: none !important;
 }
+
+/* =========================================================================
+   MINIJUEGO KIM & TABLERO INTERACTIVO DE NUDOS SCOUT (.knot-*)
+   ========================================================================= */
+.knot-stage-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.knot-kim-countdown-bar {
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.knot-kim-countdown-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #f59e0b);
+  transition: width 0.3s linear;
+}
+
+.knot-kim-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.knot-helper-text {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.knot-tap-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+
+.knot-recall-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #a7c4b5;
+  padding: 4px 2px;
+}
+
+.knot-recall-meta strong {
+  color: #f59e0b;
+  font-size: 13px;
+}
+
+.knot-pick-touch {
+  min-height: 54px;
+  min-width: 44px;
+  touch-action: manipulation;
+}
+
+.knot-primary-cta {
+  min-height: 44px;
+  font-size: 13px;
+  touch-action: manipulation;
+}
+
+.knot-progress-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.knot-pill {
+  text-align: center;
+  padding: 6px 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.knot-pill.is-current {
+  color: #fef3c7;
+  background: rgba(245, 158, 11, 0.22);
+  border-color: #f59e0b;
+}
+
+.knot-pill.is-done {
+  color: #dcfce7;
+  background: rgba(34, 197, 94, 0.22);
+  border-color: #22c55e;
+}
+
+.knot-info-box {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(167, 243, 208, 0.16);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.knot-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.knot-info-head strong {
+  font-size: 13px;
+  color: #f8fafc;
+}
+
+.knot-reset-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  font-size: 11px;
+  touch-action: manipulation;
+}
+
+.knot-mnemonic {
+  font-size: 11.5px;
+  color: #a7c4b5;
+  line-height: 1.35;
+}
+
+.knot-step-banner {
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.knot-step-banner.is-guide {
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+
+.knot-step-banner.is-tighten {
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  color: #fef3c7;
+}
+
+.knot-step-banner.is-ok {
+  background: rgba(34, 197, 94, 0.22);
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #dcfce7;
+}
+
+.knot-step-banner.is-warn {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
+.knot-board-shell {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid rgba(167, 243, 208, 0.26);
+  background: #0b1d14;
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.45);
+}
+
+.knot-svg-board {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.knot-svg-board:active {
+  cursor: grabbing;
+}
+
+.knot-prop-label {
+  font-size: 10px;
+  font-weight: 800;
+  fill: rgba(241, 245, 249, 0.72);
+  letter-spacing: 0.6px;
+  pointer-events: none;
+}
+
+.knot-guide-dash {
+  animation: knotDashFlow 1.1s linear infinite;
+}
+
+@keyframes knotDashFlow {
+  from { stroke-dashoffset: 26; }
+  to { stroke-dashoffset: 0; }
+}
+
+.knot-node {
+  cursor: pointer;
+}
+
+.knot-node .knot-node-core {
+  fill: #1e293b;
+  stroke: #94a3b8;
+  stroke-width: 2;
+  transition: fill 0.16s ease, stroke 0.16s ease;
+}
+
+.knot-node.is-active .knot-node-core {
+  fill: #f59e0b;
+  stroke: #fef3c7;
+  stroke-width: 2.5;
+}
+
+.knot-node.is-done .knot-node-core {
+  fill: #16a34a;
+  stroke: #bbf7d0;
+  stroke-width: 2;
+}
+
+.knot-node-num {
+  font-size: 12px;
+  font-weight: 900;
+  fill: #ffffff;
+  pointer-events: none;
+}
+
+.knot-node-pulse,
+.knot-tip-pulse {
+  fill: none;
+  stroke: #facc15;
+  stroke-width: 2.5;
+  opacity: 0.85;
+  animation: knotPulseRing 1.25s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes knotPulseRing {
+  0% { transform: scale(0.84); opacity: 0.95; }
+  100% { transform: scale(1.26); opacity: 0; }
+}
+
+.knot-handle {
+  cursor: grab;
+}
+
+.knot-handle.is-grabbed {
+  cursor: grabbing;
+}
+
+.knot-handle-tag {
+  font-size: 9px;
+  font-weight: 800;
+  fill: #fef08a;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+}
+
+.knot-tip-node {
+  cursor: pointer;
+}
+
+.knot-tip-icon {
+  font-size: 13px;
+  fill: #ffffff;
+  pointer-events: none;
+}
+
+.knot-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #a7c4b5;
+}
+
+.knot-step-counter {
+  font-weight: 800;
+  color: #fcd34d;
+  white-space: nowrap;
+}
+
+.knot-tighten-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.knot-tighten-btn {
+  min-height: 46px;
+  min-width: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.24);
+  color: #fef3c7;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.knot-tighten-btn:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.38);
+  transform: translateY(-1px);
+}
+
+.knot-tighten-btn.is-pulled {
+  background: rgba(34, 197, 94, 0.24);
+  border-color: #22c55e;
+  color: #dcfce7;
+  cursor: default;
+}
+
+.knot-summary-card {
+  line-height: 1.65;
+}
+
+/* =========================================================================
+   MINIJUEGO RALLY DE CLAVES TÁCTICO (.rally-*)
+   ========================================================================= */
+.rally-stage-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.rally-instruction {
+  font-size: 12.5px;
+  color: #e2e8f0;
+  background: rgba(14, 165, 233, 0.13);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 10px;
+  padding: 8px 10px;
+  line-height: 1.4;
+}
+
+.rally-cipher-legend {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+}
+
+.rally-legend-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 2px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.rally-legend-cell strong {
+  font-size: 11px;
+  color: #f8fafc;
+}
+
+.rally-legend-cell span {
+  font-size: 10px;
+  color: #f59e0b;
+  font-weight: 800;
+}
+
+.rally-legend-cell.is-highlight {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: #facc15;
+}
+
+.rally-slots-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.rally-slot {
+  min-height: 54px;
+  min-width: 44px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 1.5px solid rgba(255, 255, 255, 0.15);
+  background: rgba(15, 23, 42, 0.55);
+  color: #f8fafc;
+}
+
+.rally-slot-code {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.rally-slot strong {
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.rally-slot.is-editable {
+  cursor: pointer;
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.14);
+  touch-action: manipulation;
+}
+
+.rally-slot.is-editable .rally-slot-code {
+  color: #fcd34d;
+}
+
+.rally-slot.is-active {
+  border-color: #facc15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35);
+}
+
+.rally-slot.is-filled {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: #38bdf8;
+}
+
+.rally-slot.is-correct {
+  background: rgba(34, 197, 94, 0.28);
+  border-color: #22c55e;
+}
+
+.rally-slot.is-wrong {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: #ef4444;
+}
+
+.rally-keypad {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.rally-key-btn {
+  min-height: 46px;
+  min-width: 44px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(167, 243, 208, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.rally-key-btn strong {
+  font-size: 15px;
+  line-height: 1.1;
+}
+
+.rally-key-btn small {
+  font-size: 9px;
+  color: #94a3b8;
+}
+
+.rally-key-btn:hover {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.22);
+}
+
+.rally-key-btn:active {
+  transform: scale(0.95);
+}
+
+.rally-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rally-touch-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  touch-action: manipulation;
+}
+
+.rally-action-row .btn-primary {
+  width: auto;
+  flex: 1;
+}
+
+.rally-morse-beacon-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.rally-morse-lamp {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 2px solid rgba(245, 158, 11, 0.45);
+  transition: background 0.08s ease, box-shadow 0.08s ease, transform 0.08s ease;
+  flex-shrink: 0;
+}
+
+.rally-morse-lamp.is-lit {
+  background: #facc15;
+  border-color: #fef9c3;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.95);
+  transform: scale(1.06);
+}
+
+.rally-morse-meta {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.rally-morse-meta small {
+  font-size: 11px;
+  color: #fcd34d;
+  font-weight: 700;
+}
+
+.rally-morse-progress {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.rally-morse-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+}
+
+.rally-morse-card.is-current {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.rally-morse-card.is-done {
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.2);
+}
+
+.rally-morse-letter {
+  font-size: 18px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.rally-morse-pattern {
+  font-size: 10px;
+  color: #a7c4b5;
+  font-weight: 700;
+}
+
+.rally-morse-entered {
+  font-size: 13px;
+  font-weight: 900;
+  color: #fde047;
+  min-height: 18px;
+}
+
+.rally-morse-controls {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.rally-morse-pad {
+  min-height: 58px;
+  min-width: 44px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(167, 243, 208, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.rally-morse-pad span {
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.rally-morse-pad small {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.rally-morse-pad.is-dot {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.16);
+}
+
+.rally-morse-pad.is-dash {
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.rally-morse-pad.is-keyer {
+  border-color: rgba(34, 197, 94, 0.6);
+  background: rgba(34, 197, 94, 0.18);
+}
+
+.rally-morse-pad:active,
+.rally-morse-pad.is-pressed {
+  transform: scale(0.95);
+  background: rgba(250, 204, 21, 0.34);
+  border-color: #facc15;
+}
+
+.rally-keyer-hint {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.rally-phase-pills {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.rally-phase-pill {
+  text-align: center;
+  padding: 6px 8px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.rally-phase-pill.is-active {
+  color: #fef3c7;
+  background: rgba(245, 158, 11, 0.22);
+  border-color: #f59e0b;
+}
+
+.rally-phase-pill.is-done {
+  color: #dcfce7;
+  background: rgba(34, 197, 94, 0.22);
+  border-color: #22c55e;
+}
+
+.rally-board-shell {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid rgba(167, 243, 208, 0.25);
+  background: #0d1f16;
+}
+
+.rally-svg-board {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+.rally-svg-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  fill: #fcd34d;
+  letter-spacing: 0.4px;
+  pointer-events: none;
+}
+
+.rally-stone-label {
+  font-size: 10px;
+  font-weight: 800;
+  fill: #f8fafc;
+  pointer-events: none;
+}
+
+.rally-drop-label {
+  font-size: 10px;
+  font-weight: 800;
+  fill: #fde68a;
+  pointer-events: none;
+}
+
+.rally-stone-num,
+.rally-node-num {
+  font-size: 12px;
+  font-weight: 900;
+  fill: #ffffff;
+  pointer-events: none;
+}
+
+.rally-stone-handle,
+.rally-lash-handle,
+.rally-lash-node,
+.rally-lash-tip {
+  cursor: pointer;
+}
+
+.rally-guide-dash {
+  animation: rallyDashFlow 1.1s linear infinite;
+}
+
+@keyframes rallyDashFlow {
+  from { stroke-dashoffset: 26; }
+  to { stroke-dashoffset: 0; }
+}
+
+.rally-lash-node .rally-lash-core {
+  fill: #1e293b;
+  stroke: #94a3b8;
+  stroke-width: 2;
+}
+
+.rally-lash-node.is-active .rally-lash-core {
+  fill: #f59e0b;
+  stroke: #fef3c7;
+  stroke-width: 2.5;
+}
+
+.rally-lash-node.is-done .rally-lash-core {
+  fill: #16a34a;
+  stroke: #bbf7d0;
+  stroke-width: 2;
+}
+
+.rally-node-pulse {
+  fill: none;
+  stroke: #facc15;
+  stroke-width: 2.5;
+  animation: rallyPulseRing 1.2s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes rallyPulseRing {
+  0% { transform: scale(0.84); opacity: 0.95; }
+  100% { transform: scale(1.26); opacity: 0; }
+}
+
+.rally-trail-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rally-confirm-prompt {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.rally-confirm-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rally-confirm-grid .btn-mini {
+  text-align: left;
+  font-weight: 700;
+}
+
+.rally-lash-tighten-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.rally-tighten-btn {
+  min-height: 46px;
+  min-width: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.24);
+  color: #fef3c7;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.rally-tighten-btn.is-pulled {
+  background: rgba(34, 197, 94, 0.24);
+  border-color: #22c55e;
+  color: #dcfce7;
+  cursor: default;
+}
+
+@media (max-width: 480px) {
+  .rally-cipher-legend {
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+
+  .rally-slots-row {
+    gap: 4px;
+  }
+
+  .rally-slot {
+    min-width: 0;
+    min-height: 48px;
+  }
+
+  .knot-controls-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
