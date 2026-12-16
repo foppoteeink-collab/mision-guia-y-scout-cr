@@ -575,16 +575,16 @@ export function initTrafficVehicles({
       if (cleanPts.length < 16) continue;
       const startR = Math.hypot(cleanPts[0].x - mapCenter.x, cleanPts[0].z - mapCenter.z);
       const endR = Math.hypot(cleanPts[cleanPts.length - 1].x - mapCenter.x, cleanPts[cleanPts.length - 1].z - mapCenter.z);
-      if (startR < mapRadius * 0.52 || endR < mapRadius * 0.52) continue;
+      if (startR < mapRadius * 0.40 || endR < mapRadius * 0.40) continue;
       refined.push({ pts: cleanPts, perp: cand.perp, score: cleanPts.length });
     }
 
     refined.sort((a, b) => b.score - a.score);
     const chosen = [];
-    const maxCorridors = isAxisU ? 4 : 3;
+    const maxCorridors = isAxisU ? 6 : 5;
     for (let i = 0; i < refined.length && chosen.length < maxCorridors; i++) {
       const cand = refined[i];
-      if (chosen.some((c) => Math.abs(c.perp - cand.perp) < 2.1)) continue;
+      if (chosen.some((c) => Math.abs(c.perp - cand.perp) < 1.55)) continue;
       chosen.push(cand);
     }
     return chosen;
@@ -623,11 +623,11 @@ export function initTrafficVehicles({
 
   // Rich Costa Rican vehicle mix across the calm neighborhood fleet
   let vehicleIdx = 0;
-  const crossRoster = ["taxi", "suv", "truck", "moto", "pickup", "hatchback", "sedan"];
+  const crossRoster = ["moto", "taxi", "suv", "moto", "sedan", "pickup", "truck", "moto", "hatchback", "taxi"];
 
   lanes.forEach((lane) => {
-    if (lane.totalLen < 8.0) return;
-    const count = lane.isMain ? 2 : 1;
+    if (lane.totalLen < 6.0) return;
+    const count = lane.isMain ? 4 : (lane.totalLen > 16.0 ? 3 : 2);
     for (let k = 0; k < count; k++) {
       let kind = "sedan";
       let speed = 0.78 + rng() * 0.24;
@@ -870,8 +870,8 @@ export function populateStreetDetails({
       const tipZ = pz - 0.145 * sR;
       canopies.push({ x: armMidX, y: gy + poleH, z: armMidZ, sx: 0.20, sy: 0.024, sz: 0.026, rotY: armRotY, color: 0x94a3b8 });
       lampBulbs.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, sx: 0.064, sy: 0.024, sz: 0.042, rotY: armRotY, color: 0xfef3c7 });
-      bulbHalos.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, size: 0.21 });
-      lightPools.push({ x: tipX, y: getWalkableGroundY(tipX, tipZ) + 0.012, z: tipZ, size: 1.25 });
+      bulbHalos.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, size: 0.26 });
+      lightPools.push({ x: tipX, y: getWalkableGroundY(tipX, tipZ) + 0.012, z: tipZ, size: 1.52 });
     }
   }
 
@@ -928,27 +928,47 @@ export function populateStreetDetails({
     }
   });
 
-  // 2b-extra) Cobertura total de alumbrado en calles secundarias y perimetrales via roadGrid
-  const scanHalf = mapRadius * 0.72;
-  const dirs = [[0.38, 0], [-0.38, 0], [0, 0.38], [0, -0.38]];
-  for (let wx = mapCenter.x - scanHalf; wx <= mapCenter.x + scanHalf; wx += 1.05) {
-    for (let wz = mapCenter.z - scanHalf; wz <= mapCenter.z + scanHalf; wz += 1.05) {
+  // 2b-extra) Cobertura fina de alumbrado en todas las calles (alineada a 0.23 rad)
+  const scanHalf = mapRadius * 0.74;
+  const cS = Math.cos(0.23);
+  const sS = Math.sin(0.23);
+  const perpDirs = [[cS, sS], [-cS, -sS], [-sS, cS], [sS, -cS]];
+  for (let wx = mapCenter.x - scanHalf; wx <= mapCenter.x + scanHalf; wx += 0.55) {
+    for (let wz = mapCenter.z - scanHalf; wz <= mapCenter.z + scanHalf; wz += 0.55) {
       if (isInCentralPark(wx, wz)) continue;
       const g = worldToNavGrid(wx, wz);
       if (g.gx < 1 || g.gx >= NAV_RES - 1 || g.gz < 1 || g.gz >= NAV_RES - 1) continue;
       const cIdx = g.gz * NAV_RES + g.gx;
-      if (roadGrid[cIdx] !== 0 || obstacleGrid[cIdx] !== 0) continue;
-      let roadDir = null;
-      for (let k = 0; k < dirs.length; k++) {
-        const ng = worldToNavGrid(wx + dirs[k][0], wz + dirs[k][1]);
-        if (ng.gx >= 1 && ng.gx < NAV_RES - 1 && ng.gz >= 1 && ng.gz < NAV_RES - 1) {
-          if (roadGrid[ng.gz * NAV_RES + ng.gx] === 1) { roadDir = dirs[k]; break; }
+      if (roadGrid[cIdx] !== 1 || obstacleGrid[cIdx] !== 0) continue;
+
+      let curbPos = null;
+      let backDir = null;
+      for (let d = 0; d < perpDirs.length && !curbPos; d++) {
+        const dx = perpDirs[d][0];
+        const dz = perpDirs[d][1];
+        for (const off of [0.18, 0.26, 0.34, 0.42]) {
+          const tx = wx + dx * off;
+          const tz = wz + dz * off;
+          const ng = worldToNavGrid(tx, tz);
+          if (ng.gx < 1 || ng.gx >= NAV_RES - 1 || ng.gz < 1 || ng.gz >= NAV_RES - 1) continue;
+          const nIdx = ng.gz * NAV_RES + ng.gx;
+          if (roadGrid[nIdx] === 0 && obstacleGrid[nIdx] === 0) {
+            curbPos = { x: tx, z: tz };
+            backDir = { x: -dx, z: -dz };
+            break;
+          }
+          if (roadGrid[nIdx] === 0 && obstacleGrid[nIdx] === 1) {
+            // Calle angosta donde la casa toca el cordón: colocar poste justo en la orilla
+            curbPos = { x: wx + dx * Math.max(0.10, off - 0.08), z: wz + dz * Math.max(0.10, off - 0.08) };
+            backDir = { x: -dx, z: -dz };
+            break;
+          }
         }
       }
-      if (!roadDir || !canPlaceLamp(wx, wz, 2.25)) continue;
-      const armRot = Math.atan2(-roadDir[1], roadDir[0]);
-      addStreetLampAt(wx, wz, 0.50, armRot, false, false);
-      placedLampCoords.push({ x: wx, z: wz });
+      if (!curbPos || !canPlaceLamp(curbPos.x, curbPos.z, 1.85)) continue;
+      const armRot = Math.atan2(-backDir.z, backDir.x);
+      addStreetLampAt(curbPos.x, curbPos.z, 0.50, armRot, false, false);
+      placedLampCoords.push({ x: curbPos.x, z: curbPos.z });
     }
   }
 
