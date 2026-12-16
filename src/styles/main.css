@@ -821,7 +821,7 @@ body {
   top: 14px;
   left: 14px;
   right: 14px;
-  z-index: 10;
+  z-index: 12;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -866,6 +866,7 @@ body {
 
 .hud-stats {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -891,7 +892,7 @@ body {
 /* Side Panel */
 .side-panel {
   position: fixed;
-  top: 86px;
+  top: var(--hud-top-offset, 86px);
   left: 14px;
   bottom: 56px;
   width: min(370px, calc(100vw - 28px));

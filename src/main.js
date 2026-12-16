@@ -810,3 +810,17 @@ window.addEventListener("resize", () => {
 });
 
 animate();
+
+// Dynamic HUD top offset so side-panel never overlaps wrapped .hud-top
+(() => {
+  const hudTop = document.querySelector(".hud-top");
+  if (!hudTop) return;
+  const sync = () => {
+    if (hudTop.offsetHeight > 0) {
+      document.documentElement.style.setProperty("--hud-top-offset", `${hudTop.offsetTop + hudTop.offsetHeight + 10}px`);
+    }
+  };
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(sync).observe(hudTop);
+  window.addEventListener("resize", sync);
+  sync();
+})();
