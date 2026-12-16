@@ -2267,17 +2267,36 @@ body.in-minigame-arena .virtual-joystick {
 /* =========================================================================
    MINIJUEGO KIM & TABLERO INTERACTIVO DE NUDOS SCOUT (.knot-*)
    ========================================================================= */
+.knot-modal-wide {
+  width: min(680px, 96vw) !important;
+  padding: 20px 22px;
+}
+
 .knot-stage-wrap {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 70vh;
+  max-height: 76vh;
   overflow-y: auto;
-  padding-right: 2px;
+  padding-right: 3px;
+}
+
+.knot-workshop-stage {
+  max-height: 78vh;
+}
+
+.knot-kim-tray {
+  gap: 8px;
+}
+
+.knot-kim-chip {
+  min-height: 64px;
+  justify-content: center;
+  padding: 10px 6px;
 }
 
 .knot-kim-countdown-bar {
-  height: 7px;
+  height: 8px;
   width: 100%;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
@@ -2311,28 +2330,159 @@ body.in-minigame-arena .virtual-joystick {
   touch-action: manipulation;
 }
 
-.knot-recall-meta {
+.knot-kim-slots-head,
+.knot-kim-bank-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
   color: #a7c4b5;
-  padding: 4px 2px;
 }
 
-.knot-recall-meta strong {
-  color: #f59e0b;
-  font-size: 13px;
+.knot-clear-slots-btn {
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+.knot-kim-slots {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(44px, 1fr));
+  gap: 8px;
+}
+
+.knot-kim-slot {
+  position: relative;
+  min-height: 72px;
+  min-width: 44px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  border: 1.5px dashed rgba(167, 243, 208, 0.35);
+  background: rgba(9, 24, 17, 0.72);
+  color: #94a3b8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.knot-kim-slot.is-drop-target {
+  border-style: solid;
+  border-color: #facc15;
+  background: rgba(250, 204, 21, 0.2);
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35);
+  transform: scale(1.03);
+}
+
+.knot-kim-slot.is-occupied {
+  border-style: solid;
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fef3c7;
+}
+
+.knot-kim-slot.is-occupied:hover {
+  border-color: #f87171;
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.knot-kim-slot-num,
+.knot-kim-slot-remove {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  opacity: 0.78;
+}
+
+.knot-kim-slot-remove {
+  color: #fecaca;
+}
+
+.knot-kim-slot-icon {
+  font-size: 22px;
+  line-height: 1.1;
+}
+
+.knot-kim-slot-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.knot-kim-bank {
+  gap: 8px;
 }
 
 .knot-pick-touch {
-  min-height: 54px;
+  min-height: 60px;
   min-width: 44px;
-  touch-action: manipulation;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.knot-kim-draggable {
+  cursor: grab;
+  transition: transform 0.12s ease, opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.knot-kim-draggable:active {
+  cursor: grabbing;
+}
+
+.knot-kim-draggable.is-placed {
+  opacity: 0.56;
+  border-color: rgba(34, 197, 94, 0.65);
+  background: rgba(34, 197, 94, 0.16);
+}
+
+.knot-kim-draggable.is-dragging {
+  opacity: 0.35;
+  transform: scale(0.95);
+}
+
+.knot-kim-drag-ghost {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(1.08);
+  min-width: 68px;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(15, 35, 25, 0.96);
+  border: 2px solid #facc15;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  color: #fef3c7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.knot-kim-drag-ghost span {
+  font-size: 24px;
+  line-height: 1;
+}
+
+.knot-kim-drag-ghost small {
+  font-size: 10.5px;
+  font-weight: 800;
 }
 
 .knot-primary-cta {
-  min-height: 44px;
+  min-height: 46px;
   font-size: 13px;
   touch-action: manipulation;
 }
@@ -2345,7 +2495,7 @@ body.in-minigame-arena .virtual-joystick {
 
 .knot-pill {
   text-align: center;
-  padding: 6px 6px;
+  padding: 7px 6px;
   border-radius: 9px;
   font-size: 11px;
   font-weight: 700;
@@ -2371,9 +2521,9 @@ body.in-minigame-arena .virtual-joystick {
 
 .knot-info-box {
   background: rgba(0, 0, 0, 0.28);
-  border: 1px solid rgba(167, 243, 208, 0.16);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border: 1px solid rgba(167, 243, 208, 0.18);
+  border-radius: 11px;
+  padding: 9px 11px;
 }
 
 .knot-info-head {
@@ -2381,38 +2531,217 @@ body.in-minigame-arena .virtual-joystick {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 3px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+
+.knot-info-title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 .knot-info-head strong {
-  font-size: 13px;
+  font-size: 14px;
   color: #f8fafc;
 }
 
+.knot-badge-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+}
+
+.knot-info-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.knot-preview-toggle-btn,
 .knot-reset-btn {
   min-height: 44px;
   min-width: 44px;
-  padding: 6px 10px;
-  font-size: 11px;
+  padding: 6px 11px;
+  font-size: 11.5px;
+  font-weight: 700;
   touch-action: manipulation;
 }
 
-.knot-mnemonic {
-  font-size: 11.5px;
-  color: #a7c4b5;
-  line-height: 1.35;
+.knot-preview-toggle-btn.is-open {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: rgba(74, 222, 128, 0.65);
+  color: #dcfce7;
 }
 
-.knot-step-banner {
-  border-radius: 10px;
-  padding: 8px 10px;
+.knot-mnemonic {
   font-size: 12px;
-  font-weight: 700;
-  line-height: 1.35;
+  color: #a7c4b5;
+  line-height: 1.4;
+}
+
+.knot-preview-panel {
+  display: grid;
+  grid-template-columns: 196px 1fr;
+  gap: 10px;
+  align-items: center;
+  background: rgba(6, 20, 14, 0.82);
+  border: 1px solid rgba(74, 222, 128, 0.34);
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+
+.knot-preview-media {
+  width: 100%;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(167, 243, 208, 0.22);
+  background: #091811;
+}
+
+.knot-preview-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.knot-preview-badge-text {
+  font-size: 10.5px;
+  font-weight: 800;
+  fill: #86efac;
+  letter-spacing: 0.4px;
+}
+
+.knot-preview-arrow {
+  font-size: 13px;
+  font-weight: 900;
+  fill: #dcfce7;
+}
+
+.knot-preview-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.knot-preview-heading {
+  font-size: 12px;
+  font-weight: 800;
+  color: #86efac;
+}
+
+.knot-preview-summary {
+  font-size: 11.5px;
+  color: #e2e8f0;
+  line-height: 1.38;
+}
+
+.knot-preview-checks {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: #bbf7d0;
+  line-height: 1.3;
+}
+
+.knot-tutorial-card,
+.knot-step-banner {
+  border-radius: 11px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   transition: background 0.18s ease, border-color 0.18s ease;
 }
 
-.knot-step-banner.is-guide {
+.knot-tutorial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.knot-step-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fde68a;
+}
+
+.knot-step-mini-status {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fef08a;
+}
+
+.knot-tutorial-text {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #e2e8f0;
+}
+
+.knot-step-main {
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.knot-step-detail {
+  font-size: 11.5px;
+  line-height: 1.38;
+  opacity: 0.92;
+}
+
+.knot-step-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.knot-step-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+  transition: transform 0.14s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.knot-step-dot.is-active {
+  background: #f59e0b;
+  border-color: #fef3c7;
+  color: #111827;
+  transform: scale(1.1);
+}
+
+.knot-step-dot.is-done {
+  background: #16a34a;
+  border-color: #bbf7d0;
+  color: #ffffff;
+}
+
+.knot-step-banner.is-guide,
+.knot-tutorial-card.is-guide {
   background: rgba(14, 165, 233, 0.16);
   border: 1px solid rgba(56, 189, 248, 0.45);
   color: #e0f2fe;
@@ -2420,7 +2749,7 @@ body.in-minigame-arena .virtual-joystick {
 
 .knot-step-banner.is-tighten {
   background: rgba(245, 158, 11, 0.2);
-  border: 1px solid rgba(251, 191, 36, 0.6);
+  border: 1px solid rgba(251, 191, 36, 0.65);
   color: #fef3c7;
 }
 
@@ -2432,23 +2761,25 @@ body.in-minigame-arena .virtual-joystick {
 
 .knot-step-banner.is-warn {
   background: rgba(239, 68, 68, 0.2);
-  border: 1px solid rgba(248, 113, 113, 0.6);
+  border: 1px solid rgba(248, 113, 113, 0.65);
   color: #fecaca;
 }
 
 .knot-board-shell {
   width: 100%;
-  border-radius: 12px;
+  border-radius: 13px;
   overflow: hidden;
-  border: 1.5px solid rgba(167, 243, 208, 0.26);
+  border: 1.5px solid rgba(167, 243, 208, 0.3);
   background: #0b1d14;
-  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.48);
 }
 
 .knot-svg-board {
   display: block;
   width: 100%;
   height: auto;
+  min-height: 255px;
+  max-height: 44vh;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -2460,19 +2791,33 @@ body.in-minigame-arena .virtual-joystick {
 }
 
 .knot-prop-label {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
-  fill: rgba(241, 245, 249, 0.72);
+  fill: rgba(241, 245, 249, 0.78);
   letter-spacing: 0.6px;
   pointer-events: none;
 }
 
-.knot-guide-dash {
-  animation: knotDashFlow 1.1s linear infinite;
+.knot-board-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  fill: rgba(167, 243, 208, 0.62);
+  letter-spacing: 0.55px;
+  pointer-events: none;
+}
+
+.knot-guide-full {
+  pointer-events: none;
+}
+
+.knot-guide-active-seg {
+  pointer-events: none;
+  animation: knotDashFlow 0.95s linear infinite;
+  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.65));
 }
 
 @keyframes knotDashFlow {
-  from { stroke-dashoffset: 26; }
+  from { stroke-dashoffset: 32; }
   to { stroke-dashoffset: 0; }
 }
 
@@ -2483,24 +2828,24 @@ body.in-minigame-arena .virtual-joystick {
 .knot-node .knot-node-core {
   fill: #1e293b;
   stroke: #94a3b8;
-  stroke-width: 2;
+  stroke-width: 2.2;
   transition: fill 0.16s ease, stroke 0.16s ease;
 }
 
 .knot-node.is-active .knot-node-core {
   fill: #f59e0b;
   stroke: #fef3c7;
-  stroke-width: 2.5;
+  stroke-width: 2.8;
 }
 
 .knot-node.is-done .knot-node-core {
   fill: #16a34a;
   stroke: #bbf7d0;
-  stroke-width: 2;
+  stroke-width: 2.2;
 }
 
 .knot-node-num {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 900;
   fill: #ffffff;
   pointer-events: none;
@@ -2510,8 +2855,8 @@ body.in-minigame-arena .virtual-joystick {
 .knot-tip-pulse {
   fill: none;
   stroke: #facc15;
-  stroke-width: 2.5;
-  opacity: 0.85;
+  stroke-width: 2.8;
+  opacity: 0.88;
   animation: knotPulseRing 1.25s ease-out infinite;
   transform-box: fill-box;
   transform-origin: center;
@@ -2519,7 +2864,7 @@ body.in-minigame-arena .virtual-joystick {
 
 @keyframes knotPulseRing {
   0% { transform: scale(0.84); opacity: 0.95; }
-  100% { transform: scale(1.26); opacity: 0; }
+  100% { transform: scale(1.28); opacity: 0; }
 }
 
 .knot-handle {
@@ -2531,10 +2876,10 @@ body.in-minigame-arena .virtual-joystick {
 }
 
 .knot-handle-tag {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   fill: #fef08a;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.6px;
   pointer-events: none;
 }
 
@@ -2543,7 +2888,8 @@ body.in-minigame-arena .virtual-joystick {
 }
 
 .knot-tip-icon {
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 900;
   fill: #ffffff;
   pointer-events: none;
 }
@@ -2553,7 +2899,7 @@ body.in-minigame-arena .virtual-joystick {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: #a7c4b5;
 }
 
@@ -2570,14 +2916,14 @@ body.in-minigame-arena .virtual-joystick {
 }
 
 .knot-tighten-btn {
-  min-height: 46px;
+  min-height: 48px;
   min-width: 44px;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border-radius: 10px;
   border: 1.5px solid #f59e0b;
   background: rgba(245, 158, 11, 0.24);
   color: #fef3c7;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 800;
   cursor: pointer;
   touch-action: manipulation;
@@ -2600,528 +2946,37 @@ body.in-minigame-arena .virtual-joystick {
   line-height: 1.65;
 }
 
-/* =========================================================================
-   MINIJUEGO RALLY DE CLAVES TÁCTICO (.rally-*)
-   ========================================================================= */
-.rally-stage-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: 70vh;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.rally-instruction {
-  font-size: 12.5px;
-  color: #e2e8f0;
-  background: rgba(14, 165, 233, 0.13);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 10px;
-  padding: 8px 10px;
-  line-height: 1.4;
-}
-
-.rally-cipher-legend {
-  display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: 3px;
-}
-
-.rally-legend-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 4px 2px;
-  border-radius: 7px;
-  background: rgba(0, 0, 0, 0.32);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.rally-legend-cell strong {
-  font-size: 11px;
-  color: #f8fafc;
-}
-
-.rally-legend-cell span {
-  font-size: 10px;
-  color: #f59e0b;
-  font-weight: 800;
-}
-
-.rally-legend-cell.is-highlight {
-  background: rgba(245, 158, 11, 0.28);
-  border-color: #facc15;
-}
-
-.rally-slots-row {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 6px;
-}
-
-.rally-slot {
-  min-height: 54px;
-  min-width: 44px;
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  border: 1.5px solid rgba(255, 255, 255, 0.15);
-  background: rgba(15, 23, 42, 0.55);
-  color: #f8fafc;
-}
-
-.rally-slot-code {
-  font-size: 10px;
-  font-weight: 700;
-  color: #94a3b8;
-}
-
-.rally-slot strong {
-  font-size: 17px;
-  font-weight: 900;
-}
-
-.rally-slot.is-editable {
-  cursor: pointer;
-  border-color: rgba(245, 158, 11, 0.65);
-  background: rgba(245, 158, 11, 0.14);
-  touch-action: manipulation;
-}
-
-.rally-slot.is-editable .rally-slot-code {
-  color: #fcd34d;
-}
-
-.rally-slot.is-active {
-  border-color: #facc15;
-  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35);
-}
-
-.rally-slot.is-filled {
-  background: rgba(56, 189, 248, 0.2);
-  border-color: #38bdf8;
-}
-
-.rally-slot.is-correct {
-  background: rgba(34, 197, 94, 0.28);
-  border-color: #22c55e;
-}
-
-.rally-slot.is-wrong {
-  background: rgba(239, 68, 68, 0.25);
-  border-color: #ef4444;
-}
-
-.rally-keypad {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
-}
-
-.rally-key-btn {
-  min-height: 46px;
-  min-width: 44px;
-  border-radius: 10px;
-  border: 1.5px solid rgba(167, 243, 208, 0.22);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: transform 0.1s ease, border-color 0.15s ease, background 0.15s ease;
-}
-
-.rally-key-btn strong {
-  font-size: 15px;
-  line-height: 1.1;
-}
-
-.rally-key-btn small {
-  font-size: 9px;
-  color: #94a3b8;
-}
-
-.rally-key-btn:hover {
-  border-color: #f59e0b;
-  background: rgba(245, 158, 11, 0.22);
-}
-
-.rally-key-btn:active {
-  transform: scale(0.95);
-}
-
-.rally-action-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.rally-touch-btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 8px 12px;
-  touch-action: manipulation;
-}
-
-.rally-action-row .btn-primary {
-  width: auto;
-  flex: 1;
-}
-
-.rally-morse-beacon-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  padding: 8px 10px;
-}
-
-.rally-morse-lamp {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 2px solid rgba(245, 158, 11, 0.45);
-  transition: background 0.08s ease, box-shadow 0.08s ease, transform 0.08s ease;
-  flex-shrink: 0;
-}
-
-.rally-morse-lamp.is-lit {
-  background: #facc15;
-  border-color: #fef9c3;
-  box-shadow: 0 0 22px rgba(250, 204, 21, 0.95);
-  transform: scale(1.06);
-}
-
-.rally-morse-meta {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 12px;
-}
-
-.rally-morse-meta small {
-  font-size: 11px;
-  color: #fcd34d;
-  font-weight: 700;
-}
-
-.rally-morse-progress {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.rally-morse-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 6px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1.5px solid rgba(255, 255, 255, 0.12);
-}
-
-.rally-morse-card.is-current {
-  border-color: #f59e0b;
-  background: rgba(245, 158, 11, 0.16);
-}
-
-.rally-morse-card.is-done {
-  border-color: #22c55e;
-  background: rgba(34, 197, 94, 0.2);
-}
-
-.rally-morse-letter {
-  font-size: 18px;
-  font-weight: 900;
-  color: #ffffff;
-}
-
-.rally-morse-pattern {
-  font-size: 10px;
-  color: #a7c4b5;
-  font-weight: 700;
-}
-
-.rally-morse-entered {
-  font-size: 13px;
-  font-weight: 900;
-  color: #fde047;
-  min-height: 18px;
-}
-
-.rally-morse-controls {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.rally-morse-pad {
-  min-height: 58px;
-  min-width: 44px;
-  border-radius: 12px;
-  border: 1.5px solid rgba(167, 243, 208, 0.25);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f8fafc;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
-}
-
-.rally-morse-pad span {
-  font-size: 20px;
-  font-weight: 900;
-  line-height: 1;
-}
-
-.rally-morse-pad small {
-  font-size: 10px;
-  font-weight: 700;
-  color: #cbd5e1;
-}
-
-.rally-morse-pad.is-dot {
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(14, 165, 233, 0.16);
-}
-
-.rally-morse-pad.is-dash {
-  border-color: rgba(245, 158, 11, 0.6);
-  background: rgba(245, 158, 11, 0.18);
-}
-
-.rally-morse-pad.is-keyer {
-  border-color: rgba(34, 197, 94, 0.6);
-  background: rgba(34, 197, 94, 0.18);
-}
-
-.rally-morse-pad:active,
-.rally-morse-pad.is-pressed {
-  transform: scale(0.95);
-  background: rgba(250, 204, 21, 0.34);
-  border-color: #facc15;
-}
-
-.rally-keyer-hint {
-  font-size: 11px;
-  color: #94a3b8;
-}
-
-.rally-phase-pills {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.rally-phase-pill {
-  text-align: center;
-  padding: 6px 8px;
-  border-radius: 9px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #94a3b8;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.rally-phase-pill.is-active {
-  color: #fef3c7;
-  background: rgba(245, 158, 11, 0.22);
-  border-color: #f59e0b;
-}
-
-.rally-phase-pill.is-done {
-  color: #dcfce7;
-  background: rgba(34, 197, 94, 0.22);
-  border-color: #22c55e;
-}
-
-.rally-board-shell {
-  width: 100%;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1.5px solid rgba(167, 243, 208, 0.25);
-  background: #0d1f16;
-}
-
-.rally-svg-board {
-  display: block;
-  width: 100%;
-  height: auto;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: pointer;
-}
-
-.rally-svg-title {
-  font-size: 10.5px;
-  font-weight: 800;
-  fill: #fcd34d;
-  letter-spacing: 0.4px;
-  pointer-events: none;
-}
-
-.rally-stone-label {
-  font-size: 10px;
-  font-weight: 800;
-  fill: #f8fafc;
-  pointer-events: none;
-}
-
-.rally-drop-label {
-  font-size: 10px;
-  font-weight: 800;
-  fill: #fde68a;
-  pointer-events: none;
-}
-
-.rally-stone-num,
-.rally-node-num {
-  font-size: 12px;
-  font-weight: 900;
-  fill: #ffffff;
-  pointer-events: none;
-}
-
-.rally-stone-handle,
-.rally-lash-handle,
-.rally-lash-node,
-.rally-lash-tip {
-  cursor: pointer;
-}
-
-.rally-guide-dash {
-  animation: rallyDashFlow 1.1s linear infinite;
-}
-
-@keyframes rallyDashFlow {
-  from { stroke-dashoffset: 26; }
-  to { stroke-dashoffset: 0; }
-}
-
-.rally-lash-node .rally-lash-core {
-  fill: #1e293b;
-  stroke: #94a3b8;
-  stroke-width: 2;
-}
-
-.rally-lash-node.is-active .rally-lash-core {
-  fill: #f59e0b;
-  stroke: #fef3c7;
-  stroke-width: 2.5;
-}
-
-.rally-lash-node.is-done .rally-lash-core {
-  fill: #16a34a;
-  stroke: #bbf7d0;
-  stroke-width: 2;
-}
-
-.rally-node-pulse {
-  fill: none;
-  stroke: #facc15;
-  stroke-width: 2.5;
-  animation: rallyPulseRing 1.2s ease-out infinite;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-@keyframes rallyPulseRing {
-  0% { transform: scale(0.84); opacity: 0.95; }
-  100% { transform: scale(1.26); opacity: 0; }
-}
-
-.rally-trail-confirm {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.rally-confirm-prompt {
-  font-size: 12px;
-  font-weight: 700;
-  color: #fde68a;
-}
-
-.rally-confirm-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.rally-confirm-grid .btn-mini {
-  text-align: left;
-  font-weight: 700;
-}
-
-.rally-lash-tighten-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.rally-tighten-btn {
-  min-height: 46px;
-  min-width: 44px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1.5px solid #f59e0b;
-  background: rgba(245, 158, 11, 0.24);
-  color: #fef3c7;
-  font-size: 12px;
-  font-weight: 800;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
-}
-
-.rally-tighten-btn.is-pulled {
-  background: rgba(34, 197, 94, 0.24);
-  border-color: #22c55e;
-  color: #dcfce7;
-  cursor: default;
-}
-
-@media (max-width: 480px) {
-  .rally-cipher-legend {
-    grid-template-columns: repeat(5, 1fr);
-    gap: 4px;
+@media (max-width: 600px) {
+  .knot-modal-wide {
+    padding: 15px 14px;
   }
 
-  .rally-slots-row {
-    gap: 4px;
+  .knot-preview-panel {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 
-  .rally-slot {
-    min-width: 0;
-    min-height: 48px;
+  .knot-preview-media {
+    max-width: 240px;
+    margin: 0 auto;
+  }
+
+  .knot-svg-board {
+    min-height: 225px;
+    max-height: 40vh;
+  }
+
+  .knot-kim-slots {
+    gap: 5px;
+  }
+
+  .knot-kim-slot {
+    min-height: 66px;
+    padding: 6px 2px;
+  }
+
+  .knot-kim-bank {
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .knot-controls-row {
