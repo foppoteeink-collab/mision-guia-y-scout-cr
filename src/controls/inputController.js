@@ -515,6 +515,9 @@ export function updatePlayerMovement(dt) {
   }
 
   const isShiftDown = keysDown.has("shift") || rt.isMobileSprintOn;
+  const activeMgMode = rt.minigames && typeof rt.minigames.getActiveMode === "function" ? rt.minigames.getActiveMode() : null;
+  const effWalkSpeed = activeMgMode === "panuelo" ? WALK_SPEED * 1.55 : WALK_SPEED;
+  const effSprintSpeed = activeMgMode === "panuelo" ? SPRINT_SPEED * 1.15 : SPRINT_SPEED;
   let playerSprinting = false;
   let hasMoveIntent = false;
   let targetVx = 0;
@@ -562,7 +565,7 @@ export function updatePlayerMovement(dt) {
       }
     }
     playerSprinting = isShiftDown || (joyInput.active && joyInput.mag >= 0.76);
-    const maxSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED * analogFactor;
+    const maxSpeed = playerSprinting ? effSprintSpeed : effWalkSpeed * analogFactor;
     const dirX = kx / manualMag;
     const dirZ = kz / manualMag;
     targetVx = dirX * maxSpeed;
@@ -581,7 +584,7 @@ export function updatePlayerMovement(dt) {
       const dist = Math.hypot(dx, dz);
       if (dist > 0.16) {
         playerSprinting = isShiftDown;
-        const maxSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED;
+        const maxSpeed = playerSprinting ? effSprintSpeed : effWalkSpeed;
         const arrivalScale = THREE.MathUtils.clamp((dist - 0.14) / 0.42, 0, 1);
         const dirX = dx / dist;
         const dirZ = dz / dist;
@@ -619,7 +622,7 @@ export function updatePlayerMovement(dt) {
       const dist = Math.hypot(dx, dz);
       if (dist > 1e-4) {
         playerSprinting = rt.isClickSprinting || isShiftDown;
-        const maxSpeed = playerSprinting ? SPRINT_SPEED : WALK_SPEED;
+        const maxSpeed = playerSprinting ? effSprintSpeed : effWalkSpeed;
         const approachScale = isFinal ? THREE.MathUtils.clamp(dist / 0.34, 0.22, 1) : 1;
         const dirX = dx / dist;
         const dirZ = dz / dist;

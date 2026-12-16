@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export function createRallyDeClaves(shared) {
-  const { findNearestWalkable, showMapToast, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, challengeModal, chIconEl, chTitleEl, chSubtitleEl, chBodyEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, stopMinigame } = shared;
+  const { findNearestWalkable, showMapToast, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, challengeModal, chIconEl, chTitleEl, chSubtitleEl, chBodyEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, stopMinigame, walkPlayerTo } = shared;
   let rally = null;
 
 
@@ -100,7 +100,7 @@ export function createRallyDeClaves(shared) {
       ? `<button id="mg-open-baliza-btn" class="btn-primary" style="width:auto;padding:5px 10px;">📡 Ir y Descifrar Baliza ${rally.currentIdx + 1}</button>`
       : "";
     document.getElementById("mg-open-baliza-btn")?.addEventListener("click", () => {
-      ctx.walkPlayerTo(cur.pos.x, cur.pos.z, true);
+      walkPlayerTo(cur.pos.x, cur.pos.z, true);
       openRallyStationModal(rally.currentIdx);
     });
   }

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export function createRobarElPanuelo(shared) {
-  const { MINI_PLANCHE, createScoutAvatar, getWalkableGroundY, animateScoutAvatar, showMapToast, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, stopMinigame } = shared;
+  const { MINI_PLANCHE, createScoutAvatar, getWalkableGroundY, animateScoutAvatar, showMapToast, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, stopMinigame, walkPlayerTo } = shared;
   let panuelo = null;
 
 
@@ -103,19 +103,19 @@ export function createRobarElPanuelo(shared) {
         bannerStatusEl.textContent = "🏃 ¡Tienes la Pañoleta! Corre a tu línea Azul (izquierda) sin que te toquen";
         bannerActionsEl.innerHTML = `<button id="mg-dash-home-btn" class="btn-primary" style="width:auto;padding:5px 10px;">🔵 Correr a mi Base</button>`;
         document.getElementById("mg-dash-home-btn")?.addEventListener("click", () => {
-          ctx.walkPlayerTo(panuelo.blueLineX - 0.05, panuelo.cz, true);
+          walkPlayerTo(panuelo.blueLineX - 0.05, panuelo.cz, true);
         });
       } else if (panuelo.holder === "bot") {
         bannerStatusEl.textContent = "⚡ ¡El Bot Rojo la agarró! TÓCALO antes de que cruce su línea Roja";
         bannerActionsEl.innerHTML = `<button id="mg-chase-bot-btn" class="btn-primary" style="width:auto;padding:5px 10px;">⚡ Perseguir Bot</button>`;
         document.getElementById("mg-chase-bot-btn")?.addEventListener("click", () => {
-          ctx.walkPlayerTo(panuelo.botPos.x, panuelo.botPos.z, true);
+          walkPlayerTo(panuelo.botPos.x, panuelo.botPos.z, true);
         });
       } else {
         bannerStatusEl.textContent = "🏃 ¡YA! Corre al centro por la Pañoleta Dorada";
         bannerActionsEl.innerHTML = `<button id="mg-grab-btn" class="btn-primary" style="width:auto;padding:5px 10px;">🏳️ Correr al Centro</button>`;
         document.getElementById("mg-grab-btn")?.addEventListener("click", () => {
-          ctx.walkPlayerTo(panuelo.cx, panuelo.cz, true);
+          walkPlayerTo(panuelo.cx, panuelo.cz, true);
         });
       }
     }
@@ -142,15 +142,15 @@ export function createRobarElPanuelo(shared) {
 
       let botTargetX = panuelo.cx;
       let botTargetZ = panuelo.cz;
-      let botSpeed = 0.72;
+      let botSpeed = 0.65;
       if (panuelo.holder === "bot") {
         botTargetX = panuelo.redLineX + 0.05;
         botTargetZ = panuelo.cz;
-        botSpeed = 0.64;
+        botSpeed = 0.58;
       } else if (panuelo.holder === "player") {
         botTargetX = playerPos.x;
         botTargetZ = playerPos.z;
-        botSpeed = 0.78;
+        botSpeed = 0.72;
       }
 
       const bdx = botTargetX - panuelo.botPos.x;
@@ -166,7 +166,7 @@ export function createRobarElPanuelo(shared) {
 
       if (!panuelo.holder) {
         panuelo.clothMesh.rotation.y = elapsed * 4;
-        if (dPlayerToCenter < 0.22) {
+        if (dPlayerToCenter < 0.28) {
           panuelo.holder = "player";
           showMapToast("🏳️ ¡Agarraste la pañoleta! ¡Corre a tu línea Azul!", 1800);
           updatePanueloHUD();
@@ -208,7 +208,7 @@ export function createRobarElPanuelo(shared) {
         }
       } else if (panuelo.holder === "bot") {
         panuelo.clothMesh.position.set(panuelo.botPos.x, panuelo.botPos.y + 0.22, panuelo.botPos.z);
-        if (dPlayerToBot < 0.22) {
+        if (dPlayerToBot < 0.28) {
           panuelo.blueScore++;
           panuelo.phase = "resetting";
           showMapToast(`⚡ ¡ATRAPASTE AL BOT! Punto Azul (🔵 ${panuelo.blueScore} - ${panuelo.redScore} 🔴)`, 2400);

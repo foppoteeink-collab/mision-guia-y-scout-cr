@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { ARGOLLA_COURT, buildArgollaInstancedArena, buildAimArrowIndicator } from "./argollaArena.js";
 
 export function createArgollaIndia(shared) {
-  const { createScoutAvatar, animateScoutAvatar, showMapToast, onPlayerTeleport, onCameraZoomOverride, onAwardReward, enterMinigameArena, getPlayerGroup, getPlayerAvatarMesh, getCamera, getDomElement, getTimeOfDay, setMinigameSprinting, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, touchControlsEl, passBigHudEl, triggerBigPassSplash, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, createTeamFootRing, stopMinigame } = shared;
+  const { createScoutAvatar, animateScoutAvatar, showMapToast, onPlayerTeleport, onCameraZoomOverride, onAwardReward, enterMinigameArena, getPlayerGroup, getPlayerAvatarMesh, getCamera, getDomElement, getTimeOfDay, setMinigameSprinting, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, touchControlsEl, passBigHudEl, triggerBigPassSplash, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, createTeamFootRing, stopMinigame, getPlayerPos } = shared;
   let argolla = null;
 
   const argollaInput = {
@@ -227,7 +227,7 @@ export function createArgollaIndia(shared) {
     argollaInput.aimMouseCanvas = false;
     argollaInput.aimMousePointerId = null;
 
-    const startPos = ctx.getPlayerPos().clone();
+    const startPos = getPlayerPos().clone();
     argolla = {
       arenaGroup,
       blueScore: 0,
@@ -372,7 +372,7 @@ export function createArgollaIndia(shared) {
     argolla.aimCharge = 0.12;
     argolla.aimAngle = argolla.facingAngle;
     argolla.aimDist = 4.4;
-    argolla.lockedTarget = evaluateArgollaAimTarget(ctx.getPlayerPos(), argolla.aimAngle);
+    argolla.lockedTarget = evaluateArgollaAimTarget(getPlayerPos(), argolla.aimAngle);
     argolla.aimArrow.root.visible = true;
     syncArgollaHUD();
   }
@@ -428,7 +428,7 @@ export function createArgollaIndia(shared) {
       syncArgollaHUD();
       return;
     }
-    const pPos = ctx.getPlayerPos();
+    const pPos = getPlayerPos();
     const lock = wasQuickTap
       ? evaluateArgollaAimTarget(pPos, argolla.aimAngle, { forceQuickPass: true })
       : argolla.lockedTarget;
@@ -456,7 +456,7 @@ export function createArgollaIndia(shared) {
 
   function tryArgollaSteal() {
     if (!argolla || argolla.stealCooldown > 0) return;
-    const pPos = ctx.getPlayerPos();
+    const pPos = getPlayerPos();
     if (argolla.holder.startsWith("enemy")) {
       const idx = argolla.holder === "enemy0" ? 0 : 1;
       const enemy = argolla.enemies[idx];
@@ -723,7 +723,7 @@ export function createArgollaIndia(shared) {
         return;
       }
       argolla.holder = "player";
-      argolla.lastPlayerPos.copy(ctx.getPlayerPos());
+      argolla.lastPlayerPos.copy(getPlayerPos());
     }
     syncArgollaHUD();
   }
@@ -836,7 +836,7 @@ export function createArgollaIndia(shared) {
 
     // Boost base overworld walk delta to match ~0.45 avatar height on 14×8 court
     if (rawStep > 0.0002 && rawStep < 0.35) {
-      const courtPaceBoost = 1.35;
+      const courtPaceBoost = 2.05;
       playerPos.x += rawDx * courtPaceBoost;
       playerPos.z += rawDz * courtPaceBoost;
       rawDx = playerPos.x - argolla.lastPlayerPos.x;

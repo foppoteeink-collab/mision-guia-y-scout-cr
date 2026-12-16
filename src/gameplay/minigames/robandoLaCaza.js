@@ -7,7 +7,7 @@ const RPS_RULES = {
 };
 
 export function createRobandoLaCaza(shared) {
-  const { createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onEnterBattleFog, onRevealBattleFog, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame } = shared;
+  const { createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onEnterBattleFog, onRevealBattleFog, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame, getPlayerPos } = shared;
   let caza = null;
 
 
@@ -129,9 +129,9 @@ export function createRobandoLaCaza(shared) {
       bannerScoreEl.textContent = "Fase: Esconder 🚩";
       bannerActionsEl.innerHTML = `<button id="mg-hide-flag-btn" class="btn-primary" style="width:auto;padding:5px 11px;">🚩 Esconder Banderín Aquí</button>`;
       const btn = document.getElementById("mg-hide-flag-btn");
-      if (btn) btn.addEventListener("click", () => hideBlueFlagNow(ctx.getPlayerPos()));
+      if (btn) btn.addEventListener("click", () => hideBlueFlagNow(getPlayerPos()));
     } else if (caza.phase === "hunt") {
-      const pPos = ctx.getPlayerPos();
+      const pPos = getPlayerPos();
       const distRed = Math.hypot(pPos.x - caza.redFlagPos.x, pPos.z - caza.redFlagPos.z);
       const radar = caza.playerCarryingRedFlag
         ? "🏃 ¡Llevas el Banderín Rojo! Vuelve a tu Base Azul"
