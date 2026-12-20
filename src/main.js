@@ -116,6 +116,9 @@ import {
   minimapWidgetEl,
   minimapCanvasEl,
   minimapToggleBtn,
+  fullMapModalEl,
+  fullMapCanvasEl,
+  fullMapCloseBtn,
   showMapToast,
 } from "./ui/domRefs.js";
 import { projectToScreen, updateFloatingMarkers } from "./ui/markers.js";
@@ -1205,10 +1208,14 @@ function startTerrainLoad(retryCount = 0) {
       widgetEl: minimapWidgetEl,
       canvasEl: minimapCanvasEl,
       toggleBtnEl: minimapToggleBtn,
+      fullMapModalEl,
+      fullMapCanvasEl,
+      fullMapCloseBtnEl: fullMapCloseBtn,
       getMapBounds: () => ({ mapCenter, mapSize, mapRadius: rt.mapRadius }),
       getNavData: () => nav.getNavData(),
       getPlayerPos: () => playerPos,
       getPlayerYaw: () => playerGroup.rotation.y,
+      getCameraYaw: () => cameraState.currentAzimuth,
       getWalkTarget: () =>
         rt.isMovingToTarget && rt.activePath && rt.activePath.length > 0
           ? rt.activePath[rt.activePath.length - 1]
@@ -1216,6 +1223,19 @@ function startTerrainLoad(retryCount = 0) {
       getRemotePlayers: () => remotePlayers,
       getExplorationPoints: () => (rt.exploration ? rt.exploration.getMinimapPoints() : null),
       getActivePings: () => rt.activeMapPings || [],
+      getActiveMission: () => {
+        const zoneId = rt.selectedZoneId;
+        if (!zoneId) return null;
+        const pos = zoneWorldPositions.get(zoneId);
+        if (!pos) return null;
+        const zone = ZONES.find((z) => z.id === zoneId);
+        return {
+          id: zoneId,
+          name: zone ? zone.name : zoneId,
+          x: pos.x,
+          z: pos.z,
+        };
+      },
       onTapWorld: (wx, wz) => {
         walkPlayerTo(wx, wz, false);
         playClickPop();

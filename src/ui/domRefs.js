@@ -77,10 +77,13 @@ export const sidePanelCloseBtn = document.getElementById("side-panel-close-btn")
 export const togglePanelBtn = document.getElementById("toggle-panel-btn");
 export const toggleFogBtn = document.getElementById("toggle-fog-btn");
 
-// Minimap, Live Group Chat & Grouped Bottom HUD Popover
+// Minimap, Full Map Modal, Live Group Chat & Grouped Bottom HUD Popover
 export const minimapWidgetEl = document.getElementById("minimap-widget");
 export const minimapCanvasEl = document.getElementById("minimap-canvas");
 export const minimapToggleBtn = document.getElementById("minimap-toggle-btn");
+export const fullMapModalEl = document.getElementById("fullmap-modal");
+export const fullMapCanvasEl = document.getElementById("fullmap-canvas");
+export const fullMapCloseBtn = document.getElementById("fullmap-close-btn");
 export const chatDrawerEl = document.getElementById("chat-drawer");
 export const chatMessagesEl = document.getElementById("chat-messages");
 export const chatFormEl = document.getElementById("chat-form");

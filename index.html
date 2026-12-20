@@ -769,13 +769,13 @@
     <span id="joy-hint" class="joy-hint">Mover • Borde = Trotar</span>
   </div>
 
-  <!-- Interactive Tactile Minimap / Top-Right Radar (Tap to Navigate Barrio El Bosque) -->
-  <div id="minimap-widget" class="minimap-widget" aria-label="Minimapa táctil de Barrio El Bosque">
+  <!-- Interactive Tactile Minimap / Top-Right Radar (Tap to Open Full Map of Barrio El Bosque) -->
+  <div id="minimap-widget" class="minimap-widget" aria-label="Radar local de Barrio El Bosque">
     <div class="minimap-head">
       <span class="minimap-title">🗺️ El Bosque</span>
-      <button type="button" id="minimap-toggle-btn" class="minimap-toggle-btn" title="Ocultar minimapa">✕</button>
+      <button type="button" id="minimap-toggle-btn" class="minimap-toggle-btn" title="Ocultar radar">✕</button>
     </div>
-    <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para caminar hasta ese punto"></canvas>
+    <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para abrir el mapa completo de El Bosque"></canvas>
     <div class="minimap-rot-controls" aria-label="Orientación del mapa">
       <button type="button" id="rot-left-btn" class="btn-mini" title="Girar mapa a la izquierda (Q)">⟲</button>
       <button type="button" id="rot-north-btn" class="btn-mini" title="Alinear Norte arriba">N</button>
@@ -784,7 +784,31 @@
     <div class="minimap-legend">
       <span><i style="background:#34d399"></i>Hitos</span>
       <span><i style="background:#facc15"></i>Tesoros</span>
+      <span><i style="background:#f97316"></i>Misión</span>
       <span><i style="background:#38bdf8"></i>Grupo</span>
+    </div>
+  </div>
+
+  <!-- Full Map Modal (Opened by Clicking/Tapping the Circular Radar) -->
+  <div id="fullmap-modal" class="modal-backdrop fullmap-modal hidden" role="dialog" aria-modal="true" aria-labelledby="fullmap-modal-title">
+    <div class="fullmap-card">
+      <div class="fullmap-head">
+        <div>
+          <h3 id="fullmap-modal-title">🗺️ Mapa completo de El Bosque</h3>
+          <small>Toca o haz clic en cualquier punto para caminar hasta allí</small>
+        </div>
+        <button type="button" id="fullmap-close-btn" class="btn-mini fullmap-close-btn" title="Cerrar mapa completo (Esc)" aria-label="Cerrar mapa completo">✕</button>
+      </div>
+      <div class="fullmap-canvas-wrap">
+        <canvas id="fullmap-canvas" class="fullmap-canvas" title="Haz clic o toca para caminar hasta ese punto"></canvas>
+      </div>
+      <div class="fullmap-legend">
+        <span><i style="background:#facc15"></i>Tú</span>
+        <span><i style="background:#f97316"></i>Misión activa</span>
+        <span><i style="background:#34d399"></i>Hitos</span>
+        <span><i style="background:#fde047"></i>Tesoros</span>
+        <span><i style="background:#38bdf8"></i>Grupo</span>
+      </div>
     </div>
   </div>
 
