@@ -649,6 +649,7 @@ export function createCommunityController(ctx) {
       if (a) startEventQuest(a);
     },
     getActorById: (evtId) => actors.find((x) => x.evt.id === evtId),
+    getSolidActors: () => actors.filter((x) => x.mesh && x.mesh.visible && x.pos),
     getCooldownRemainingSec,
     cancelActiveQuest,
     syncCooldownVisibility,

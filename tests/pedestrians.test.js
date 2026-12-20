@@ -2,6 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   BOULEVARD_SIDEWALK_OFFSET,
+  BOT_COLLISION_RADIUS,
+  NEIGHBORHOOD_WALKER_BASE_SCALE,
   PEDESTRIAN_BOULEVARD_HALF_WIDTH,
   isInSidewalkFreeRuta207Stretch,
   isSafePedestrianPoint,
@@ -10,10 +12,12 @@ import {
   buildCandidateSidewalkCorridors,
   buildPedestrianProfile,
   buildVerifiedSidewalkRoutes,
+  resolvePlayerBotCollision,
   sampleWalkerPose,
   reverseWalkerDirection,
   advanceWalkerOnRoute,
 } from "../src/world/pedestrians.js";
+import { AVATAR_SCALE } from "../src/config/constants.js";
 import {
   getBoulevardCenterX,
   getRuta207SectorCenterX,
@@ -242,5 +246,40 @@ describe("Contiguous sidewalk segment extraction & neighborhood coverage", () =>
     const cAfter = reverseWalkerDirection(wc);
     assert.ok(Math.hypot(cAfter.x - cBefore.x, cAfter.z - cBefore.z) < 1e-9);
     assert.ok(cBefore.dirX * cAfter.dirX + cBefore.dirZ * cAfter.dirZ < -0.999);
+  });
+
+  it("matches neighborhood walker height to player AVATAR_SCALE and blocks player-bot overlap with smooth sliding", () => {
+    const playerHeadH = 1.56 * AVATAR_SCALE;
+    const walkerAdultHeadH = 0.177 * NEIGHBORHOOD_WALKER_BASE_SCALE;
+    const ratio = walkerAdultHeadH / playerHeadH;
+    assert.ok(
+      ratio >= 0.95 && ratio <= 1.15,
+      `Expected walker height (${walkerAdultHeadH.toFixed(4)}) to match player (${playerHeadH.toFixed(4)}), got ratio ${ratio.toFixed(2)}`
+    );
+
+    const playerR = 0.032;
+    const bot = { x: 1.0, z: 2.0, radius: BOT_COLLISION_RADIUS };
+
+    // Overlapping player is pushed cleanly outside playerR + bot.radius
+    const hit = resolvePlayerBotCollision(1.02, 2.01, playerR, [bot]);
+    assert.equal(hit.collided, true);
+    const sep = Math.hypot(hit.x - bot.x, hit.z - bot.z);
+    assert.ok(sep >= playerR + bot.radius - 1e-4, `Expected separation >= ${playerR + bot.radius}, got ${sep.toFixed(4)}`);
+
+    // Non-overlapping player is untouched
+    const clear = resolvePlayerBotCollision(1.2, 2.0, playerR, [bot]);
+    assert.equal(clear.collided, false);
+    assert.equal(clear.x, 1.2);
+    assert.equal(clear.z, 2.0);
+
+    // Anti-soft-lock: if direct push-out hits a wall, escapes onto a walkable sidestep or prevX/prevZ
+    const isWalkable = (x) => x < 1.04;
+    const walled = resolvePlayerBotCollision(1.02, 2.0, playerR, [bot], {
+      isWalkable,
+      prevX: 0.9,
+      prevZ: 2.0,
+    });
+    assert.equal(walled.collided, true);
+    assert.equal(isWalkable(walled.x, walled.z), true, "Must never push player into a wall");
   });
 });

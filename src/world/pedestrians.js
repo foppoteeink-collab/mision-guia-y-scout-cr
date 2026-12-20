@@ -1,3 +1,4 @@
+import { AVATAR_SCALE } from "../config/constants.js";
 import {
   getBoulevardCenterX,
   getAv60EastCenterZ,
@@ -577,6 +578,111 @@ export function buildPedestrianProfile(index, rng = createSeededRng(42077 + inde
  * Resolve all verified, strictly safe sidewalk & park walkway segments across the whole neighborhood.
  * Never returns segments on asphalt or inside the two sidewalk-free Vía 207 embankments.
  */
+export const BOT_COLLISION_RADIUS = 0.032;
+// Scale neighborhood walker base mesh (~0.177 unscaled head height) to match player AVATAR_SCALE (~0.095 world height)
+export const NEIGHBORHOOD_WALKER_BASE_SCALE = Number(((1.64 * AVATAR_SCALE) / 0.177).toFixed(4));
+
+function overlapsAnyBotCircle(px, pz, playerRadius, bots, ignoreIndex = -1) {
+  for (let i = 0; i < bots.length; i++) {
+    if (i === ignoreIndex) continue;
+    const b = bots[i];
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.z)) continue;
+    const r = playerRadius + (Number.isFinite(b.radius) ? b.radius : BOT_COLLISION_RADIUS);
+    const dx = px - b.x;
+    const dz = pz - b.z;
+    if (dx * dx + dz * dz < r * r - 1e-9) return true;
+  }
+  return false;
+}
+
+/**
+ * Pure 2D circle-vs-circle collision resolver preventing the player from walking through
+ * neighborhood walkers, simulated peers, or community NPCs, with smooth radial sliding
+ * and anti-soft-lock fallbacks for narrow sidewalks.
+ */
+export function resolvePlayerBotCollision(px, pz, playerRadius, bots, options = {}) {
+  if (!Array.isArray(bots) || bots.length === 0 || !(playerRadius > 0)) {
+    return { x: px, z: pz, collided: false };
+  }
+
+  const isWalkableFn = typeof options?.isWalkable === "function" ? options.isWalkable : null;
+  const hasPrev = Number.isFinite(options?.prevX) && Number.isFinite(options?.prevZ);
+  const eps = 1e-4;
+
+  let curX = px;
+  let curZ = pz;
+  let collided = false;
+
+  for (let pass = 0; pass < 3; pass++) {
+    let passHit = false;
+    for (let i = 0; i < bots.length; i++) {
+      const b = bots[i];
+      if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.z)) continue;
+      const botR = Number.isFinite(b.radius) ? b.radius : BOT_COLLISION_RADIUS;
+      const minDist = playerRadius + botR;
+
+      const dx = curX - b.x;
+      const dz = curZ - b.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= minDist * minDist) continue;
+
+      let nx = 1;
+      let nz = 0;
+      if (distSq > 1e-10) {
+        const dist = Math.sqrt(distSq);
+        nx = dx / dist;
+        nz = dz / dist;
+      } else if (hasPrev) {
+        const pdx = options.prevX - b.x;
+        const pdz = options.prevZ - b.z;
+        const pLen = Math.hypot(pdx, pdz);
+        if (pLen > 1e-6) {
+          nx = pdx / pLen;
+          nz = pdz / pLen;
+        }
+      }
+
+      const pushDist = minDist + eps;
+      const candX = b.x + nx * pushDist;
+      const candZ = b.z + nz * pushDist;
+
+      if (!isWalkableFn || isWalkableFn(candX, candZ)) {
+        curX = candX;
+        curZ = candZ;
+      } else {
+        // Sidewalk/wall beside bot: try perpendicular sidestep escapes before falling back to prev
+        const perpX = -nz;
+        const perpZ = nx;
+        const altCandidates = [
+          { x: b.x + perpX * pushDist, z: b.z + perpZ * pushDist },
+          { x: b.x - perpX * pushDist, z: b.z - perpZ * pushDist },
+          { x: b.x - nx * pushDist, z: b.z - nz * pushDist },
+        ];
+        let resolved = false;
+        for (let c = 0; c < altCandidates.length; c++) {
+          const ac = altCandidates[c];
+          if (isWalkableFn(ac.x, ac.z) && !overlapsAnyBotCircle(ac.x, ac.z, playerRadius, bots)) {
+            curX = ac.x;
+            curZ = ac.z;
+            resolved = true;
+            break;
+          }
+        }
+        if (!resolved && hasPrev && isWalkableFn(options.prevX, options.prevZ)) {
+          curX = options.prevX;
+          curZ = options.prevZ;
+        }
+      }
+
+      collided = true;
+      passHit = true;
+    }
+    if (!passHit) break;
+  }
+
+  return { x: curX, z: curZ, collided };
+}
+
 export function buildVerifiedSidewalkRoutes(ctx = {}, targetCount = 60, seed = 33109) {
   const rng = createSeededRng(seed);
   const corridors = buildCandidateSidewalkCorridors();

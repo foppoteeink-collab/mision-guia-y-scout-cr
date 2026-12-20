@@ -18,6 +18,7 @@ import {
   findNearestWalkable, getWalkableGroundY, isWalkable, isInAnyPark, getCurbSignedDist,
 } from "../state/runtime.js";
 import {
+  NEIGHBORHOOD_WALKER_BASE_SCALE,
   buildVerifiedSidewalkRoutes,
   advanceWalkerOnRoute,
   sampleWalkerPose,
@@ -493,7 +494,8 @@ export function initNeighborhoodWalkers() {
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
   const headGeo = new THREE.SphereGeometry(0.5, 9, 9);
   const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
-  const shadowGeo = new THREE.PlaneGeometry(0.11, 0.11);
+  const shadowSize = 0.11 * NEIGHBORHOOD_WALKER_BASE_SCALE;
+  const shadowGeo = new THREE.PlaneGeometry(shadowSize, shadowSize);
   const shadowTex = getSoftContactShadowTexture();
   const shadowMat = shadowTex
     ? new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.34, depthWrite: false })
@@ -530,9 +532,9 @@ export function initNeighborhoodWalkers() {
       g.add(sh);
     }
 
-    // Inner body group enables natural forward lean (runners/seniors) & height variation
+    // Inner body group enables natural forward lean (runners/seniors) & height variation synced with AVATAR_SCALE
     const body = new THREE.Group();
-    body.scale.setScalar(p.scale);
+    body.scale.setScalar(p.scale * NEIGHBORHOOD_WALKER_BASE_SCALE);
     body.rotation.x = p.lean;
     g.add(body);
 
@@ -739,7 +741,10 @@ export function updateNeighborhoodWalkers(dt, elapsed) {
     }
 
     const stride = elapsed * w.strideFreq + w.phase;
-    const bob = Math.abs(Math.sin(stride)) * (w.strideAmp > 0.7 ? 0.017 : 0.011);
+    const bob =
+      Math.abs(Math.sin(stride)) *
+      (w.strideAmp > 0.7 ? 0.017 : 0.011) *
+      NEIGHBORHOOD_WALKER_BASE_SCALE;
     const swing = Math.sin(stride) * w.strideAmp;
     w.legL.rotation.x = swing;
     w.legR.rotation.x = -swing;

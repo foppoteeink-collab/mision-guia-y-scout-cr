@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { WALK_SPEED, SPRINT_SPEED, BIKE_SPEED, NAV_RES } from "../config/constants.js";
 import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup.js";
 import { createStrategyCameraController } from "../world/cameraController.js";
-import { applyTimeOfDay } from "../world/livingWorld.js";
+import { applyTimeOfDay, neighborhoodWalkers } from "../world/livingWorld.js";
+import { BOT_COLLISION_RADIUS, resolvePlayerBotCollision } from "../world/pedestrians.js";
 import { resolvePlayerVehicleCollision } from "../world/trafficPlan.js";
 import { createPathGuide } from "./pathGuide.js";
 import {
@@ -17,7 +18,7 @@ import {
 } from "./pathSteering.js";
 import {
   scene, camera, renderer, camTarget, cameraState, rt, destRing, playerPos, playerGroup,
-  playerMoveTarget, mapCenter, mapSize,
+  playerMoveTarget, mapCenter, mapSize, peerActors,
   isWalkable, getWalkableGroundY, findNearestWalkable, findWalkablePath, getPathSurfaceCost,
 } from "../state/runtime.js";
 import {
@@ -737,6 +738,81 @@ function getPlayerVehicleRadius() {
   return rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike() ? 0.068 : 0.056;
 }
 
+function getPlayerBotRadius() {
+  return rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike() ? 0.044 : 0.032;
+}
+
+const _botColliderScratch = [];
+
+function applyBotCollision(prevX, prevZ) {
+  if (rt.inMinigameArena) return false;
+  let count = 0;
+
+  for (let i = 0; i < neighborhoodWalkers.length; i++) {
+    const w = neighborhoodWalkers[i];
+    if (!w || !w.mesh || !w.mesh.visible) continue;
+    let entry = _botColliderScratch[count];
+    if (!entry) {
+      entry = { x: 0, z: 0, radius: BOT_COLLISION_RADIUS };
+      _botColliderScratch[count] = entry;
+    }
+    entry.x = w.mesh.position.x;
+    entry.z = w.mesh.position.z;
+    entry.radius = BOT_COLLISION_RADIUS;
+    count++;
+  }
+
+  for (let i = 0; i < peerActors.length; i++) {
+    const p = peerActors[i];
+    if (!p || !p.mesh || !p.mesh.visible) continue;
+    let entry = _botColliderScratch[count];
+    if (!entry) {
+      entry = { x: 0, z: 0, radius: BOT_COLLISION_RADIUS };
+      _botColliderScratch[count] = entry;
+    }
+    entry.x = p.mesh.position.x;
+    entry.z = p.mesh.position.z;
+    entry.radius = BOT_COLLISION_RADIUS;
+    count++;
+  }
+
+  const communityActors =
+    rt.community && typeof rt.community.getSolidActors === "function"
+      ? rt.community.getSolidActors()
+      : null;
+  if (communityActors) {
+    for (let i = 0; i < communityActors.length; i++) {
+      const a = communityActors[i];
+      if (!a || !a.pos) continue;
+      let entry = _botColliderScratch[count];
+      if (!entry) {
+        entry = { x: 0, z: 0, radius: BOT_COLLISION_RADIUS };
+        _botColliderScratch[count] = entry;
+      }
+      entry.x = a.pos.x;
+      entry.z = a.pos.z;
+      entry.radius = BOT_COLLISION_RADIUS;
+      count++;
+    }
+  }
+
+  _botColliderScratch.length = count;
+  if (count === 0) return false;
+
+  const res = resolvePlayerBotCollision(
+    playerPos.x,
+    playerPos.z,
+    getPlayerBotRadius(),
+    _botColliderScratch,
+    { isWalkable, prevX, prevZ }
+  );
+  if (res.collided) {
+    playerPos.x = res.x;
+    playerPos.z = res.z;
+  }
+  return res.collided;
+}
+
 function applyVehicleCollision(prevX, prevZ) {
   if (rt.inMinigameArena) return false;
   const colliders = rt.vehicleColliders;
@@ -755,6 +831,12 @@ function applyVehicleCollision(prevX, prevZ) {
   return res.collided;
 }
 
+function applyDynamicCollisions(prevX, prevZ) {
+  const hitBot = applyBotCollision(prevX, prevZ);
+  const hitVehicle = applyVehicleCollision(prevX, prevZ);
+  return hitBot || hitVehicle;
+}
+
 export function tryMovePlayer(dx, dz) {
   const stepLen = Math.hypot(dx, dz);
   if (stepLen < 1e-6) return false;
@@ -769,8 +851,8 @@ export function tryMovePlayer(dx, dz) {
   const prevX = playerPos.x;
   const prevZ = playerPos.z;
   const commitMove = () => {
-    const hitVehicle = applyVehicleCollision(prevX, prevZ);
-    if (!hitVehicle) return true;
+    const hitDynamic = applyDynamicCollisions(prevX, prevZ);
+    if (!hitDynamic) return true;
     return Math.hypot(playerPos.x - prevX, playerPos.z - prevZ) > 1e-5;
   };
 
@@ -1151,8 +1233,8 @@ export function updatePlayerMovement(dt) {
       playerVelocity.z *= 0.35;
       currSpeed = Math.hypot(playerVelocity.x, playerVelocity.z);
     }
-  } else if (applyVehicleCollision(playerPos.x, playerPos.z)) {
-    // Stationary player gently pushed aside if a turning vehicle brushes past
+  } else if (applyDynamicCollisions(playerPos.x, playerPos.z)) {
+    // Stationary player gently pushed aside if a vehicle or walking bot brushes past
     playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
     playerGroup.position.copy(playerPos);
   }
