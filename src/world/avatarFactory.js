@@ -99,11 +99,13 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   };
 
   const g = new THREE.Group();
+  const riderRig = new THREE.Group();
   const body = new THREE.Group();
   const upperBody = new THREE.Group();
   upperBody.position.y = 0.52; // Waist pivot for velocity-proportional forward torso lean
   body.add(upperBody);
-  g.add(body);
+  riderRig.add(body);
+  g.add(riderRig);
 
   // Official Guías y Scouts de Costa Rica institutional blue (#0033A0)
   const officialBlue = 0x0033a0;
@@ -443,11 +445,12 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   if (isSelf) {
     bikeGroup = createScoutBikeMesh();
     bikeGroup.visible = false;
-    g.add(bikeGroup);
+    riderRig.add(bikeGroup);
   }
 
   g.scale.setScalar(AVATAR_SCALE);
   g.userData = {
+    riderRig,
     body,
     upperBody,
     torso,
@@ -465,6 +468,8 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     walkPhase: 0,
     pedalPhase: 0,
     leanSpeed: 0,
+    bikeLean: 0,
+    bikeTurnRate: 0,
     bikeActive: false,
     bikeSpeed: 0,
   };
@@ -592,6 +597,9 @@ export function createScoutBikeMesh() {
     wheelFront,
     wheelRear,
     wheelRadius,
+    handlebar,
+    lamp,
+    saddle,
   };
   return bike;
 }
@@ -636,9 +644,10 @@ export function rebuildPlayerAvatar({
 
 export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
   if (!avatar || !avatar.userData) return;
-  const { body, upperBody, legL, legR, armL, armR, ring, contactShadow, bikeGroup } = avatar.userData;
+  const { riderRig, body, upperBody, legL, legR, armL, armR, ring, contactShadow, bikeGroup } = avatar.userData;
   const safeDt = Math.min(Math.max(dt || 0.016, 0.001), 0.08);
   const isBiking = Boolean(avatar.userData.bikeActive && bikeGroup);
+  const MAX_BIKE_BANK = 0.2;
 
   if (bikeGroup) {
     bikeGroup.visible = isBiking;
@@ -660,6 +669,8 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
     leanAlpha
   );
 
+  let targetBikeBank = 0;
+
   if (isBiking) {
     const bikeSpeed =
       typeof avatar.userData.bikeSpeed === "number"
@@ -679,6 +690,12 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
       legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.58 + Math.sin(pp) * 0.36, settleAlpha);
       legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -0.58 - Math.sin(pp) * 0.36, settleAlpha);
       body.position.y = 0.24 + Math.abs(Math.sin(pp)) * 0.022;
+
+      const rawTurnRate =
+        typeof avatar.userData.bikeTurnRate === "number" ? avatar.userData.bikeTurnRate : 0;
+      const speedFactor = THREE.MathUtils.clamp(bikeSpeed / 0.65, 0, 1);
+      // Roll cyclist + bike together around the longitudinal +Z axis (+turnRate = left turn -> negative Z roll)
+      targetBikeBank = THREE.MathUtils.clamp(-rawTurnRate * 0.11 * speedFactor, -MAX_BIKE_BANK, MAX_BIKE_BANK);
     } else {
       legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.44, settleAlpha);
       legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -0.22, settleAlpha);
@@ -719,6 +736,17 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
     if (upperBody) {
       upperBody.rotation.x = avatar.userData.leanSpeed * 0.16;
     }
+  }
+
+  // Smooth unified cyclist+bike roll banking (always settles cleanly to 0 at rest or on foot)
+  const bankAlpha = 1 - Math.exp(-10.0 * safeDt);
+  let nextBank = THREE.MathUtils.lerp(avatar.userData.bikeLean || 0, targetBikeBank, bankAlpha);
+  if (targetBikeBank === 0 && Math.abs(nextBank) < 1e-4) {
+    nextBank = 0;
+  }
+  avatar.userData.bikeLean = nextBank;
+  if (riderRig) {
+    riderRig.rotation.z = nextBank;
   }
 
   if (contactShadow) {

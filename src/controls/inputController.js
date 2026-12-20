@@ -440,6 +440,10 @@ function initStrategyCamera() {
     isUiBlocked: () => !rt.terrainMeshRoot || isAnyOverlayModalOpen(),
     onViewModeChanged: (mode) => {
       rt.viewMode = mode;
+      if (mode === "scout_cam" && playerGroup) {
+        const behindPlayerAz = playerGroup.rotation.y - Math.PI;
+        cameraState.targetAzimuth = lerpAngleShortest(cameraState.currentAzimuth, behindPlayerAz, 1);
+      }
       syncOrbitalViewModeUI(mode);
       showMapToast(
         mode === "scout_cam"
@@ -834,14 +838,15 @@ export function updatePlayerMovement(dt) {
   let activePathMode = false;
 
   const isScoutCam = Boolean(rt.strategyCamera && rt.strategyCamera.getViewMode() === "scout_cam");
+  const scoutSteerRate = isBikeMode ? 1.95 : 2.2;
 
   if (isScoutCam && !rotLocked) {
-    // COD / PUBG steering: A/Left steers view & player left; D/Right steers view & player right
+    // Camera forward is (-sin(az), -cos(az)): +azimuth turns LEFT, -azimuth turns RIGHT
     if (keysDown.has("a") || keysDown.has("arrowleft")) {
-      cameraState.targetAzimuth -= 2.2 * safeDt;
+      cameraState.targetAzimuth += scoutSteerRate * safeDt;
     }
     if (keysDown.has("d") || keysDown.has("arrowright")) {
-      cameraState.targetAzimuth += 2.2 * safeDt;
+      cameraState.targetAzimuth -= scoutSteerRate * safeDt;
     }
   }
 
@@ -853,7 +858,9 @@ export function updatePlayerMovement(dt) {
   if (joyInput.active && joyInput.mag >= 0.14) {
     if (isScoutCam) {
       forwardInput = joyInput.y;
-      cameraState.targetAzimuth += joyInput.x * 2.2 * safeDt;
+      if (!rotLocked) {
+        cameraState.targetAzimuth -= joyInput.x * scoutSteerRate * safeDt;
+      }
       analogFactor = joyInput.mag >= 0.76 ? 1.0 : 0.45 + 0.55 * joyInput.mag;
     } else {
       forwardInput = joyInput.y;
@@ -883,6 +890,7 @@ export function updatePlayerMovement(dt) {
   const kz = forwardInput * camFwdZ + rightInput * camRightZ;
   const manualMag = Math.hypot(kx, kz);
 
+  const isHoldWalking = Boolean(rt.strategyCamera && rt.strategyCamera.isHoldWalking());
   if (manualMag > 0.01) {
     clearActivePath();
     if (rt.strategyCamera) {
@@ -900,7 +908,7 @@ export function updatePlayerMovement(dt) {
     desiredYawDirX = dirX;
     desiredYawDirZ = dirZ;
     hasMoveIntent = true;
-  } else if (rt.strategyCamera && rt.strategyCamera.isHoldWalking()) {
+  } else if (isHoldWalking) {
     // 2) Continuous Hold-to-Walk towards live cursor on ground
     if (rt.isMovingToTarget) clearActivePath();
     const ptr = rt.strategyCamera.getHoldPointer();
@@ -1029,13 +1037,66 @@ export function updatePlayerMovement(dt) {
     }
   }
 
-  // Smooth shortest-angle avatar yaw interpolation (always facing forward in Scout Cam)
-  if (isScoutCam) {
-    playerGroup.rotation.y = lerpAngleShortest(
-      playerGroup.rotation.y,
-      cameraState.currentAzimuth,
-      1 - Math.exp(-(isBikeMode ? 12.0 : 22.0) * safeDt)
-    );
+  // Smooth shortest-angle avatar yaw interpolation:
+  // Avatar & bike local forward is +Z; camera forward is (-sin(az), -cos(az)), which corresponds to yaw = az + PI.
+  const prevYaw = playerGroup.rotation.y;
+  const scoutCamForwardYaw = cameraState.currentAzimuth + Math.PI;
+  const isReversingInScoutCam = isScoutCam && forwardInput < -0.05 && !activePathMode && !isHoldWalking;
+
+  if (isBikeMode) {
+    if (currSpeed > 0.05 && !isReversingInScoutCam) {
+      // Bike always aligns with its real displacement direction (no sideways strafing)
+      const travelYaw = Math.atan2(playerVelocity.x, playerVelocity.z);
+      const bikeAlignRate = isScoutCam ? 16.0 : Math.max(activeTurnRate, 12.0);
+      playerGroup.rotation.y = lerpAngleShortest(
+        playerGroup.rotation.y,
+        travelYaw,
+        1 - Math.exp(-bikeAlignRate * safeDt)
+      );
+      if (isScoutCam && (activePathMode || isHoldWalking) && !rotLocked) {
+        const desiredCamAz = travelYaw - Math.PI;
+        cameraState.targetAzimuth = lerpAngleShortest(
+          cameraState.targetAzimuth,
+          desiredCamAz,
+          1 - Math.exp(-5.5 * safeDt)
+        );
+      }
+    } else if (isScoutCam) {
+      playerGroup.rotation.y = lerpAngleShortest(
+        playerGroup.rotation.y,
+        scoutCamForwardYaw,
+        1 - Math.exp(-12.0 * safeDt)
+      );
+    } else if (hasMoveIntent && Math.hypot(desiredYawDirX, desiredYawDirZ) > 0.06) {
+      const targetYaw = Math.atan2(desiredYawDirX, desiredYawDirZ);
+      playerGroup.rotation.y = lerpAngleShortest(
+        playerGroup.rotation.y,
+        targetYaw,
+        1 - Math.exp(-activeTurnRate * safeDt)
+      );
+    }
+  } else if (isScoutCam) {
+    if ((activePathMode || isHoldWalking) && currSpeed > 0.05) {
+      const travelYaw = Math.atan2(playerVelocity.x, playerVelocity.z);
+      playerGroup.rotation.y = lerpAngleShortest(
+        playerGroup.rotation.y,
+        travelYaw,
+        1 - Math.exp(-18.0 * safeDt)
+      );
+      if (!rotLocked) {
+        cameraState.targetAzimuth = lerpAngleShortest(
+          cameraState.targetAzimuth,
+          travelYaw - Math.PI,
+          1 - Math.exp(-5.5 * safeDt)
+        );
+      }
+    } else {
+      playerGroup.rotation.y = lerpAngleShortest(
+        playerGroup.rotation.y,
+        scoutCamForwardYaw,
+        1 - Math.exp(-22.0 * safeDt)
+      );
+    }
   } else {
     const rotVecX = hasMoveIntent ? desiredYawDirX : playerVelocity.x;
     const rotVecZ = hasMoveIntent ? desiredYawDirZ : playerVelocity.z;
@@ -1046,12 +1107,18 @@ export function updatePlayerMovement(dt) {
     }
   }
 
+  let yawDiff = (playerGroup.rotation.y - prevYaw + Math.PI) % (Math.PI * 2);
+  if (yawDiff < 0) yawDiff += Math.PI * 2;
+  yawDiff -= Math.PI;
+  const bikeTurnRate = isBikeMode && playerMoving && !isReversingInScoutCam ? yawDiff / safeDt : 0;
+
   // Feed normalized speed ratio & Scout Bike telemetry to avatarFactory
   if (rt.playerAvatarMesh && rt.playerAvatarMesh.userData) {
     const speedNormBase = isBikeMode ? BIKE_SPEED : SPRINT_SPEED;
     rt.playerAvatarMesh.userData.speedRatio = playerMoving ? currSpeed / speedNormBase : 0;
     rt.playerAvatarMesh.userData.bikeActive = isBikeMode;
     rt.playerAvatarMesh.userData.bikeSpeed = isBikeMode && playerMoving ? currSpeed : 0;
+    rt.playerAvatarMesh.userData.bikeTurnRate = bikeTurnRate;
     if (rt.playerAvatarMesh.userData.bikeGroup) {
       rt.playerAvatarMesh.userData.bikeGroup.visible = isBikeMode;
     }

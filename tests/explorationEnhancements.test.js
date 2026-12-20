@@ -109,6 +109,46 @@ test("Scout Bike procedural mesh attaches to self avatar, hides by default, rais
   assert.equal(bikeGroup.visible, false);
 });
 
+test("Scout Bike aligns strictly with avatar +Z forward axis, banks rider+bike together in turns, and returns lean to 0 at rest", () => {
+  const avatar = createScoutAvatar(0x22c55e, true, { avatarType: "scout" });
+  const { riderRig, body, bikeGroup, scarf } = avatar.userData;
+  const { wheelFront, wheelRear, handlebar, lamp, saddle } = bikeGroup.userData;
+
+  // Avatar front (+Z): neckerchief sits at +Z; bike front parts (+Z) and rear parts (-Z) match 100%
+  assert.ok(scarf.position.z > 0, "avatar front axis must be +Z");
+  assert.ok(wheelFront.position.z > 0, "front wheel must sit ahead on +Z");
+  assert.ok(wheelRear.position.z < 0, "rear wheel must sit behind on -Z");
+  assert.ok(wheelFront.position.z > wheelRear.position.z, "front wheel must be ahead of rear wheel");
+  assert.equal(wheelFront.position.x, 0, "front wheel must be centered on X");
+  assert.equal(wheelRear.position.x, 0, "rear wheel must be centered on X");
+  assert.ok(lamp.position.z > 0 && handlebar.position.z > 0, "lamp and handlebar must be in front (+Z)");
+  assert.ok(saddle.position.z < 0, "saddle must be in rear (-Z)");
+
+  // Rider and bike share the same tilt rig so banking never decouples them
+  assert.equal(body.parent, riderRig);
+  assert.equal(bikeGroup.parent, riderRig);
+
+  // Turning at speed induces subtle longitudinal roll (<= 0.22 rad)
+  avatar.userData.bikeActive = true;
+  avatar.userData.bikeSpeed = BIKE_SPEED;
+  avatar.userData.bikeTurnRate = 2.0; // turning left
+  for (let i = 0; i < 12; i++) {
+    animateScoutAvatar(avatar, true, false, 0.05, 1.0 + i * 0.05);
+  }
+  assert.ok(riderRig.rotation.z < -0.02, "left turn must bank cyclist+bike left (-Z roll)");
+  assert.ok(Math.abs(riderRig.rotation.z) <= 0.22, "bank angle must remain subtle (<= 0.22 rad)");
+  assert.equal(bikeGroup.rotation.z, 0, "bike mesh itself must not twist independently of riderRig");
+
+  // Stopping returns lean smoothly back to exact 0 at rest
+  avatar.userData.bikeSpeed = 0;
+  avatar.userData.bikeTurnRate = 0;
+  for (let i = 0; i < 30; i++) {
+    animateScoutAvatar(avatar, false, false, 0.05, 2.0 + i * 0.05);
+  }
+  assert.equal(riderRig.rotation.z, 0, "cyclist+bike lean must return cleanly to 0 at rest");
+  assert.equal(avatar.userData.bikeLean, 0, "stored bikeLean must return cleanly to 0 at rest");
+});
+
 test("createPathGuide uses a reusable InstancedMesh pool, hides passed chevrons, pulses destination, and clears safely", () => {
   const scene = new THREE.Scene();
   const guide = createPathGuide({ poolSize: 40, spacing: 0.3 });
