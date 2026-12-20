@@ -166,6 +166,42 @@ const joyContainer = document.getElementById("virtual-joystick");
 const joyKnob = document.getElementById("joy-knob");
 export const joyInput = { x: 0, y: 0, mag: 0, active: false, pointerId: null };
 const JOY_MAX_RADIUS = 38;
+const JOYSTICK_MODE_STORAGE_KEY = "escultismocraft_joystick_mode_v1";
+
+export function normalizeJoystickMode(mode) {
+  return mode === "show" || mode === "hide" || mode === "auto" ? mode : "auto";
+}
+
+export function resolveJoystickVisibility({ mode = "auto", isCoarse = false } = {}) {
+  const normalized = normalizeJoystickMode(mode);
+  if (normalized === "show") return true;
+  if (normalized === "hide") return false;
+  return Boolean(isCoarse);
+}
+
+function loadJoystickModePref() {
+  try {
+    return normalizeJoystickMode(localStorage.getItem(JOYSTICK_MODE_STORAGE_KEY));
+  } catch {
+    return "auto";
+  }
+}
+
+function saveJoystickModePref(mode) {
+  try {
+    localStorage.setItem(JOYSTICK_MODE_STORAGE_KEY, normalizeJoystickMode(mode));
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+function isCoarsePointerNow() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
 
 function updateJoystickFromPointer(clientX, clientY) {
   if (!joyContainer || !joyKnob) return;
@@ -239,6 +275,57 @@ function isAnyOverlayModalOpen() {
 }
 
 function initJoystick() {
+  let joystickMode = loadJoystickModePref();
+
+  function applyJoystickVisibility() {
+    const visible = resolveJoystickVisibility({
+      mode: joystickMode,
+      isCoarse: isCoarsePointerNow(),
+    });
+    if (joyContainer) {
+      joyContainer.classList.toggle("joy-hidden", !visible);
+      if (!visible && joyInput.active) {
+        resetJoystick();
+      }
+    }
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.toggle("joystick-visible", visible);
+    }
+    const modeBtns = document.querySelectorAll("#settings-joystick-mode [data-joystick-mode]");
+    modeBtns.forEach((btn) => {
+      const isSelected = btn.getAttribute("data-joystick-mode") === joystickMode;
+      btn.classList.toggle("active", isSelected);
+      btn.setAttribute("aria-pressed", String(isSelected));
+    });
+  }
+
+  const modeBtns = document.querySelectorAll("#settings-joystick-mode [data-joystick-mode]");
+  modeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      joystickMode = normalizeJoystickMode(btn.getAttribute("data-joystick-mode"));
+      saveJoystickModePref(joystickMode);
+      applyJoystickVisibility();
+      const label =
+        joystickMode === "show"
+          ? "🕹️ Joystick virtual: Mostrar siempre"
+          : joystickMode === "hide"
+          ? "🕹️ Joystick virtual: Oculto"
+          : "🕹️ Joystick virtual: Auto (solo táctil)";
+      showMapToast(label, 1800);
+    });
+  });
+
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    const coarseMq = window.matchMedia("(pointer: coarse)");
+    if (typeof coarseMq.addEventListener === "function") {
+      coarseMq.addEventListener("change", applyJoystickVisibility);
+    } else if (typeof coarseMq.addListener === "function") {
+      coarseMq.addListener(applyJoystickVisibility);
+    }
+  }
+
+  applyJoystickVisibility();
+
   if (joyContainer) {
     joyContainer.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
@@ -275,6 +362,15 @@ function initKeyboardAndZoom() {
   document.getElementById("zoom-out-btn").addEventListener("click", () => zoomBy(1.2));
 }
 
+function syncOrbitalViewModeUI(mode) {
+  const activeMode = mode === "scout_cam" ? "scout_cam" : mode === "satellite" ? "satellite" : "strategy";
+  document.querySelectorAll(".radar-view-btn[data-view-mode]").forEach((btn) => {
+    const isSelected = btn.getAttribute("data-view-mode") === activeMode;
+    btn.classList.toggle("is-active", isSelected);
+    btn.setAttribute("aria-pressed", String(isSelected));
+  });
+}
+
 function initStrategyCamera() {
   rt.strategyCamera = createStrategyCameraController({
     domElement: renderer.domElement,
@@ -297,6 +393,7 @@ function initStrategyCamera() {
     isUiBlocked: () => !rt.terrainMeshRoot || isAnyOverlayModalOpen(),
     onViewModeChanged: (mode) => {
       rt.viewMode = mode;
+      syncOrbitalViewModeUI(mode);
       showMapToast(
         mode === "scout_cam"
           ? "🎥 Scout Cam activa — camina en 3ª persona sobre El Bosque (pulsa V para volver)"
@@ -460,16 +557,53 @@ function initToolbarControls() {
     });
   }
 
-  // Day / Dusk / Night cycle selector button
+  // Day / Dusk / Night cycle selector (shared between Vista y Mapa & Radar Upper Arc)
   const toggleTimeBtn = document.getElementById("toggle-time-btn");
+  const radarTimeBtns = document.querySelectorAll(".radar-time-btn[data-time-mode]");
+  function syncTimeOfDayUI(mode) {
+    const active = mode === "dusk" ? "dusk" : mode === "night" ? "night" : "day";
+    if (toggleTimeBtn) {
+      toggleTimeBtn.textContent =
+        active === "day" ? "☀️ Día" : active === "dusk" ? "🌅 Tarde" : "🌙 Noche";
+    }
+    radarTimeBtns.forEach((btn) => {
+      const isSelected = btn.getAttribute("data-time-mode") === active;
+      btn.classList.toggle("is-active", isSelected);
+      btn.setAttribute("aria-pressed", String(isSelected));
+    });
+  }
+  function setTimeOfDayMode(nextMode) {
+    const resolved = nextMode === "dusk" ? "dusk" : nextMode === "night" ? "night" : "day";
+    applyTimeOfDay(resolved);
+    syncTimeOfDayUI(resolved);
+  }
+  syncTimeOfDayUI(rt.timeOfDayMode || "day");
   if (toggleTimeBtn) {
     toggleTimeBtn.addEventListener("click", () => {
       const nextMode = rt.timeOfDayMode === "day" ? "dusk" : rt.timeOfDayMode === "dusk" ? "night" : "day";
-      applyTimeOfDay(nextMode);
-      toggleTimeBtn.textContent =
-        nextMode === "day" ? "☀️ Día" : nextMode === "dusk" ? "🌅 Tarde" : "🌙 Noche";
+      setTimeOfDayMode(nextMode);
     });
   }
+  radarTimeBtns.forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const targetMode = btn.getAttribute("data-time-mode");
+      setTimeOfDayMode(targetMode);
+    });
+  });
+
+  // Radar Lower-Right Arc: Camera View Modes (Scout / Sat / Vert)
+  const radarViewBtns = document.querySelectorAll(".radar-view-btn[data-view-mode]");
+  syncOrbitalViewModeUI(rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode);
+  radarViewBtns.forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (!rt.strategyCamera || typeof rt.strategyCamera.setViewMode !== "function") return;
+      const targetMode = btn.getAttribute("data-view-mode");
+      rt.strategyCamera.setViewMode(targetMode);
+      syncOrbitalViewModeUI(rt.strategyCamera.getViewMode());
+    });
+  });
 
   // Scout Fireworks manual celebration trigger
   const fireworksBtn = document.getElementById("trigger-fireworks-btn");

@@ -17,6 +17,10 @@ import {
   RADAR_LOCAL_RADIUS,
   RADAR_SPRINT_RADIUS,
   DEFAULT_LAYER_FILTERS,
+  DEFAULT_MAP_THEME,
+  BASE_MAP_PALETTES,
+  resolveMapTheme,
+  computeStreetGpsRoute,
   worldToMinimapPixel,
   minimapPixelToWorld,
   resolveMinimapRenderConfig,
@@ -260,4 +264,54 @@ test("buildFullMapCartographyLabels & selectNonOverlappingFullMapLabels use real
   assert.equal(selected.length, 2, "Colliding lower-priority label must be skipped");
   assert.equal(selected[0].id, "a");
   assert.equal(selected[1].id, "c");
+});
+
+test("resolveMapTheme defaults to Tactical Dark and exposes both tactical and classic palettes", () => {
+  assert.equal(DEFAULT_MAP_THEME, "tactical");
+  assert.equal(resolveMapTheme("tactical"), "tactical");
+  assert.equal(resolveMapTheme("classic"), "classic");
+  assert.equal(resolveMapTheme("unknown"), "tactical");
+  assert.ok(BASE_MAP_PALETTES.tactical && BASE_MAP_PALETTES.classic);
+  assert.deepEqual(BASE_MAP_PALETTES.tactical.road, [52, 67, 86]);
+  assert.deepEqual(BASE_MAP_PALETTES.tactical.arterial, [77, 98, 122]);
+  assert.deepEqual(BASE_MAP_PALETTES.tactical.park, [30, 58, 47]);
+  assert.deepEqual(BASE_MAP_PALETTES.tactical.water, [15, 59, 76]);
+});
+
+test("computeStreetGpsRoute prefers real road cells around obstacles and connects exact endpoints", () => {
+  const navRes = 64;
+  const roadGrid = new Uint8Array(navRes * navRes);
+  const obstacleGrid = new Uint8Array(navRes * navRes);
+
+  // Place a solid building block in the center between (-6, 0) and (+6, 0)
+  for (let gz = 24; gz <= 40; gz++) {
+    for (let gx = 24; gx <= 40; gx++) {
+      obstacleGrid[gz * navRes + gx] = 1;
+    }
+  }
+  // Carve an L-shaped/U-shaped street corridor along the north side (gz = 18..20)
+  for (let gx = 10; gx <= 54; gx++) {
+    roadGrid[18 * navRes + gx] = 1;
+    roadGrid[19 * navRes + gx] = 1;
+  }
+  for (let gz = 18; gz <= 34; gz++) {
+    roadGrid[gz * navRes + 10] = 1;
+    roadGrid[gz * navRes + 54] = 1;
+  }
+
+  const startPos = { x: -12, z: 0 };
+  const targetPos = { x: 12, z: 0 };
+  const route = computeStreetGpsRoute({
+    startPos,
+    targetPos,
+    navData: { navRes, roadGrid, obstacleGrid },
+    bounds: { mapCenter: { x: 0, z: 0 }, mapSize: { x: 40, z: 40 }, mapRadius: 20 },
+  });
+
+  assert.ok(route.length >= 3, "Route should bend along the street corridor instead of a straight line");
+  assert.deepEqual(route[0], startPos);
+  assert.deepEqual(route[route.length - 1], targetPos);
+  // Midpoint should detour north (z < -4) along the road rather than cutting through z = 0 obstacle
+  const minZ = Math.min(...route.map((p) => p.z));
+  assert.ok(minZ < -4, `Expected street detour north (z < -4), got minZ=${minZ}`);
 });

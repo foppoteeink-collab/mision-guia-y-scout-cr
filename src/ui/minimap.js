@@ -1,5 +1,64 @@
 import { CENTRAL_PARK_BOUNDS, MAP_WORLD_SIZE, NAV_RES } from "../config/constants.js";
+import {
+  BOULEVARD_END_Z,
+  RUTA_207_HALF_WIDTH,
+  RUTA_207_POLYLINE,
+  getBoulevardCenterX,
+  getRuta207SectorCenterX,
+  isInTiribiWater,
+  isOnBoulevard,
+} from "../world/geometry.js";
 import { SATELLITE_MAP_LABELS } from "./satelliteLabels.js";
+
+export const DEFAULT_MAP_THEME = "tactical";
+export const VALID_MAP_THEMES = new Set(["tactical", "classic"]);
+
+export const BASE_MAP_PALETTES = Object.freeze({
+  tactical: Object.freeze({
+    bgHex: "#0a1017",
+    outOfBounds: [10, 16, 23],
+    lot: [17, 24, 33],
+    obstacle: [24, 34, 46],
+    obstacleEdge: [36, 50, 67],
+    road: [52, 67, 86],
+    roadEdge: [39, 51, 66],
+    arterial: [77, 98, 122],
+    arterialEdge: [60, 78, 99],
+    park: [30, 58, 47],
+    parkEdge: [40, 76, 61],
+    water: [15, 59, 76],
+    waterEdge: [22, 78, 99],
+    arterialDash: "rgba(203, 213, 225, 0.28)",
+    perimeterRing: "rgba(148, 163, 184, 0.34)",
+    radarVoid: "#090f16",
+    rangeRing: "rgba(148, 163, 184, 0.16)",
+    vignetteEdge: "rgba(4, 9, 15, 0.56)",
+  }),
+  classic: Object.freeze({
+    bgHex: "#0b1e14",
+    outOfBounds: [8, 22, 15],
+    lot: [22, 58, 40],
+    obstacle: [58, 79, 72],
+    obstacleEdge: [46, 66, 59],
+    road: [54, 69, 82],
+    roadEdge: [72, 88, 102],
+    arterial: [68, 85, 102],
+    arterialEdge: [84, 102, 120],
+    park: [30, 116, 58],
+    parkEdge: [39, 134, 70],
+    water: [18, 75, 92],
+    waterEdge: [28, 98, 118],
+    arterialDash: "rgba(254, 240, 138, 0.24)",
+    perimeterRing: "rgba(250, 204, 21, 0.36)",
+    radarVoid: "#08160f",
+    rangeRing: "rgba(250, 204, 21, 0.14)",
+    vignetteEdge: "rgba(4, 14, 9, 0.44)",
+  }),
+});
+
+export function resolveMapTheme(theme) {
+  return VALID_MAP_THEMES.has(theme) ? theme : DEFAULT_MAP_THEME;
+}
 
 /**
  * Local radar visible radius in world units (expands smoothly while jogging/sprinting).
@@ -375,6 +434,266 @@ export function worldToRadarPixel(
   };
 }
 
+function simplifyPolyline2D(points, epsilon = 0.24) {
+  if (!Array.isArray(points) || points.length <= 2) return points || [];
+  let maxDist = 0;
+  let splitIdx = 0;
+  const first = points[0];
+  const last = points[points.length - 1];
+  const dx = last.x - first.x;
+  const dz = last.z - first.z;
+  const segLen = Math.hypot(dx, dz);
+
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i];
+    const dist =
+      segLen < 1e-6
+        ? Math.hypot(p.x - first.x, p.z - first.z)
+        : Math.abs((p.x - first.x) * dz - (p.z - first.z) * dx) / segLen;
+    if (dist > maxDist) {
+      maxDist = dist;
+      splitIdx = i;
+    }
+  }
+
+  if (maxDist > epsilon) {
+    const left = simplifyPolyline2D(points.slice(0, splitIdx + 1), epsilon);
+    const right = simplifyPolyline2D(points.slice(splitIdx), epsilon);
+    return left.slice(0, -1).concat(right);
+  }
+  return [first, last];
+}
+
+/**
+ * Lightweight 64×64 road-preferring A* street router over navData.roadGrid & obstacleGrid.
+ * Prefers real streets (cost 1.0) while smoothly connecting off-street start/goal segments
+ * (parks, yards, plazas) at cost 3.6 so missions inside parks always link cleanly to the road.
+ */
+export function computeStreetGpsRoute({ startPos, targetPos, navData, bounds }) {
+  if (
+    !startPos ||
+    !targetPos ||
+    !Number.isFinite(startPos.x) ||
+    !Number.isFinite(startPos.z) ||
+    !Number.isFinite(targetPos.x) ||
+    !Number.isFinite(targetPos.z)
+  ) {
+    return [];
+  }
+
+  const direct = [
+    { x: startPos.x, z: startPos.z },
+    { x: targetPos.x, z: targetPos.z },
+  ];
+
+  const straightDist = Math.hypot(targetPos.x - startPos.x, targetPos.z - startPos.z);
+  if (straightDist < 1.1) return direct;
+
+  if (!navData || !navData.roadGrid || !bounds || !bounds.mapSize) return direct;
+  const mapCenter = bounds.mapCenter || { x: 0, z: 0 };
+  const mapSize = bounds.mapSize;
+  if (!(mapSize.x > 0) || !(mapSize.z > 0)) return direct;
+
+  const navRes = navData.navRes || NAV_RES;
+  const roadGrid = navData.roadGrid;
+  const obstacleGrid = navData.obstacleGrid;
+  const RES = 64;
+  const block = Math.max(1, Math.floor(navRes / RES));
+
+  const minX = mapCenter.x - mapSize.x * 0.5;
+  const minZ = mapCenter.z - mapSize.z * 0.5;
+
+  const toCell = (wx, wz) => ({
+    gx: Math.max(0, Math.min(RES - 1, Math.floor(((wx - minX) / mapSize.x) * (RES - 1)))),
+    gz: Math.max(0, Math.min(RES - 1, Math.floor(((wz - minZ) / mapSize.z) * (RES - 1)))),
+  });
+  const toWorld = (gx, gz) => ({
+    x: minX + ((gx + 0.5) / RES) * mapSize.x,
+    z: minZ + ((gz + 0.5) / RES) * mapSize.z,
+  });
+
+  const s = toCell(startPos.x, startPos.z);
+  const g = toCell(targetPos.x, targetPos.z);
+  const startIdx = s.gz * RES + s.gx;
+  const goalIdx = g.gz * RES + g.gx;
+  if (startIdx === goalIdx) return direct;
+
+  // Pre-classify each 64×64 cell: 1 = road, 2 = walkable off-road, 3 = obstacle
+  const cellCost = new Float32Array(RES * RES);
+  for (let gz = 0; gz < RES; gz++) {
+    const oz0 = Math.min(navRes - 1, gz * block);
+    const oz1 = Math.min(navRes - 1, oz0 + block - 1);
+    for (let gx = 0; gx < RES; gx++) {
+      const ox0 = Math.min(navRes - 1, gx * block);
+      const ox1 = Math.min(navRes - 1, ox0 + block - 1);
+      let hasRoad = false;
+      let hasFree = false;
+      for (let oz = oz0; oz <= oz1 && !hasRoad; oz++) {
+        const row = oz * navRes;
+        for (let ox = ox0; ox <= ox1; ox++) {
+          const idx = row + ox;
+          if (roadGrid[idx] === 1) {
+            hasRoad = true;
+            break;
+          }
+          if (!obstacleGrid || obstacleGrid[idx] === 0) {
+            hasFree = true;
+          }
+        }
+      }
+      cellCost[gz * RES + gx] = hasRoad ? 1.0 : hasFree ? 3.6 : 16.0;
+    }
+  }
+
+  const gScore = new Float32Array(RES * RES).fill(1e9);
+  const cameFrom = new Int32Array(RES * RES).fill(-1);
+  const closed = new Uint8Array(RES * RES);
+
+  const heapIdx = [];
+  const heapF = [];
+  const pushHeap = (idx, f) => {
+    let i = heapIdx.length;
+    heapIdx.push(idx);
+    heapF.push(f);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heapF[p] <= f) break;
+      heapIdx[i] = heapIdx[p];
+      heapF[i] = heapF[p];
+      i = p;
+    }
+    heapIdx[i] = idx;
+    heapF[i] = f;
+  };
+  const popHeap = () => {
+    const top = heapIdx[0];
+    const lastI = heapIdx.pop();
+    const lastF = heapF.pop();
+    if (heapIdx.length > 0) {
+      let i = 0;
+      const n = heapIdx.length;
+      while (true) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let sm = i;
+        if (l < n && heapF[l] < lastF) sm = l;
+        if (r < n && heapF[r] < (sm === i ? lastF : heapF[l])) sm = r;
+        if (sm === i) break;
+        heapIdx[i] = heapIdx[sm];
+        heapF[i] = heapF[sm];
+        i = sm;
+      }
+      heapIdx[i] = lastI;
+      heapF[i] = lastF;
+    }
+    return top;
+  };
+
+  const heuristic = (ax, az) => {
+    const dx = Math.abs(ax - g.gx);
+    const dz = Math.abs(az - g.gz);
+    return Math.max(dx, dz) + 0.4142 * Math.min(dx, dz);
+  };
+
+  const dirs = [
+    [1, 0, 1],
+    [-1, 0, 1],
+    [0, 1, 1],
+    [0, -1, 1],
+    [1, 1, 1.4142],
+    [-1, 1, 1.4142],
+    [1, -1, 1.4142],
+    [-1, -1, 1.4142],
+  ];
+
+  gScore[startIdx] = 0;
+  pushHeap(startIdx, heuristic(s.gx, s.gz));
+
+  let found = false;
+  let expansions = 0;
+
+  while (heapIdx.length > 0 && expansions < 3200) {
+    const cur = popHeap();
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    expansions++;
+
+    if (cur === goalIdx) {
+      found = true;
+      break;
+    }
+
+    const cx = cur % RES;
+    const cz = (cur - cx) / RES;
+    const curG = gScore[cur];
+
+    for (let d = 0; d < dirs.length; d++) {
+      const nx = cx + dirs[d][0];
+      const nz = cz + dirs[d][1];
+      if (nx < 0 || nx >= RES || nz < 0 || nz >= RES) continue;
+      const nIdx = nz * RES + nx;
+      if (closed[nIdx]) continue;
+      const stepCost = dirs[d][2] * cellCost[nIdx];
+      const tentative = curG + stepCost;
+      if (tentative < gScore[nIdx]) {
+        gScore[nIdx] = tentative;
+        cameFrom[nIdx] = cur;
+        pushHeap(nIdx, tentative + heuristic(nx, nz));
+      }
+    }
+  }
+
+  if (!found) return direct;
+
+  const rawPts = [];
+  let trace = goalIdx;
+  while (trace !== -1 && trace !== startIdx) {
+    const tx = trace % RES;
+    const tz = (trace - tx) / RES;
+    rawPts.push(toWorld(tx, tz));
+    trace = cameFrom[trace];
+  }
+  rawPts.reverse();
+
+  const fullPts = [{ x: startPos.x, z: startPos.z }, ...rawPts, { x: targetPos.x, z: targetPos.z }];
+  return simplifyPolyline2D(fullPts, 0.26);
+}
+
+function clipPolylineToCircle(points, cx, cy, maxR) {
+  if (!Array.isArray(points) || points.length < 2) return points || [];
+  const out = [points[0]];
+  const maxR2 = maxR * maxR;
+
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const bx = b.x - cx;
+    const by = b.y - cy;
+    if (bx * bx + by * by <= maxR2) {
+      out.push(b);
+      continue;
+    }
+    // Segment exits circle: solve |a + t*(b - a) - c|^2 = maxR^2
+    const ax = a.x - cx;
+    const ay = a.y - cy;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const A = dx * dx + dy * dy;
+    if (A > 1e-6) {
+      const B = 2 * (ax * dx + ay * dy);
+      const C = ax * ax + ay * ay - maxR2;
+      const disc = B * B - 4 * A * C;
+      if (disc >= 0) {
+        const t = Math.max(0, Math.min(1, (-B + Math.sqrt(disc)) / (2 * A)));
+        out.push({ x: a.x + dx * t, y: a.y + dy * t });
+      }
+    }
+    break;
+  }
+
+  return out;
+}
+
 // ============================================================================
 // HD Vector Blip & GPS Route Renderers (Shared by Radar & Full Map Modal)
 // ============================================================================
@@ -382,7 +701,7 @@ export function worldToRadarPixel(
 function drawGpsPolyline(
   targetCtx,
   points,
-  { casingColor, coreColor, flowColor, width, elapsed, flowSpeed = 28 }
+  { casingColor, coreColor, flowColor, width, elapsed, flowSpeed = 28, showChevrons = false }
 ) {
   if (!points || points.length < 2) return;
 
@@ -406,23 +725,65 @@ function drawGpsPolyline(
 
   // Outer high-contrast dark casing
   targetCtx.strokeStyle = casingColor;
-  targetCtx.lineWidth = width * 1.95;
+  targetCtx.lineWidth = width * 2.0;
   tracePath();
   targetCtx.stroke();
 
-  // Vibrant GPS core
+  // Vibrant GPS core (double orange/gold glow)
   targetCtx.strokeStyle = coreColor;
   targetCtx.lineWidth = width;
   tracePath();
   targetCtx.stroke();
 
-  // Subtle animated directional flow pulses moving toward target
+  // Animated directional flow pulses moving toward target
   targetCtx.strokeStyle = flowColor;
   targetCtx.lineWidth = Math.max(1, width * 0.48);
   targetCtx.setLineDash([width * 2.1, width * 3.2]);
   targetCtx.lineDashOffset = -(elapsed * flowSpeed);
   tracePath();
   targetCtx.stroke();
+
+  // Animated directional chevrons gliding along the route toward the mission
+  if (showChevrons && totalLen >= 16) {
+    targetCtx.setLineDash([]);
+    const spacing = Math.max(16, width * 7.2);
+    const offset = (elapsed * flowSpeed * 0.72) % spacing;
+    const chevSize = Math.max(2.6, width * 1.15);
+    targetCtx.strokeStyle = flowColor;
+    targetCtx.lineWidth = Math.max(1.1, width * 0.44);
+
+    let accum = 0;
+    let nextMark = offset;
+    for (let i = 1; i < points.length; i++) {
+      const p0 = points[i - 1];
+      const p1 = points[i];
+      const segDx = p1.x - p0.x;
+      const segDy = p1.y - p0.y;
+      const segLen = Math.hypot(segDx, segDy);
+      if (segLen < 1e-4) continue;
+      const ang = Math.atan2(segDy, segDx);
+
+      while (nextMark <= accum + segLen) {
+        const localD = nextMark - accum;
+        if (nextMark > 6 && nextMark < totalLen - 6) {
+          const t = localD / segLen;
+          const mx = p0.x + segDx * t;
+          const my = p0.y + segDy * t;
+          targetCtx.save();
+          targetCtx.translate(mx, my);
+          targetCtx.rotate(ang);
+          targetCtx.beginPath();
+          targetCtx.moveTo(-chevSize * 0.7, -chevSize * 0.72);
+          targetCtx.lineTo(chevSize * 0.45, 0);
+          targetCtx.lineTo(-chevSize * 0.7, chevSize * 0.72);
+          targetCtx.stroke();
+          targetCtx.restore();
+        }
+        nextMark += spacing;
+      }
+      accum += segLen;
+    }
+  }
 
   targetCtx.restore();
 }
@@ -830,6 +1191,10 @@ export function createTactileMinimapController({
         return { ...DEFAULT_LAYER_FILTERS };
       },
       setLayerFilter() {},
+      getMapTheme() {
+        return DEFAULT_MAP_THEME;
+      },
+      setMapTheme() {},
     };
   }
 
@@ -878,8 +1243,14 @@ export function createTactileMinimapController({
   let currentRadarRadius = radarRadius;
   let sprintGlow = 0;
   let layerFilters = { ...DEFAULT_LAYER_FILTERS };
+  let mapTheme = DEFAULT_MAP_THEME;
   let lastSectorText = "";
   let lastDistanceKey = "";
+
+  // Cached street-following GPS route toward active mission
+  let cachedMissionRoute = null;
+  let cachedMissionKey = "";
+  let cachedMissionOrigin = null;
 
   const fullMapRawLabels = buildFullMapCartographyLabels();
   let cachedFullMapLabels = null;
@@ -890,9 +1261,31 @@ export function createTactileMinimapController({
       ev.stopPropagation();
       collapsed = !collapsed;
       widgetEl.classList.toggle("collapsed", collapsed);
-      toggleBtnEl.textContent = collapsed ? "🗺️ Mapa" : "✕";
+      toggleBtnEl.textContent = collapsed ? "🗺️ Radar" : "✕";
       toggleBtnEl.title = collapsed ? "Mostrar radar local" : "Ocultar radar";
     });
+  }
+
+  function syncThemeUI() {
+    if (!fullMapModalEl) return;
+    fullMapModalEl.classList.toggle("is-classic-theme", mapTheme === "classic");
+    const themeBtns = fullMapModalEl.querySelectorAll("[data-map-theme]");
+    themeBtns.forEach((btn) => {
+      const key = btn.getAttribute("data-map-theme");
+      const active = key === mapTheme;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function setMapTheme(nextTheme) {
+    const resolved = resolveMapTheme(nextTheme);
+    if (resolved === mapTheme && baseCanvas) return mapTheme;
+    mapTheme = resolved;
+    syncThemeUI();
+    bakeBaseMap();
+    redrawNow();
+    return mapTheme;
   }
 
   function syncLayerFilterUI() {
@@ -942,20 +1335,30 @@ export function createTactileMinimapController({
         redrawNow();
       });
     });
+    const themeBtns = fullMapModalEl.querySelectorAll("[data-map-theme]");
+    themeBtns.forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const next = btn.getAttribute("data-map-theme");
+        setMapTheme(next);
+      });
+    });
     syncLayerFilterUI();
+    syncThemeUI();
   }
 
   function bakeBaseMap() {
     const navData = getNavData ? getNavData() : null;
     if (!navData || !navData.roadGrid) return;
 
+    const palette = BASE_MAP_PALETTES[mapTheme] || BASE_MAP_PALETTES.tactical;
+
     const off = document.createElement("canvas");
     off.width = BASE_MAP_SIZE;
     off.height = BASE_MAP_SIZE;
     const octx = off.getContext("2d");
 
-    // Deep botanical dark background
-    octx.fillStyle = "#0b1e14";
+    octx.fillStyle = palette.bgHex;
     octx.fillRect(0, 0, BASE_MAP_SIZE, BASE_MAP_SIZE);
 
     const { mapCenter, mapSize, mapRadius } = getMapBounds();
@@ -978,6 +1381,21 @@ export function createTactileMinimapController({
     const obstacleGrid = navData.obstacleGrid;
     const maxIdx = res - 1;
 
+    const {
+      outOfBounds,
+      lot,
+      obstacle,
+      obstacleEdge,
+      road,
+      roadEdge,
+      arterial,
+      arterialEdge,
+      park,
+      parkEdge,
+      water,
+      waterEdge,
+    } = palette;
+
     for (let py = 0; py < BASE_MAP_SIZE; py++) {
       const wz = cz + ((py + 0.5) * invBase - 0.5) * span;
       const dz = wz - cz;
@@ -986,6 +1404,8 @@ export function createTactileMinimapController({
       const clampedZ = gzRaw < 0 ? 0 : gzRaw > maxIdx ? maxIdx : gzRaw;
       const rowOffset = clampedZ * res;
       const pyOffset = py * BASE_MAP_SIZE;
+      const blvdCx = wz >= -20.5 && wz <= BOULEVARD_END_Z + 0.15 ? getBoulevardCenterX(wz) : 9999;
+      const r207Cx = wz >= -7.8 && wz <= 16.2 ? getRuta207SectorCenterX(wz) : 9999;
 
       for (let px = 0; px < BASE_MAP_SIZE; px++) {
         const wx = cx + ((px + 0.5) * invBase - 0.5) * span;
@@ -993,9 +1413,20 @@ export function createTactileMinimapController({
         const idx4 = (pyOffset + px) * 4;
 
         if (dx * dx + dz2 > maxR2) {
-          data[idx4] = 8;
-          data[idx4 + 1] = 22;
-          data[idx4 + 2] = 15;
+          data[idx4] = outOfBounds[0];
+          data[idx4 + 1] = outOfBounds[1];
+          data[idx4 + 2] = outOfBounds[2];
+          data[idx4 + 3] = 255;
+          continue;
+        }
+
+        // Río Tiribí channel (dark cyan in Tactical Dark)
+        if (wz > 8.6 && isInTiribiWater(wx, wz, 0.08)) {
+          const isBank = !isInTiribiWater(wx, wz, -0.1);
+          const col = isBank ? waterEdge : water;
+          data[idx4] = col[0];
+          data[idx4 + 1] = col[1];
+          data[idx4 + 2] = col[2];
           data[idx4 + 3] = 255;
           continue;
         }
@@ -1004,31 +1435,55 @@ export function createTactileMinimapController({
         const clampedX = gxRaw < 0 ? 0 : gxRaw > maxIdx ? maxIdx : gxRaw;
         const gIdx = rowOffset + clampedX;
 
-        if (roadGrid[gIdx] === 1) {
-          // Crisp asphalt with subtle curb highlight along road edges
+        const onBlvd = Math.abs(wx - blvdCx) <= 0.66 && isOnBoulevard(wx, wz, 0.68);
+        const onRuta207 = Math.abs(wx - r207Cx) <= RUTA_207_HALF_WIDTH + 0.09;
+        const isArterial = onBlvd || onRuta207;
+
+        if (isArterial && !(parkGrid && parkGrid[gIdx] === 1 && !onBlvd)) {
+          const distCenter = onBlvd ? Math.abs(wx - blvdCx) : Math.abs(wx - r207Cx);
+          const edgeLimit = onBlvd ? 0.54 : RUTA_207_HALF_WIDTH - 0.02;
+          const col = distCenter >= edgeLimit ? arterialEdge : arterial;
+          data[idx4] = col[0];
+          data[idx4 + 1] = col[1];
+          data[idx4 + 2] = col[2];
+          data[idx4 + 3] = 255;
+        } else if (roadGrid[gIdx] === 1) {
           const isEdge =
             (clampedX > 0 && roadGrid[gIdx - 1] !== 1) ||
             (clampedX < maxIdx && roadGrid[gIdx + 1] !== 1) ||
             (clampedZ > 0 && roadGrid[gIdx - res] !== 1) ||
             (clampedZ < maxIdx && roadGrid[gIdx + res] !== 1);
-          data[idx4] = isEdge ? 72 : 54;
-          data[idx4 + 1] = isEdge ? 88 : 69;
-          data[idx4 + 2] = isEdge ? 102 : 82;
+          const col = isEdge ? roadEdge : road;
+          data[idx4] = col[0];
+          data[idx4 + 1] = col[1];
+          data[idx4 + 2] = col[2];
           data[idx4 + 3] = 255;
         } else if (parkGrid && parkGrid[gIdx] === 1) {
-          data[idx4] = 30;
-          data[idx4 + 1] = 116;
-          data[idx4 + 2] = 58;
+          const isEdge =
+            (clampedX > 0 && parkGrid[gIdx - 1] !== 1) ||
+            (clampedX < maxIdx && parkGrid[gIdx + 1] !== 1) ||
+            (clampedZ > 0 && parkGrid[gIdx - res] !== 1) ||
+            (clampedZ < maxIdx && parkGrid[gIdx + res] !== 1);
+          const col = isEdge ? parkEdge : park;
+          data[idx4] = col[0];
+          data[idx4 + 1] = col[1];
+          data[idx4 + 2] = col[2];
           data[idx4 + 3] = 255;
         } else if (obstacleGrid && obstacleGrid[gIdx] === 1) {
-          data[idx4] = 58;
-          data[idx4 + 1] = 79;
-          data[idx4 + 2] = 72;
+          const isEdge =
+            (clampedX > 0 && obstacleGrid[gIdx - 1] !== 1) ||
+            (clampedX < maxIdx && obstacleGrid[gIdx + 1] !== 1) ||
+            (clampedZ > 0 && obstacleGrid[gIdx - res] !== 1) ||
+            (clampedZ < maxIdx && obstacleGrid[gIdx + res] !== 1);
+          const col = isEdge ? obstacleEdge : obstacle;
+          data[idx4] = col[0];
+          data[idx4 + 1] = col[1];
+          data[idx4 + 2] = col[2];
           data[idx4 + 3] = 255;
         } else {
-          data[idx4] = 22;
-          data[idx4 + 1] = 58;
-          data[idx4 + 2] = 40;
+          data[idx4] = lot[0];
+          data[idx4 + 1] = lot[1];
+          data[idx4 + 2] = lot[2];
           data[idx4 + 3] = 255;
         }
       }
@@ -1036,8 +1491,41 @@ export function createTactileMinimapController({
 
     octx.putImageData(imgData, 0, 0);
 
+    // Subtle dashed centerlines along primary arteries (Ruta 207 & Bulevar C. 39)
+    octx.save();
+    octx.beginPath();
+    octx.arc(BASE_MAP_SIZE / 2, BASE_MAP_SIZE / 2, BASE_MAP_SIZE * 0.482, 0, Math.PI * 2);
+    octx.clip();
+    octx.strokeStyle = palette.arterialDash;
+    octx.lineWidth = Math.max(1.5, BASE_MAP_SIZE * 0.0022);
+    octx.lineCap = "round";
+    octx.setLineDash([BASE_MAP_SIZE * 0.012, BASE_MAP_SIZE * 0.011]);
+
+    // Ruta 207 centerline
+    octx.beginPath();
+    for (let i = 0; i < RUTA_207_POLYLINE.length; i++) {
+      const [rx, rz] = RUTA_207_POLYLINE[i];
+      const pt = worldToMinimapPixel(rx, rz, { mapCenter, mapRadius, size: BASE_MAP_SIZE });
+      if (i === 0) octx.moveTo(pt.x, pt.y);
+      else octx.lineTo(pt.x, pt.y);
+    }
+    octx.stroke();
+
+    // Bulevar C. 39 centerline
+    octx.beginPath();
+    const blvdSteps = 32;
+    for (let i = 0; i <= blvdSteps; i++) {
+      const wz = -17.8 + ((BOULEVARD_END_Z - -17.8) * i) / blvdSteps;
+      const wx = getBoulevardCenterX(wz);
+      const pt = worldToMinimapPixel(wx, wz, { mapCenter, mapRadius, size: BASE_MAP_SIZE });
+      if (i === 0) octx.moveTo(pt.x, pt.y);
+      else octx.lineTo(pt.x, pt.y);
+    }
+    octx.stroke();
+    octx.restore();
+
     // Subtle map perimeter ring scaled proportionally to HD base map size
-    octx.strokeStyle = "rgba(250, 204, 21, 0.36)";
+    octx.strokeStyle = palette.perimeterRing;
     octx.lineWidth = Math.max(2.4, BASE_MAP_SIZE * 0.0052);
     octx.beginPath();
     octx.arc(BASE_MAP_SIZE / 2, BASE_MAP_SIZE / 2, BASE_MAP_SIZE * 0.485, 0, Math.PI * 2);
@@ -1130,12 +1618,52 @@ export function createTactileMinimapController({
     }
   }
 
+  function getMissionGpsRoute(pPos, activeMission, bounds) {
+    if (
+      !pPos ||
+      !activeMission ||
+      !Number.isFinite(pPos.x) ||
+      !Number.isFinite(pPos.z) ||
+      !Number.isFinite(activeMission.x) ||
+      !Number.isFinite(activeMission.z)
+    ) {
+      return null;
+    }
+    const missionKey = `${activeMission.id || ""}:${activeMission.x.toFixed(2)}:${activeMission.z.toFixed(2)}`;
+    const originMoved =
+      !cachedMissionOrigin ||
+      Math.hypot(pPos.x - cachedMissionOrigin.x, pPos.z - cachedMissionOrigin.z) > 0.45;
+
+    if (!cachedMissionRoute || cachedMissionKey !== missionKey || originMoved) {
+      const navData = getNavData ? getNavData() : null;
+      cachedMissionRoute = computeStreetGpsRoute({
+        startPos: pPos,
+        targetPos: activeMission,
+        navData,
+        bounds,
+      });
+      cachedMissionKey = missionKey;
+      cachedMissionOrigin = { x: pPos.x, z: pPos.z };
+    }
+
+    if (!cachedMissionRoute || cachedMissionRoute.length < 2) {
+      return [
+        { x: pPos.x, z: pPos.z },
+        { x: activeMission.x, z: activeMission.z },
+      ];
+    }
+    // Always anchor the first vertex smoothly to live player position
+    const liveRoute = cachedMissionRoute.slice();
+    liveRoute[0] = { x: pPos.x, z: pPos.z };
+    return liveRoute;
+  }
+
   /**
    * Shared overlay renderer used by both the circular local radar and the full-map modal.
    */
   function renderMapOverlays(
     targetCtx,
-    { size, elapsed, projectPoint, projectRawPoint, isRadar, radarYaw, snapshot }
+    { size, elapsed, projectPoint, projectRawPoint, isRadar, radarYaw, snapshot, bounds, clampRadius }
   ) {
     const { pPos, playerYaw, exp, pings, remotes, walkTarget, walkPath, activeMission } = snapshot;
     const s = isRadar ? 1 : 1.28;
@@ -1145,7 +1673,7 @@ export function createTactileMinimapController({
         : projectPoint(pPos.x, pPos.z)
       : null;
 
-    // 0A. Animated GPS route to Active Mission (connects to edge-clamped blip if off-radar)
+    // 0A. Animated GPS route to Active Mission following real streets (with chevrons & circular edge clipping)
     if (
       playerPt &&
       layerFilters.mission &&
@@ -1154,13 +1682,39 @@ export function createTactileMinimapController({
       Number.isFinite(activeMission.z)
     ) {
       const missionPt = projectPoint(activeMission.x, activeMission.z);
-      drawGpsPolyline(targetCtx, [playerPt, missionPt], {
-        casingColor: "rgba(8, 18, 13, 0.92)",
+      const worldRoute = getMissionGpsRoute(pPos, activeMission, bounds);
+      let screenPts = [playerPt, missionPt];
+
+      if (worldRoute && worldRoute.length >= 2) {
+        const projected = [playerPt];
+        for (let i = 1; i < worldRoute.length - 1; i++) {
+          const wp = worldRoute[i];
+          const pt = projectRawPoint ? projectRawPoint(wp.x, wp.z) : projectPoint(wp.x, wp.z);
+          projected.push({ x: pt.x, y: pt.y });
+        }
+        const rawEnd = projectRawPoint
+          ? projectRawPoint(activeMission.x, activeMission.z)
+          : missionPt;
+        projected.push({ x: rawEnd.x, y: rawEnd.y });
+
+        if (isRadar && missionPt.clamped) {
+          const maxR = clampRadius || size * 0.5 - 8.5;
+          const clipped = clipPolylineToCircle(projected, size * 0.5, size * 0.5, maxR);
+          screenPts = clipped.length >= 2 ? clipped : [playerPt, missionPt];
+        } else {
+          projected[projected.length - 1] = { x: missionPt.x, y: missionPt.y };
+          screenPts = projected;
+        }
+      }
+
+      drawGpsPolyline(targetCtx, screenPts, {
+        casingColor: "rgba(8, 14, 22, 0.92)",
         coreColor: "#f97316",
         flowColor: "#fef08a",
         width: isRadar ? 2.5 : 3.3,
         elapsed,
         flowSpeed: 26,
+        showChevrons: true,
       });
     }
 
@@ -1381,12 +1935,56 @@ export function createTactileMinimapController({
     targetCtx.restore();
   }
 
+  function drawCompassBezel(targetCtx, { cx, cy, size, radarYaw = 0 }) {
+    const outerR = size * 0.5 - 1.5;
+    targetCtx.save();
+
+    // Subtle metallic inner bezel hairline
+    targetCtx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+    targetCtx.lineWidth = 1;
+    targetCtx.beginPath();
+    targetCtx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    targetCtx.stroke();
+
+    // Graduated ticks every 15° (longer every 45°, highlighted at N/S/E/O)
+    for (let deg = 0; deg < 360; deg += 15) {
+      const rad = -Math.PI / 2 + (deg * Math.PI) / 180 + radarYaw;
+      const isCardinal = deg % 90 === 0;
+      const isNorth = deg === 0;
+      const isIntercardinal = !isCardinal && deg % 45 === 0;
+
+      const tickLen = isCardinal ? 6.2 : isIntercardinal ? 4.8 : 2.8;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const r1 = outerR - 0.5;
+      const r0 = r1 - tickLen;
+
+      targetCtx.strokeStyle = isNorth
+        ? "rgba(250, 204, 21, 0.95)"
+        : isCardinal
+        ? "rgba(226, 232, 240, 0.85)"
+        : isIntercardinal
+        ? "rgba(203, 213, 225, 0.58)"
+        : "rgba(148, 163, 184, 0.34)";
+      targetCtx.lineWidth = isNorth ? 1.7 : isCardinal ? 1.4 : isIntercardinal ? 1.15 : 0.85;
+      targetCtx.lineCap = "round";
+
+      targetCtx.beginPath();
+      targetCtx.moveTo(cx + cos * r0, cy + sin * r0);
+      targetCtx.lineTo(cx + cos * r1, cy + sin * r1);
+      targetCtx.stroke();
+    }
+
+    targetCtx.restore();
+  }
+
   function drawLocalRadar(elapsed, bounds, snapshot) {
     if (!ctx) return;
     const cx = SIZE * 0.5;
     const cy = SIZE * 0.5;
     const pPos = snapshot.pPos || bounds.mapCenter || { x: 0, z: 0 };
     const radarYaw = rotateSync ? snapshot.cameraYaw : 0;
+    const palette = BASE_MAP_PALETTES[mapTheme] || BASE_MAP_PALETTES.tactical;
 
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -1401,7 +1999,7 @@ export function createTactileMinimapController({
     ctx.clip();
 
     // Base fill for areas beyond map perimeter
-    ctx.fillStyle = "#08160f";
+    ctx.fillStyle = palette.radarVoid;
     ctx.fillRect(0, 0, SIZE, SIZE);
 
     // Draw zoomed, player-centered, camera-rotated base terrain map (with dynamic sprint radius)
@@ -1424,8 +2022,8 @@ export function createTactileMinimapController({
       ctx.restore();
     }
 
-    // Subtle GTA-style concentric range ring
-    ctx.strokeStyle = "rgba(250, 204, 21, 0.14)";
+    // Subtle concentric tactical range ring
+    ctx.strokeStyle = palette.rangeRing;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(cx, cy, SIZE * 0.26, 0, Math.PI * 2);
@@ -1437,8 +2035,8 @@ export function createTactileMinimapController({
     const coneHalfAngle = 0.46; // ~26 deg half-FOV
     const coneRadius = SIZE * 0.42;
     const coneGrad = ctx.createRadialGradient(cx, cy, 3, cx, cy, coneRadius);
-    coneGrad.addColorStop(0, "rgba(250, 204, 21, 0.24)");
-    coneGrad.addColorStop(0.65, "rgba(250, 204, 21, 0.08)");
+    coneGrad.addColorStop(0, "rgba(250, 204, 21, 0.22)");
+    coneGrad.addColorStop(0.65, "rgba(250, 204, 21, 0.07)");
     coneGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
     ctx.fillStyle = coneGrad;
     ctx.beginPath();
@@ -1448,13 +2046,15 @@ export function createTactileMinimapController({
     ctx.fill();
 
     // Shared map overlays with magnetic edge clamping on the circular rim
-    const clampRadius = SIZE * 0.5 - 8.5;
+    const clampRadius = SIZE * 0.5 - 10;
     renderMapOverlays(ctx, {
       size: SIZE,
       elapsed,
       isRadar: true,
       radarYaw,
       snapshot,
+      bounds,
+      clampRadius,
       projectPoint: (wx, wz) =>
         worldToRadarPixel(wx, wz, {
           playerPos: pPos,
@@ -1473,12 +2073,16 @@ export function createTactileMinimapController({
         }),
     });
 
-    // Subtle vignette around circular rim for polish & icon legibility
-    const rimGrad = ctx.createRadialGradient(cx, cy, SIZE * 0.34, cx, cy, SIZE * 0.5);
+    // Subtle radial vignette around circular rim for polish & icon legibility
+    const rimGrad = ctx.createRadialGradient(cx, cy, SIZE * 0.31, cx, cy, SIZE * 0.5);
     rimGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
-    rimGrad.addColorStop(1, "rgba(4, 14, 9, 0.42)");
+    rimGrad.addColorStop(0.76, "rgba(6, 12, 20, 0.16)");
+    rimGrad.addColorStop(1, palette.vignetteEdge);
     ctx.fillStyle = rimGrad;
     ctx.fillRect(0, 0, SIZE, SIZE);
+
+    // Inner graduated tactical compass bezel (15° / 45° / cardinal ticks)
+    drawCompassBezel(ctx, { cx, cy, size: SIZE, radarYaw });
 
     // Dynamic sprint radial gradient ring & speed arcs around radar rim
     drawSprintRadialRing(ctx, {
@@ -1489,11 +2093,11 @@ export function createTactileMinimapController({
       intensity: sprintGlow,
     });
 
-    // Rotating cardinal badges (N, S, E, O) orbiting the inner radar border
+    // Rotating cardinal badges (N, S, E, O) orbiting inside the graduated compass bezel
     const cardinals = computeCardinalBadgePositions({
       cx,
       cy,
-      orbit: SIZE * 0.5 - 10,
+      orbit: SIZE * 0.5 - 12.5,
       radarYaw,
     });
     for (let i = 0; i < cardinals.length; i++) {
@@ -1506,6 +2110,7 @@ export function createTactileMinimapController({
 
   function drawFullMap(elapsed, bounds, snapshot) {
     if (!fullCtx || !fullMapOpen) return;
+    const palette = BASE_MAP_PALETTES[mapTheme] || BASE_MAP_PALETTES.tactical;
 
     fullCtx.save();
     fullCtx.scale(dpr, dpr);
@@ -1516,7 +2121,7 @@ export function createTactileMinimapController({
     if (baseCanvas) {
       fullCtx.drawImage(baseCanvas, 0, 0, FULL_MAP_SIZE, FULL_MAP_SIZE);
     } else {
-      fullCtx.fillStyle = "#0b1e14";
+      fullCtx.fillStyle = palette.bgHex;
       fullCtx.fillRect(0, 0, FULL_MAP_SIZE, FULL_MAP_SIZE);
     }
 
@@ -1538,6 +2143,7 @@ export function createTactileMinimapController({
       isRadar: false,
       radarYaw: 0,
       snapshot,
+      bounds,
       projectPoint: projectFull,
       projectRawPoint: projectFull,
     });
@@ -1706,5 +2312,7 @@ export function createTactileMinimapController({
     setRotateWithCamera,
     getLayerFilters: () => ({ ...layerFilters }),
     setLayerFilter,
+    getMapTheme: () => mapTheme,
+    setMapTheme,
   };
 }

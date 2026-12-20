@@ -492,6 +492,14 @@
           <button id="settings-edge-scroll-btn" class="btn-mini">🖱️ Borde RCT: Activado</button>
           <button id="settings-fs-btn" class="btn-mini">⛶ Pantalla Completa</button>
         </div>
+        <div class="settings-joystick-row">
+          <span class="custom-group-label">🕹️ Joystick virtual</span>
+          <div class="custom-chip-row" id="settings-joystick-mode" role="group" aria-label="Visibilidad del joystick virtual">
+            <button type="button" class="custom-chip active" data-joystick-mode="auto" aria-pressed="true" title="Oculto en escritorio, visible en pantallas táctiles">Auto</button>
+            <button type="button" class="custom-chip" data-joystick-mode="show" aria-pressed="false" title="Mostrar siempre el joystick virtual">Mostrar</button>
+            <button type="button" class="custom-chip" data-joystick-mode="hide" aria-pressed="false" title="Ocultar siempre el joystick virtual">Ocultar</button>
+          </div>
+        </div>
       </div>
 
       <div class="group-config-card demo-card" id="demo-tools-card">
@@ -769,30 +777,44 @@
     <span id="joy-hint" class="joy-hint">Mover • Borde = Trotar</span>
   </div>
 
-  <!-- Interactive Tactile Minimap / Top-Right Radar (Tap to Open Full Map of Barrio El Bosque) -->
-  <div id="minimap-widget" class="minimap-widget" aria-label="Radar local de Barrio El Bosque">
-    <div class="minimap-head">
-      <span class="minimap-title">🗺️ El Bosque</span>
-      <div class="minimap-head-actions">
-        <span id="minimap-distance-badge" class="minimap-distance-badge hidden" title="Distancia horizontal al objetivo"></span>
-        <button type="button" id="minimap-toggle-btn" class="minimap-toggle-btn" title="Ocultar radar">✕</button>
+  <!-- Interactive Tactile Minimap / Top-Right Tactical Orbital Radar (Tap to Open Full Map of Barrio El Bosque) -->
+  <div id="minimap-widget" class="minimap-widget" aria-label="Radar orbital táctico de Barrio El Bosque">
+    <div class="radar-orbital-stage">
+      <!-- Collapse / Restore micro-button -->
+      <button type="button" id="minimap-toggle-btn" class="radar-orb-btn radar-toggle-orb" title="Ocultar radar" aria-label="Ocultar radar">✕</button>
+
+      <!-- Upper Arc: Day / Dusk / Night Ambiance Controls -->
+      <div class="radar-arc radar-arc-top" role="group" aria-label="Hora del día">
+        <button type="button" class="radar-orb-btn radar-time-btn is-active" data-time-mode="day" aria-pressed="true" title="Ambiente: Día">☀️</button>
+        <button type="button" class="radar-orb-btn radar-time-btn" data-time-mode="dusk" aria-pressed="false" title="Ambiente: Tarde">🌅</button>
+        <button type="button" class="radar-orb-btn radar-time-btn" data-time-mode="night" aria-pressed="false" title="Ambiente: Noche">🌙</button>
       </div>
-    </div>
-    <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para abrir el mapa completo de El Bosque"></canvas>
-    <div id="minimap-sector-pill" class="minimap-sector-pill" aria-live="polite" title="Calle o sector actual">
-      <span class="minimap-sector-dot" aria-hidden="true"></span>
-      <span id="minimap-sector-name">Parque El Bosque</span>
-    </div>
-    <div class="minimap-rot-controls" aria-label="Orientación del mapa">
-      <button type="button" id="rot-left-btn" class="btn-mini" title="Girar mapa a la izquierda (Q)">⟲</button>
-      <button type="button" id="rot-north-btn" class="btn-mini" title="Alinear Norte arriba">N</button>
-      <button type="button" id="rot-right-btn" class="btn-mini" title="Girar mapa a la derecha (E)">⟳</button>
-    </div>
-    <div class="minimap-legend">
-      <span data-legend-layer="landmarks"><i style="background:#34d399"></i>Hitos</span>
-      <span data-legend-layer="collectibles"><i style="background:#facc15"></i>Tesoros</span>
-      <span data-legend-layer="mission"><i style="background:#f97316"></i>Misión</span>
-      <span data-legend-layer="group"><i style="background:#38bdf8"></i>Grupo</span>
+
+      <!-- Circular Tactical Radar Bezel & Canvas -->
+      <div class="radar-bezel-shell">
+        <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para abrir el mapa completo de El Bosque"></canvas>
+      </div>
+
+      <!-- Lower-Left Arc: Map Rotation & North Align -->
+      <div class="radar-arc radar-arc-bl minimap-rot-controls" role="group" aria-label="Orientación del mapa">
+        <button type="button" id="rot-left-btn" class="radar-orb-btn" title="Girar mapa a la izquierda (Q)">⟲</button>
+        <button type="button" id="rot-north-btn" class="radar-orb-btn radar-orb-north" title="Alinear Norte arriba">N</button>
+        <button type="button" id="rot-right-btn" class="radar-orb-btn" title="Girar mapa a la derecha (E)">⟳</button>
+      </div>
+
+      <!-- Lower-Right Arc: Camera View Modes (Scout / Sat / Vert) -->
+      <div class="radar-arc radar-arc-br" role="group" aria-label="Modos de vista">
+        <button type="button" class="radar-orb-btn radar-view-btn" data-view-mode="scout_cam" aria-pressed="false" title="Vista Scout 3ª persona (V)">Scout</button>
+        <button type="button" class="radar-orb-btn radar-view-btn" data-view-mode="satellite" aria-pressed="false" title="Vista Satelital 90° (M)">Sat</button>
+        <button type="button" class="radar-orb-btn radar-view-btn is-active" data-view-mode="strategy" aria-pressed="true" title="Vista Vertical / Estratégica 3D">Vert</button>
+      </div>
+
+      <!-- Bottom-Center Capsule: Distance + Current Sector -->
+      <div id="minimap-sector-pill" class="minimap-sector-pill" aria-live="polite" title="Distancia al objetivo y sector actual">
+        <span id="minimap-distance-badge" class="minimap-distance-badge hidden" title="Distancia horizontal al objetivo"></span>
+        <span class="minimap-sector-dot" aria-hidden="true"></span>
+        <span id="minimap-sector-name">Parque El Bosque</span>
+      </div>
     </div>
   </div>
 
@@ -805,6 +827,10 @@
           <small>Toca o haz clic en cualquier punto para caminar hasta allí</small>
         </div>
         <div class="fullmap-head-actions">
+          <div class="fullmap-theme-toggle" role="group" aria-label="Tema del mapa">
+            <button type="button" class="fullmap-theme-btn active" data-map-theme="tactical" aria-pressed="true" title="Paleta oscura táctica">Táctico</button>
+            <button type="button" class="fullmap-theme-btn" data-map-theme="classic" aria-pressed="false" title="Paleta verde clásica Scout">Clásico Scout</button>
+          </div>
           <span id="fullmap-distance-badge" class="fullmap-distance-badge hidden" title="Distancia horizontal al objetivo"></span>
           <button type="button" id="fullmap-close-btn" class="btn-mini fullmap-close-btn" title="Cerrar mapa completo (Esc)" aria-label="Cerrar mapa completo">✕</button>
         </div>
