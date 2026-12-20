@@ -5,7 +5,16 @@ import {
   OBSTACLE_HEIGHT_THRESHOLD,
   ROAD_MIN_Y,
 } from "../config/constants.js";
-import { isInCentralPark, isOnBoulevard } from "./geometry.js";
+import {
+  BOULEVARD_END_Z,
+  OKAYAMA_PARK_CENTER,
+  getBoulevardCenterX,
+  isInCentralPark,
+  isInCentralParkResidentialRing,
+  isInAnyNeighborhoodPark,
+  isInChurchLot,
+  isOnBoulevard,
+} from "./geometry.js";
 
 export function pointInTri2D(px, pz, ax, az, bx, bz, cx, cz) {
   const v0x = cx - ax;
@@ -29,18 +38,306 @@ export function pointInTri2D(px, pz, ax, az, bx, bz, cx, cz) {
   return u >= -0.02 && v >= -0.02 && u + v <= 1.02;
 }
 
+// Pure morphological closing for broken single-cell cracks/dips in rasterized streets
+export function healRoadGridGaps(roadGrid, obstacleGrid, parkGrid, groundHeightGrid = null, res = NAV_RES, minRoadY = ROAD_MIN_Y - 0.03) {
+  const copy = new Uint8Array(roadGrid);
+  for (let pass = 0; pass < 2; pass++) {
+    const src = pass === 0 ? copy : new Uint8Array(roadGrid);
+    for (let gz = 1; gz < res - 1; gz++) {
+      for (let gx = 1; gx < res - 1; gx++) {
+        const idx = gz * res + gx;
+        if (src[idx] === 1 || obstacleGrid[idx] === 1 || parkGrid[idx] === 1) continue;
+        if (groundHeightGrid && groundHeightGrid[idx] < minRoadY) continue;
+
+        const n = src[(gz - 1) * res + gx];
+        const s = src[(gz + 1) * res + gx];
+        const w = src[gz * res + (gx - 1)];
+        const e = src[gz * res + (gx + 1)];
+        const nw = src[(gz - 1) * res + (gx - 1)];
+        const ne = src[(gz - 1) * res + (gx + 1)];
+        const sw = src[(gz + 1) * res + (gx - 1)];
+        const se = src[(gz + 1) * res + (gx + 1)];
+        const count8 = n + s + w + e + nw + ne + sw + se;
+
+        if ((n && s) || (w && e) || count8 >= 5) {
+          roadGrid[idx] = 1;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Morphological opening (erosion -> constrained dilation) that detects wide asphalt "lakes"
+ * falsely invading flat urban lots, church atriums, or corner plazas while preserving narrow
+ * linear streets and the wide Boulevard Calle 39 roadway intact.
+ */
+export function pruneAsphaltInvadedLots(
+  roadGrid,
+  recoveredLotGrid,
+  mapCenter,
+  mapSize,
+  res = NAV_RES,
+  erodeRadius = 3
+) {
+  const total = res * res;
+  if (recoveredLotGrid) recoveredLotGrid.fill(0);
+  const core = new Uint8Array(total);
+  const minX = mapCenter ? mapCenter.x - mapSize.x * 0.5 : 0;
+  const minZ = mapCenter ? mapCenter.z - mapSize.z * 0.5 : 0;
+  const hasWorld = Boolean(mapCenter && mapSize && mapSize.x > 0 && mapSize.z > 0);
+
+  // Step 1: Erode roadGrid by erodeRadius (a 7x7 solid road square is wider than any real street or normal 4-way intersection!)
+  for (let gz = erodeRadius; gz < res - erodeRadius; gz++) {
+    const wz = hasWorld ? minZ + (gz / (res - 1)) * mapSize.z : 0;
+    for (let gx = erodeRadius; gx < res - erodeRadius; gx++) {
+      const idx = gz * res + gx;
+      if (roadGrid[idx] !== 1) continue;
+      if (hasWorld) {
+        const wx = minX + (gx / (res - 1)) * mapSize.x;
+        // Never erode Boulevard Calle 39's wide dual-lane roadway
+        if (isOnBoulevard(wx, wz, 0.92)) continue;
+      }
+      let allRoad = true;
+      for (let dz = -erodeRadius; dz <= erodeRadius && allRoad; dz++) {
+        const row = (gz + dz) * res;
+        for (let dx = -erodeRadius; dx <= erodeRadius; dx++) {
+          if (roadGrid[row + gx + dx] !== 1) {
+            allRoad = false;
+            break;
+          }
+        }
+      }
+      if (allRoad) core[idx] = 1;
+    }
+  }
+
+  // Step 2: Dilate blob cores strictly inside roadGrid by (erodeRadius - 1), leaving a clean 1-2 cell perimeter street intact!
+  const dilateR = Math.max(1, erodeRadius - 1);
+  let recoveredCount = 0;
+  for (let gz = 1; gz < res - 1; gz++) {
+    const wz = hasWorld ? minZ + (gz / (res - 1)) * mapSize.z : 0;
+    for (let gx = 1; gx < res - 1; gx++) {
+      const idx = gz * res + gx;
+      if (roadGrid[idx] !== 1) continue;
+      if (hasWorld) {
+        const wx = minX + (gx / (res - 1)) * mapSize.x;
+        if (isOnBoulevard(wx, wz, 0.72)) continue;
+      }
+      let nearCore = false;
+      for (let dz = -dilateR; dz <= dilateR && !nearCore; dz++) {
+        const nz = gz + dz;
+        if (nz < 0 || nz >= res) continue;
+        const row = nz * res;
+        for (let dx = -dilateR; dx <= dilateR; dx++) {
+          const nx = gx + dx;
+          if (nx < 0 || nx >= res) continue;
+          if (core[row + nx] === 1) {
+            nearCore = true;
+            break;
+          }
+        }
+      }
+      if (nearCore) {
+        roadGrid[idx] = 0;
+        if (recoveredLotGrid) recoveredLotGrid[idx] = 1;
+        recoveredCount++;
+      }
+    }
+  }
+  return recoveredCount;
+}
+
+// Synchronize groundHeightGrid into the unified 2-level flat world:
+// Level 1 (lower): Vehicle roads at avgRoadY (~1.122)
+// Level 2 (+3cm flat): ALL sidewalks, residential lots/yards, AND parks at sidewalkY (~1.148)
+export function syncSidewalkHeights(
+  groundHeightGrid,
+  roadGrid,
+  parkGrid,
+  avgRoadY = 1.122,
+  sidewalkY = 1.148,
+  res = NAV_RES,
+  exactOpts = null
+) {
+  const total = res * res;
+  const sampleCurbSignedDist = exactOpts && typeof exactOpts.sampleCurbSignedDist === "function"
+    ? exactOpts.sampleCurbSignedDist
+    : null;
+  const mapCenter = exactOpts && exactOpts.mapCenter;
+  const mapSize = exactOpts && exactOpts.mapSize;
+  const hasExact = Boolean(sampleCurbSignedDist && mapCenter && mapSize && mapSize.x > 0 && mapSize.z > 0);
+  const minX = hasExact ? mapCenter.x - mapSize.x * 0.5 : 0;
+  const minZ = hasExact ? mapCenter.z - mapSize.z * 0.5 : 0;
+
+  for (let idx = 0; idx < total; idx++) {
+    if (hasExact) {
+      const gx = idx % res;
+      const gz = (idx - gx) / res;
+      const wx = minX + (gx / (res - 1)) * mapSize.x;
+      const wz = minZ + (gz / (res - 1)) * mapSize.z;
+      const isPark = Boolean(parkGrid && parkGrid[idx] === 1);
+      groundHeightGrid[idx] = !isPark && sampleCurbSignedDist(wx, wz) < 0 ? avgRoadY : sidewalkY;
+    } else if (roadGrid[idx] === 1 && !(parkGrid && parkGrid[idx] === 1)) {
+      groundHeightGrid[idx] = avgRoadY;
+    } else {
+      groundHeightGrid[idx] = sidewalkY;
+    }
+  }
+}
+
+// Seal tiny enclosed dead-end crevices wedged between houses without blocking streets, parks, or curb sidewalks
+export function sealEnclosedMicroGaps(obstacleGrid, roadGrid, parkGrid, res = NAV_RES) {
+  for (let pass = 0; pass < 2; pass++) {
+    const src = new Uint8Array(obstacleGrid);
+    for (let gz = 1; gz < res - 1; gz++) {
+      for (let gx = 1; gx < res - 1; gx++) {
+        const idx = gz * res + gx;
+        if (src[idx] === 1 || roadGrid[idx] === 1 || parkGrid[idx] === 1) continue;
+
+        // Always keep street-fronting pedestrian sidewalks 100% open & walkable
+        const touchesRoad =
+          roadGrid[(gz - 1) * res + gx] === 1 ||
+          roadGrid[(gz + 1) * res + gx] === 1 ||
+          roadGrid[gz * res + (gx - 1)] === 1 ||
+          roadGrid[gz * res + (gx + 1)] === 1;
+        if (touchesRoad) continue;
+
+        const n = src[(gz - 1) * res + gx];
+        const s = src[(gz + 1) * res + gx];
+        const w = src[gz * res + (gx - 1)];
+        const e = src[gz * res + (gx + 1)];
+        const nw = src[(gz - 1) * res + (gx - 1)];
+        const ne = src[(gz - 1) * res + (gx + 1)];
+        const sw = src[(gz + 1) * res + (gx - 1)];
+        const se = src[(gz + 1) * res + (gx + 1)];
+        const count8 = n + s + w + e + nw + ne + sw + se;
+
+        if ((n && s) || (w && e) || count8 >= 6) {
+          obstacleGrid[idx] = 1;
+        }
+      }
+    }
+  }
+}
+
+// Expand detected tree-cluster park seeds across open park lawns while stopping strictly at streets & GLB buildings
+export function expandParkLawnSeeds(parkGrid, roadGrid, obstacleGrid, res = NAV_RES, passes = 4) {
+  for (let p = 0; p < passes; p++) {
+    const src = new Uint8Array(parkGrid);
+    for (let gz = 1; gz < res - 1; gz++) {
+      for (let gx = 1; gx < res - 1; gx++) {
+        const idx = gz * res + gx;
+        if (src[idx] === 1 || roadGrid[idx] === 1 || obstacleGrid[idx] === 1) continue;
+        if (
+          src[(gz - 1) * res + gx] === 1 ||
+          src[(gz + 1) * res + gx] === 1 ||
+          src[gz * res + (gx - 1)] === 1 ||
+          src[gz * res + (gx + 1)] === 1
+        ) {
+          parkGrid[idx] = 1;
+        }
+      }
+    }
+  }
+}
+
+// Find the largest unobstructed open park clearing east of the Boulevard (Parque Okayama)
+// Uses pole-of-inaccessibility clearance so the landmark NEVER lands on a building or road.
+export function findLargestEastParkCenter(
+  parkGrid,
+  roadGrid,
+  obstacleGrid,
+  mapCenter,
+  mapSize,
+  mapRadius,
+  res = NAV_RES
+) {
+  const minX = mapCenter.x - mapSize.x * 0.5;
+  const minZ = mapCenter.z - mapSize.z * 0.5;
+  const cellSize = mapSize.x / Math.max(1, res - 1);
+  const maxR = mapRadius * 0.90;
+  const maxCheckCells = Math.max(2, Math.ceil(2.4 / cellSize));
+  let best = null;
+
+  for (let gz = 2; gz < res - 2; gz++) {
+    const wz = minZ + (gz / (res - 1)) * mapSize.z;
+    const minEastX = Math.max(1.5, getBoulevardCenterX(wz) + 0.85);
+    for (let gx = 2; gx < res - 2; gx++) {
+      const idx = gz * res + gx;
+      if (parkGrid[idx] !== 1 || roadGrid[idx] === 1 || obstacleGrid[idx] === 1) continue;
+      const wx = minX + (gx / (res - 1)) * mapSize.x;
+      if (wx < minEastX || isInCentralPark(wx, wz)) continue;
+      if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > maxR) continue;
+
+      // Measure exact inscribed clear radius (in cells) free of any obstacle or street
+      let clearCells = 0;
+      for (let r = 1; r <= maxCheckCells; r++) {
+        let ringClear = true;
+        for (let dz = -r; dz <= r && ringClear; dz++) {
+          const nz = gz + dz;
+          if (nz < 1 || nz >= res - 1) {
+            ringClear = false;
+            break;
+          }
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+            if (dx * dx + dz * dz > (r + 0.35) * (r + 0.35)) continue;
+            const nx = gx + dx;
+            if (nx < 1 || nx >= res - 1) {
+              ringClear = false;
+              break;
+            }
+            const nIdx = nz * res + nx;
+            if (obstacleGrid[nIdx] === 1 || roadGrid[nIdx] === 1 || parkGrid[nIdx] !== 1) {
+              ringClear = false;
+              break;
+            }
+          }
+        }
+        if (!ringClear) break;
+        clearCells = r;
+      }
+
+      const clearRadius = (clearCells + 0.5) * cellSize;
+      if (clearRadius >= 0.72 && (!best || clearRadius > best.clearRadius)) {
+        best = {
+          x: wx,
+          z: wz,
+          count: Math.round(Math.PI * clearCells * clearCells),
+          radius: clearRadius,
+          clearRadius,
+        };
+      }
+    }
+  }
+
+  return best;
+}
+
 export function createNavigationSystem(options = {}) {
   let mapCenter = options.mapCenter || new THREE.Vector3();
   let mapSize = options.mapSize || new THREE.Vector3();
   let mapRadius = typeof options.mapRadius === "number" ? options.mapRadius : 21;
   const getMapRadius = typeof options.getMapRadius === "function" ? options.getMapRadius : null;
 
-  // Navigation, road, park & collision grids (O(1) runtime lookups)
+  // Navigation, road, park, recovered-lot & collision grids (O(1) runtime lookups)
   const obstacleGrid = new Uint8Array(NAV_RES * NAV_RES);
   const roadGrid = new Uint8Array(NAV_RES * NAV_RES);
   const parkGrid = new Uint8Array(NAV_RES * NAV_RES);
+  const recoveredLotGrid = new Uint8Array(NAV_RES * NAV_RES);
   const groundHeightGrid = new Float32Array(NAV_RES * NAV_RES);
   let navGridReady = false;
+  let okayamaCenter = null;
+  let exactCurbSampler = null;
+  let exactRoadY = 1.122;
+  let exactSidewalkY = 1.148;
+
+  function setExactSurfaceSampler(sampleFn, roadY = 1.122, sidewalkY = 1.148) {
+    exactCurbSampler = typeof sampleFn === "function" ? sampleFn : null;
+    if (Number.isFinite(roadY)) exactRoadY = roadY;
+    if (Number.isFinite(sidewalkY)) exactSidewalkY = sidewalkY;
+  }
 
   function resolveMapRadius() {
     return getMapRadius ? getMapRadius() : mapRadius;
@@ -66,17 +363,25 @@ export function createNavigationSystem(options = {}) {
     }
   }
 
+  function getCurbSignedDist(wx, wz) {
+    if (!exactCurbSampler) return null;
+    return exactCurbSampler(wx, wz);
+  }
+
   function getNavData() {
     return {
       obstacleGrid,
       roadGrid,
       parkGrid,
+      recoveredLotGrid,
       groundHeightGrid,
       navGridReady,
       navRes: NAV_RES,
       mapCenter,
       mapSize,
       mapRadius: resolveMapRadius(),
+      okayamaCenter,
+      sampleCurbSignedDist: exactCurbSampler,
     };
   }
 
@@ -100,6 +405,7 @@ export function createNavigationSystem(options = {}) {
     obstacleGrid.fill(0);
     roadGrid.fill(0);
     parkGrid.fill(0);
+    recoveredLotGrid.fill(0);
     groundHeightGrid.fill(-1);
 
     if (!(mapSize.x > 0) || !(mapSize.z > 0)) {
@@ -174,9 +480,10 @@ export function createNavigationSystem(options = {}) {
 
         const onBlvd = isOnBoulevard(cx, cz, 0.72);
         const inCentralPark = isInCentralPark(cx, cz);
-        // Keep the Boulevard & Parque El Bosque tree canopies freely walkable underneath!
-        const isObstacle = triMaxY > OBSTACLE_HEIGHT_THRESHOLD && !onBlvd && !inCentralPark;
-        const isRoad = !isObstacle && triMaxY >= ROAD_MIN_Y && !inCentralPark;
+        const inStrippedChurch = isInChurchLot(cx, cz, 0.18);
+        // Keep the Boulevard, Parque El Bosque canopies & stripped old church lot freely walkable without phantom walls!
+        const isObstacle = triMaxY > OBSTACLE_HEIGHT_THRESHOLD && !onBlvd && !inCentralPark && !inStrippedChurch;
+        const isRoad = !isObstacle && triMaxY >= ROAD_MIN_Y && !inCentralPark && !inStrippedChurch;
         const smallTri = maxGx - minGx <= 1 && maxGz - minGz <= 1;
 
         for (let gz = minGz; gz <= maxGz; gz++) {
@@ -210,44 +517,40 @@ export function createNavigationSystem(options = {}) {
           groundHeightGrid[idx] = DEFAULT_GROUND_Y;
         }
 
-        // Guarantee the entire Boulevard corridor + its twin streets are 100% crossable
-        if (isOnBoulevard(wx, wz, 1.05)) {
+        // Guarantee the wide dual-lane Boulevard Calle 39 roadway is 100% open & continuous,
+        // flanked by two normal-width sidewalks outside |x - bx| > 0.65
+        const blvdDx = Math.abs(wx - getBoulevardCenterX(wz));
+        const inBlvdLen = wz > -20.5 && wz < BOULEVARD_END_Z && Math.hypot(wx - mapCenter.x, wz - mapCenter.z) < resolveMapRadius() * 0.946;
+        if (inBlvdLen && blvdDx <= 0.92) {
           obstacleGrid[idx] = 0;
-          if (groundHeightGrid[idx] > 1.24) groundHeightGrid[idx] = 1.18;
+          if (groundHeightGrid[idx] > 1.24) groundHeightGrid[idx] = 1.16;
+          if (blvdDx <= 0.64 && !isInCentralPark(wx, wz)) {
+            roadGrid[idx] = 1;
+            parkGrid[idx] = 0;
+          }
         }
 
-        if (isInCentralPark(wx, wz)) {
+        if (isInAnyNeighborhoodPark(wx, wz)) {
           parkGrid[idx] = 1;
           roadGrid[idx] = 0;
           continue;
         }
-
-        if (isOnBoulevard(wx, wz, 0.8)) continue;
-
-        const cgx = Math.floor((gx / (NAV_RES - 1)) * (COARSE - 1));
-        const cgz = Math.floor((gz / (NAV_RES - 1)) * (COARSE - 1));
-        // Check 3x3 neighborhood of coarse cells for tree clusters
-        let clusterScore = 0;
-        for (let dz = -1; dz <= 1; dz++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const nx = cgx + dx;
-            const nz = cgz + dz;
-            if (nx >= 0 && nx < COARSE && nz >= 0 && nz < COARSE) {
-              clusterScore += treeVertCounts[nz * COARSE + nx];
-            }
-          }
-        }
-        if (clusterScore >= 165) {
-          parkGrid[idx] = 1;
-        }
       }
     }
+
+    // Reclaim wide asphalt "lakes" falsely invading flat lots, church atrium & corner plazas while keeping straight streets intact!
+    pruneAsphaltInvadedLots(roadGrid, recoveredLotGrid, mapCenter, mapSize, NAV_RES, 3);
+
+    healRoadGridGaps(roadGrid, obstacleGrid, parkGrid, groundHeightGrid, NAV_RES, ROAD_MIN_Y - 0.035);
+
+    // Lock Parque Okayama to its authentic Google Maps block (Vía 207 / Av. 66 East / C. 49 / Av. 62)
+    okayamaCenter = { ...OKAYAMA_PARK_CENTER };
 
     navGridReady = true;
   }
 
   function isInAnyPark(wx, wz) {
-    if (isInCentralPark(wx, wz)) return true;
+    if (isInAnyNeighborhoodPark(wx, wz)) return true;
     if (!navGridReady) return false;
     const { gx, gz } = worldToNavGrid(wx, wz);
     if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return false;
@@ -275,6 +578,10 @@ export function createNavigationSystem(options = {}) {
   }
 
   function getWalkableGroundY(wx, wz) {
+    if (exactCurbSampler) {
+      if (isInCentralPark(wx, wz)) return exactSidewalkY;
+      return exactCurbSampler(wx, wz) < 0 ? exactRoadY : exactSidewalkY;
+    }
     if (!navGridReady) return DEFAULT_GROUND_Y;
     const { gx, gz } = worldToNavGrid(wx, wz);
     if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return DEFAULT_GROUND_Y;
@@ -557,6 +864,7 @@ export function createNavigationSystem(options = {}) {
 
   return {
     setMapBounds,
+    setExactSurfaceSampler,
     buildNavigationGrid,
     getNavData,
     worldToNavGrid,
@@ -565,6 +873,7 @@ export function createNavigationSystem(options = {}) {
     isNearRoad,
     isCellWalkable,
     isWalkable,
+    getCurbSignedDist,
     getWalkableGroundY,
     isLotClearForBuilding,
     stampBuildingObstacle,

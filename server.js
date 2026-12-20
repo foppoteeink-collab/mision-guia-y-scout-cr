@@ -1,6 +1,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
 
 function getCliFlagValue(flag) {
   const idx = process.argv.indexOf(flag);
@@ -34,6 +35,10 @@ const MIME_TYPES = {
   ".jpg": "image/jpeg",
   ".woff2": "font/woff2",
   ".obj": "text/plain; charset=utf-8",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".wasm": "application/wasm",
+  ".webp": "image/webp",
 };
 
 // Live Multiplayer Rooms by Group Number: Map<groupNum, { clients: Map<id, res>, players: Map<id, data> }>
@@ -55,6 +60,14 @@ function createDefaultGroupState() {
     communityPoints: 0,
     completedZones: [],
     completedEvents: [],
+    completedLandmarks: [],
+    collectedSecrets: [],
+    patrolScores: {
+      aguilas: 0,
+      jaguares: 0,
+      quetzales: 0,
+      tucanes: 0,
+    },
     eventCooldowns: {},
     completedBranchMissions: [],
     groupMissionProgress: {},
@@ -240,10 +253,29 @@ function mergeGroupState(groupNum, payload) {
 
   current.completedZones = unionStrings(current.completedZones, incoming.completedZones);
   current.completedEvents = unionStrings(current.completedEvents, incoming.completedEvents);
+  current.completedLandmarks = unionStrings(current.completedLandmarks, incoming.completedLandmarks);
+  current.collectedSecrets = unionStrings(current.collectedSecrets, incoming.collectedSecrets);
   current.completedBranchMissions = unionStrings(
     current.completedBranchMissions,
     incoming.completedBranchMissions
   );
+
+  // Patrol leaderboard scores (additive deltas or monotonic max)
+  current.patrolScores = current.patrolScores || { aguilas: 0, jaguares: 0, quetzales: 0, tucanes: 0 };
+  const validPatrols = new Set(["aguilas", "jaguares", "quetzales", "tucanes"]);
+  if (payload.patrolPointsDelta && typeof payload.patrolPointsDelta === "object") {
+    for (const [pId, delta] of Object.entries(payload.patrolPointsDelta)) {
+      if (!validPatrols.has(pId)) continue;
+      const d = Math.max(0, Math.round(Number(delta) || 0));
+      if (d > 0) current.patrolScores[pId] = (current.patrolScores[pId] || 0) + d;
+    }
+  } else if (incoming.patrolScores && typeof incoming.patrolScores === "object") {
+    for (const [pId, pts] of Object.entries(incoming.patrolScores)) {
+      if (!validPatrols.has(pId)) continue;
+      const n = Math.max(0, Math.round(Number(pts) || 0));
+      current.patrolScores[pId] = Math.max(current.patrolScores[pId] || 0, n);
+    }
+  }
 
   // Event cooldowns (keep latest timestamp per event, or clear in Demo Mode)
   if (payload.clearCooldowns) {
@@ -371,9 +403,18 @@ function mergeGroupState(groupNum, payload) {
 function getRoom(groupNum) {
   const key = normalizeGroupId(groupNum);
   if (!rooms.has(key)) {
-    rooms.set(key, { clients: new Map(), players: new Map() });
+    rooms.set(key, { clients: new Map(), players: new Map(), chatHistory: [] });
   }
   return rooms.get(key);
+}
+
+function appendRoomChat(groupNum, entry) {
+  const room = getRoom(groupNum);
+  room.chatHistory.push(entry);
+  if (room.chatHistory.length > 30) {
+    room.chatHistory.shift();
+  }
+  return entry;
 }
 
 function broadcast(groupNum, eventName, payload) {
@@ -462,6 +503,7 @@ const server = http.createServer((req, res) => {
         state: sanitizeStateForClient(sharedState),
       })}\n\n`
     );
+    res.write(`event: chat_history\ndata: ${JSON.stringify(room.chatHistory || [])}\n\n`);
     room.clients.set(clientId, res);
 
     req.on("close", () => {
@@ -670,8 +712,17 @@ const server = http.createServer((req, res) => {
         id: data.id,
         name: String(data.name || "Scout").slice(0, 24),
         branch: data.branch || "tropa",
+        patrol: ["aguilas", "jaguares", "quetzales", "tucanes"].includes(data.patrol) ? data.patrol : "aguilas",
         avatarType: data.avatarType === "guia" ? "guia" : "scout",
         role: data.role === "dirigente" ? "dirigente" : "joven",
+        avatarCustom: data.avatarCustom && typeof data.avatarCustom === "object" ? {
+          uniformStyle: String(data.avatarCustom.uniformStyle || "rama").slice(0, 16),
+          headgear: String(data.avatarCustom.headgear || "default").slice(0, 16),
+          accessory: String(data.avatarCustom.accessory || "ninguno").slice(0, 16),
+          packColor: String(data.avatarCustom.packColor || "oliva").slice(0, 16),
+          showSash: data.avatarCustom.showSash !== false,
+          badgeCount: Math.max(0, Math.min(12, Math.round(Number(data.avatarCustom.badgeCount) || 0))),
+        } : null,
         x: Number(data.x) || 0,
         y: Number(data.y) || 1.05,
         z: Number(data.z) || 0,
@@ -694,15 +745,59 @@ const server = http.createServer((req, res) => {
         return;
       }
       const groupNum = normalizeGroupId(data.group);
-      broadcast(groupNum, "signal", {
+      const sigPayload = {
+        id: `sig_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         fromId: data.id,
         name: String(data.name || "Scout").slice(0, 24),
-        text: String(data.text).slice(0, 120),
-        x: Number(data.x) || 0,
-        z: Number(data.z) || 0,
+        patrol: String(data.patrol || "aguilas").slice(0, 16),
+        kind: "alert",
+        text: String(data.text).slice(0, 140),
+        x: Number.isFinite(Number(data.x)) ? Number(data.x) : null,
+        z: Number.isFinite(Number(data.z)) ? Number(data.z) : null,
         ts: Date.now(),
-      });
-      sendJson(res, 200, { ok: true });
+      };
+      appendRoomChat(groupNum, sigPayload);
+      broadcast(groupNum, "signal", sigPayload);
+      broadcast(groupNum, "chat", sigPayload);
+      sendJson(res, 200, { ok: true, message: sigPayload });
+    });
+    return;
+  }
+
+  // --- LIVE GROUP QUICK-CHAT & MAP PING ---
+  if (pathname === "/api/chat" && req.method === "POST") {
+    readJsonBody(req, (data, err) => {
+      if (err || !data || !data.text) {
+        sendJson(res, 400, { ok: false, error: err || "Missing text" });
+        return;
+      }
+      const text = String(data.text).trim().slice(0, 140);
+      if (!text) {
+        sendJson(res, 400, { ok: false, error: "Empty message" });
+        return;
+      }
+      const groupNum = normalizeGroupId(data.group);
+      const hasCoords =
+        data.x !== null &&
+        data.x !== undefined &&
+        data.z !== null &&
+        data.z !== undefined &&
+        Number.isFinite(Number(data.x)) &&
+        Number.isFinite(Number(data.z));
+      const msg = {
+        id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        fromId: data.id || null,
+        name: String(data.name || "Scout").slice(0, 24),
+        patrol: String(data.patrol || "aguilas").slice(0, 16),
+        kind: ["chat", "alert", "discovery", "ping"].includes(data.kind) ? data.kind : "chat",
+        text,
+        x: hasCoords ? Number(data.x) : null,
+        z: hasCoords ? Number(data.z) : null,
+        ts: Date.now(),
+      };
+      appendRoomChat(groupNum, msg);
+      broadcast(groupNum, "chat", msg);
+      sendJson(res, 200, { ok: true, message: msg });
     });
     return;
   }
@@ -711,6 +806,62 @@ const server = http.createServer((req, res) => {
   if (pathname.startsWith("/api/")) {
     sendJson(res, 404, { ok: false, error: "API route not found" });
     return;
+  }
+
+  // --- FAST PRE-GZIPPED & ETAG-CACHED GLB ASSET ROUTE (BOTH DEV & PROD) ---
+  if (req.method === "GET" && /^\/assets\/[a-zA-Z0-9._-]+\.glb$/i.test(pathname)) {
+    const fileName = path.basename(pathname);
+    const candidates = [
+      path.join(ROOT, "public", "assets", fileName),
+      path.join(ROOT, "dist", "assets", fileName),
+    ];
+    const resolvedGlb = candidates.find((p) => fs.existsSync(p));
+    if (resolvedGlb) {
+      try {
+        const stat = fs.statSync(resolvedGlb);
+        const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+        if (req.headers["if-none-match"] === etag) {
+          res.writeHead(304, {
+            ETag: etag,
+            "Cache-Control": "public, max-age=3600",
+          });
+          res.end();
+          return;
+        }
+        const acceptEncoding = String(req.headers["accept-encoding"] || "");
+        const wantsGzip = /\bgzip\b/i.test(acceptEncoding);
+        if (!global.__glbAssetCache) global.__glbAssetCache = new Map();
+        let entry = global.__glbAssetCache.get(resolvedGlb);
+        if (!entry || entry.etag !== etag) {
+          const rawBuf = fs.readFileSync(resolvedGlb);
+          const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
+          entry = { etag, rawBuf, gzBuf };
+          global.__glbAssetCache.set(resolvedGlb, entry);
+        }
+        if (wantsGzip) {
+          res.writeHead(200, {
+            "Content-Type": "model/gltf-binary",
+            "Content-Encoding": "gzip",
+            "Content-Length": entry.gzBuf.length,
+            Vary: "Accept-Encoding",
+            ETag: etag,
+            "Cache-Control": "public, max-age=3600",
+          });
+          res.end(entry.gzBuf);
+        } else {
+          res.writeHead(200, {
+            "Content-Type": "model/gltf-binary",
+            "Content-Length": entry.rawBuf.length,
+            ETag: etag,
+            "Cache-Control": "public, max-age=3600",
+          });
+          res.end(entry.rawBuf);
+        }
+        return;
+      } catch {
+        // Fall through to standard middleware/static handler
+      }
+    }
   }
 
   // --- DEV MODE: VITE MIDDLEWARE ---
@@ -776,6 +927,29 @@ const server = http.createServer((req, res) => {
     const ext = path.extname(filePath).toLowerCase();
     const mime = MIME_TYPES[ext] || "application/octet-stream";
     const cacheHeader = ext === ".obj" ? "public, max-age=86400" : "no-cache";
+    const acceptEncoding = String(req.headers["accept-encoding"] || "");
+    const compressible =
+      stat.size > 1024 &&
+      (ext === ".js" ||
+        ext === ".mjs" ||
+        ext === ".css" ||
+        ext === ".html" ||
+        ext === ".json" ||
+        ext === ".svg" ||
+        ext === ".glb" ||
+        ext === ".gltf" ||
+        ext === ".wasm");
+    if (compressible && /\bgzip\b/i.test(acceptEncoding)) {
+      res.writeHead(200, {
+        "Content-Type": mime,
+        "Content-Encoding": "gzip",
+        Vary: "Accept-Encoding",
+        "Cache-Control": cacheHeader,
+      });
+      const gz = zlib.createGzip({ level: 6 });
+      fs.createReadStream(filePath).on("error", () => res.end()).pipe(gz).pipe(res);
+      return;
+    }
     res.writeHead(200, {
       "Content-Type": mime,
       "Content-Length": stat.size,
@@ -792,6 +966,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        allowedHosts: true,
       },
       appType: "spa",
     });

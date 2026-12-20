@@ -38,7 +38,8 @@ export const rt = {
   scarfMesh: null,
   scarfBorderMesh: null,
   activePath: [],
-  labelDisplayMode: "compact", // "compact" | "hidden" | "normal"
+  labelDisplayMode: "compact", // "compact" | "hidden" (independent game labels switch)
+  showSatelliteLabels: true, // independent Google Maps streets & places switch (Satellite view)
   activeBitacoraFilter: "all",
   timeOfDayMode: "day", // "day" | "dusk" | "night"
   minigames: null,
@@ -60,6 +61,17 @@ export const rt = {
   minigameSprinting: false,
   enterMinigameArena: null,
   exitMinigameArena: null,
+  viewMode: "strategy", // "strategy" | "scout_cam"
+  isSoftwareGl: false,
+  fireworks: null,
+  baseCampGroup: null,
+  celebrate: null,
+  exploration: null,
+  minimap: null,
+  chatMessages: [],
+  unreadChatCount: 0,
+  chatDrawerOpen: false,
+  activeMapPings: [],
 };
 
 // Shared collections / vectors (stable references)
@@ -118,6 +130,10 @@ export const isWalkable = (wx, wz, clearance = 0) => {
     );
   }
   return nav.isWalkable(wx, wz, clearance);
+};
+export const getCurbSignedDist = (wx, wz) => {
+  if (rt.inMinigameArena) return 1.0;
+  return nav && typeof nav.getCurbSignedDist === "function" ? nav.getCurbSignedDist(wx, wz) : null;
 };
 export const getWalkableGroundY = (wx, wz) => {
   if (rt.inMinigameArena && rt.arenaBounds) {

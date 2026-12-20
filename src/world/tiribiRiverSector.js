@@ -1,0 +1,1684 @@
+import * as THREE from "three";
+import { NAV_RES } from "../config/constants.js";
+import {
+  ARPOZA_PARK_CENTER,
+  AV66B_POCKET_CENTER,
+  AV68_SLOPE,
+  AV68_BOULEVARD_JUNCTION,
+  BOSQUE_TRES_PARK_CENTER,
+  BOULEVARD_END_ENTRANCE_HALF_WIDTH,
+  RIO_TIRIBI_HALF_WIDTH,
+  RIO_TIRIBI_POLYLINE,
+  RUTA_207_HALF_WIDTH,
+  SAUCITOS_PARK_CENTER,
+  createSeededRng,
+  getAv68CenterZ,
+  getRioTiribiCenterZ,
+  getRuta207SectorCenterX,
+} from "./geometry.js";
+import { createHeroNativeTree } from "./costaRicanFlora.js";
+
+// =========================================================================
+// SUNKEN RÍO TIRIBÍ CANYON, CORREDOR BIOLÓGICO, END-OF-BULEVAR C. 39 PLAZA
+// (EXACT MATCH TO STREET VIEW 6.33.07), ENLARGED PERI • SAN ANTONIO +
+// NEIGHBORING HOUSES, PARQUE CLAVELONES & OPEN CANYON PARQUE LOS SAUCITOS
+// =========================================================================
+
+const CANYON_DEPTH = 0.50; // River surface sits far below street/sidewalk level!
+
+const TIRIBI_WATER_VERTEX = `
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const TIRIBI_WATER_FRAGMENT = `
+  uniform float uTime;
+  uniform vec3 uDeepColor;
+  uniform vec3 uShallowColor;
+  uniform vec3 uFoamColor;
+  uniform vec3 uSkyReflectColor;
+  uniform vec3 uSunGlintColor;
+  uniform vec3 uSunDir;
+  uniform float uShimmerStrength;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  void main() {
+    float bankDist = abs(vUv.y - 0.5) * 2.0; // 0 center -> 1 shore
+    float flowU = vUv.x * 16.0 - uTime * 0.72;
+    float ripA = noise2(vec2(flowU * 1.4, vUv.y * 9.0 + uTime * 0.14));
+    float ripB = noise2(vec2(flowU * 2.8 - uTime * 0.25, vUv.y * 16.0 - uTime * 0.11));
+    float ripple = ripA * 0.58 + ripB * 0.42;
+
+    float depthMix = smoothstep(0.16, 0.92, bankDist);
+    vec3 col = mix(uDeepColor, uShallowColor, depthMix * 0.85 + ripple * 0.20);
+
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 2.4);
+    col = mix(col, uSkyReflectColor, fresnel * 0.40);
+
+    vec3 halfVec = normalize(uSunDir + viewDir);
+    float spec = pow(max(dot(normalize(vec3((ripA - 0.5) * 0.35, 1.0, (ripB - 0.5) * 0.35)), halfVec), 0.0), 34.0);
+    col += uSunGlintColor * spec * uShimmerStrength * (0.65 + 0.35 * ripple);
+
+    float foamLine = smoothstep(0.76, 0.96, bankDist + (ripple - 0.5) * 0.18);
+    float streak = smoothstep(0.73, 0.91, noise2(vec2(flowU * 3.1, vUv.y * 12.0)));
+    col = mix(col, uFoamColor, foamLine * 0.48 + streak * 0.16);
+
+    float edgeAlpha = 1.0 - smoothstep(0.88, 1.0, bankDist);
+    gl_FragColor = vec4(col, 0.92 * edgeAlpha);
+  }
+`;
+
+// --- PROCEDURAL CANVAS TEXTURES ---
+
+function createSuperheroMuralTexture() {
+  if (typeof document === "undefined") return null;
+  const W = 1024;
+  const H = 384;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d");
+
+  // Main blue upper & full comic facade matching Street View 6.33.07 ("Super Hungry"!)
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, "#1e3a8a");
+  bg.addColorStop(0.55, "#1d4ed8");
+  bg.addColorStop(1, "#312e81");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Warm fiery comic mural wash along ground floor
+  const bgLow = ctx.createLinearGradient(0, H * 0.42, W, H);
+  bgLow.addColorStop(0, "#1e293b");
+  bgLow.addColorStop(0.28, "#b91c1c");
+  bgLow.addColorStop(0.55, "#ea580c");
+  bgLow.addColorStop(1, "#1e3a8a");
+  ctx.fillStyle = bgLow;
+  ctx.fillRect(0, H * 0.44, W, H * 0.56);
+
+  // Dynamic starburst rays
+  const bx = W * 0.46;
+  const by = H * 0.65;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, H * 0.44, W, H * 0.56);
+  ctx.clip();
+  for (let i = 0; i < 20; i++) {
+    const a0 = (i / 20) * Math.PI * 2;
+    const a1 = a0 + 0.14;
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + Math.cos(a0) * 620, by + Math.sin(a0) * 340);
+    ctx.lineTo(bx + Math.cos(a1) * 620, by + Math.sin(a1) * 340);
+    ctx.closePath();
+    ctx.fillStyle = i % 2 === 0 ? "rgba(250, 204, 21, 0.28)" : "rgba(255, 255, 255, 0.12)";
+    ctx.fill();
+  }
+
+  // Far-left green superhero fist panel
+  ctx.fillStyle = "#15803d";
+  ctx.beginPath();
+  ctx.arc(78, 322, 62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath();
+  ctx.arc(165, 290, 28, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Red & blue caped hero (left-center)
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.moveTo(285, 210);
+  ctx.lineTo(385, 195);
+  ctx.lineTo(445, 360);
+  ctx.lineTo(240, 365);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#2563eb";
+  ctx.beginPath();
+  ctx.ellipse(342, 268, 42, 68, -0.14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#fde68a";
+  ctx.beginPath();
+  ctx.arc(336, 198, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath();
+  ctx.moveTo(342, 240);
+  ctx.lineTo(366, 258);
+  ctx.lineTo(342, 282);
+  ctx.lineTo(318, 258);
+  ctx.closePath();
+  ctx.fill();
+
+  // Golden spiked energy hero leaping above
+  ctx.fillStyle = "#facc15";
+  for (let s = -2; s <= 2; s++) {
+    ctx.beginPath();
+    ctx.moveTo(476 + s * 10, 152);
+    ctx.lineTo(468 + s * 14, 194);
+    ctx.lineTo(486 + s * 12, 192);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = "#ea580c";
+  ctx.beginPath();
+  ctx.ellipse(478, 248, 28, 52, 0.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Dark-caped guardian hero (center-right)
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.moveTo(575, 206);
+  ctx.lineTo(715, 208);
+  ctx.lineTo(758, 365);
+  ctx.lineTo(548, 368);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#334155";
+  ctx.beginPath();
+  ctx.ellipse(642, 268, 36, 62, 0.08, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath();
+  ctx.ellipse(642, 250, 22, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Red/white/blue shield hero (right)
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.arc(822, 282, 42, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#f8fafc";
+  ctx.beginPath();
+  ctx.arc(822, 282, 28, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#1d4ed8";
+  ctx.beginPath();
+  ctx.arc(822, 282, 15, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#dc2626";
+  ctx.fillRect(892, 225, 86, 132);
+  ctx.restore();
+
+  // Upper 2nd-story dark-framed windows
+  ctx.fillStyle = "#0b1120";
+  ctx.fillRect(0, H * 0.42, W, 16);
+  for (let i = 0; i < 6; i++) {
+    const wx = 34 + i * 162;
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(wx, 34, 126, 92);
+    ctx.fillStyle = "#bae6fd";
+    ctx.globalAlpha = 0.42;
+    ctx.fillRect(wx + 8, 42, 50, 76);
+    ctx.fillRect(wx + 66, 42, 50, 76);
+    ctx.globalAlpha = 1.0;
+  }
+
+  // Black awning signboards reading SUPER HUNGRY
+  ctx.fillStyle = "#0b1120";
+  ctx.fillRect(36, H * 0.42, 210, 38);
+  ctx.fillRect(512, H * 0.42, 228, 38);
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 22px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("SUPER HUNGRY", 141, H * 0.42 + 19);
+  ctx.fillText("SUPER HUNGRY", 626, H * 0.42 + 19);
+
+  // Dark awning roof trim
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, 0, W, 14);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createBlueBackFenceTexture() {
+  if (typeof document === "undefined") return null;
+  const W = 512;
+  const H = 192;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d");
+
+  ctx.fillStyle = "#1d4ed8";
+  ctx.fillRect(0, 0, W, H);
+  // Corrugated metal ribs
+  for (let x = 0; x < W; x += 14) {
+    ctx.fillStyle = "rgba(15,23,42,0.22)";
+    ctx.fillRect(x, 0, 3, H);
+    ctx.fillStyle = "rgba(147,197,253,0.16)";
+    ctx.fillRect(x + 3, 0, 2, H);
+  }
+  // Cute painted mascot circles + SUPER HUNGRY lettering
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.arc(82, 108, 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#f8fafc";
+  ctx.beginPath();
+  ctx.arc(82, 108, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#facc15";
+  ctx.beginPath();
+  ctx.arc(178, 96, 26, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 36px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("SUPER HUNGRY", 358, 96);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createOrangeCornerWallTexture() {
+  if (typeof document === "undefined") return null;
+  const W = 512;
+  const H = 256;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d");
+
+  // Golden-yellow stucco field with bold burnt-orange pilasters (Street View 6.33.07 right side!)
+  ctx.fillStyle = "#f59e0b";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#fbbf24";
+  ctx.fillRect(20, 22, W - 40, H - 38);
+
+  ctx.fillStyle = "#ea580c";
+  ctx.fillRect(0, 0, W, 22);
+  ctx.fillRect(0, H - 22, W, 22);
+  ctx.fillRect(0, 0, 24, H);
+  ctx.fillRect(W * 0.34, 0, 26, H);
+  ctx.fillRect(W * 0.68, 0, 26, H);
+  ctx.fillRect(W - 24, 0, 24, H);
+
+  // Upper decorative oval clerestory lattice cutouts
+  for (const ox of [96, 262, 424]) {
+    ctx.fillStyle = "#334155";
+    ctx.beginPath();
+    ctx.ellipse(ox, 58, 48, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fde68a";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
+  // Lower dark wrought-iron ornate security grilles in all 3 bays
+  for (const gx of [36, 208, 376]) {
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(gx, 108, 114, 106);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 3;
+    for (let x = gx + 12; x < gx + 110; x += 18) {
+      ctx.beginPath();
+      ctx.moveTo(x, 108);
+      ctx.lineTo(x, 214);
+      ctx.stroke();
+    }
+    for (let y = 128; y <= 200; y += 22) {
+      ctx.beginPath();
+      ctx.moveTo(gx, y);
+      ctx.lineTo(gx + 114, y);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createRibbedTerracottaRoofTexture() {
+  if (typeof document === "undefined") return null;
+  const W = 256;
+  const H = 256;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d");
+
+  ctx.fillStyle = "#d95b2b";
+  ctx.fillRect(0, 0, W, H);
+  for (let x = 0; x < W; x += 16) {
+    ctx.fillStyle = "rgba(124, 45, 18, 0.35)";
+    ctx.fillRect(x, 0, 3, H);
+    ctx.fillStyle = "rgba(254, 215, 170, 0.24)";
+    ctx.fillRect(x + 3, 0, 4, H);
+  }
+  for (let y = 0; y < H; y += 64) {
+    ctx.fillStyle = "rgba(67, 20, 7, 0.26)";
+    ctx.fillRect(0, y, W, 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 5);
+  return tex;
+}
+
+function createSignTexture(title, subtitle = "", bg = "#15803d", fg = "#ffffff", border = "#fde047") {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 160;
+  const ctx = c.getContext("2d");
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, 492, 140);
+
+  ctx.fillStyle = fg;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (subtitle) {
+    ctx.font = "bold 40px system-ui, sans-serif";
+    ctx.fillText(title, 256, 62);
+    ctx.font = "600 26px system-ui, sans-serif";
+    ctx.fillStyle = border;
+    ctx.fillText(subtitle, 256, 112);
+  } else {
+    ctx.font = "bold 44px system-ui, sans-serif";
+    ctx.fillText(title, 256, 82);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createAltoSignTexture() {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, 128, 128);
+
+  const cx = 64;
+  const cy = 64;
+  const r = 56;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = "#dc2626";
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = "#f8fafc";
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 36px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("ALTO", cx, cy + 2);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// --- GEOMETRY HELPERS ---
+
+function buildChainLinkFenceSpan(group, x0, z0, x1, z1, baseY, height = 0.24, postMat, meshMat) {
+  const len = Math.hypot(x1 - x0, z1 - z0);
+  if (len < 0.08) return;
+  const ang = Math.atan2(x1 - x0, z1 - z0);
+
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(len, height), meshMat);
+  panel.position.set((x0 + x1) * 0.5, baseY + height * 0.5, (z0 + z1) * 0.5);
+  panel.rotation.y = ang + Math.PI * 0.5;
+  group.add(panel);
+
+  const topRail = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, len, 6), postMat);
+  topRail.rotation.z = Math.PI * 0.5;
+  topRail.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+  topRail.position.set((x0 + x1) * 0.5, baseY + height, (z0 + z1) * 0.5);
+  group.add(topRail);
+
+  const posts = Math.max(2, Math.round(len / 0.52) + 1);
+  for (let i = 0; i < posts; i++) {
+    const t = posts === 1 ? 0.5 : i / (posts - 1);
+    const px = THREE.MathUtils.lerp(x0, x1, t);
+    const pz = THREE.MathUtils.lerp(z0, z1, t);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, height + 0.03, 6), postMat);
+    post.position.set(px, baseY + (height + 0.03) * 0.5, pz);
+    post.castShadow = true;
+    group.add(post);
+  }
+}
+
+function buildLowTimberOverlookRail(group, ptsXZ, baseY, timberMat) {
+  const curvePts = ptsXZ.map(([x, z]) => new THREE.Vector3(x, baseY + 0.145, z));
+  const curve = new THREE.CatmullRomCurve3(curvePts);
+  const topTube = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.018, 6, false), timberMat);
+  topTube.castShadow = true;
+  group.add(topTube);
+
+  for (let i = 0; i <= 5; i++) {
+    const p = curve.getPoint(i / 5);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.020, 0.16, 6), timberMat);
+    post.position.set(p.x, baseY + 0.08, p.z);
+    post.castShadow = true;
+    group.add(post);
+  }
+}
+
+function buildCanyonStaircase(group, x, topZ, bottomZ, topY, bottomY, width, stoneMat, timberMat) {
+  const steps = 10;
+  const dz = bottomZ - topZ;
+  const dy = bottomY - topY;
+  const stepD = Math.abs(dz) / steps;
+  const stepH = Math.abs(dy) / steps + 0.02;
+
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps;
+    const sz = THREE.MathUtils.lerp(topZ, bottomZ, t);
+    const sy = THREE.MathUtils.lerp(topY, bottomY, t);
+    const tread = new THREE.Mesh(new THREE.BoxGeometry(width, stepH, stepD * 1.18), stoneMat);
+    tread.position.set(x, sy - stepH * 0.3, sz);
+    tread.castShadow = true;
+    tread.receiveShadow = true;
+    group.add(tread);
+  }
+
+  // Sloped timber safety handrail along each side of the canyon stairs
+  const slopeLen = Math.hypot(dz, dy);
+  const slopeAng = Math.atan2(-dy, dz);
+  for (const sx of [-width * 0.52, width * 0.52]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, slopeLen), timberMat);
+    rail.position.set(x + sx, (topY + bottomY) * 0.5 + 0.16, (topZ + bottomZ) * 0.5);
+    rail.rotation.x = slopeAng;
+    group.add(rail);
+    for (const pIdx of [0, 0.5, 1]) {
+      const pz = THREE.MathUtils.lerp(topZ, bottomZ, pIdx);
+      const py = THREE.MathUtils.lerp(topY, bottomY, pIdx);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.18, 6), timberMat);
+      post.position.set(x + sx, py + 0.08, pz);
+      group.add(post);
+    }
+  }
+}
+
+function buildSimpleParkedCar(colorHex, baseY, x, z, rotY) {
+  const car = new THREE.Group();
+  car.position.set(x, baseY, z);
+  car.rotation.y = rotY;
+  const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.35 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.6 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
+
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.11, 0.20), bodyMat);
+  chassis.position.y = 0.085;
+  chassis.castShadow = true;
+  car.add(chassis);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.085, 0.18), glassMat);
+  cabin.position.set(-0.02, 0.175, 0);
+  cabin.castShadow = true;
+  car.add(cabin);
+
+  for (const wx of [-0.13, 0.13]) {
+    for (const wz of [-0.095, 0.095]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.03, 10), wheelMat);
+      w.rotation.x = Math.PI * 0.5;
+      w.position.set(wx, 0.04, wz);
+      car.add(w);
+    }
+  }
+  return car;
+}
+
+function buildCostaRicanHouse(group, x, z, baseY, w, d, h, wallHex, roofHex, rotY = 0) {
+  const house = new THREE.Group();
+  house.position.set(x, baseY, z);
+  house.rotation.y = rotY;
+
+  const wallMat = new THREE.MeshStandardMaterial({ color: wallHex, roughness: 0.86, metalness: 0.02 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.72, metalness: 0.16 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  body.position.y = h * 0.5;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  house.add(body);
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.06, d + 0.08), roofMat);
+  roof.position.y = h + 0.03;
+  roof.castShadow = true;
+  roof.receiveShadow = true;
+  house.add(roof);
+
+  // Subtle front window & door detail
+  const door = new THREE.Mesh(new THREE.BoxGeometry(w * 0.22, h * 0.58, 0.02), trimMat);
+  door.position.set(-w * 0.18, h * 0.29, -d * 0.5 - 0.005);
+  house.add(door);
+
+  const win = new THREE.Mesh(new THREE.BoxGeometry(w * 0.28, h * 0.30, 0.02), trimMat);
+  win.position.set(w * 0.20, h * 0.52, -d * 0.5 - 0.005);
+  house.add(win);
+
+  group.add(house);
+}
+
+/**
+ * Builds the deeply sunken Río Tiribí canyon + lush continuous Corredor Biológico,
+ * concrete bridges with deep piers, exact end-of-Bulevar C. 39 dead-end plaza (Street View 6.33.07),
+ * enlarged Peri • San Antonio supermarket + neighboring houses, Parque Clavelones,
+ * and open fence-free Parque Los Saucitos canyon overlook with stairs to the river.
+ */
+export function createTiribiRiverSector({
+  scene,
+  avgRoadY = 1.122,
+  sidewalkY = 1.148,
+  nav = null,
+}) {
+  const root = new THREE.Group();
+  root.name = "tiribiRiverSector";
+  const rng = createSeededRng(20261218);
+
+  const waterY = avgRoadY - CANYON_DEPTH;
+  const bedY = waterY - 0.14;
+
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xc2beb4, roughness: 0.90, metalness: 0.02 });
+  const darkConcreteMat = new THREE.MeshStandardMaterial({ color: 0x6f6e67, roughness: 0.94, metalness: 0.02 });
+  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.86, metalness: 0.04 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.45, metalness: 0.65 });
+  const yellowCurbMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.48, metalness: 0.08 });
+  const yellowRailMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.25 });
+  const greenBenchMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65, metalness: 0.1 });
+  const timberMat = new THREE.MeshStandardMaterial({ color: 0x7c4d29, roughness: 0.88, metalness: 0.02 });
+  const stoneStairMat = new THREE.MeshStandardMaterial({ color: 0xa69f91, roughness: 0.92 });
+  const fenceMeshMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.55,
+    metalness: 0.55,
+    transparent: true,
+    opacity: 0.32,
+    side: THREE.DoubleSide,
+  });
+
+  // ------------------------------------------------------------------
+  // 1) DEEP SCULPTED 3D RÍO TIRIBÍ CANYON GORGE & REFLECTIVE WATER
+  // ------------------------------------------------------------------
+  const waterPts = RIO_TIRIBI_POLYLINE.map(([x, z]) => new THREE.Vector3(x, waterY, z));
+  const riverCurve = new THREE.CatmullRomCurve3(waterPts);
+  const segsU = 112;
+  const up = new THREE.Vector3(0, 1, 0);
+
+  // 1a) Sculpted earthen/rocky/mossy canyon trough plunging smoothly from sidewalkY down to bedY!
+  // Cross-section profile [offsetFromCenter, heightY, r, g, b]
+  const profile = [
+    [-0.78, sidewalkY - 0.020, 0.16, 0.32, 0.12], // Tucked under north green rim
+    [-0.56, sidewalkY - 0.025, 0.20, 0.28, 0.13], // Steep north upper ledge
+    [-0.44, waterY + 0.08,     0.24, 0.20, 0.13], // North canyon earthen/rock cliff wall
+    [-0.28, bedY + 0.02,       0.12, 0.16, 0.12], // Wet dark shore shelf
+    [ 0.00, bedY,              0.08, 0.14, 0.12], // Deep riverbed center
+    [ 0.28, bedY + 0.02,       0.12, 0.16, 0.12], // South wet dark shore shelf
+    [ 0.44, waterY + 0.08,     0.24, 0.20, 0.13], // South canyon earthen/rock cliff wall
+    [ 0.56, sidewalkY - 0.025, 0.20, 0.28, 0.13], // Steep south upper ledge
+    [ 0.78, sidewalkY - 0.020, 0.16, 0.32, 0.12], // Tucked under south green rim
+  ];
+  const profN = profile.length;
+  const cPos = new Float32Array((segsU + 1) * profN * 3);
+  const cCol = new Float32Array((segsU + 1) * profN * 3);
+  const cIdx = [];
+
+  for (let ui = 0; ui <= segsU; ui++) {
+    const u = ui / segsU;
+    const p = riverCurve.getPoint(u);
+    const tangent = riverCurve.getTangent(u).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const mottle = Math.sin(u * 42.0) * 0.03;
+
+    for (let pi = 0; pi < profN; pi++) {
+      const [off, py, r, g, b] = profile[pi];
+      const idx = ui * profN + pi;
+      cPos[idx * 3] = p.x + normal.x * off;
+      cPos[idx * 3 + 1] = py;
+      cPos[idx * 3 + 2] = p.z + normal.z * off;
+      cCol[idx * 3] = Math.max(0, r + mottle * 0.6);
+      cCol[idx * 3 + 1] = Math.max(0, g + mottle);
+      cCol[idx * 3 + 2] = Math.max(0, b + mottle * 0.4);
+    }
+  }
+  for (let ui = 0; ui < segsU; ui++) {
+    for (let pi = 0; pi < profN - 1; pi++) {
+      const a = ui * profN + pi;
+      const b = a + 1;
+      const c = (ui + 1) * profN + pi;
+      const d = c + 1;
+      cIdx.push(a, c, b, b, c, d);
+    }
+  }
+  const canyonGeo = new THREE.BufferGeometry();
+  canyonGeo.setAttribute("position", new THREE.BufferAttribute(cPos, 3));
+  canyonGeo.setAttribute("color", new THREE.BufferAttribute(cCol, 3));
+  canyonGeo.setIndex(cIdx);
+  canyonGeo.computeVertexNormals();
+  const canyonMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.96,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const canyonMesh = new THREE.Mesh(canyonGeo, canyonMat);
+  canyonMesh.receiveShadow = true;
+  root.add(canyonMesh);
+
+  // 1b) Animated reflective water ribbon resting DEEP inside the canyon gorge!
+  const segsV = 6;
+  const rPos = new Float32Array((segsU + 1) * (segsV + 1) * 3);
+  const rUv = new Float32Array((segsU + 1) * (segsV + 1) * 2);
+  const rIdx = [];
+
+  for (let ui = 0; ui <= segsU; ui++) {
+    const u = ui / segsU;
+    const p = riverCurve.getPoint(u);
+    const tangent = riverCurve.getTangent(u).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const halfW = RIO_TIRIBI_HALF_WIDTH - 0.02;
+
+    for (let vi = 0; vi <= segsV; vi++) {
+      const v = vi / segsV;
+      const offset = (v - 0.5) * 2.0 * halfW;
+      const idx = ui * (segsV + 1) + vi;
+      rPos[idx * 3] = p.x + normal.x * offset;
+      rPos[idx * 3 + 1] = waterY;
+      rPos[idx * 3 + 2] = p.z + normal.z * offset;
+      rUv[idx * 2] = u;
+      rUv[idx * 2 + 1] = v;
+    }
+  }
+  for (let ui = 0; ui < segsU; ui++) {
+    for (let vi = 0; vi < segsV; vi++) {
+      const a = ui * (segsV + 1) + vi;
+      const b = a + 1;
+      const c = (ui + 1) * (segsV + 1) + vi;
+      const d = c + 1;
+      rIdx.push(a, c, b, b, c, d);
+    }
+  }
+  const riverGeo = new THREE.BufferGeometry();
+  riverGeo.setAttribute("position", new THREE.BufferAttribute(rPos, 3));
+  riverGeo.setAttribute("uv", new THREE.BufferAttribute(rUv, 2));
+  riverGeo.setIndex(rIdx);
+  riverGeo.computeVertexNormals();
+
+  const riverMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uDeepColor: { value: new THREE.Color(0x0b3a47) },
+      uShallowColor: { value: new THREE.Color(0x1f7284) },
+      uFoamColor: { value: new THREE.Color(0xdcf3fa) },
+      uSkyReflectColor: { value: new THREE.Color(0x8ec5e4) },
+      uSunGlintColor: { value: new THREE.Color(0xfff1d0) },
+      uSunDir: { value: new THREE.Vector3(24, 30, 16).normalize() },
+      uShimmerStrength: { value: 0.85 },
+    },
+    vertexShader: TIRIBI_WATER_VERTEX,
+    fragmentShader: TIRIBI_WATER_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+  });
+  const riverMesh = new THREE.Mesh(riverGeo, riverMat);
+  riverMesh.renderOrder = 2;
+  root.add(riverMesh);
+
+  // Mossy boulders resting deeply inside the canyon gorge along both wet shores
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c645a, roughness: 0.94, metalness: 0.02 });
+  const mossRockMat = new THREE.MeshStandardMaterial({ color: 0x365531, roughness: 0.96, metalness: 0.0 });
+  const rockGeo = new THREE.DodecahedronGeometry(0.11, 0);
+  for (let wx = -16.2; wx <= 10.6; wx += 0.62) {
+    const rz = getRioTiribiCenterZ(wx);
+    for (const side of [-1, 1]) {
+      if (rng() < 0.25) continue;
+      const rx = wx + (rng() - 0.5) * 0.36;
+      const bz = rz + side * (RIO_TIRIBI_HALF_WIDTH - 0.14 + rng() * 0.12);
+      const rMesh = new THREE.Mesh(rockGeo, rng() < 0.60 ? mossRockMat : rockMat);
+      const sc = 0.72 + rng() * 0.95;
+      rMesh.scale.set(sc * 1.3, sc * 0.68, sc);
+      rMesh.position.set(rx, waterY + 0.02 * sc, bz);
+      rMesh.rotation.set(rng() * 0.5, rng() * Math.PI * 2, rng() * 0.5);
+      rMesh.castShadow = true;
+      rMesh.receiveShadow = true;
+      root.add(rMesh);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 2) DENSE LUSH GREEN CORREDOR BIOLÓGICO (EXACT GOOGLE MAPS 6.35.14!)
+  //    Continuous tropical gallery forest hugging BOTH canyon rims
+  // ------------------------------------------------------------------
+  const corridorSpecies = ["higueron", "guanacaste", "roble_sabana", "palma_real"];
+  const bushMatDark = new THREE.MeshStandardMaterial({ color: 0x1d4d24, roughness: 0.94 });
+  const bushMatMid = new THREE.MeshStandardMaterial({ color: 0x2d6d30, roughness: 0.92 });
+  const bushGeo = new THREE.DodecahedronGeometry(0.16, 0);
+
+  for (let wx = -16.6; wx <= 10.6; wx += 0.78) {
+    const rz = getRioTiribiCenterZ(wx);
+    // North canyon rim trees (leave clean openings ONLY for the 3 river staircases!)
+    const inNorthGap =
+      Math.abs(wx - -1.42) < 0.62 ||
+      Math.abs(wx - -10.15) < 0.68 ||
+      Math.abs(wx - 6.02) < 0.55 ||
+      (wx > 5.0 && wx < 5.75);
+    if (!inNorthGap) {
+      const spN = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
+      const tN = createHeroNativeTree(spN, 0.95 + rng() * 0.28, rng() * Math.PI * 2);
+      tN.position.set(wx + (rng() - 0.5) * 0.26, sidewalkY - 0.01, rz - RIO_TIRIBI_HALF_WIDTH - 0.26 - rng() * 0.22);
+      root.add(tN);
+    }
+
+    // Lush riverbank shrubs overhanging the upper north canyon wall
+    if (!inNorthGap && rng() > 0.22) {
+      const bN = new THREE.Mesh(bushGeo, rng() < 0.5 ? bushMatDark : bushMatMid);
+      bN.position.set(wx + (rng() - 0.5) * 0.28, sidewalkY - 0.04, rz - RIO_TIRIBI_HALF_WIDTH - 0.08);
+      bN.scale.set(1.25, 0.78, 1.0);
+      root.add(bN);
+    }
+
+    // South canyon rim gallery forest (thick lush wall all along Peri • San Antonio & west canyon!)
+    const onBridgeGap = wx > 4.6 && wx < 6.4;
+    if (!onBridgeGap) {
+      const spS = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
+      const tS = createHeroNativeTree(spS, 1.06 + rng() * 0.30, rng() * Math.PI * 2);
+      tS.position.set(wx + (rng() - 0.5) * 0.28, sidewalkY - 0.01, rz + RIO_TIRIBI_HALF_WIDTH + 0.24 + rng() * 0.24);
+      root.add(tS);
+
+      // Compact second biological corridor canopy row hugging the tightened south rim
+      if ((wx < -1.8 || wx > 4.8) && rng() > 0.25) {
+        const spS2 = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
+        const tS2 = createHeroNativeTree(spS2, 1.06 + rng() * 0.28, rng() * Math.PI * 2);
+        tS2.position.set(wx + (rng() - 0.5) * 0.36, sidewalkY - 0.01, rz + RIO_TIRIBI_HALF_WIDTH + 0.60 + rng() * 0.24);
+        root.add(tS2);
+      }
+      if (rng() > 0.18) {
+        const bS = new THREE.Mesh(bushGeo, rng() < 0.5 ? bushMatDark : bushMatMid);
+        bS.position.set(wx + (rng() - 0.5) * 0.28, sidewalkY - 0.04, rz + RIO_TIRIBI_HALF_WIDTH + 0.08);
+        bS.scale.set(1.3, 0.80, 1.0);
+        root.add(bS);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 3) RUTA 207 HIGH CONCRETE BRIDGE + DEEP CANYON PIERS
+  // ------------------------------------------------------------------
+  const bridgeZ = 13.45;
+  const bridgeX = getRuta207SectorCenterX(bridgeZ);
+  const bridgeSlopeX = getRuta207SectorCenterX(bridgeZ + 0.5) - getRuta207SectorCenterX(bridgeZ - 0.5);
+  const bridgeRotY = Math.atan2(bridgeSlopeX, 1.0);
+  const bridgeGroup = new THREE.Group();
+  bridgeGroup.position.set(bridgeX, avgRoadY, bridgeZ);
+  bridgeGroup.rotation.y = bridgeRotY;
+
+  const deckLen = 1.74;
+  const deckW = RUTA_207_HALF_WIDTH * 2 + 0.18;
+  const bridgeDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW, 0.085, deckLen),
+    new THREE.MeshStandardMaterial({ color: 0x353c46, roughness: 0.85, metalness: 0.04 })
+  );
+  bridgeDeck.position.y = -0.015;
+  bridgeDeck.receiveShadow = true;
+  bridgeDeck.castShadow = true;
+  bridgeGroup.add(bridgeDeck);
+
+  // Deep concrete abutment piers descending from the bridge straight down into the canyon riverbed!
+  const pierH = CANYON_DEPTH + 0.22;
+  for (const pz of [-0.54, 0.54]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(deckW * 0.92, pierH, 0.20), darkConcreteMat);
+    pier.position.set(0, -pierH * 0.5 - 0.04, pz);
+    pier.castShadow = true;
+    bridgeGroup.add(pier);
+  }
+
+  for (const side of [-1, 1]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, deckLen), concreteMat);
+    curb.position.set(side * (deckW * 0.5 + 0.02), 0.05, 0);
+    curb.castShadow = true;
+    bridgeGroup.add(curb);
+
+    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, deckLen), yellowRailMat);
+    railTop.position.set(side * (deckW * 0.5 + 0.02), 0.17, 0);
+    bridgeGroup.add(railTop);
+    for (let pz = -0.7; pz <= 0.71; pz += 0.35) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.035), yellowRailMat);
+      p.position.set(side * (deckW * 0.5 + 0.02), 0.12, pz);
+      bridgeGroup.add(p);
+    }
+  }
+  root.add(bridgeGroup);
+
+  // ------------------------------------------------------------------
+  // 4) END-OF-BULEVAR C. 39 DEAD-END ENTRANCE TO RÍO TIRIBÍ
+  //    Exact same width as Bulevar C. 39 (1.28 = BOULEVARD_END_ENTRANCE_HALF_WIDTH * 2)
+  //    Matched against Google Street View photos:
+  //      - LEFT (+X East): 2-story rounded-corner SuperHungry mural building + lime-green neighbor + blue fence
+  //      - CENTER: slender yellow-curbed rounded island w/ Guanacaste tree & sign
+  //      - RIGHT (-X West): rounded-corner mustard-yellow & terracotta-orange building w/ white garage door
+  //      - Solid obstacleGrid collisions so players never walk through buildings or fences!
+  // ------------------------------------------------------------------
+  const avSlope = (getAv68CenterZ(-0.2) - getAv68CenterZ(-1.8)) / 1.6;
+  const avRotY = -Math.atan2(avSlope, 1.0);
+  const bulevarEnd = new THREE.Group();
+  const bulevarOriginX = AV68_BOULEVARD_JUNCTION.x;
+  const bulevarOriginZ = getAv68CenterZ(AV68_BOULEVARD_JUNCTION.x) + 0.34;
+  bulevarEnd.position.set(bulevarOriginX, sidewalkY, bulevarOriginZ);
+  bulevarEnd.rotation.y = avRotY;
+
+  const entranceHalfW = BOULEVARD_END_ENTRANCE_HALF_WIDTH; // 0.64 -> full 1.28 width matching Bulevar C. 39!
+  const roadLocalY = avgRoadY - sidewalkY; // exact offset down to flatBaseRoadDisc (flush with Av. 68!)
+
+  // Yellow painted curbs anchored directly onto avgRoadY along ±entranceHalfW (exact continuation of Bulevar C. 39 edges!)
+  const curbLen = 1.34;
+  const curbCenterZ = -0.06 + curbLen * 0.5;
+  for (const side of [-1, 1]) {
+    const yCurb = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.048, curbLen), yellowCurbMat);
+    yCurb.position.set(side * (entranceHalfW + 0.024), roadLocalY + 0.024, curbCenterZ);
+    yCurb.receiveShadow = true;
+    bulevarEnd.add(yCurb);
+  }
+
+  // Tight neighborhood-matched 0.22 sidewalks hugging the curbs (flush with sidewalkY, zero step above Av. 68 sidewalk!)
+  const matchedSidewalkMat = new THREE.MeshStandardMaterial({
+    color: 0xc0bcb3, // matches terrainLoader uSidewalkCol!
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const lotGrassMat = new THREE.MeshStandardMaterial({
+    color: 0x2a6627,
+    roughness: 0.94,
+    metalness: 0.01,
+  });
+  const swW = 0.22;
+  const swLen = 1.34;
+  for (const side of [-1, 1]) {
+    // Narrow plaza-edge sidewalk flush with sidewalkY
+    const edgeSw = new THREE.Mesh(new THREE.BoxGeometry(swW, 0.028, swLen), matchedSidewalkMat);
+    edgeSw.position.set(side * (entranceHalfW + swW * 0.5 + 0.01), -0.013, -0.06 + swLen * 0.5);
+    edgeSw.receiveShadow = true;
+    bulevarEnd.add(edgeSw);
+  }
+  // Thin Av. 68 front sidewalk strips flanking both buildings flush with sidewalkY
+  const avFrontEast = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.028, swW), matchedSidewalkMat);
+  avFrontEast.position.set(entranceHalfW + swW + 0.66, -0.013, 0.05);
+  avFrontEast.receiveShadow = true;
+  bulevarEnd.add(avFrontEast);
+  const avFrontWest = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.028, swW), matchedSidewalkMat);
+  avFrontWest.position.set(-(entranceHalfW + swW + 0.47), -0.013, 0.05);
+  avFrontWest.receiveShadow = true;
+  bulevarEnd.add(avFrontWest);
+  // Subtle green yard pads beneath/around the lots flush with sidewalkY
+  const eastYard = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.018, 1.18), lotGrassMat);
+  eastYard.position.set(entranceHalfW + swW + 0.68, -0.009, 0.72);
+  eastYard.receiveShadow = true;
+  bulevarEnd.add(eastYard);
+  const westYard = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.018, 1.18), lotGrassMat);
+  westYard.position.set(-(entranceHalfW + swW + 0.50), -0.009, 0.72);
+  westYard.receiveShadow = true;
+  bulevarEnd.add(westYard);
+
+  // Helper: rounded-corner building footprint extruded vertically from Y=0 -> height
+  const createRoundedCornerGeo = (xMin, xMax, zMin, zMax, cornerName, radius, height) => {
+    const r = Math.min(radius, (xMax - xMin) * 0.45, (zMax - zMin) * 0.45);
+    // Shape in (x, -z) because rotateX(-PI/2) maps (x, y, ext) -> (x, ext, -y)
+    const s = new THREE.Shape();
+    const yTop = -zMin; // north (Av. 68 side)
+    const yBot = -zMax; // south (Río Tiribí side)
+    if (cornerName === "NW") {
+      // Rounded corner at (xMin, zMin) -> (xMin, yTop) facing intersection!
+      s.moveTo(xMin + r, yTop);
+      s.lineTo(xMax, yTop);
+      s.lineTo(xMax, yBot);
+      s.lineTo(xMin, yBot);
+      s.lineTo(xMin, yTop - r);
+      s.quadraticCurveTo(xMin, yTop, xMin + r, yTop);
+    } else if (cornerName === "NE") {
+      // Rounded corner at (xMax, zMin) -> (xMax, yTop) facing intersection!
+      s.moveTo(xMin, yTop);
+      s.lineTo(xMax - r, yTop);
+      s.quadraticCurveTo(xMax, yTop, xMax, yTop - r);
+      s.lineTo(xMax, yBot);
+      s.lineTo(xMin, yBot);
+      s.lineTo(xMin, yTop);
+    } else {
+      s.moveTo(xMin, yTop);
+      s.lineTo(xMax, yTop);
+      s.lineTo(xMax, yBot);
+      s.lineTo(xMin, yBot);
+    }
+    s.closePath();
+    const geo = new THREE.ExtrudeGeometry(s, { depth: height, bevelEnabled: false, curveSegments: 10 });
+    geo.rotateX(-Math.PI / 2);
+    return geo;
+  };
+
+  // 4b) SCREEN-LEFT (+X East): 2-story rounded-corner SUPERHUNGRY superhero mural restaurant
+  const heroTex = createSuperheroMuralTexture();
+  const heroWallMat = new THREE.MeshStandardMaterial({
+    map: heroTex || null,
+    color: heroTex ? 0xffffff : 0x1d4ed8,
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+  const heroBlueMat = new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.76, metalness: 0.04 });
+  const heroDarkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.80, metalness: 0.16 });
+  const heroBaseWallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.05 });
+
+  const shX0 = entranceHalfW + swW + 0.02; // 0.88
+  const shX1 = shX0 + 0.82;                // 1.70
+  const shZ0 = 0.16;
+  const shZ1 = 1.18;
+  const shRadius = 0.22;
+
+  // Lower floor mass (dark comic/barred storefront base)
+  const shLow = new THREE.Mesh(
+    createRoundedCornerGeo(shX0, shX1, shZ0, shZ1, "NW", shRadius, 0.36),
+    heroBaseWallMat
+  );
+  shLow.position.y = 0.015;
+  shLow.castShadow = true;
+  shLow.receiveShadow = true;
+  bulevarEnd.add(shLow);
+
+  // Upper 2nd floor mass (bright blue SUPERHUNGRY volume overhanging slightly like Street View!)
+  const shUp = new THREE.Mesh(
+    createRoundedCornerGeo(shX0 - 0.015, shX1 + 0.01, shZ0 - 0.015, shZ1, "NW", shRadius, 0.42),
+    heroBlueMat
+  );
+  shUp.position.y = 0.39;
+  shUp.castShadow = true;
+  shUp.receiveShadow = true;
+  bulevarEnd.add(shUp);
+
+  // Dark corrugated awning band & rooftop fascia wrapping the rounded corner
+  const shAwning = new THREE.Mesh(
+    createRoundedCornerGeo(shX0 - 0.06, shX1 + 0.01, shZ0 - 0.06, shZ1 + 0.02, "NW", shRadius + 0.04, 0.048),
+    heroDarkMat
+  );
+  shAwning.position.y = 0.355;
+  shAwning.castShadow = true;
+  bulevarEnd.add(shAwning);
+
+  const shRoof = new THREE.Mesh(
+    createRoundedCornerGeo(shX0 - 0.04, shX1 + 0.03, shZ0 - 0.04, shZ1 + 0.03, "NW", shRadius + 0.03, 0.055),
+    heroDarkMat
+  );
+  shRoof.position.y = 0.805;
+  shRoof.castShadow = true;
+  bulevarEnd.add(shRoof);
+
+  // Detailed superhero mural panels on BOTH street-facing sides (west dead-end face & north Av. 68 face!)
+  const muralWest = new THREE.Mesh(new THREE.PlaneGeometry(0.80, 0.72), heroWallMat);
+  muralWest.position.set(shX0 - 0.020, 0.40, (shZ0 + shRadius + shZ1) * 0.5);
+  muralWest.rotation.y = -Math.PI * 0.5;
+  bulevarEnd.add(muralWest);
+
+  const muralNorth = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.72), heroWallMat);
+  muralNorth.position.set((shX0 + shRadius + shX1) * 0.5, 0.40, shZ0 - 0.020);
+  muralNorth.rotation.y = Math.PI;
+  bulevarEnd.add(muralNorth);
+
+  // Warm storefront glow for dusk/night
+  const nightWindowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.0,
+    roughness: 0.35,
+  });
+  const winGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.14), nightWindowMat);
+  winGlow.position.set(shX0 - 0.024, 0.20, 0.74);
+  winGlow.rotation.y = -Math.PI * 0.5;
+  bulevarEnd.add(winGlow);
+
+  // Adjacent 2-story LIME-GREEN neighbor building right east of SuperHungry (matching Street View!)
+  const limeWallMat = new THREE.MeshStandardMaterial({ color: 0xa3b95c, roughness: 0.86, metalness: 0.02 });
+  const limeRoofMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.78, metalness: 0.14 });
+  const limeGrilleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.35 });
+  const limeBldg = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.74, 0.82), limeWallMat);
+  limeBldg.position.set(shX1 + 0.27, 0.385, shZ0 + 0.41);
+  limeBldg.castShadow = true;
+  limeBldg.receiveShadow = true;
+  bulevarEnd.add(limeBldg);
+  const limeRoof = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.045, 0.88), limeRoofMat);
+  limeRoof.position.set(shX1 + 0.27, 0.775, shZ0 + 0.41);
+  limeRoof.castShadow = true;
+  bulevarEnd.add(limeRoof);
+  const limeGate = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.28, 0.02), limeGrilleMat);
+  limeGate.position.set(shX1 + 0.27, 0.155, shZ0 - 0.005);
+  bulevarEnd.add(limeGate);
+  const limeWin = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.02), limeGrilleMat);
+  limeWin.position.set(shX1 + 0.27, 0.56, shZ0 - 0.005);
+  bulevarEnd.add(limeWin);
+
+  // Iconic blue corrugated metal back fence painted with SUPER HUNGRY running toward center tree island (seated flush on avgRoadY)
+  const fenceTex = createBlueBackFenceTexture();
+  const fenceH = 0.36 + Math.abs(roadLocalY);
+  const blueFence = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, fenceH, 0.05),
+    new THREE.MeshStandardMaterial({ map: fenceTex || null, color: fenceTex ? 0xffffff : 0x1d4ed8, roughness: 0.65, metalness: 0.25 })
+  );
+  blueFence.position.set(0.54, roadLocalY + fenceH * 0.5, 1.24);
+  blueFence.castShadow = true;
+  bulevarEnd.add(blueFence);
+
+  // 4c) CENTER: Compact yellow-curbed rounded planter island holding the Guanacaste tree (seated directly on avgRoadY asphalt!)
+  const islandBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.195, 0.055, 16), yellowCurbMat);
+  islandBase.position.set(0.0, roadLocalY + 0.0275, 0.84);
+  islandBase.receiveShadow = true;
+  bulevarEnd.add(islandBase);
+  const islandSoil = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.14, 0.062, 16),
+    new THREE.MeshStandardMaterial({ color: 0x2f6b29, roughness: 0.94 })
+  );
+  islandSoil.position.set(0.0, roadLocalY + 0.031, 0.84);
+  bulevarEnd.add(islandSoil);
+
+  const bigCenterTree = createHeroNativeTree("guanacaste", 1.28, 0.42);
+  bigCenterTree.position.set(0.0, roadLocalY + 0.036, 0.84);
+  bulevarEnd.add(bigCenterTree);
+
+  const signPostMat = timberMat;
+  for (const dx of [-0.06, 0.06]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.20, 6), signPostMat);
+    p.position.set(dx, roadLocalY + 0.10, 0.72);
+    bulevarEnd.add(p);
+  }
+  const municipalTex = createSignTexture("NO TIRAR DESECHOS", "MUNI. SAN JOSÉ", "#1e293b", "#fde047", "#f8fafc");
+  const municipalSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.20, 0.075, 0.014),
+    new THREE.MeshStandardMaterial({ map: municipalTex || null, color: municipalTex ? 0xffffff : 0x1e293b, roughness: 0.6 })
+  );
+  municipalSign.position.set(0.0, roadLocalY + 0.20, 0.72);
+  bulevarEnd.add(municipalSign);
+
+  // 4d) SCREEN-RIGHT (-X West): Rounded-corner mustard-yellow & burnt-orange house (matching Street View!)
+  const orangeTex = createOrangeCornerWallTexture();
+  const orangeWallMat = new THREE.MeshStandardMaterial({
+    map: orangeTex || null,
+    color: orangeTex ? 0xffffff : 0xf59e0b,
+    roughness: 0.80,
+    metalness: 0.03,
+  });
+  const yellowStuccoMat = new THREE.MeshStandardMaterial({ color: 0xf4b930, roughness: 0.82, metalness: 0.02 });
+  const terracottaTrimMat = new THREE.MeshStandardMaterial({ color: 0xdd5e20, roughness: 0.78, metalness: 0.04 });
+  const orangeRoofMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.78, metalness: 0.14 });
+  const whiteGarageMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.52, metalness: 0.18 });
+
+  const yhX1 = -(entranceHalfW + swW + 0.02); // -0.88
+  const yhX0 = yhX1 - 0.88;                   // -1.76
+  const yhZ0 = 0.16;
+  const yhZ1 = 1.12;
+  const yhRadius = 0.24;
+
+  const yellowHouseBody = new THREE.Mesh(
+    createRoundedCornerGeo(yhX0, yhX1, yhZ0, yhZ1, "NE", yhRadius, 0.54),
+    yellowStuccoMat
+  );
+  yellowHouseBody.position.y = 0.015;
+  yellowHouseBody.castShadow = true;
+  yellowHouseBody.receiveShadow = true;
+  bulevarEnd.add(yellowHouseBody);
+
+  // Burnt-orange parapet cornice wrapping the rounded corner
+  const yellowHouseCornice = new THREE.Mesh(
+    createRoundedCornerGeo(yhX0 - 0.02, yhX1 + 0.02, yhZ0 - 0.02, yhZ1 + 0.02, "NE", yhRadius + 0.015, 0.055),
+    terracottaTrimMat
+  );
+  yellowHouseCornice.position.y = 0.545;
+  yellowHouseCornice.castShadow = true;
+  bulevarEnd.add(yellowHouseCornice);
+
+  const yellowHouseRoof = new THREE.Mesh(
+    createRoundedCornerGeo(yhX0 + 0.02, yhX1 - 0.02, yhZ0 + 0.02, yhZ1 - 0.02, "NE", Math.max(0.08, yhRadius - 0.03), 0.032),
+    orangeRoofMat
+  );
+  yellowHouseRoof.position.y = 0.59;
+  bulevarEnd.add(yellowHouseRoof);
+
+  // Textured orange pilasters + wrought-iron grilles + oval cutouts on EAST entrance face
+  const yhEastPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.48), orangeWallMat);
+  yhEastPanel.position.set(yhX1 + 0.008, 0.275, (yhZ0 + yhRadius + yhZ1) * 0.5);
+  yhEastPanel.rotation.y = Math.PI * 0.5;
+  bulevarEnd.add(yhEastPanel);
+
+  // North (Av. 68) face: orange pilasters + white rolling metal garage door matching Street View!
+  const yhNorthPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.48), orangeWallMat);
+  yhNorthPanel.position.set((yhX0 + yhX1 - yhRadius) * 0.5, 0.275, yhZ0 - 0.008);
+  yhNorthPanel.rotation.y = Math.PI;
+  bulevarEnd.add(yhNorthPanel);
+
+  const garageDoor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.024), whiteGarageMat);
+  garageDoor.position.set((yhX0 + yhX1 - yhRadius) * 0.5 - 0.06, 0.19, yhZ0 - 0.015);
+  bulevarEnd.add(garageDoor);
+
+  root.add(bulevarEnd);
+
+  // 4e) Stamp solid footprints into obstacleGrid so players CANNOT walk through SuperHungry,
+  //     lime-green neighbor, yellow/orange house, blue back fence, or central planter island!
+  if (nav && typeof nav.getNavData === "function" && typeof nav.worldToNavGrid === "function") {
+    const navData = nav.getNavData();
+    const obstacleGrid = navData?.obstacleGrid;
+    const roadGrid = navData?.roadGrid;
+    if (obstacleGrid) {
+      const cosR = Math.cos(avRotY);
+      const sinR = Math.sin(avRotY);
+      const stampLocalBox = (x0, x1, z0, z1, step = 0.065) => {
+        for (let lx = x0; lx <= x1; lx += step) {
+          for (let lz = z0; lz <= z1; lz += step) {
+            const wx = bulevarOriginX + lx * cosR + lz * sinR;
+            const wz = bulevarOriginZ - lx * sinR + lz * cosR;
+            const cell = nav.worldToNavGrid(wx, wz);
+            if (!cell) continue;
+            const { gx, gz } = cell;
+            if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) continue;
+            const idx = gz * NAV_RES + gx;
+            if (roadGrid && roadGrid[idx] === 1) continue;
+            obstacleGrid[idx] = 1;
+          }
+        }
+      };
+      // SuperHungry main footprint
+      stampLocalBox(shX0, shX1, shZ0, shZ1);
+      // Lime-green 2-story neighbor
+      stampLocalBox(shX1, shX1 + 0.54, shZ0, shZ0 + 0.82);
+      // Yellow/orange rounded-corner house
+      stampLocalBox(yhX0, yhX1, yhZ0, yhZ1);
+      // Blue corrugated back fence
+      stampLocalBox(0.16, 0.94, 1.18, 1.30, 0.055);
+      // Center Guanacaste tree planter island
+      for (let lx = -0.20; lx <= 0.20; lx += 0.06) {
+        for (let lz = 0.64; lz <= 1.04; lz += 0.06) {
+          if (Math.hypot(lx, lz - 0.84) > 0.20) continue;
+          const wx = bulevarOriginX + lx * cosR + lz * sinR;
+          const wz = bulevarOriginZ - lx * sinR + lz * cosR;
+          const cell = nav.worldToNavGrid(wx, wz);
+          if (!cell) continue;
+          const { gx, gz } = cell;
+          if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) continue;
+          obstacleGrid[gz * NAV_RES + gx] = 1;
+        }
+      }
+    }
+  }
+
+  // Walkable concrete canyon staircase centered cleanly inside the 1.28 Río Tiribí entrance corridor!
+  const bulevarStairX = AV68_BOULEVARD_JUNCTION.x;
+  const bulevarStairTopZ = getAv68CenterZ(bulevarStairX) + 1.56;
+  const bulevarStairBotZ = getRioTiribiCenterZ(bulevarStairX) - RIO_TIRIBI_HALF_WIDTH + 0.08;
+  buildCanyonStaircase(root, bulevarStairX, bulevarStairTopZ, bulevarStairBotZ, sidewalkY, waterY + 0.06, 0.42, stoneStairMat, timberMat);
+
+  // Riverbank conservation & recycling cleanup landing props right at water level
+  const binCols = [0x16a34a, 0x2563eb, 0xfacc15];
+  for (let i = 0; i < 3; i++) {
+    const bin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.036, 0.12, 10),
+      new THREE.MeshStandardMaterial({ color: binCols[i], roughness: 0.45, metalness: 0.1 })
+    );
+    bin.position.set(bulevarStairX + 0.30 + i * 0.11, waterY + 0.10, bulevarStairBotZ - 0.04);
+    bin.castShadow = true;
+    root.add(bin);
+  }
+
+  // ------------------------------------------------------------------
+  // 5) ENLARGED PERI • SAN ANTONIO SUPERMARKET + NEIGHBORING HOUSES
+  //    (Matching Google Maps 6.35.14 scale & context!)
+  // ------------------------------------------------------------------
+  const periGroup = new THREE.Group();
+  periGroup.name = "periSanAntonio";
+  const periWallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85, metalness: 0.04 });
+  const periOrangeRoofTex = createRibbedTerracottaRoofTexture();
+  const periOrangeRoofMat = new THREE.MeshStandardMaterial({
+    map: periOrangeRoofTex || null,
+    color: periOrangeRoofTex ? 0xffffff : 0xd95b2b,
+    roughness: 0.72,
+    metalness: 0.18,
+  });
+  const periWhiteRoofMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.76, metalness: 0.12 });
+  const periHvacMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.45 });
+
+  // 5a) Enlarged main corrugated terracotta-orange warehouse roof (2.95 × 4.10)
+  const mainW = 2.95;
+  const mainD = 4.10;
+  const mainH = 0.72;
+  const mainX = 0.25;
+  const mainZ = 15.80;
+  const mainBody = new THREE.Mesh(
+    new THREE.BoxGeometry(mainW, mainH, mainD),
+    [periWallMat, periWallMat, periOrangeRoofMat, concreteMat, periWallMat, periWallMat]
+  );
+  mainBody.position.set(mainX, sidewalkY + mainH * 0.5, mainZ);
+  mainBody.rotation.y = -0.14;
+  mainBody.castShadow = true;
+  mainBody.receiveShadow = true;
+  periGroup.add(mainBody);
+
+  const mainParapet = new THREE.Mesh(
+    new THREE.BoxGeometry(mainW + 0.08, 0.08, mainD + 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.75, metalness: 0.15 })
+  );
+  mainParapet.position.set(mainX, sidewalkY + mainH + 0.02, mainZ);
+  mainParapet.rotation.y = -0.14;
+  const orangeCap = new THREE.Mesh(new THREE.PlaneGeometry(mainW - 0.06, mainD - 0.06), periOrangeRoofMat);
+  orangeCap.rotation.x = -Math.PI * 0.5;
+  orangeCap.rotation.z = -0.14;
+  orangeCap.position.set(mainX, sidewalkY + mainH + 0.066, mainZ);
+  periGroup.add(mainParapet, orangeCap);
+
+  // 5b) Enlarged crisp white commercial L-wing wrapping north/east edge facing parking lot & Ruta 207
+  const wingW = 3.10;
+  const wingD = 1.32;
+  const wingH = 0.62;
+  const wingX = 2.75;
+  const wingZ = 14.32;
+  const wingMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(wingW, wingH, wingD),
+    [periWallMat, periWallMat, periWhiteRoofMat, concreteMat, periWallMat, periWallMat]
+  );
+  wingMesh.position.set(wingX, sidewalkY + wingH * 0.5, wingZ);
+  wingMesh.rotation.y = -0.14;
+  wingMesh.castShadow = true;
+  wingMesh.receiveShadow = true;
+  periGroup.add(wingMesh);
+
+  // Rooftop HVAC & skylight units
+  for (let i = 0; i < 6; i++) {
+    const hvac = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.09, 0.20), periHvacMat);
+    hvac.position.set(1.62 + i * 0.44, sidewalkY + wingH + 0.045, 14.16 + i * 0.06);
+    hvac.rotation.y = -0.14;
+    periGroup.add(hvac);
+  }
+
+  // Bold blue/white PERI • SAN ANTONIO storefront sign
+  const periSignTex = createSignTexture("PERI • SAN ANTONIO", "SUPERMERCADO", "#0369a1", "#ffffff", "#facc15");
+  const periSign = new THREE.Mesh(
+    new THREE.BoxGeometry(1.42, 0.28, 0.06),
+    new THREE.MeshStandardMaterial({ map: periSignTex || null, color: periSignTex ? 0xffffff : 0x0369a1, roughness: 0.45 })
+  );
+  periSign.position.set(2.68, sidewalkY + 0.50, 14.96);
+  periSign.rotation.y = -0.14;
+  periGroup.add(periSign);
+
+  // Expanded parking bay lines & customer cars
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.72 });
+  for (let i = 0; i < 7; i++) {
+    const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 0.46), lineMat);
+    stripe.rotation.x = -Math.PI * 0.5;
+    stripe.rotation.z = -0.14;
+    stripe.position.set(1.68 + i * 0.34, sidewalkY + 0.012, 15.55 + i * 0.05);
+    periGroup.add(stripe);
+  }
+  const lotCars = [
+    [0xe11d48, 1.84, 15.58, 1.42],
+    [0xe2e8f0, 2.52, 15.68, 1.42],
+    [0x2563eb, 2.18, 16.52, 1.42],
+    [0xfacc15, 2.86, 15.92, 1.42],
+    [0x16a34a, 3.22, 16.38, 1.42],
+    [0x64748b, 1.98, 17.12, 1.42],
+    [0xf97316, 2.66, 17.28, 1.42],
+  ];
+  for (const [col, cx, cz, ry] of lotCars) {
+    periGroup.add(buildSimpleParkedCar(col, sidewalkY, cx, cz, ry));
+  }
+  root.add(periGroup);
+
+  // 5c) Neighboring buildings & residential houses right in front of / flanking Peri • San Antonio
+  //     (Impact Global grey commercial hall west of Peri + neat row of Costa Rican houses!)
+  const frontHousesGroup = new THREE.Group();
+  frontHousesGroup.name = "periSurroundingNeighborhood";
+  buildCostaRicanHouse(frontHousesGroup, -2.55, 16.10, sidewalkY, 1.85, 2.65, 0.62, 0xe2e8f0, 0x94a3b8, -0.16);
+  buildCostaRicanHouse(frontHousesGroup, -2.18, 14.32, sidewalkY, 1.20, 0.85, 0.48, 0xfef3c7, 0xc2410c, -0.16);
+  buildCostaRicanHouse(frontHousesGroup, -4.15, 15.15, sidewalkY, 0.72, 0.68, 0.36, 0xf1f5f9, 0x9a3412, -0.18);
+  buildCostaRicanHouse(frontHousesGroup, -4.32, 16.05, sidewalkY, 0.74, 0.72, 0.40, 0xfde68a, 0x166534, -0.18);
+  buildCostaRicanHouse(frontHousesGroup, -4.48, 17.02, sidewalkY, 0.76, 0.70, 0.38, 0xe0f2fe, 0x991b1b, -0.18);
+  buildCostaRicanHouse(frontHousesGroup, -3.55, 17.65, sidewalkY, 0.78, 0.68, 0.36, 0xffedd5, 0x7c2d12, -0.18);
+  buildCostaRicanHouse(frontHousesGroup, -2.10, 18.05, sidewalkY, 0.85, 0.65, 0.40, 0xf1f5f9, 0x78350f, -0.15);
+  buildCostaRicanHouse(frontHousesGroup, -0.82, 18.18, sidewalkY, 0.78, 0.64, 0.38, 0xfef9c3, 0xb91c1c, -0.14);
+  buildCostaRicanHouse(frontHousesGroup, 0.18, 18.30, sidewalkY, 0.74, 0.62, 0.36, 0xecfdf5, 0x9a3412, -0.14);
+  buildCostaRicanHouse(frontHousesGroup, 1.15, 18.42, sidewalkY, 0.76, 0.62, 0.38, 0xf1f5f9, 0x15803d, -0.14);
+  root.add(frontHousesGroup);
+
+  // ------------------------------------------------------------------
+  // 6) PARQUE LOS CLAVELONES (west end of Av. 68, absorbing former C. 35 stub + river stairs!)
+  // ------------------------------------------------------------------
+  const clavGroup = new THREE.Group();
+  clavGroup.name = "parqueLosClavelones";
+  buildChainLinkFenceSpan(clavGroup, -11.05, 7.98, -9.22, 8.26, sidewalkY, 0.24, postMat, fenceMeshMat);
+
+  const clavSignTex = createSignTexture("PARQUE LOS CLAVELONES", "BARRIO EL BOSQUE", "#f8fafc", "#14532d", "#16a34a");
+  const clavSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.54, 0.17, 0.024),
+    new THREE.MeshStandardMaterial({ map: clavSignTex || null, color: clavSignTex ? 0xffffff : 0xf8fafc, roughness: 0.45 })
+  );
+  clavSign.position.set(-10.18, sidewalkY + 0.26, 8.08);
+  clavSign.rotation.y = 0.15;
+  clavGroup.add(clavSign);
+  for (const sx of [-0.22, 0.22]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 6), postMat);
+    p.position.set(-10.18 + sx, sidewalkY + 0.14, 8.08);
+    clavGroup.add(p);
+  }
+
+  const gateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.65 });
+  const deadEndGate = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.68), gateMat);
+  deadEndGate.position.set(-10.88, avgRoadY + 0.17, 7.52);
+  deadEndGate.rotation.y = -0.18;
+  deadEndGate.castShadow = true;
+  clavGroup.add(deadEndGate);
+
+  const altoTex = createAltoSignTexture();
+  const altoPole = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.34, 6), postMat);
+  altoPole.position.set(-9.08, sidewalkY + 0.17, 8.18);
+  clavGroup.add(altoPole);
+  const altoPlate = new THREE.Mesh(
+    new THREE.CircleGeometry(0.075, 8),
+    new THREE.MeshStandardMaterial({ map: altoTex || null, color: altoTex ? 0xffffff : 0xdc2626, side: THREE.DoubleSide })
+  );
+  altoPlate.position.set(-9.08, sidewalkY + 0.34, 8.18);
+  altoPlate.rotation.y = 0.22;
+  clavGroup.add(altoPlate);
+
+  const pinkMat = new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.42, metalness: 0.15 });
+  const slideTower = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.24), yellowRailMat);
+  slideTower.position.set(-9.98, sidewalkY + 0.14, 8.88);
+  slideTower.castShadow = true;
+  clavGroup.add(slideTower);
+  const slideRoof = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.12, 4), pinkMat);
+  slideRoof.position.set(-9.98, sidewalkY + 0.34, 8.88);
+  slideRoof.rotation.y = Math.PI * 0.25;
+  clavGroup.add(slideRoof);
+  const slideChute = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.34), pinkMat);
+  slideChute.position.set(-9.98, sidewalkY + 0.12, 9.11);
+  slideChute.rotation.x = 0.56;
+  clavGroup.add(slideChute);
+
+  const swingX = -10.56;
+  const swingZ = 8.96;
+  const swingBar = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.46, 8), yellowRailMat);
+  swingBar.rotation.z = Math.PI * 0.5;
+  swingBar.position.set(swingX, sidewalkY + 0.28, swingZ);
+  clavGroup.add(swingBar);
+  for (const dx of [-0.21, 0.21]) {
+    for (const dz of [-0.08, 0.08]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.30, 6), pinkMat);
+      leg.position.set(swingX + dx, sidewalkY + 0.14, swingZ + dz);
+      leg.rotation.x = dz > 0 ? -0.26 : 0.26;
+      clavGroup.add(leg);
+    }
+  }
+  for (const dx of [-0.09, 0.09]) {
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.016, 0.05), greenBenchMat);
+    seat.position.set(swingX + dx, sidewalkY + 0.09, swingZ);
+    clavGroup.add(seat);
+  }
+
+  // Park trees filling the expanded lawn over the former C. 35 dead-end stub
+  const clavTrees = [
+    [-10.85, 8.68, "palma_real", 0.96],
+    [-9.12, 8.85, "roble_sabana", 0.92],
+    [-10.65, 9.65, "guanacaste", 0.98],
+  ];
+  for (const [tx, tz, sp, sc] of clavTrees) {
+    const t = createHeroNativeTree(sp, sc, rng() * Math.PI * 2);
+    t.position.set(tx, sidewalkY, tz);
+    clavGroup.add(t);
+  }
+
+  // Concrete canyon stairs down from Parque Los Clavelones to the deep Río Tiribí bank
+  const clavStairTopZ = 9.45;
+  const clavStairBotZ = getRioTiribiCenterZ(-10.15) - RIO_TIRIBI_HALF_WIDTH + 0.08;
+  buildCanyonStaircase(clavGroup, -10.15, clavStairTopZ, clavStairBotZ, sidewalkY, waterY + 0.06, 0.42, stoneStairMat, timberMat);
+  root.add(clavGroup);
+
+  // ------------------------------------------------------------------
+  // 7) PARQUE LOS SAUCITOS — OPEN CANYON OVERLOOK (NO CHAIN-LINK FENCE!)
+  //    with concrete canyon stairs descending straight down to Río Tiribí
+  // ------------------------------------------------------------------
+  const saucGroup = new THREE.Group();
+  saucGroup.name = "parqueLosSaucitos";
+
+  // Low natural timber canyon overlook rail framing the north/east edge flush behind Av. 68's south sidewalk
+  const av68RotY = -Math.atan2(AV68_SLOPE, 1.0);
+  buildLowTimberOverlookRail(
+    saucGroup,
+    [
+      [5.25, getAv68CenterZ(5.25) + 0.54],
+      [6.18, getAv68CenterZ(6.18) + 0.54],
+      [6.72, getAv68CenterZ(6.72) + 0.56],
+      [6.60, 12.15],
+    ],
+    sidewalkY,
+    timberMat
+  );
+
+  // Open bus stop shelter cleanly behind straightened Av. 68's south sidewalk
+  const busStop = new THREE.Group();
+  busStop.position.set(5.48, sidewalkY, getAv68CenterZ(5.48) + 0.52);
+  busStop.rotation.y = av68RotY;
+  const bsBack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.035), concreteMat);
+  bsBack.position.set(0, 0.13, 0.08);
+  bsBack.castShadow = true;
+  busStop.add(bsBack);
+  const bsRoof = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.035, 0.26), darkConcreteMat);
+  bsRoof.position.set(0, 0.27, 0.02);
+  bsRoof.castShadow = true;
+  busStop.add(bsRoof);
+  for (const sx of [-0.22, 0.22]) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.26, 0.032), concreteMat);
+    p.position.set(sx, 0.13, -0.07);
+    busStop.add(p);
+  }
+  const bsBench = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.045, 0.09), greenBenchMat);
+  bsBench.position.set(0, 0.07, 0.02);
+  busStop.add(bsBench);
+  saucGroup.add(busStop);
+
+  // Playground decks
+  const redPlayMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.38, metalness: 0.12 });
+  const redDeckA = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 0.22), yellowRailMat);
+  redDeckA.position.set(SAUCITOS_PARK_CENTER.x - 0.18, sidewalkY + 0.13, SAUCITOS_PARK_CENTER.z + 0.02);
+  redDeckA.castShadow = true;
+  saucGroup.add(redDeckA);
+  const redRoofA = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.13, 4), redPlayMat);
+  redRoofA.position.set(SAUCITOS_PARK_CENTER.x - 0.18, sidewalkY + 0.32, SAUCITOS_PARK_CENTER.z + 0.02);
+  redRoofA.rotation.y = Math.PI * 0.25;
+  saucGroup.add(redRoofA);
+
+  const redDeckB = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.24, 0.20), yellowRailMat);
+  redDeckB.position.set(SAUCITOS_PARK_CENTER.x + 0.18, sidewalkY + 0.12, SAUCITOS_PARK_CENTER.z + 0.00);
+  redDeckB.castShadow = true;
+  saucGroup.add(redDeckB);
+  const redRoofB = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.12, 4), redPlayMat);
+  redRoofB.position.set(SAUCITOS_PARK_CENTER.x + 0.18, sidewalkY + 0.30, SAUCITOS_PARK_CENTER.z + 0.00);
+  redRoofB.rotation.y = Math.PI * 0.25;
+  saucGroup.add(redRoofB);
+
+  const saucHeroTree = createHeroNativeTree("guanacaste", 1.18, 1.35);
+  saucHeroTree.position.set(6.52, sidewalkY, 11.72);
+  saucGroup.add(saucHeroTree);
+
+  const saucSignTex = createSignTexture("PARQUE LOS SAUCITOS", "MIRADOR DEL CAÑÓN", "#15803d", "#ffffff", "#fde047");
+  const saucSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.14, 0.024),
+    new THREE.MeshStandardMaterial({ map: saucSignTex || null, color: saucSignTex ? 0xffffff : 0x15803d, roughness: 0.48 })
+  );
+  saucSign.position.set(6.05, sidewalkY + 0.25, getAv68CenterZ(6.05) + 0.54);
+  saucSign.rotation.y = av68RotY;
+  saucGroup.add(saucSign);
+
+  // Concrete canyon staircase descending right from Parque Los Saucitos into the deep Río Tiribí gorge!
+  const saucStairTopZ = 12.10;
+  const saucStairBotZ = getRioTiribiCenterZ(6.02) - RIO_TIRIBI_HALF_WIDTH + 0.08;
+  buildCanyonStaircase(saucGroup, 6.02, saucStairTopZ, saucStairBotZ, sidewalkY, waterY + 0.06, 0.40, stoneStairMat, timberMat);
+
+  root.add(saucGroup);
+
+  // ------------------------------------------------------------------
+  // 8) NEIGHBORHOOD PARKS: PARQUE ARPOZA (LA COPA), EL BOSQUE 3 & AV. 66B POCKET
+  // ------------------------------------------------------------------
+  const addParkBench = (parent, bx, bz, rotY = 0) => {
+    const bench = new THREE.Group();
+    bench.position.set(bx, sidewalkY, bz);
+    bench.rotation.y = rotY;
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.025, 0.10), greenBenchMat);
+    seat.position.y = 0.075;
+    seat.castShadow = true;
+    bench.add(seat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.022), greenBenchMat);
+    back.position.set(0, 0.125, -0.045);
+    back.castShadow = true;
+    bench.add(back);
+    for (const lx of [-0.11, 0.11]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.075, 0.09), darkConcreteMat);
+      leg.position.set(lx, 0.038, 0);
+      bench.add(leg);
+    }
+    parent.add(bench);
+  };
+
+  // 8a) Parque Arpoza / La Copa (NW north playground court, sign & footpath benches)
+  const arpozaGroup = new THREE.Group();
+  arpozaGroup.name = "parqueArpozaLaCopa";
+  const arpozaSignTex = createSignTexture("PARQUE ARPOZA", "PARQUE LA COPA", "#15803d", "#ffffff", "#fde047");
+  const arpozaSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.14, 0.024),
+    new THREE.MeshStandardMaterial({ map: arpozaSignTex || null, color: arpozaSignTex ? 0xffffff : 0x15803d, roughness: 0.48 })
+  );
+  arpozaSign.position.set(ARPOZA_PARK_CENTER.x + 0.18, sidewalkY + 0.24, ARPOZA_PARK_CENTER.z + 0.92);
+  arpozaSign.rotation.y = 0.06;
+  arpozaGroup.add(arpozaSign);
+  for (const sx of [-0.18, 0.18]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.26, 6), postMat);
+    p.position.set(ARPOZA_PARK_CENTER.x + 0.18 + sx, sidewalkY + 0.13, ARPOZA_PARK_CENTER.z + 0.92);
+    arpozaGroup.add(p);
+  }
+  // North playground mini tower & slide on sandy pad (-3.55, -14.88)
+  const arpTower = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.24, 0.20), yellowRailMat);
+  arpTower.position.set(-3.55, sidewalkY + 0.12, -14.92);
+  arpTower.castShadow = true;
+  arpozaGroup.add(arpTower);
+  const arpRoof = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.11, 4), redPlayMat);
+  arpRoof.position.set(-3.55, sidewalkY + 0.29, -14.92);
+  arpRoof.rotation.y = Math.PI * 0.25;
+  arpozaGroup.add(arpRoof);
+  const arpChute = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.022, 0.28), redPlayMat);
+  arpChute.position.set(-3.55, sidewalkY + 0.10, -14.72);
+  arpChute.rotation.x = 0.56;
+  arpozaGroup.add(arpChute);
+  addParkBench(arpozaGroup, -2.55, -14.32, 0.12);
+  addParkBench(arpozaGroup, -3.55, -13.75, 1.48);
+  root.add(arpozaGroup);
+
+  // 8b) Parque Villa Peperonni (NE east of C. 45, north of Av. 62A)
+  const bosqueTresGroup = new THREE.Group();
+  bosqueTresGroup.name = "parqueVillaPeperonni";
+  const b3SignTex = createSignTexture("PARQUE VILLA PEPERONNI", "ZONA VERDE", "#15803d", "#ffffff", "#fde047");
+  const b3Sign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.13, 0.022),
+    new THREE.MeshStandardMaterial({ map: b3SignTex || null, color: b3SignTex ? 0xffffff : 0x15803d, roughness: 0.48 })
+  );
+  b3Sign.position.set(BOSQUE_TRES_PARK_CENTER.x - 0.36, sidewalkY + 0.23, BOSQUE_TRES_PARK_CENTER.z);
+  b3Sign.rotation.y = Math.PI * 0.5 - 0.24;
+  bosqueTresGroup.add(b3Sign);
+  for (const sz of [-0.15, 0.15]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.24, 6), postMat);
+    p.position.set(BOSQUE_TRES_PARK_CENTER.x - 0.36, sidewalkY + 0.12, BOSQUE_TRES_PARK_CENTER.z + sz);
+    bosqueTresGroup.add(p);
+  }
+  addParkBench(bosqueTresGroup, BOSQUE_TRES_PARK_CENTER.x + 0.18, BOSQUE_TRES_PARK_CENTER.z - 0.22, -0.25);
+  addParkBench(bosqueTresGroup, BOSQUE_TRES_PARK_CENTER.x + 0.10, BOSQUE_TRES_PARK_CENTER.z + 0.44, Math.PI - 0.25);
+  root.add(bosqueTresGroup);
+
+  // 8c) Compact Av. 66B corner pocket kept clear of sidewalk props along Ruta 207
+  const av66bPocketGroup = new THREE.Group();
+  av66bPocketGroup.name = "av66bPocketPark";
+  root.add(av66bPocketGroup);
+
+  if (scene) scene.add(root);
+
+  function setTimeOfDay(mode) {
+    if (mode === "dusk") {
+      riverMat.uniforms.uDeepColor.value.setHex(0x2b2540);
+      riverMat.uniforms.uShallowColor.value.setHex(0xa85f52);
+      riverMat.uniforms.uFoamColor.value.setHex(0xf5c9a8);
+      riverMat.uniforms.uSkyReflectColor.value.setHex(0xd48364);
+      riverMat.uniforms.uSunGlintColor.value.setHex(0xffb563);
+      riverMat.uniforms.uSunDir.value.set(-30, 11.5, 19).normalize();
+      riverMat.uniforms.uShimmerStrength.value = 0.94;
+      nightWindowMat.emissiveIntensity = 1.4;
+    } else if (mode === "night") {
+      riverMat.uniforms.uDeepColor.value.setHex(0x071124);
+      riverMat.uniforms.uShallowColor.value.setHex(0x142b52);
+      riverMat.uniforms.uFoamColor.value.setHex(0x88b4e8);
+      riverMat.uniforms.uSkyReflectColor.value.setHex(0x1f3a66);
+      riverMat.uniforms.uSunGlintColor.value.setHex(0xbcd8ff);
+      riverMat.uniforms.uSunDir.value.set(-18, 28, -20).normalize();
+      riverMat.uniforms.uShimmerStrength.value = 0.72;
+      nightWindowMat.emissiveIntensity = 2.4;
+    } else {
+      riverMat.uniforms.uDeepColor.value.setHex(0x0b3a47);
+      riverMat.uniforms.uShallowColor.value.setHex(0x1f7284);
+      riverMat.uniforms.uFoamColor.value.setHex(0xdcf3fa);
+      riverMat.uniforms.uSkyReflectColor.value.setHex(0x8ec5e4);
+      riverMat.uniforms.uSunGlintColor.value.setHex(0xfff1d0);
+      riverMat.uniforms.uSunDir.value.set(24, 30, 16).normalize();
+      riverMat.uniforms.uShimmerStrength.value = 0.85;
+      nightWindowMat.emissiveIntensity = 0.0;
+    }
+  }
+
+  function update(elapsed) {
+    riverMat.uniforms.uTime.value = elapsed;
+  }
+
+  return {
+    group: root,
+    setTimeOfDay,
+    update,
+  };
+}

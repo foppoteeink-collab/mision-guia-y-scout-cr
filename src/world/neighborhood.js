@@ -1,6 +1,22 @@
 import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
-import { createSeededRng, isInMiniPlanche, isOnBoulevard } from "./geometry.js";
+import {
+  createSeededRng,
+  isInAnyNeighborhoodPark,
+  isInBulevarEndLandmark,
+  isInChurchLot,
+  isInClavelonesPark,
+  isInMiniPlanche,
+  isInOkayamaNorthRow,
+  isInPeriSanAntonio,
+  isInRuta207WestMaleza,
+  isInSauquitosPark,
+  isInScoutRiverAccessTrail,
+  isInTiribiClearedZone,
+  isInTiribiRiverCorridor,
+  isOnBoulevard,
+} from "./geometry.js";
+import { UNIFORM_SIDEWALK_WIDTH } from "./vectorSidewalks.js";
 
 export function createWallPlasterTexture() {
   const canvas = document.createElement("canvas");
@@ -8,8 +24,8 @@ export function createWallPlasterTexture() {
   canvas.height = 128;
   const ctx = canvas.getContext("2d");
 
-  // Warm near-white base so InstancedMesh instanceColor tints walls cleanly
-  ctx.fillStyle = "#f4f3ef";
+  // Clean neutral alabaster stucco base so InstancedMesh instanceColor delivers crisp, vibrant Costa Rican tones without beige muddiness
+  ctx.fillStyle = "#f4f3f0";
   ctx.fillRect(0, 0, 128, 128);
 
   // Subtle Costa Rican stucco / repello plaster grain
@@ -17,26 +33,26 @@ export function createWallPlasterTexture() {
     for (let x = 0; x < 128; x += 2) {
       const n = ((x * 37 + y * 91) ^ (x * 13)) & 15;
       if (n < 4) {
-        ctx.fillStyle = "rgba(0,0,0,0.03)";
+        ctx.fillStyle = "rgba(0,0,0,0.045)";
         ctx.fillRect(x, y, 2, 2);
       } else if (n > 13) {
-        ctx.fillStyle = "rgba(255,255,255,0.04)";
+        ctx.fillStyle = "rgba(255,255,255,0.035)";
         ctx.fillRect(x, y, 2, 2);
       }
     }
   }
 
-  // Subtle shadow band right below the roof eaves (top 8%)
-  const topGrad = ctx.createLinearGradient(0, 0, 0, 12);
-  topGrad.addColorStop(0, "rgba(20, 20, 25, 0.16)");
-  topGrad.addColorStop(1, "rgba(20, 20, 25, 0)");
+  // Subtle ambient occlusion band right below the roof eaves (top 10%)
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 14);
+  topGrad.addColorStop(0, "rgba(15, 18, 24, 0.22)");
+  topGrad.addColorStop(1, "rgba(15, 18, 24, 0)");
   ctx.fillStyle = topGrad;
-  ctx.fillRect(0, 0, 128, 12);
+  ctx.fillRect(0, 0, 128, 14);
 
-  // Concrete bottom plinth (zócalo) along bottom 16% of wall
-  ctx.fillStyle = "#d5d3cd";
+  // Architectural concrete bottom plinth (zócalo) along bottom 16% of wall
+  ctx.fillStyle = "#ceccc7";
   ctx.fillRect(0, 108, 128, 20);
-  ctx.fillStyle = "rgba(0,0,0,0.12)";
+  ctx.fillStyle = "rgba(0,0,0,0.16)";
   ctx.fillRect(0, 107, 128, 2);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -52,19 +68,19 @@ export function createRoofCorrugatedTexture() {
   canvas.height = 128;
   const ctx = canvas.getContext("2d");
 
-  ctx.fillStyle = "#eeeeee";
+  ctx.fillStyle = "#d4cfc8";
   ctx.fillRect(0, 0, 128, 128);
 
-  // Corrugated zinc / tile ribs running down the roof slope
+  // Crisp corrugated zinc / tile ribs running down the roof slope
   for (let x = 0; x < 128; x += 8) {
-    ctx.fillStyle = "rgba(0,0,0,0.13)";
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
     ctx.fillRect(x, 0, 2, 128);
-    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
     ctx.fillRect(x + 2, 0, 2, 128);
   }
-  // Subtle horizontal sheet/tile overlap lines
+  // Horizontal sheet/tile overlap lines
   for (let y = 0; y < 128; y += 24) {
-    ctx.fillStyle = "rgba(0,0,0,0.08)";
+    ctx.fillStyle = "rgba(0,0,0,0.12)";
     ctx.fillRect(0, y, 128, 2);
   }
 
@@ -98,6 +114,35 @@ export function createGarageDoorTexture() {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createContactShadowTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+
+  ctx.clearRect(0, 0, 64, 64);
+  // Soft rectangular ambient-occlusion shadow apron anchoring buildings onto sidewalks & lawns
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const nx = Math.abs((x + 0.5) / 32 - 1);
+      const ny = Math.abs((y + 0.5) / 32 - 1);
+      const d = Math.max(nx, ny);
+      const corner = Math.hypot(Math.max(0, nx - 0.68), Math.max(0, ny - 0.68));
+      const edgeDist = Math.max(d, 0.68 + corner);
+      const alpha = edgeDist >= 1.0 ? 0 : Math.pow(1 - Math.max(0, (edgeDist - 0.66) / 0.34), 1.75);
+      if (alpha > 0.01) {
+        ctx.fillStyle = `rgba(12, 18, 28, ${(alpha * 0.78).toFixed(3)})`;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
 
@@ -200,10 +245,61 @@ export function createHipRoofGeometry() {
   return geo;
 }
 
+export function isRotatedRectClear(isPointClearFn, wx, wz, halfW, halfD, cosA, sinA, step = 0.07) {
+  const nu = Math.max(2, Math.ceil((halfW * 2) / step));
+  const nv = Math.max(2, Math.ceil((halfD * 2) / step));
+  for (let su = 0; su <= nu; su++) {
+    const lu = -halfW + (su / nu) * (halfW * 2);
+    for (let sv = 0; sv <= nv; sv++) {
+      const lv = -halfD + (sv / nv) * (halfD * 2);
+      const px = wx + lu * cosA - lv * sinA;
+      const pz = wz + lu * sinA + lv * cosA;
+      if (!isPointClearFn(px, pz)) return false;
+    }
+  }
+  return true;
+}
+
+export function measureSpanEdgeStretch(
+  isPointClearFn,
+  wx,
+  wz,
+  dirU,
+  dirV,
+  startDist,
+  perpHalf,
+  cosA,
+  sinA,
+  maxExtra = 0.36,
+  inc = 0.04
+) {
+  let extra = 0;
+  const nPerp = Math.max(2, Math.ceil((perpHalf * 2) / 0.07));
+  while (extra + inc <= maxExtra) {
+    const dist = startDist + extra + inc;
+    let ok = true;
+    for (let s = 0; s <= nPerp; s++) {
+      const perp = -perpHalf + (s / nPerp) * (perpHalf * 2);
+      const lu = dirU * dist - dirV * perp;
+      const lv = dirV * dist + dirU * perp;
+      const px = wx + lu * cosA - lv * sinA;
+      const pz = wz + lu * sinA + lv * cosA;
+      if (!isPointClearFn(px, pz)) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) break;
+    extra += inc;
+  }
+  return extra;
+}
+
 export function populateNeighborhoodBuildings({
   scene,
   nav,
   zones = [],
+  sidewalkY = 1.148,
   mapCenter: mapCenterOpt,
   mapSize: mapSizeOpt,
   mapRadius: mapRadiusOpt,
@@ -214,6 +310,7 @@ export function populateNeighborhoodBuildings({
   isInAnyPark: isInAnyParkOpt,
   isNearRoad: isNearRoadOpt,
   getWalkableGroundY: getWalkableGroundYOpt,
+  sampleCurbSignedDist = null,
 } = {}) {
   const navData = nav ? nav.getNavData() : {};
   const mapCenter = mapCenterOpt || navData.mapCenter;
@@ -222,6 +319,7 @@ export function populateNeighborhoodBuildings({
   const obstacleGrid = obstacleGridOpt || navData.obstacleGrid;
   const roadGrid = roadGridOpt || navData.roadGrid;
   const parkGrid = parkGridOpt || navData.parkGrid;
+  const recoveredLotGrid = navData.recoveredLotGrid || null;
   const worldToNavGrid = worldToNavGridOpt || nav.worldToNavGrid;
   const isInAnyPark = isInAnyParkOpt || nav.isInAnyPark;
   const isNearRoad = isNearRoadOpt || nav.isNearRoad;
@@ -236,7 +334,12 @@ export function populateNeighborhoodBuildings({
   const cosA = Math.cos(STREET_ANGLE);
   const sinA = Math.sin(STREET_ANGLE);
   const step = 0.44;
-  const maxR = mapRadius * 0.87;
+  const maxR = mapRadius * 0.89;
+  const hasExactCurbSdf = typeof sampleCurbSignedDist === "function";
+  // Exact uniform sidewalk setback matched 1:1 with the 3D vector curb & shader pedestrian strip!
+  const curbMargin = hasExactCurbSdf ? UNIFORM_SIDEWALK_WIDTH : 0.145;
+  // Boulevard Calle 39 roadway ends at 0.64; 0.64 + 0.22 = 0.86 exact uniform sidewalk outer edge
+  const blvdClearHalf = hasExactCurbSdf ? 0.64 + UNIFORM_SIDEWALK_WIDTH : 1.04;
 
   // Snapshot original terrain obstacles so adjacent houses don't block each other during placement
   const origObstacles = new Uint8Array(obstacleGrid);
@@ -248,48 +351,98 @@ export function populateNeighborhoodBuildings({
     };
   }
 
-  function isPointFreeForExpand(px, pz) {
+  function isInChurchAtrium(px, pz) {
+    return isInChurchLot(px, pz, 0.14);
+  }
+
+  function isBaseLotPointClear(px, pz) {
     if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > maxR) return false;
-    if (isInAnyPark(px, pz) || isOnBoulevard(px, pz, 0.96) || isInMiniPlanche(px, pz, 0.35)) return false;
-    if (isNearRoad(px, pz, 0.075)) return false;
+    if (
+      isInAnyPark(px, pz) ||
+      isInAnyNeighborhoodPark(px, pz) ||
+      isInOkayamaNorthRow(px, pz, 0.06) ||
+      isInRuta207WestMaleza(px, pz, 0.06) ||
+      isOnBoulevard(px, pz, blvdClearHalf) ||
+      isInMiniPlanche(px, pz, 0.35) ||
+      isInChurchAtrium(px, pz)
+    ) return false;
+    if (hasExactCurbSdf && sampleCurbSignedDist(px, pz) < curbMargin) return false;
     const { gx, gz } = worldToNavGrid(px, pz);
     if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
     const idx = gz * NAV_RES + gx;
-    return origObstacles[idx] === 0 && parkGrid[idx] === 0 && roadGrid[idx] === 0;
+    const isRecovered = Boolean(recoveredLotGrid && recoveredLotGrid[idx] === 1);
+    return (origObstacles[idx] === 0 || isRecovered) && parkGrid[idx] === 0 && (hasExactCurbSdf || roadGrid[idx] === 0);
   }
 
-  function isRotatedLotClear(wx, wz, halfW, halfD, roadMargin = 0.065) {
-    const testOffsets = [
-      [0, 0],
-      [halfW, 0], [-halfW, 0], [0, halfD], [0, -halfD],
-      [halfW, halfD], [-halfW, halfD], [halfW, -halfD], [-halfW, -halfD],
-    ];
-    for (let i = 0; i < testOffsets.length; i++) {
-      const lu = testOffsets[i][0];
-      const lv = testOffsets[i][1];
-      const px = wx + lu * cosA - lv * sinA;
-      const pz = wz + lu * sinA + lv * cosA;
-      const { gx, gz } = worldToNavGrid(px, pz);
-      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
-      const idx = gz * NAV_RES + gx;
-      if (origObstacles[idx] === 1 || parkGrid[idx] === 1 || roadGrid[idx] === 1) return false;
+  function isRoadFreePoint(px, pz, minCurbDist = 0.02) {
+    if (isInAnyPark(px, pz) || isOnBoulevard(px, pz, 0.64 + minCurbDist)) return false;
+    if (hasExactCurbSdf) {
+      if (sampleCurbSignedDist(px, pz) < minCurbDist) return false;
     }
+    const { gx, gz } = worldToNavGrid(px, pz);
+    if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
+    const idx = gz * NAV_RES + gx;
+    return parkGrid[idx] === 0 && (hasExactCurbSdf || roadGrid[idx] === 0);
+  }
 
+  function isPointFreeForExpand(px, pz) {
+    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > maxR) return false;
+    if (isInAnyPark(px, pz) || isOnBoulevard(px, pz, blvdClearHalf) || isInMiniPlanche(px, pz, 0.35) || isInChurchAtrium(px, pz)) return false;
+    if (hasExactCurbSdf) {
+      // Exact Euclidean clearance to the real 3D vector curb wall (zero 256x256 staircase drift!)
+      if (sampleCurbSignedDist(px, pz) < curbMargin) return false;
+    } else {
+      const curbPad = curbMargin;
+      const diagPad = curbMargin * 0.78;
+      if (
+        !isRoadFreePoint(px + curbPad, pz) ||
+        !isRoadFreePoint(px - curbPad, pz) ||
+        !isRoadFreePoint(px, pz + curbPad) ||
+        !isRoadFreePoint(px, pz - curbPad) ||
+        !isRoadFreePoint(px + diagPad, pz + diagPad) ||
+        !isRoadFreePoint(px - diagPad, pz + diagPad) ||
+        !isRoadFreePoint(px + diagPad, pz - diagPad) ||
+        !isRoadFreePoint(px - diagPad, pz - diagPad)
+      ) {
+        return false;
+      }
+    }
+    const { gx, gz } = worldToNavGrid(px, pz);
+    if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
+    const idx = gz * NAV_RES + gx;
+    const isRecovered = Boolean(recoveredLotGrid && recoveredLotGrid[idx] === 1);
+    return (origObstacles[idx] === 0 || isRecovered) && parkGrid[idx] === 0 && (hasExactCurbSdf || roadGrid[idx] === 0);
+  }
+
+  function isRotatedLotClear(wx, wz, halfW, halfD, roadMargin = curbMargin) {
+    if (hasExactCurbSdf) {
+      // Check exact Euclidean curb distance on every point of the building's own footprint (zero corner over-padding!)
+      return isRotatedRectClear(
+        (px, pz) => {
+          if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > maxR) return false;
+          if (isInAnyPark(px, pz) || isInAnyNeighborhoodPark(px, pz) || isOnBoulevard(px, pz, 0.64 + roadMargin) || isInMiniPlanche(px, pz, 0.35) || isInChurchAtrium(px, pz)) return false;
+          if (sampleCurbSignedDist(px, pz) < roadMargin) return false;
+          const { gx, gz } = worldToNavGrid(px, pz);
+          if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
+          const idx = gz * NAV_RES + gx;
+          const isRecovered = Boolean(recoveredLotGrid && recoveredLotGrid[idx] === 1);
+          return (origObstacles[idx] === 0 || isRecovered) && parkGrid[idx] === 0;
+        },
+        wx,
+        wz,
+        halfW,
+        halfD,
+        cosA,
+        sinA,
+        0.055
+      );
+    }
+    if (!isRotatedRectClear(isBaseLotPointClear, wx, wz, halfW, halfD, cosA, sinA, 0.055)) {
+      return false;
+    }
     if (roadMargin > 0) {
-      const mW = halfW + roadMargin;
-      const mD = halfD + roadMargin;
-      const edgePts = [
-        [mW, 0], [-mW, 0], [0, mD], [0, -mD],
-        [mW, mD], [-mW, mD], [mW, -mD], [-mW, -mD],
-      ];
-      for (let i = 0; i < edgePts.length; i++) {
-        const lu = edgePts[i][0];
-        const lv = edgePts[i][1];
-        const px = wx + lu * cosA - lv * sinA;
-        const pz = wz + lu * sinA + lv * cosA;
-        const { gx, gz } = worldToNavGrid(px, pz);
-        if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
-        if (roadGrid[gz * NAV_RES + gx] === 1) return false;
+      if (!isRotatedRectClear(isRoadFreePoint, wx, wz, halfW + roadMargin, halfD + roadMargin, cosA, sinA, 0.055)) {
+        return false;
       }
     }
     return true;
@@ -310,11 +463,18 @@ export function populateNeighborhoodBuildings({
 
     for (const d of dirs) {
       let hitDist = 99;
-      for (let dist = 0.22; dist <= 2.6; dist += 0.12) {
+      for (let dist = 0.18; dist <= 2.6; dist += 0.10) {
         const lu = d.du * dist;
         const lv = d.dv * dist;
         const px = wx + lu * cosA - lv * sinA;
         const pz = wz + lu * sinA + lv * cosA;
+        if (hasExactCurbSdf) {
+          if (sampleCurbSignedDist(px, pz) <= 0.02) {
+            hitDist = dist;
+            break;
+          }
+          continue;
+        }
         const { gx, gz } = worldToNavGrid(px, pz);
         if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) break;
         if (roadGrid[gz * NAV_RES + gx] === 1) {
@@ -339,34 +499,13 @@ export function populateNeighborhoodBuildings({
     };
   }
 
-  function measureEdgeStretch(wx, wz, dirU, dirV, startDist, maxExtra = 0.38) {
-    let extra = 0;
-    const inc = 0.04;
-    while (extra + inc <= maxExtra) {
-      const dist = startDist + extra + inc;
-      let ok = true;
-      for (const perp of [-0.14, 0, 0.14]) {
-        const lu = dirU * dist - dirV * perp;
-        const lv = dirV * dist + dirU * perp;
-        const px = wx + lu * cosA - lv * sinA;
-        const pz = wz + lu * sinA + lv * cosA;
-        if (!isPointFreeForExpand(px, pz)) {
-          ok = false;
-          break;
-        }
-      }
-      if (!ok) break;
-      extra += inc;
-    }
-    return extra;
-  }
-
   function stampRotatedBuilding(wx, wz, halfW, halfD) {
-    const steps = 4;
-    for (let su = -steps; su <= steps; su++) {
-      for (let sv = -steps; sv <= steps; sv++) {
-        const lu = (su / steps) * halfW;
-        const lv = (sv / steps) * halfD;
+    const nu = Math.max(4, Math.ceil((halfW * 2) / 0.08));
+    const nv = Math.max(4, Math.ceil((halfD * 2) / 0.08));
+    for (let su = 0; su <= nu; su++) {
+      const lu = -halfW + (su / nu) * (halfW * 2);
+      for (let sv = 0; sv <= nv; sv++) {
+        const lv = -halfD + (sv / nv) * (halfD * 2);
         const px = wx + lu * cosA - lv * sinA;
         const pz = wz + lu * sinA + lv * cosA;
         const { gx, gz } = worldToNavGrid(px, pz);
@@ -389,24 +528,111 @@ export function populateNeighborhoodBuildings({
     return false;
   }
 
-  // Pass 1: Collect valid candidate grid cells aligned to El Bosque streets
+  // Pass 1: Collect valid candidate grid cells aligned to El Bosque streets (with gentle inward nudge near angled curbs)
   const validCells = new Map();
   const spanCount = Math.ceil((maxR * 1.15) / step);
+  const nudgeOffsets = [
+    [0.06, 0], [-0.06, 0], [0, 0.06], [0, -0.06],
+    [0.06, 0.06], [-0.06, 0.06], [0.06, -0.06], [-0.06, -0.06],
+    [0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12],
+    [0.12, 0.12], [-0.12, 0.12], [0.12, -0.12], [-0.12, -0.12],
+  ];
 
   for (let iu = -spanCount; iu <= spanCount; iu++) {
     for (let iv = -spanCount; iv <= spanCount; iv++) {
-      const { x: wx, z: wz } = gridToWorld(iu * step, iv * step);
-      if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > maxR) continue;
-      if (isInAnyPark(wx, wz) || isOnBoulevard(wx, wz, 0.94) || isInMiniPlanche(wx, wz, 0.35)) continue;
-      if (isNearZoneKeepout(wx, wz, 0.56)) continue;
-      if (!isRotatedLotClear(wx, wz, 0.18, 0.18, 0.065)) continue;
+      const baseU = iu * step;
+      const baseV = iv * step;
+      const basePos = gridToWorld(baseU, baseV);
+      if (Math.hypot(basePos.x - mapCenter.x, basePos.z - mapCenter.z) > maxR) continue;
+      if (
+        isInAnyPark(basePos.x, basePos.z) ||
+        isInAnyNeighborhoodPark(basePos.x, basePos.z) ||
+        isOnBoulevard(basePos.x, basePos.z, blvdClearHalf) ||
+        isInMiniPlanche(basePos.x, basePos.z, 0.35) ||
+        isInChurchAtrium(basePos.x, basePos.z) ||
+        isInTiribiClearedZone(basePos.x, basePos.z, 0.08) ||
+        isInTiribiRiverCorridor(basePos.x, basePos.z, 0.08) ||
+        isInClavelonesPark(basePos.x, basePos.z, 0.08) ||
+        isInSauquitosPark(basePos.x, basePos.z, 0.08) ||
+        isInBulevarEndLandmark(basePos.x, basePos.z, 0.08) ||
+        isInPeriSanAntonio(basePos.x, basePos.z, 0.12) ||
+        isInScoutRiverAccessTrail(basePos.x, basePos.z, 0.12) ||
+        isInOkayamaNorthRow(basePos.x, basePos.z, 0.06) ||
+        isInRuta207WestMaleza(basePos.x, basePos.z, 0.08) ||
+        (basePos.x >= 8.20 && basePos.x <= 9.95 && basePos.z >= 6.95 && basePos.z <= 9.20)
+      ) continue;
+      if (isNearZoneKeepout(basePos.x, basePos.z, 0.56)) continue;
 
-      const facing = detectStreetFacing(wx, wz);
-      validCells.set(`${iu},${iv}`, { iu, iv, x: wx, z: wz, facing, claimed: false });
+      if (isRotatedLotClear(basePos.x, basePos.z, 0.18, 0.18, curbMargin)) {
+        const facing = detectStreetFacing(basePos.x, basePos.z);
+        validCells.set(`${iu},${iv}`, {
+          iu,
+          iv,
+          x: basePos.x,
+          z: basePos.z,
+          lotU: step + 0.012,
+          lotV: step + 0.012,
+          nudged: false,
+          facing,
+          claimed: false,
+        });
+      } else {
+        let placedSlim = false;
+        for (let k = 0; k < nudgeOffsets.length; k++) {
+          const candPos = gridToWorld(baseU + nudgeOffsets[k][0], baseV + nudgeOffsets[k][1]);
+          if (isNearZoneKeepout(candPos.x, candPos.z, 0.56)) continue;
+          if (isRotatedLotClear(candPos.x, candPos.z, 0.155, 0.155, curbMargin)) {
+            const facing = detectStreetFacing(candPos.x, candPos.z);
+            validCells.set(`${iu},${iv}`, {
+              iu,
+              iv,
+              x: candPos.x,
+              z: candPos.z,
+              lotU: 0.32,
+              lotV: 0.32,
+              nudged: true,
+              facing,
+              claimed: false,
+            });
+            placedSlim = true;
+            break;
+          }
+        }
+        if (!placedSlim) {
+          const slimDims = [
+            [0.12, 0.155, 0.25, 0.32],
+            [0.155, 0.12, 0.32, 0.25],
+            [0.12, 0.12, 0.25, 0.25],
+          ];
+          for (let s = 0; s < slimDims.length && !placedSlim; s++) {
+            const [hu, hv, lu, lv] = slimDims[s];
+            for (let k = 0; k < nudgeOffsets.length; k++) {
+              const candPos = gridToWorld(baseU + nudgeOffsets[k][0], baseV + nudgeOffsets[k][1]);
+              if (isNearZoneKeepout(candPos.x, candPos.z, 0.56)) continue;
+              if (isRotatedLotClear(candPos.x, candPos.z, hu, hv, curbMargin)) {
+                const facing = detectStreetFacing(candPos.x, candPos.z);
+                validCells.set(`${iu},${iv}`, {
+                  iu,
+                  iv,
+                  x: candPos.x,
+                  z: candPos.z,
+                  lotU: lu,
+                  lotV: lv,
+                  nudged: true,
+                  facing,
+                  claimed: false,
+                });
+                placedSlim = true;
+                break;
+              }
+            }
+          }
+        }
+      }
     }
   }
 
-  // Pass 2 (Option A1): Merge adjacent cells into varied lot sizes (2x2, 2x1, 1x2, 1x1)
+  // Pass 2 (Option A1): Merge adjacent clear cells into varied lot sizes (2x2, 2x1, 1x2, 1x1)
   const occupiedSlots = new Map();
 
   for (const [, cell] of validCells) {
@@ -423,72 +649,100 @@ export function populateNeighborhoodBuildings({
     let spanV = 1;
     const mergeRoll = rng();
 
-    if (
-      mergeRoll < 0.075 &&
-      cR && !cR.claimed &&
-      cD && !cD.claimed &&
-      cRD && !cRD.claimed
-    ) {
-      spanU = 2;
-      spanV = 2;
-    } else if (mergeRoll < 0.24 && cR && !cR.claimed && cR.facing.frontDir === cell.facing.frontDir) {
-      spanU = 2;
-      spanV = 1;
-    } else if (mergeRoll < 0.38 && cD && !cD.claimed && cD.facing.frontDir === cell.facing.frontDir) {
-      spanU = 1;
-      spanV = 2;
+    if (!cell.nudged) {
+      if (
+        mergeRoll < 0.075 &&
+        cR && !cR.claimed && !cR.nudged &&
+        cD && !cD.claimed && !cD.nudged &&
+        cRD && !cRD.claimed && !cRD.nudged
+      ) {
+        const mc = gridToWorld((iu + 0.5) * step, (iv + 0.5) * step);
+        if (isRotatedLotClear(mc.x, mc.z, step, step, curbMargin)) {
+          spanU = 2;
+          spanV = 2;
+        }
+      }
+      if (
+        spanU === 1 && spanV === 1 &&
+        mergeRoll < 0.24 &&
+        cR && !cR.claimed && !cR.nudged &&
+        cR.facing.frontDir === cell.facing.frontDir
+      ) {
+        const mc = gridToWorld((iu + 0.5) * step, iv * step);
+        if (isRotatedLotClear(mc.x, mc.z, step, step * 0.5, curbMargin)) {
+          spanU = 2;
+          spanV = 1;
+        }
+      }
+      if (
+        spanU === 1 && spanV === 1 &&
+        mergeRoll < 0.38 &&
+        cD && !cD.claimed && !cD.nudged &&
+        cD.facing.frontDir === cell.facing.frontDir
+      ) {
+        const mc = gridToWorld(iu * step, (iv + 0.5) * step);
+        if (isRotatedLotClear(mc.x, mc.z, step * 0.5, step, curbMargin)) {
+          spanU = 1;
+          spanV = 2;
+        }
+      }
     }
 
     // Claim cells belonging to this lot
-    const cellsInLot = [];
     for (let du = 0; du < spanU; du++) {
       for (let dv = 0; dv < spanV; dv++) {
         const c = validCells.get(`${iu + du},${iv + dv}`);
         if (c) {
           c.claimed = true;
-          cellsInLot.push(c);
         }
       }
     }
 
-    // Center of merged lot
-    const centerU = (iu + (spanU - 1) * 0.5) * step;
-    const centerV = (iv + (spanV - 1) * 0.5) * step;
-    const { x: wx, z: wz } = gridToWorld(centerU, centerV);
+    // Center & dimensions of lot
+    let wx = cell.x;
+    let wz = cell.z;
+    let lotW_U = cell.lotU;
+    let lotD_V = cell.lotV;
+    if (spanU > 1 || spanV > 1) {
+      const centerU = (iu + (spanU - 1) * 0.5) * step;
+      const centerV = (iv + (spanV - 1) * 0.5) * step;
+      const mc = gridToWorld(centerU, centerV);
+      wx = mc.x;
+      wz = mc.z;
+      lotW_U = spanU * step + 0.012;
+      lotD_V = spanV * step + 0.012;
+    }
+
     const facing = detectStreetFacing(wx, wz);
     const nearStreet = facing.distToRoad < 0.95;
     const isMerged = spanU > 1 || spanV > 1;
     const isBigBlock = spanU === 2 && spanV === 2;
 
-    // Assign one of 6 distinct Costa Rican archetypes (calibrated to real El Bosque satellite photo:
-    // predominantly 1-2 story pitched-roof houses, very few tall apartment blocks!)
     const roll = rng();
     let type = "casa_clasica";
     let shopKind = null;
-    if ((isBigBlock && roll > 0.55) || (isMerged && nearStreet && roll > 0.92)) {
+    if ((isBigBlock && roll > 0.62) || (isMerged && nearStreet && roll > 0.94)) {
       type = "apartamentos";
-    } else if ((facing.isCorner && roll > 0.35) || (nearStreet && roll > 0.86)) {
+    } else if ((facing.isCorner && roll > 0.42) || (nearStreet && roll > 0.89)) {
       type = "comercio";
       const sRoll = rng();
       if (sRoll < 0.34) shopKind = "pulperia";
       else if (sRoll < 0.62) shopKind = "soda";
       else if (sRoll < 0.82) shopKind = "panaderia";
       else shopKind = "floristeria";
-    } else if (nearStreet && roll < 0.27) {
+    } else if (nearStreet && roll < 0.36) {
       type = "casa_jardin";
-    } else if (nearStreet && roll < 0.44) {
+    } else if (nearStreet && roll < 0.64) {
       type = "casa_cochera";
-    } else if (roll > 0.72) {
+    } else if (roll > 0.78) {
       type = "casa_dos_pisos";
-    } else if (!nearStreet && roll < 0.24) {
+    } else if (!nearStreet && roll < 0.34) {
       type = "casa_jardin";
+    } else if (!nearStreet && roll < 0.52) {
+      type = "casa_cochera";
     } else {
       type = "casa_clasica";
     }
-
-    // Base lot footprint in (U, V) space (slight 0.015 overlap seals wall-to-wall seams)
-    const lotW_U = spanU * step + 0.015;
-    const lotD_V = spanV * step + 0.015;
 
     let h = 0.28 + rng() * 0.11;
     if (type === "apartamentos") h = 0.66 + rng() * 0.24;
@@ -511,8 +765,7 @@ export function populateNeighborhoodBuildings({
       roofStyle = "hip";
     }
 
-    // Keep house & storefront foundations flush with raised gray sidewalks (never sunken behind curbs!)
-    const baseY = Math.max(getWalkableGroundY(wx, wz), 1.135);
+    const baseY = Math.max(getWalkableGroundY(wx, wz), sidewalkY);
     const bObj = {
       iu,
       iv,
@@ -532,6 +785,7 @@ export function populateNeighborhoodBuildings({
       hasGarden: type === "casa_jardin" || shopKind === "floristeria",
       hasCarport: type === "casa_cochera",
       carportPos: null,
+      tightFront: false,
       seed: rng(),
       seed2: rng(),
     };
@@ -544,7 +798,7 @@ export function populateNeighborhoodBuildings({
     }
   }
 
-  // Pass 3: Stretch outer-edge lots flush to sidewalks/curbs so no dead border strips remain
+  // Pass 3: Full-span flush stretching to curbs + front awning/eave road clearance validation
   buildings.forEach((b) => {
     let freePosU = true;
     let freeNegU = true;
@@ -559,60 +813,116 @@ export function populateNeighborhoodBuildings({
       if (occupiedSlots.has(`${b.iu + du},${b.iv - 1}`)) freeNegV = false;
     }
 
-    const extPosU = freePosU ? measureEdgeStretch(b.x, b.z, 1, 0, b.lotU * 0.5, 0.36) : 0;
-    const extNegU = freeNegU ? measureEdgeStretch(b.x, b.z, -1, 0, b.lotU * 0.5, 0.36) : 0;
-    const extPosV = freePosV ? measureEdgeStretch(b.x, b.z, 0, 1, b.lotV * 0.5, 0.36) : 0;
-    const extNegV = freeNegV ? measureEdgeStretch(b.x, b.z, 0, -1, b.lotV * 0.5, 0.36) : 0;
+    // Stretch smoothly in fine 0.025 steps right up to the exact uniform 0.22 sidewalk setback line!
+    const stretchInc = hasExactCurbSdf ? 0.025 : 0.04;
+    const maxExtraU = Math.max(0.08, Math.min(0.56, (b.spanU > 1 ? 1.38 : 0.88) - b.lotU));
+    const maxExtraV = Math.max(0.08, Math.min(0.56, (b.spanV > 1 ? 1.38 : 0.88) - b.lotV));
 
+    const extPosU = freePosU ? measureSpanEdgeStretch(isPointFreeForExpand, b.x, b.z, 1, 0, b.lotU * 0.5, b.lotV * 0.5 + 0.015, cosA, sinA, maxExtraU, stretchInc) : 0;
+    const extNegU = freeNegU ? measureSpanEdgeStretch(isPointFreeForExpand, b.x, b.z, -1, 0, b.lotU * 0.5, b.lotV * 0.5 + 0.015, cosA, sinA, maxExtraU, stretchInc) : 0;
     const shiftU = (extPosU - extNegU) * 0.5;
-    const shiftV = (extPosV - extNegV) * 0.5;
-    b.x += shiftU * cosA - shiftV * sinA;
-    b.z += shiftU * sinA + shiftV * cosA;
-    b.lotU += extPosU + extNegU;
-    b.lotV += extPosV + extNegV;
+    const candX = b.x + shiftU * cosA;
+    const candZ = b.z + shiftU * sinA;
+    const candLotU = b.lotU + extPosU + extNegU;
 
-    // Oriented local width (along street) & depth (front-to-back toward street +Z)
+    const extPosV = freePosV ? measureSpanEdgeStretch(isPointFreeForExpand, candX, candZ, 0, 1, b.lotV * 0.5, candLotU * 0.5 + 0.015, cosA, sinA, maxExtraV, stretchInc) : 0;
+    const extNegV = freeNegV ? measureSpanEdgeStretch(isPointFreeForExpand, candX, candZ, 0, -1, b.lotV * 0.5, candLotU * 0.5 + 0.015, cosA, sinA, maxExtraV, stretchInc) : 0;
+    const shiftV = (extPosV - extNegV) * 0.5;
+    const finalX = candX - shiftV * sinA;
+    const finalZ = candZ + shiftV * cosA;
+    const finalLotV = b.lotV + extPosV + extNegV;
+
+    if (isRotatedLotClear(finalX, finalZ, candLotU * 0.495, finalLotV * 0.495, curbMargin * 0.96)) {
+      b.x = finalX;
+      b.z = finalZ;
+      b.lotU = candLotU;
+      b.lotV = finalLotV;
+    }
+
     b.fw = b.facing.axisU ? b.lotV : b.lotU;
     b.fd = b.facing.axisU ? b.lotU : b.lotV;
+
+    // Ensure front commerce awnings & floristeria planters NEVER overhang asphalt streets
+    const cF = Math.cos(b.facingRotY);
+    const sF = Math.sin(b.facingRotY);
+    const checkZ = b.fd * 0.5 + 0.14;
+    for (let sx = -b.fw * 0.45; sx <= b.fw * 0.45 + 1e-4; sx += Math.max(0.08, b.fw * 0.3)) {
+      const px = b.x + sx * cF + checkZ * sF;
+      const pz = b.z - sx * sF + checkZ * cF;
+      if (!isRoadFreePoint(px, pz, hasExactCurbSdf ? 0.09 : 0.02)) {
+        b.tightFront = true;
+        break;
+      }
+    }
 
     stampRotatedBuilding(b.x, b.z, b.lotU * 0.48, b.lotV * 0.48);
   });
 
-  // Pass 4 (Option A1): Fill leftover interior/corner gaps with walled patios, tapias & pocket green lots
+  // Pass 4 (Option A1): Fill leftover interior/corner block gaps with enclosed tapias, patios & pocket gardens
+  const patioSlots = new Set();
   for (let iu = -spanCount; iu <= spanCount; iu++) {
     for (let iv = -spanCount; iv <= spanCount; iv++) {
       if (occupiedSlots.has(`${iu},${iv}`)) continue;
-      // Only fill gaps that touch at least one existing building
       const hasNeighbor =
         occupiedSlots.has(`${iu + 1},${iv}`) ||
         occupiedSlots.has(`${iu - 1},${iv}`) ||
         occupiedSlots.has(`${iu},${iv + 1}`) ||
-        occupiedSlots.has(`${iu},${iv - 1}`);
+        occupiedSlots.has(`${iu},${iv - 1}`) ||
+        occupiedSlots.has(`${iu + 1},${iv + 1}`) ||
+        occupiedSlots.has(`${iu - 1},${iv + 1}`) ||
+        occupiedSlots.has(`${iu + 1},${iv - 1}`) ||
+        occupiedSlots.has(`${iu - 1},${iv - 1}`);
       if (!hasNeighbor) continue;
 
-      const { x: wx, z: wz } = gridToWorld(iu * step, iv * step);
-      if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > maxR) continue;
-      if (isInAnyPark(wx, wz) || isOnBoulevard(wx, wz, 0.94) || isInMiniPlanche(wx, wz, 0.35)) continue;
-      if (isNearZoneKeepout(wx, wz, 0.56)) continue;
+      const baseU = iu * step;
+      const baseV = iv * step;
+      let chosen = null;
+      const patioOffsets = [
+        [0, 0], [0.07, 0], [-0.07, 0], [0, 0.07], [0, -0.07],
+        [0.08, 0.08], [-0.08, 0.08], [0.08, -0.08], [-0.08, -0.08],
+      ];
+      for (let k = 0; k < patioOffsets.length; k++) {
+        const cand = gridToWorld(baseU + patioOffsets[k][0], baseV + patioOffsets[k][1]);
+        if (Math.hypot(cand.x - mapCenter.x, cand.z - mapCenter.z) > maxR) continue;
+        if (
+          isInAnyPark(cand.x, cand.z) ||
+          isOnBoulevard(cand.x, cand.z, blvdClearHalf) ||
+          isInMiniPlanche(cand.x, cand.z, 0.35) ||
+          isInChurchAtrium(cand.x, cand.z) ||
+          isInTiribiClearedZone(cand.x, cand.z, 0.08) ||
+          isInTiribiRiverCorridor(cand.x, cand.z, 0.08) ||
+          isInClavelonesPark(cand.x, cand.z, 0.08) ||
+          isInSauquitosPark(cand.x, cand.z, 0.08) ||
+          isInBulevarEndLandmark(cand.x, cand.z, 0.08) ||
+          isInPeriSanAntonio(cand.x, cand.z, 0.12) ||
+          isInScoutRiverAccessTrail(cand.x, cand.z, 0.12)
+        ) continue;
+        if (isNearZoneKeepout(cand.x, cand.z, 0.56)) continue;
+        if (isRotatedLotClear(cand.x, cand.z, 0.15, 0.15, curbMargin)) {
+          chosen = cand;
+          break;
+        }
+      }
+      if (!chosen) continue;
 
-      const { gx, gz } = worldToNavGrid(wx, wz);
-      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
-      const idx = gz * NAV_RES + gx;
-      if (origObstacles[idx] === 1 || parkGrid[idx] === 1 || roadGrid[idx] === 1) continue;
-      if (isNearRoad(wx, wz, 0.08)) continue;
-
-      const baseY = Math.max(getWalkableGroundY(wx, wz), 1.13);
+      patioSlots.add(`${iu},${iv}`);
+      const baseY = Math.max(getWalkableGroundY(chosen.x, chosen.z), sidewalkY);
+      const pw = step * 0.94;
+      const pd = step * 0.94;
       gapPatios.push({
-        x: wx,
+        iu,
+        iv,
+        x: chosen.x,
         y: baseY,
-        z: wz,
-        w: step * 0.98,
-        d: step * 0.98,
+        z: chosen.z,
+        w: pw,
+        d: pd,
         rotY: -STREET_ANGLE,
-        isGreen: rng() < 0.62,
-        hasTree: rng() < 0.55,
+        isGreen: rng() < 0.66,
+        hasTree: rng() < 0.58,
         seed: rng(),
       });
+      stampRotatedBuilding(chosen.x, chosen.z, pw * 0.45, pd * 0.45);
     }
   }
 
@@ -624,32 +934,32 @@ export function populateNeighborhoodBuildings({
     };
   }
 
-  // Color palettes calibrated to real El Bosque (San Francisco de Dos Ríos) — varied Costa Rican facades!
+  // Authentic vibrant Costa Rican neighborhood facade & roofscape palettes (crisp whites, coastal blues, colonial mints, ochres, terracotta blush — breaking monochrome beige)
   const houseWalls = [
-    0xf6efe4, // warm cream
-    0xf5e5b8, // pastel yellow
-    0xf0d5c0, // soft peach terracotta
-    0xdbe9f2, // sky pastel blue
-    0xd8e9d9, // mint sage
-    0xebd9c0, // warm sand
-    0xf4e0d8, // dusty rose cream
-    0xf8f3eb, // bright stucco white
-    0xe6e1ee, // soft lavender gray
-    0xf2e4c9, // butter beige
+    0xf2f0eb, // crisp lime white
+    0xb7d4e8, // coastal sky blue
+    0xb8dac6, // colonial mint
+    0xead18a, // sunlit Costa Rican ochre
+    0xe7b9a0, // warm apricot terracotta
+    0xcac4e0, // soft lavender mist
+    0xe8bfb6, // coral cream
+    0xc3d6bd, // tropical sage
+    0xebe4d6, // warm colonial ivory
+    0xc4dce0, // seafoam aqua
   ];
-  const twoStoryWalls = [0xefe8dd, 0xf3e4c6, 0xdde8f0, 0xf1d9cc, 0xdce9df, 0xebe4d8];
-  const twoStoryUpperWalls = [0xf8f4ec, 0xf4e8d2, 0xe8eff5, 0xf5e5db, 0xe6efe8];
-  const aptWalls = [0xeee8df, 0xe4e9ef, 0xf0e5d6, 0xe4ede8];
-  // Authentic El Bosque roofscape: terracotta/red-orange clay, rust-red, weathered light zinc, cacao brown & green zinc
-  const roofPalette = [0xc45638, 0xb8482f, 0xd06542, 0x9b302a, 0xcbd1d7, 0xb7c0c8, 0x7c5338, 0x2f6b4f, 0xb97a3d];
-  const flatRoofColors = [0x9ca3ab, 0x8e8982, 0x858e96];
-  const tapiaColors = [0xe8e2d6, 0xddd6c7, 0xece7dc];
-  const shrubColors = [0x2e7d32, 0x3b8c42, 0x43a047, 0x2a6f3d];
-  const flowerColors = [0xe11d48, 0xf59e0b, 0xec4899, 0xf97316, 0xa855f7];
+  const twoStoryWalls = [0xf0eee8, 0xbcd4e4, 0xbed9c8, 0xe8cc90, 0xe4beb0, 0xcdc8df];
+  const twoStoryUpperWalls = [0xf4f2ed, 0xd1e2ee, 0xd0e3d6, 0xf0deb2, 0xeed4c8];
+  const aptWalls = [0xebe9e4, 0xc8d7e4, 0xc9dcd3, 0xe7d3be];
+  // Authentic warm Costa Rican roofs: terracotta clay, brick red, colonial ochre, forest green & cacao brown (zero cold gray!)
+  const roofPalette = [0xa84129, 0x913521, 0xb84e30, 0x7c2920, 0x9e632f, 0x875229, 0x6b432b, 0x255c41, 0x94592c];
+  const flatRoofColors = [0xa45b3e, 0x946a4d, 0x844e37];
+  const tapiaColors = [0xe8e5df, 0xd8d5ce, 0xedeae3];
+  const shrubColors = [0x266b2a, 0x317a37, 0x38853c, 0x225e33];
+  const flowerColors = [0xd41c44, 0xd98a09, 0xd9418a, 0xe06714, 0x9448db];
   const doorColors = [0x6b3e26, 0x5c3317, 0x2b4c6f, 0x7c2d12, 0x2f5a44, 0x475569, 0x8a4b2a];
-  const windowGlassColors = [0x1e3a5f, 0x234569, 0x274c72, 0x1b3454];
-  const windowFrameColors = [0xf8fafc, 0xf1f5f9, 0x334155, 0x57534e, 0x78350f];
-  const garageColors = [0xe2e8f0, 0xcbd5e1, 0xd9d2c5, 0x94a3b8, 0x64748b];
+  const windowGlassColors = [0x1c3557, 0x203f61, 0x244669, 0x18304d];
+  const windowFrameColors = [0xe8edf2, 0xdde3ea, 0x334155, 0x57534e, 0x78350f];
+  const garageColors = [0xcfd7e0, 0xb9c4cf, 0xc7c0b3, 0x8894a1, 0x5e6b78];
 
   // Collect instanced element descriptors so every archetype renders in minimal draw calls
   const wallBoxes = [];       // { x, y, z, sx, sy, sz, rotY, color }
@@ -661,6 +971,7 @@ export function populateNeighborhoodBuildings({
   const awningBoxes = [];     // { x, y, z, sx, sy, sz, rotY, color }
   const groundPads = [];      // { x, y, z, sx, sy, sz, rotY, color } (lawns, driveways, walkways, patios)
   const foliageSpheres = [];  // { x, y, z, sx, sy, sz, rotY, color } (garden shrubs, flowers, backyard trees)
+  const contactShadows = [];  // { x, y, z, sx, sy, sz, rotY } (soft ground contact AO planes anchoring every building)
   // Phase 2: 3D instanced doors, framed windows, garage doors & storefronts (Option C1 Hybrid)
   const windowFrames = [];    // { x, y, z, sx, sy, sz, rotY, color }
   const windowGlass = [];     // { x, y, z, sx, sy, sz, rotY, color }
@@ -747,6 +1058,17 @@ export function populateNeighborhoodBuildings({
     const frameColor = windowFrameColors[Math.floor(b.seed * windowFrameColors.length)];
     const garageColor = garageColors[Math.floor(b.seed2 * garageColors.length)];
 
+    // Ground contact AO apron anchoring every procedural building cleanly onto the sidewalk/lawn
+    contactShadows.push({
+      x: b.x,
+      y: b.y + 0.008,
+      z: b.z,
+      sx: b.fw + 0.11,
+      sy: 1,
+      sz: b.fd + 0.11,
+      rotY: b.facingRotY,
+    });
+
     if (b.type === "casa_clasica") {
       // 1-story Costa Rican house with pitched/sloped/hip roof + door & framed windows
       wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
@@ -754,7 +1076,7 @@ export function populateNeighborhoodBuildings({
       pushRoof(b, b.x, b.z, b.y + b.h, b.fw, b.fd, roofH, b.roofStyle, roofColor);
 
       const frontZ = b.fd * 0.5;
-      const doorH = Math.min(0.145, b.h * 0.54);
+      const doorH = Math.min(0.185, Math.max(0.165, b.h * 0.62));
       const winY = b.y + b.h * 0.54;
       const isWideWin = b.seed2 > 0.48;
       const winH = isWideWin ? Math.min(0.082, b.h * 0.30) : Math.min(0.105, b.h * 0.38);
@@ -762,13 +1084,13 @@ export function populateNeighborhoodBuildings({
 
       if (b.fw > 0.72) {
         // Wide merged classic house: centered door (some double-width) + 2 varied flanking windows
-        pushDoor(b, 0, b.y, frontZ, b.seed2 > 0.65 ? 0.11 : 0.082, doorH, doorColor, frameColor, hasCanopy, roofColor);
+        pushDoor(b, 0, b.y, frontZ, b.seed2 > 0.65 ? 0.13 : 0.098, doorH, doorColor, frameColor, hasCanopy, roofColor);
         pushWindow(b, -b.fw * 0.28, winY, frontZ, isWideWin ? 0.15 : 0.10, winH, 1, frameColor, glassColor);
         pushWindow(b, b.fw * 0.28, winY, frontZ, isWideWin ? 0.15 : 0.10, winH, 1, frameColor, glassColor);
       } else {
         // Standard house: offset door + either 1 wide horizontal window or 2 slim vertical windows
         const doorSide = b.seed > 0.5 ? -1 : 1;
-        pushDoor(b, doorSide * b.fw * 0.24, b.y, frontZ, 0.072, doorH, doorColor, frameColor, hasCanopy, roofColor);
+        pushDoor(b, doorSide * b.fw * 0.24, b.y, frontZ, 0.092, doorH, doorColor, frameColor, hasCanopy, roofColor);
         if (isWideWin) {
           pushWindow(b, -doorSide * b.fw * 0.17, winY, frontZ, Math.min(0.145, b.fw * 0.34), winH, 1, frameColor, glassColor);
         } else {
@@ -782,6 +1104,16 @@ export function populateNeighborhoodBuildings({
         const sWinW = Math.min(0.13, b.fd * 0.30);
         pushSideWindow(b, b.fw * 0.5, winY, 0, sWinW, winH, 1, frameColor, glassColor);
         pushSideWindow(b, -b.fw * 0.5, winY, 0, sWinW, winH, -1, frameColor, glassColor);
+      }
+      // Front facade terracotta planter box + flowering shrub when sidewalk clearance permits
+      if (!b.tightFront) {
+        const pSign = b.seed > 0.5 ? 1 : -1;
+        const pPos = localToWorld(b, pSign * b.fw * 0.24, frontZ + 0.032);
+        trimBoxes.push({ x: pPos.x, y: b.y + 0.022, z: pPos.z, sx: Math.min(0.16, b.fw * 0.36), sy: 0.044, sz: 0.048, rotY: b.facingRotY, color: 0x9c553b });
+        foliageSpheres.push({ x: pPos.x, y: b.y + 0.062, z: pPos.z, sx: 0.078, sy: 0.065, sz: 0.072, rotY: 0, color: shrubColors[Math.floor(b.seed2 * shrubColors.length)] });
+        if (b.seed2 > 0.45) {
+          foliageSpheres.push({ x: pPos.x, y: b.y + 0.088, z: pPos.z, sx: 0.045, sy: 0.036, sz: 0.045, rotY: 0, color: flowerColors[Math.floor(b.seed * flowerColors.length)] });
+        }
       }
     } else if (b.type === "casa_jardin") {
       // Set back from street with front lawn, low tapia/verja, walkway, door, windows & garden shrubs/flowers
@@ -798,10 +1130,10 @@ export function populateNeighborhoodBuildings({
 
       // Centered front door (aligned to stone walkway!) + symmetric left & right windows
       const frontWallZ = houseOffZ + houseDepth * 0.5;
-      const doorH = Math.min(0.14, b.h * 0.54);
+      const doorH = Math.min(0.185, Math.max(0.165, b.h * 0.62));
       const winY = b.y + b.h * 0.54;
       const winH = Math.min(0.09, b.h * 0.34);
-      pushDoor(b, 0, b.y, frontWallZ, 0.074, doorH, doorColor, frameColor);
+      pushDoor(b, 0, b.y, frontWallZ, 0.094, doorH, doorColor, frameColor);
       if (b.fw > 0.42) {
         const winW = Math.min(0.115, b.fw * 0.22);
         pushWindow(b, -b.fw * 0.29, winY, frontWallZ, winW, winH, 1, frameColor, glassColor);
@@ -809,17 +1141,21 @@ export function populateNeighborhoodBuildings({
       }
 
       // Front grass lawn pad
-      groundPads.push({ x: gPos.x, y: b.y + 0.012, z: gPos.z, sx: b.fw * 0.98, sy: 0.024, sz: gardenDepth, rotY: b.facingRotY, color: 0x4b9b47 });
+      groundPads.push({ x: gPos.x, y: b.y + 0.012, z: gPos.z, sx: b.fw * 0.98, sy: 0.024, sz: gardenDepth, rotY: b.facingRotY, color: 0x3c7d3a });
       // Stone walkway from street gate to front door
-      groundPads.push({ x: gPos.x, y: b.y + 0.018, z: gPos.z, sx: Math.min(0.11, b.fw * 0.22), sy: 0.026, sz: gardenDepth * 0.96, rotY: b.facingRotY, color: 0xd6d3cd });
+      groundPads.push({ x: gPos.x, y: b.y + 0.018, z: gPos.z, sx: Math.min(0.11, b.fw * 0.22), sy: 0.026, sz: gardenDepth * 0.96, rotY: b.facingRotY, color: 0xbcb6aa });
 
-      // Low front perimeter tapia/verja (left & right of pedestrian gate)
+      // Low front + side perimeter tapias/verjas enclosing yard flanks cleanly
       const wallZ = b.fd * 0.5 - 0.02;
       const segW = b.fw * 0.34;
       const lWall = localToWorld(b, -b.fw * 0.5 + segW * 0.5, wallZ);
       const rWall = localToWorld(b, b.fw * 0.5 - segW * 0.5, wallZ);
       trimBoxes.push({ x: lWall.x, y: b.y + 0.05, z: lWall.z, sx: segW, sy: 0.10, sz: 0.032, rotY: b.facingRotY, color: tapiaColor });
       trimBoxes.push({ x: rWall.x, y: b.y + 0.05, z: rWall.z, sx: segW, sy: 0.10, sz: 0.032, rotY: b.facingRotY, color: tapiaColor });
+      const sTapL = localToWorld(b, -b.fw * 0.485, gardenOffZ);
+      const sTapR = localToWorld(b, b.fw * 0.485, gardenOffZ);
+      trimBoxes.push({ x: sTapL.x, y: b.y + 0.05, z: sTapL.z, sx: 0.028, sy: 0.10, sz: gardenDepth, rotY: b.facingRotY, color: tapiaColor });
+      trimBoxes.push({ x: sTapR.x, y: b.y + 0.05, z: sTapR.z, sx: 0.028, sy: 0.10, sz: gardenDepth, rotY: b.facingRotY, color: tapiaColor });
 
       // Front garden shrubs, flowers & occasional small ornamental yard tree on wider lots
       const shL = localToWorld(b, -b.fw * 0.31, gardenOffZ);
@@ -846,7 +1182,7 @@ export function populateNeighborhoodBuildings({
         color: b.seed2 > 0.40 ? flowerColors[Math.floor(b.seed2 * flowerColors.length)] : shrubColors[0],
       });
     } else if (b.type === "casa_cochera") {
-      // House with covered front carport / cochera, metallic garage door, entry door & window
+      // House with covered front carport / cochera, side boundary tapias, metallic garage door, entry door & window
       const carDepth = Math.min(b.fd * 0.38, 0.24);
       const houseDepth = Math.max(0.24, b.fd - carDepth);
       const houseOffZ = -carDepth * 0.5;
@@ -859,8 +1195,12 @@ export function populateNeighborhoodBuildings({
       wallBoxes.push({ x: hPos.x, y: b.y + b.h * 0.5, z: hPos.z, sx: b.fw, sy: b.h, sz: houseDepth, rotY: b.facingRotY, color: wallColor });
       pushRoof(b, hPos.x, hPos.z, b.y + b.h, b.fw, houseDepth, 0.12, b.roofStyle, roofColor);
 
-      // Concrete driveway slab
-      groundPads.push({ x: cPos.x, y: b.y + 0.014, z: cPos.z, sx: b.fw * 0.96, sy: 0.026, sz: carDepth, rotY: b.facingRotY, color: 0xcbd0d6 });
+      // Concrete driveway slab + low side boundary tapias
+      groundPads.push({ x: cPos.x, y: b.y + 0.014, z: cPos.z, sx: b.fw * 0.96, sy: 0.026, sz: carDepth, rotY: b.facingRotY, color: 0xb0b5bc });
+      const cTapL = localToWorld(b, -b.fw * 0.485, carOffZ);
+      const cTapR = localToWorld(b, b.fw * 0.485, carOffZ);
+      trimBoxes.push({ x: cTapL.x, y: b.y + 0.048, z: cTapL.z, sx: 0.026, sy: 0.095, sz: carDepth, rotY: b.facingRotY, color: tapiaColor });
+      trimBoxes.push({ x: cTapR.x, y: b.y + 0.048, z: cTapR.z, sx: 0.026, sy: 0.095, sz: carDepth, rotY: b.facingRotY, color: tapiaColor });
 
       // Covered carport overhang roof + 2 slim corner pillars
       const cpRoofW = b.fw * 0.64;
@@ -879,7 +1219,7 @@ export function populateNeighborhoodBuildings({
       // Corrugated metallic garage door under carport + pedestrian door/window on the other side
       const frontWallZ = houseOffZ + houseDepth * 0.5;
       pushGarageDoor(b, cpX, b.y, frontWallZ, cpRoofW * 0.78, cpH * 0.84, garageColor);
-      pushDoor(b, -cpSign * b.fw * 0.34, b.y, frontWallZ, 0.068, Math.min(0.14, b.h * 0.54), doorColor, frameColor);
+      pushDoor(b, -cpSign * b.fw * 0.34, b.y, frontWallZ, 0.092, Math.min(0.185, Math.max(0.165, b.h * 0.62)), doorColor, frameColor);
     } else if (b.type === "casa_dos_pisos") {
       // 2-story house with stepped/recessed upper floor, balcony & windows on both levels
       const h1 = b.h * 0.52;
@@ -891,10 +1231,10 @@ export function populateNeighborhoodBuildings({
 
       // Ground floor door & windows
       const frontZ = b.fd * 0.5;
-      const doorH = Math.min(0.14, h1 * 0.56);
+      const doorH = Math.min(0.185, Math.max(0.165, h1 * 0.72));
       const winY1 = b.y + h1 * 0.54;
       const winH1 = Math.min(0.088, h1 * 0.36);
-      pushDoor(b, -b.fw * 0.22, b.y, frontZ, 0.072, doorH, doorColor, frameColor);
+      pushDoor(b, -b.fw * 0.22, b.y, frontZ, 0.095, doorH, doorColor, frameColor);
       pushWindow(b, b.fw * 0.18, winY1, frontZ, Math.min(0.14, b.fw * 0.32), winH1, 1, frameColor, glassColor);
 
       // Second floor: recessed back (front balcony) or L-offset to one side
@@ -924,9 +1264,14 @@ export function populateNeighborhoodBuildings({
         pushSideWindow(b, offX2 - w2 * 0.5, winY2, offZ2, Math.min(0.11, d2 * 0.30), winH2 * 0.9, -1, frameColor, glassColor);
       }
 
-      // Front balcony railing along the exposed 1st-floor terrace
+      // Front balcony railing along the exposed 1st-floor terrace + street-level planter box
       const railPos = localToWorld(b, 0, b.fd * 0.5 - 0.025);
       trimBoxes.push({ x: railPos.x, y: b.y + h1 + 0.055, z: railPos.z, sx: b.fw * 0.94, sy: 0.07, sz: 0.022, rotY: b.facingRotY, color: 0x475569 });
+      if (!b.tightFront) {
+        const p2Pos = localToWorld(b, b.fw * 0.24, frontZ + 0.030);
+        trimBoxes.push({ x: p2Pos.x, y: b.y + 0.022, z: p2Pos.z, sx: Math.min(0.15, b.fw * 0.32), sy: 0.044, sz: 0.046, rotY: b.facingRotY, color: 0x9c553b });
+        foliageSpheres.push({ x: p2Pos.x, y: b.y + 0.062, z: p2Pos.z, sx: 0.076, sy: 0.062, sz: 0.068, rotY: 0, color: shrubColors[Math.floor(b.seed * shrubColors.length)] });
+      }
     } else if (b.type === "comercio") {
       // Pulpería / Soda / Panadería / Floristería with signboard, colorful awning, display window & door
       wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
@@ -943,7 +1288,7 @@ export function populateNeighborhoodBuildings({
       const signPos = localToWorld(b, 0, b.fd * 0.5 - 0.015);
       trimBoxes.push({ x: signPos.x, y: b.y + b.h + 0.065, z: signPos.z, sx: b.fw * 1.01, sy: 0.09, sz: 0.038, rotY: b.facingRotY, color: signColor });
 
-      // Front storefront awning facing the street
+      // Front storefront awning facing the street (pulled tight if curb is right outside)
       const awningColor =
         b.shopKind === "pulperia"
           ? b.seed > 0.5
@@ -954,26 +1299,29 @@ export function populateNeighborhoodBuildings({
             : b.shopKind === "panaderia"
               ? 0xb45309
               : 0xdb2777;
-      const awPos = localToWorld(b, 0, b.fd * 0.5 + 0.055);
-      awningBoxes.push({ x: awPos.x, y: b.y + b.h * 0.66, z: awPos.z, sx: b.fw * 0.98, sy: 0.045, sz: 0.13, rotY: b.facingRotY, color: awningColor });
+      const awDepth = b.tightFront ? 0.068 : 0.12;
+      const awOff = b.tightFront ? 0.026 : 0.05;
+      const awPos = localToWorld(b, 0, b.fd * 0.5 + awOff);
+      awningBoxes.push({ x: awPos.x, y: b.y + b.h * 0.66, z: awPos.z, sx: b.fw * 0.96, sy: 0.045, sz: awDepth, rotY: b.facingRotY, color: awningColor });
 
       // Wide storefront display window + shop entrance door under the awning
       const frontZ = b.fd * 0.5;
-      pushDoor(b, -b.fw * 0.28, b.y, frontZ, 0.082, Math.min(0.16, b.h * 0.52), 0x334155, 0xf8fafc);
-      pushWindow(b, b.fw * 0.14, b.y + b.h * 0.34, frontZ, b.fw * 0.46, b.h * 0.36, 1, 0xf8fafc, 0x1e4068);
+      pushDoor(b, -b.fw * 0.28, b.y, frontZ, 0.105, Math.min(0.195, Math.max(0.175, b.h * 0.60)), 0x334155, 0xe8edf2);
+      pushWindow(b, b.fw * 0.14, b.y + b.h * 0.34, frontZ, b.fw * 0.46, b.h * 0.36, 1, 0xe8edf2, 0x1e4068);
 
       // Corner shops also get side storefront windows facing the intersecting street
       if (b.facing.isCorner && b.fd > 0.34) {
-        pushSideWindow(b, b.fw * 0.5, b.y + b.h * 0.38, 0, b.fd * 0.44, b.h * 0.34, 1, 0xf8fafc, 0x1e4068);
-        pushSideWindow(b, -b.fw * 0.5, b.y + b.h * 0.38, 0, b.fd * 0.44, b.h * 0.34, -1, 0xf8fafc, 0x1e4068);
+        pushSideWindow(b, b.fw * 0.5, b.y + b.h * 0.38, 0, b.fd * 0.44, b.h * 0.34, 1, 0xe8edf2, 0x1e4068);
+        pushSideWindow(b, -b.fw * 0.5, b.y + b.h * 0.38, 0, b.fd * 0.44, b.h * 0.34, -1, 0xe8edf2, 0x1e4068);
       }
 
-      // Floristería gets vibrant front flower planters
+      // Floristería gets vibrant front flower planters kept cleanly inside curb line
       if (b.shopKind === "floristeria") {
-        const fl1 = localToWorld(b, -b.fw * 0.3, b.fd * 0.5 + 0.04);
-        const fl2 = localToWorld(b, b.fw * 0.3, b.fd * 0.5 + 0.04);
-        foliageSpheres.push({ x: fl1.x, y: b.y + 0.05, z: fl1.z, sx: 0.08, sy: 0.07, sz: 0.08, rotY: 0, color: 0xe11d48 });
-        foliageSpheres.push({ x: fl2.x, y: b.y + 0.05, z: fl2.z, sx: 0.08, sy: 0.07, sz: 0.08, rotY: 0, color: 0xf59e0b });
+        const planterOff = b.tightFront ? 0.024 : 0.04;
+        const fl1 = localToWorld(b, -b.fw * 0.3, b.fd * 0.5 + planterOff);
+        const fl2 = localToWorld(b, b.fw * 0.3, b.fd * 0.5 + planterOff);
+        foliageSpheres.push({ x: fl1.x, y: b.y + 0.05, z: fl1.z, sx: 0.075, sy: 0.07, sz: 0.075, rotY: 0, color: 0xd41c44 });
+        foliageSpheres.push({ x: fl2.x, y: b.y + 0.05, z: fl2.z, sx: 0.075, sy: 0.07, sz: 0.075, rotY: 0, color: 0xd98a09 });
       }
     } else if (b.type === "apartamentos") {
       // 2-3 story apartment building with floor bands, parapet, rooftop box & ordered window grid
@@ -994,7 +1342,7 @@ export function populateNeighborhoodBuildings({
       // Lobby entrance door + neat 3-floor window grid on front & back facades
       const frontZ = b.fd * 0.5;
       const backZ = -b.fd * 0.5;
-      pushDoor(b, 0, b.y, frontZ, 0.11, Math.min(0.16, b.h * 0.24), 0x334155, 0xf8fafc);
+      pushDoor(b, 0, b.y, frontZ, 0.13, Math.min(0.20, Math.max(0.175, b.h * 0.32)), 0x334155, 0xf8fafc);
 
       const cols = Math.max(2, Math.min(4, Math.floor(b.fw / 0.22)));
       const floorYs = [b.y + b.h * 0.18, b.y + b.h * 0.51, b.y + b.h * 0.84];
@@ -1011,13 +1359,22 @@ export function populateNeighborhoodBuildings({
         }
       }
 
-      // Rooftop stairwell / water tank penthouse box
+      // Rooftop stairwell + warm rooftop garden planter + entry planter boxes
       const rtPos = localToWorld(b, (b.seed - 0.5) * b.fw * 0.35, -b.fd * 0.15);
-      trimBoxes.push({ x: rtPos.x, y: b.y + b.h + 0.085, z: rtPos.z, sx: b.fw * 0.28, sy: 0.12, sz: b.fd * 0.28, rotY: b.facingRotY, color: 0xdbe2ea });
+      trimBoxes.push({ x: rtPos.x, y: b.y + b.h + 0.085, z: rtPos.z, sx: b.fw * 0.28, sy: 0.12, sz: b.fd * 0.28, rotY: b.facingRotY, color: 0xe3d6c3 });
+      const rGardenPos = localToWorld(b, -(b.seed - 0.5) * b.fw * 0.30, b.fd * 0.18);
+      foliageSpheres.push({ x: rGardenPos.x, y: b.y + b.h + 0.065, z: rGardenPos.z, sx: 0.12, sy: 0.08, sz: 0.12, rotY: 0, color: shrubColors[Math.floor(b.seed2 * shrubColors.length)] });
+      if (!b.tightFront) {
+        [-0.24, 0.24].forEach((fx) => {
+          const ep = localToWorld(b, fx * b.fw, frontZ + 0.032);
+          trimBoxes.push({ x: ep.x, y: b.y + 0.024, z: ep.z, sx: 0.08, sy: 0.048, sz: 0.052, rotY: b.facingRotY, color: 0x9c553b });
+          foliageSpheres.push({ x: ep.x, y: b.y + 0.068, z: ep.z, sx: 0.072, sy: 0.068, sz: 0.072, rotY: 0, color: shrubColors[0] });
+        });
+      }
     }
   });
 
-  // Add Option A1 gap-fill walled patios & pocket green lots
+  // Add Option A1 gap-fill walled patios & pocket green lots with perimeter framing tapias
   gapPatios.forEach((p) => {
     groundPads.push({
       x: p.x,
@@ -1027,9 +1384,8 @@ export function populateNeighborhoodBuildings({
       sy: 0.024,
       sz: p.d,
       rotY: p.rotY,
-      color: p.isGreen ? 0x4f984b : 0xcfc9be,
+      color: p.isGreen ? 0x3c7d3a : 0xbab3a6,
     });
-    // Low perimeter tapia on two edges to enclose backyard/patio cleanly
     const cR = Math.cos(p.rotY);
     const sR = Math.sin(p.rotY);
     const tColor = tapiaColors[Math.floor(p.seed * tapiaColors.length)];
@@ -1039,10 +1395,34 @@ export function populateNeighborhoodBuildings({
       z: p.z + (p.d * 0.46) * cR,
       sx: p.w,
       sy: 0.11,
-      sz: 0.032,
+      sz: 0.030,
       rotY: p.rotY,
       color: tColor,
     });
+    if (!patioSlots.has(`${p.iu + 1},${p.iv}`)) {
+      trimBoxes.push({
+        x: p.x + (p.w * 0.46) * cR,
+        y: p.y + 0.055,
+        z: p.z - (p.w * 0.46) * sR,
+        sx: 0.030,
+        sy: 0.11,
+        sz: p.d,
+        rotY: p.rotY,
+        color: tColor,
+      });
+    }
+    if (!patioSlots.has(`${p.iu - 1},${p.iv}`)) {
+      trimBoxes.push({
+        x: p.x - (p.w * 0.46) * cR,
+        y: p.y + 0.055,
+        z: p.z + (p.w * 0.46) * sR,
+        sx: 0.030,
+        sy: 0.11,
+        sz: p.d,
+        rotY: p.rotY,
+        color: tColor,
+      });
+    }
     if (p.hasTree) {
       foliageSpheres.push({
         x: p.x,
@@ -1085,29 +1465,41 @@ export function populateNeighborhoodBuildings({
   const wallTex = createWallPlasterTexture();
   const roofTex = createRoofCorrugatedTexture();
   const garageTex = createGarageDoorTexture();
+  const contactShadowTex = createContactShadowTexture();
 
   const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   const gableGeo = createGableRoofGeometry();
   const shedGeo = createShedRoofGeometry();
   const hipGeo = createHipRoofGeometry();
   const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
+  const shadowPlaneGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5);
 
-  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.86, metalness: 0.03 });
-  const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.72, metalness: 0.10 });
-  const flatRoofMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04 });
-  const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.08 });
-  const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.04 });
-  const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
-  const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.02 });
-  const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.08 });
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.15 });
+  const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.80, metalness: 0.05, envMapIntensity: 0.15 });
+  const flatRoofMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.03, envMapIntensity: 0.14 });
+  const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05, envMapIntensity: 0.15 });
+  const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.04, envMapIntensity: 0.18 });
+  const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0.02, envMapIntensity: 0.12 });
+  const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02, envMapIntensity: 0.15 });
+  const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.06, envMapIntensity: 0.22 });
   const windowGlassMat = new THREE.MeshStandardMaterial({
     roughness: 0.16,
     metalness: 0.55,
+    envMapIntensity: 1.15,
     emissive: new THREE.Color(0x000000),
     emissiveIntensity: 0,
   });
-  const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.06 });
-  const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.55, metalness: 0.25 });
+  const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.05, envMapIntensity: 0.18 });
+  const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.62, metalness: 0.18, envMapIntensity: 0.22 });
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
 
   const neighborhoodGroup = new THREE.Group();
   const meshes = [
@@ -1129,6 +1521,23 @@ export function populateNeighborhoodBuildings({
   meshes.forEach((m) => {
     if (m) neighborhoodGroup.add(m);
   });
+
+  if (contactShadows.length > 0) {
+    const shadowMesh = new THREE.InstancedMesh(shadowPlaneGeo, contactShadowMat, contactShadows.length);
+    shadowMesh.castShadow = false;
+    shadowMesh.receiveShadow = false;
+    shadowMesh.renderOrder = 1;
+    for (let i = 0; i < contactShadows.length; i++) {
+      const it = contactShadows[i];
+      mDummy.position.set(it.x, it.y, it.z);
+      mDummy.rotation.set(0, it.rotY || 0, 0);
+      mDummy.scale.set(it.sx, 1, it.sz);
+      mDummy.updateMatrix();
+      shadowMesh.setMatrixAt(i, mDummy.matrix);
+    }
+    shadowMesh.instanceMatrix.needsUpdate = true;
+    neighborhoodGroup.add(shadowMesh);
+  }
 
   if (scene) {
     scene.add(neighborhoodGroup);

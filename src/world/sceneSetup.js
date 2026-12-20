@@ -1,10 +1,40 @@
 import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { DEFAULT_GROUND_Y } from "../config/constants.js";
+
+import { getTimeOfDayPreset } from "./lightingPresets.js";
 
 // Closer default isometric camera zoom + rotatable azimuth (World -Z = True North!)
 export const DEFAULT_AZIMUTH = Math.atan2(9.5, 11.0); // ~40.8 deg -> North = upper-right, East = lower-right, South = lower-left, West = upper-left
 export const ISO_HORIZ_DIST = Math.hypot(9.5, 11.0);
 export const ISO_HEIGHT = 11.5;
+
+export function probeSoftwareWebGL() {
+  try {
+    const probeCanvas = document.createElement("canvas");
+    const gl = probeCanvas.getContext("webgl2") || probeCanvas.getContext("webgl");
+    if (!gl) return true;
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    const gpuStr = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+    gl.getExtension("WEBGL_lose_context")?.loseContext?.();
+    return /swiftshader|llvmpipe|softpipe|microsoft basic render|software/i.test(gpuStr);
+  } catch {
+    return false;
+  }
+}
+
+export function detectSoftwareRenderer(renderer) {
+  try {
+    const gl = renderer?.getContext?.();
+    if (!gl) return false;
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    if (!dbg) return false;
+    const gpuStr = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "");
+    return /swiftshader|llvmpipe|softpipe|microsoft basic render|software/i.test(gpuStr);
+  } catch {
+    return false;
+  }
+}
 
 export function handleViewportResize(
   camera,
@@ -18,7 +48,7 @@ export function handleViewportResize(
   renderer.setSize(width, height);
 }
 
-// --- THREE.JS SCENE SETUP (CRISP COSTA RICAN DAYLIGHT + ISOMETRIC AOE CAMERA) ---
+// --- THREE.JS SCENE SETUP (CINEMATIC DIORAMA PBR LIGHTING + STUDIO IBL) ---
 export function createSceneSetup({
   canvasContainer = null,
   defaultGroundY = DEFAULT_GROUND_Y,
@@ -26,9 +56,10 @@ export function createSceneSetup({
   width = window.innerWidth,
   height = window.innerHeight,
 } = {}) {
+  const dayPreset = getTimeOfDayPreset("day");
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xcbe5f6);
-  scene.fog = new THREE.FogExp2(0xd9ebf7, 0.0058);
+  scene.background = new THREE.Color(dayPreset.backgroundHex);
+  scene.fog = new THREE.FogExp2(dayPreset.fogHex, dayPreset.fogDensity);
 
   const camera = new THREE.PerspectiveCamera(40, width / height, 0.08, 360);
 
@@ -41,39 +72,89 @@ export function createSceneSetup({
     isoHeight: ISO_HEIGHT,
     target: new THREE.Vector3(-2.2, defaultGroundY, -1.2),
     compassDialEl,
+    viewMode: "strategy", // "strategy" | "scout_cam"
+    scoutPitch: -0.14,
   };
 
-  const renderer = new THREE.WebGLRenderer({
-    antialias: true,
-    powerPreference: "high-performance",
-  });
+  const probeSoft = probeSoftwareWebGL();
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: !probeSoft,
+      powerPreference: probeSoft ? "default" : "high-performance",
+    });
+  } catch (primaryErr) {
+    console.warn("[sceneSetup] Primary WebGLRenderer failed, retrying safe fallback:", primaryErr);
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        powerPreference: "default",
+      });
+    } catch (fallbackErr) {
+      throw new Error(
+        `WebGL no está disponible en este navegador o vista previa (${fallbackErr?.message || primaryErr?.message || "context error"}).`
+      );
+    }
+  }
+  const isSoftwareGl = probeSoft || detectSoftwareRenderer(renderer);
   renderer.setSize(width, height);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(isSoftwareGl ? 0.7 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = isSoftwareGl ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = dayPreset.toneMappingExposure;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  renderer.domElement.addEventListener("webglcontextlost", (ev) => {
+    ev.preventDefault();
+  });
+
+  // Baked RoomEnvironment PMREM so water, glass, brass & car bodies reflect crisply without washing matte roofs
+  let envTarget = null;
+  const gl = renderer.getContext?.();
+  if (gl && !gl.isContextLost()) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileEquirectangularShader();
+      const roomEnv = new RoomEnvironment();
+      envTarget = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = dayPreset.environmentIntensity;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch (envErr) {
+      console.warn("[sceneSetup] Skipping PMREM environment map:", envErr);
+    }
+  }
 
   if (canvasContainer) {
     canvasContainer.appendChild(renderer.domElement);
   }
 
-  // Daylight lighting
-  const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x3b593f, 1.05);
+  // High-contrast Key-to-Fill rig: firm warm sunlight vs deep cool sky/ground bounce
+  const hemiLight = new THREE.HemisphereLight(
+    dayPreset.hemiSkyHex,
+    dayPreset.hemiGroundHex,
+    dayPreset.hemiIntensity
+  );
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff6e0, 1.65);
-  sunLight.position.set(22, 38, 18);
+  const sunLight = new THREE.DirectionalLight(dayPreset.sunHex, dayPreset.sunIntensity);
+  sunLight.position.set(...dayPreset.sunPosition);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  const maxTex = renderer.capabilities?.maxTextureSize || 2048;
+  const shadowRes = isSoftwareGl ? 1024 : Math.min(2048, maxTex);
+  sunLight.shadow.mapSize.set(shadowRes, shadowRes);
   sunLight.shadow.camera.near = 5;
   sunLight.shadow.camera.far = 110;
-  const shadowExtent = 28;
+  const shadowExtent = 22;
   sunLight.shadow.camera.left = -shadowExtent;
   sunLight.shadow.camera.right = shadowExtent;
   sunLight.shadow.camera.top = shadowExtent;
   sunLight.shadow.camera.bottom = -shadowExtent;
-  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.012;
+  sunLight.shadow.radius = 2.2;
   scene.add(sunLight);
 
   const resize = (nextWidth = window.innerWidth, nextHeight = window.innerHeight) => {
@@ -88,6 +169,8 @@ export function createSceneSetup({
     sunLight,
     cameraState,
     camTarget: cameraState.target,
+    isSoftwareGl,
+    envTarget,
     resize,
   };
 }

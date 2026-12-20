@@ -1,11 +1,39 @@
 import * as THREE from "three";
-import { CENTRAL_PARK_BOUNDS, NAV_RES } from "../config/constants.js";
+import { CENTRAL_PARK_BOUNDS, NAV_RES, ROAD_MIN_Y } from "../config/constants.js";
 import {
+  AV66_WEST_SLOPE,
+  AV66_EAST_SLOPE,
+  AV68_SLOPE,
+  BOULEVARD_END_Z,
+  RUTA_207_AV66_X,
   createSeededRng,
+  getAv60EastCenterZ,
+  getAv66WestCenterZ,
+  getAv66EastCenterZ,
+  getAv68CenterZ,
   getBoulevardCenterX,
+  getCalle35CenterX,
+  getCalle43CenterX,
+  getCalle45CenterX,
+  getCalle45ACenterX,
+  getCalle47CenterX,
+  getRuta207SectorCenterX,
+  isInCalle47Via207Block,
   isInCentralPark,
+  isInChurchLot,
   isInMiniPlanche,
 } from "./geometry.js";
+import {
+  DEFAULT_TOTAL_VEHICLES,
+  buildConnectedRoadGraph,
+  buildTurnTransitionPoints,
+  pickNextEdge,
+  buildRoamingFleetPlan,
+  computeLaneArcLengths,
+  clampPointInsideAsphalt,
+  computeVehicleTargetSpeed,
+} from "./trafficPlan.js";
+import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
 
 // =========================================================================
 // PHASE 3: PARKED CARS (PARK PERIMETER + HOUSE COCHERAS) & LIVE TRAFFIC
@@ -140,7 +168,7 @@ export function populateParkedVehicles({
     const style = pickParkedStyle();
     parked.push({
       x: spot.x,
-      y: getWalkableGroundY(spot.x, spot.z) + 0.008,
+      y: getWalkableGroundY(spot.x, spot.z) + 0.002,
       z: spot.z,
       rotY: spot.rotY,
       color: style === "taxi" ? 0xdc2626 : VEHICLE_COLORS[Math.floor(rng() * VEHICLE_COLORS.length)],
@@ -495,17 +523,19 @@ export function initTrafficVehicles({
 
   const lanes = [];
 
-  // 1) Boulevard (Calle 39) twin arteries — full rim-to-rim & snapped to exact asphalt centerlines
-  const blvdEastRaw = [];
-  const blvdWestRaw = [];
-  for (let wz = -18.5; wz <= 18.5; wz += 0.55) {
+  // 1) Boulevard (Calle 39) wide dual arteries — exact analytical lanes centered at bx ± 0.36 (stops cleanly before Av. 68 / Río Tiribí canyon)
+  const blvdEastPts = [];
+  const blvdWestPts = [];
+  for (let wz = -17.4; wz <= BOULEVARD_END_Z - 0.15; wz += 0.35) {
     const bx = getBoulevardCenterX(wz);
     if (Math.hypot(bx - mapCenter.x, wz - mapCenter.z) > maxR) continue;
-    blvdEastRaw.push({ x: bx + 0.34, z: wz });
-    blvdWestRaw.push({ x: bx - 0.34, z: wz });
+    const ex = bx + 0.36;
+    const wx = bx - 0.36;
+    if (isStrictAsphalt(ex, wz)) blvdEastPts.push({ x: ex, z: wz });
+    if (isStrictAsphalt(wx, wz)) blvdWestPts.push({ x: wx, z: wz });
   }
-  const blvdNorthPts = recenterAndSmoothLane(blvdEastRaw).reverse();
-  const blvdSouthPts = recenterAndSmoothLane(blvdWestRaw);
+  const blvdNorthPts = blvdEastPts.reverse();
+  const blvdSouthPts = blvdWestPts;
   if (blvdNorthPts.length >= 10) lanes.push({ id: "blvd_n", pts: blvdNorthPts, isMain: true });
   if (blvdSouthPts.length >= 10) lanes.push({ id: "blvd_s", pts: blvdSouthPts, isMain: true });
 
@@ -618,57 +648,56 @@ export function initTrafficVehicles({
   const trafficGroup = new THREE.Group();
   const trafficVehicles = [];
 
-  const busColors = [0x1d4ed8, 0xdc2626, 0x059669, 0xd97706];
-  const motoBoxColors = [0xf97316, 0x16a34a, 0xef4444, 0xeab308];
-
-  // Rich Costa Rican vehicle mix across the calm neighborhood fleet
-  let vehicleIdx = 0;
-  const crossRoster = ["moto", "taxi", "suv", "moto", "sedan", "pickup", "truck", "moto", "hatchback", "taxi"];
-
-  lanes.forEach((lane) => {
-    if (lane.totalLen < 6.0) return;
-    const count = lane.isMain ? 4 : (lane.totalLen > 16.0 ? 3 : 2);
-    for (let k = 0; k < count; k++) {
-      let kind = "sedan";
-      let speed = 0.78 + rng() * 0.24;
-      let color = VEHICLE_COLORS[Math.floor(rng() * VEHICLE_COLORS.length)];
-
-      if (lane.isMain && k === 0) {
-        kind = "bus";
-        speed = 0.54 + rng() * 0.10;
-        color = busColors[Math.floor(rng() * busColors.length)];
-      } else if (lane.isMain && k === 1) {
-        kind = lane.id === "blvd_n" ? "taxi" : "truck";
-        speed = kind === "truck" ? 0.58 + rng() * 0.10 : 0.84 + rng() * 0.16;
-      } else {
-        kind = crossRoster[vehicleIdx % crossRoster.length];
-        vehicleIdx++;
-        if (kind === "truck") speed = 0.58 + rng() * 0.12;
-        else if (kind === "moto") {
-          speed = 0.96 + rng() * 0.18;
-          color = motoBoxColors[Math.floor(rng() * motoBoxColors.length)];
-        } else if (kind === "pickup" || kind === "suv") speed = 0.74 + rng() * 0.18;
-      }
-
-      const mesh = createTrafficVehicleMesh(kind, color);
-      const startDist = ((k + 0.25 + rng() * 0.35) / count) * lane.totalLen;
-      trafficGroup.add(mesh);
-      trafficVehicles.push({
-        lane,
-        kind,
-        mesh,
-        dist: startDist,
-        baseSpeed: speed,
-        curSpeed: speed,
-      });
-    }
+  // Connected road graph decoupled from `trafficLanes` so road markings/arrows/lamps stay centered!
+  const sampleCurbSignedDist = nav && typeof nav.getCurbSignedDist === "function"
+    ? (x, z) => nav.getCurbSignedDist(x, z)
+    : null;
+  const roadGraph = buildConnectedRoadGraph({
+    mapCenter,
+    maxR: Math.max(12.0, mapRadius * 0.94),
+    sampleCurbSignedDist,
   });
+  const fleetPlan = buildRoamingFleetPlan(roadGraph, DEFAULT_TOTAL_VEHICLES, 40812);
+
+  for (let i = 0; i < fleetPlan.length; i++) {
+    const entry = fleetPlan[i];
+    const mesh = createTrafficVehicleMesh(entry.kind, entry.color);
+    mesh.visible = true;
+    mesh.scale.setScalar(1.0);
+    trafficGroup.add(mesh);
+
+    const initPose = sampleLanePoint(entry.edge, entry.startDist);
+    trafficVehicles.push({
+      graph: roadGraph,
+      sampleCurbSignedDist,
+      edge: entry.edge,
+      lane: entry.edge, // keep alias for any external readers
+      turnPts: null,
+      turnCum: null,
+      turnTotalLen: 0,
+      turnTargetEdge: null,
+      inTurn: false,
+      isBus: entry.isBus,
+      kind: entry.kind,
+      mesh,
+      dist: entry.startDist,
+      baseSpeed: entry.speed,
+      curSpeed: entry.speed,
+      posX: initPose.x,
+      posZ: initPose.z,
+      rotY: initPose.rotY,
+      lastSafeX: initPose.x,
+      lastSafeZ: initPose.z,
+      stuckTimer: 0,
+      rngSeed: 90127 + i * 7919,
+    });
+  }
 
   if (scene) {
     scene.add(trafficGroup);
   }
 
-  return { trafficGroup, trafficLanes, trafficVehicles };
+  return { trafficGroup, trafficLanes, trafficVehicles, roadGraph };
 }
 
 export function sampleLanePoint(lane, dist) {
@@ -698,70 +727,264 @@ export function updateTrafficVehicles(
 ) {
   if (trafficVehicles.length === 0) return;
   const getWalkableGroundY = getWalkableGroundYOpt || (nav && nav.getWalkableGroundY);
+  const sampleCurb = nav && typeof nav.getCurbSignedDist === "function"
+    ? (x, z) => nav.getCurbSignedDist(x, z)
+    : null;
+
+  const nextRand = (v) => {
+    v.rngSeed = (v.rngSeed * 1664525 + 1013904223) >>> 0;
+    return v.rngSeed / 4294967296;
+  };
+
+  const samplePolylinePose = (pts, cum, totalLen, dist) => {
+    const d = Math.max(0, Math.min(totalLen, dist));
+    let seg = 0;
+    for (let i = 1; i < cum.length; i++) {
+      if (cum[i] >= d) {
+        seg = i - 1;
+        break;
+      }
+    }
+    const segLen = Math.max(1e-5, cum[seg + 1] - cum[seg]);
+    const t = (d - cum[seg]) / segLen;
+    const p0 = pts[seg];
+    const p1 = pts[seg + 1];
+    return {
+      x: p0.x + (p1.x - p0.x) * t,
+      z: p0.z + (p1.z - p0.z) * t,
+      rotY: Math.atan2(p1.x - p0.x, p1.z - p0.z),
+    };
+  };
+
+  const shortestAngleDiff = (a, b) => {
+    let diff = b - a;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return diff;
+  };
+
+  // Snapshot positions/headings before stepping so loop order never causes asymmetric yielding
+  const vehicleSnapshot = trafficVehicles.map((tv) => ({
+    posX: tv.posX,
+    posZ: tv.posZ,
+    rotY: tv.rotY,
+    curSpeed: tv.curSpeed,
+    kind: tv.kind,
+    stuckTimer: tv.stuckTimer || 0,
+  }));
 
   for (let i = 0; i < trafficVehicles.length; i++) {
     const v = trafficVehicles[i];
-    const pose = sampleLanePoint(v.lane, v.dist);
-    const fwdX = Math.sin(pose.rotY);
-    const fwdZ = Math.cos(pose.rotY);
+    const activePts = v.inTurn ? v.turnPts : v.edge.pts;
+    const activeCum = v.inTurn ? v.turnCum : v.edge.cum;
+    const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
+    const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist);
 
-    let targetSpeed = v.baseSpeed;
+    const speedCheck = computeVehicleTargetSpeed(
+      i,
+      vehicleSnapshot,
+      pose,
+      v.baseSpeed,
+      {
+        playerPos,
+        stuckTimer: v.stuckTimer || 0,
+        kind: v.kind,
+        inTurn: v.inTurn,
+      }
+    );
+    const targetSpeed = speedCheck.targetSpeed;
 
-    // 1) Courtesy stop if the player is crossing directly in front of the vehicle
-    if (playerPos) {
-      const toPlayerX = playerPos.x - pose.x;
-      const toPlayerZ = playerPos.z - pose.z;
-      const pDist = Math.hypot(toPlayerX, toPlayerZ);
-      if (pDist < 0.78) {
-        const forwardDot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / Math.max(0.001, pDist);
-        if (forwardDot > 0.45) {
-          targetSpeed = 0;
+    // Track prolonged vehicle-on-vehicle waits so no car can stay permanently frozen
+    if (speedCheck.blockedByVehicle && !speedCheck.blockedByPlayer && v.curSpeed < 0.08) {
+      v.stuckTimer = (v.stuckTimer || 0) + dt;
+    } else if (speedCheck.blockedByPlayer) {
+      v.stuckTimer = 0;
+    } else if (v.curSpeed > 0.14) {
+      v.stuckTimer = Math.max(0, (v.stuckTimer || 0) - dt * 2.5);
+    }
+
+    v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, Math.min(1, dt * 6.0)));
+    v.dist += v.curSpeed * dt;
+
+    // Seamlessly transition edge -> smooth Bézier turn arc -> next connected street edge!
+    if (v.inTurn) {
+      if (v.dist >= v.turnTotalLen) {
+        v.dist = Math.max(0, v.dist - v.turnTotalLen);
+        v.edge = v.turnTargetEdge;
+        v.lane = v.edge;
+        v.inTurn = false;
+        v.turnPts = null;
+        v.turnCum = null;
+        v.turnTotalLen = 0;
+        v.turnTargetEdge = null;
+      }
+    } else if (v.dist >= v.edge.totalLen && v.graph) {
+      const nextEdge = pickNextEdge(v.graph, v.edge, {
+        isBus: v.isBus,
+        rng: () => nextRand(v),
+      });
+      if (nextEdge) {
+        const node = v.graph.nodes[v.edge.to];
+        const curbFn = sampleCurb || v.sampleCurbSignedDist;
+        const turnPts = buildTurnTransitionPoints(v.edge, nextEdge, node, 6, curbFn);
+        const turnArc = computeLaneArcLengths(turnPts);
+        if (turnArc.totalLen > 0.05) {
+          v.dist = Math.max(0, v.dist - v.edge.totalLen);
+          v.turnPts = turnPts;
+          v.turnCum = turnArc.cum;
+          v.turnTotalLen = turnArc.totalLen;
+          v.turnTargetEdge = nextEdge;
+          v.inTurn = true;
+        } else {
+          v.dist = 0;
+          v.edge = nextEdge;
+          v.lane = nextEdge;
         }
+      } else {
+        v.dist = 0;
       }
     }
 
-    // 2) Safe following distance from another vehicle ahead in the same lane
-    if (targetSpeed > 0) {
-      for (let j = 0; j < trafficVehicles.length; j++) {
-        if (i === j || trafficVehicles[j].lane !== v.lane) continue;
-        const other = trafficVehicles[j];
-        let gap = other.dist - v.dist;
-        if (gap < 0) gap += v.lane.totalLen;
-        if (gap > 0 && gap < 0.85) {
-          targetSpeed = Math.min(targetSpeed, other.curSpeed * 0.85);
-          if (gap < 0.48) targetSpeed = 0;
-        }
+    const nextPts = v.inTurn ? v.turnPts : v.edge.pts;
+    const nextCum = v.inTurn ? v.turnCum : v.edge.cum;
+    const nextLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
+    const nextPose = samplePolylinePose(nextPts, nextCum, nextLen, v.dist);
+
+    // Extra runtime curb safeguard: ensure vehicle tires never climb onto concrete sidewalk
+    let drawX = nextPose.x;
+    let drawZ = nextPose.z;
+    const curbFn = sampleCurb || v.sampleCurbSignedDist;
+    if (curbFn) {
+      const tireMargin =
+        v.kind === "bus" ? 0.080
+        : v.kind === "truck" ? 0.074
+        : (v.kind === "pickup" || v.kind === "suv") ? 0.062
+        : v.kind === "moto" ? 0.032
+        : 0.058;
+      const d = curbFn(drawX, drawZ);
+      if (Number.isFinite(d) && d > -tireMargin) {
+        const cl = clampPointInsideAsphalt(drawX, drawZ, v.lastSafeX, v.lastSafeZ, curbFn, tireMargin);
+        drawX = cl.x;
+        drawZ = cl.z;
+      } else {
+        v.lastSafeX = drawX;
+        v.lastSafeZ = drawZ;
       }
     }
 
-    v.curSpeed = THREE.MathUtils.lerp(v.curSpeed, targetSpeed, Math.min(1, dt * 6.0));
-    v.dist = (v.dist + v.curSpeed * dt) % v.lane.totalLen;
+    const rawGy = getWalkableGroundY(drawX, drawZ);
+    const roadY = Math.min(rawGy, 1.124);
+    v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * Math.min(1, dt * 10.0);
+    v.posX = drawX;
+    v.posZ = drawZ;
 
-    const nextPose = sampleLanePoint(v.lane, v.dist);
-    const gy = getWalkableGroundY(nextPose.x, nextPose.z);
-    v.mesh.position.set(nextPose.x, gy + 0.006, nextPose.z);
-    v.mesh.rotation.y = nextPose.rotY;
-
-    // Smooth entry/exit scale right at the outer map rim so vehicles NEVER pop in/out abruptly
-    const fadeMargin = 1.25;
-    const edgeDist = Math.min(v.dist, v.lane.totalLen - v.dist);
-    const rimT = THREE.MathUtils.clamp(edgeDist / fadeMargin, 0, 1);
-    const smoothScale = rimT * rimT * (3 - 2 * rimT);
-    v.mesh.visible = smoothScale > 0.03;
-    v.mesh.scale.setScalar(Math.max(0.01, smoothScale));
+    // Full size ALWAYS — never shrink or vanish mid-neighborhood!
+    v.mesh.visible = true;
+    v.mesh.scale.setScalar(1.0);
+    v.mesh.position.set(drawX, roadY + 0.002, drawZ);
+    v.mesh.rotation.y = v.rotY;
   }
+}
+
+export function isFootprintRoadClear(isRoadFn, isObstacleFn, isParkFn, px, pz, halfR = 0.06) {
+  const probes = [
+    [0, 0],
+    [halfR, 0],
+    [-halfR, 0],
+    [0, halfR],
+    [0, -halfR],
+  ];
+  for (let i = 0; i < probes.length; i++) {
+    const x = px + probes[i][0];
+    const z = pz + probes[i][1];
+    if (isRoadFn(x, z) || isObstacleFn(x, z) || isParkFn(x, z)) return false;
+  }
+  return true;
+}
+
+export function isBoulevardMedianClear(isRoadFn, bx, wz, halfX = 0.11, halfZ = 0.22) {
+  for (let dx = -halfX; dx <= halfX + 1e-4; dx += halfX) {
+    for (let dz = -halfZ; dz <= halfZ + 1e-4; dz += halfZ) {
+      if (isRoadFn(bx + dx, wz + dz)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Strict streetlight placement guard preventing poles from ever spawning on building roofs,
+ * elevated wall ledges, asphalt roadways, or inside building footprints.
+ */
+export function isStreetlightSpotSafe(
+  isRoadFn,
+  isObstacleFn,
+  isParkFn,
+  getGroundYFn,
+  px,
+  pz,
+  {
+    maxGroundY = 1.24,
+    minGroundY = 0.90,
+    roadPad = 0.08,
+    obstPad = 0.18,
+    allowRoadCenter = false,
+    allowPark = false,
+  } = {}
+) {
+  const gy = getGroundYFn(px, pz);
+  if (!Number.isFinite(gy) || gy > maxGroundY || gy < minGroundY) return false;
+  if (isObstacleFn(px, pz)) return false;
+
+  // 8-point obstacle clearance ring around pole base so no lamp clips a facade or roof edge
+  for (let a = 0; a < 8; a++) {
+    const ang = (a / 8) * Math.PI * 2;
+    const ox = px + Math.cos(ang) * obstPad;
+    const oz = pz + Math.sin(ang) * obstPad;
+    if (isObstacleFn(ox, oz)) return false;
+    const oy = getGroundYFn(ox, oz);
+    if (oy > maxGroundY + 0.04) return false;
+  }
+
+  if (!allowRoadCenter) {
+    const rProbes = [
+      [0, 0],
+      [roadPad, 0],
+      [-roadPad, 0],
+      [0, roadPad],
+      [0, -roadPad],
+    ];
+    for (let i = 0; i < rProbes.length; i++) {
+      if (isRoadFn(px + rProbes[i][0], pz + rProbes[i][1])) return false;
+    }
+  }
+
+  if (!allowPark) {
+    if (
+      isParkFn(px, pz) ||
+      isParkFn(px + roadPad, pz) ||
+      isParkFn(px - roadPad, pz) ||
+      isParkFn(px, pz + roadPad) ||
+      isParkFn(px, pz - roadPad)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function populateStreetDetails({
   scene,
   nav,
   trafficLanes = [],
+  avgRoadY = 1.122,
+  sidewalkY = 1.148,
   mapCenter: mapCenterOpt,
   mapRadius: mapRadiusOpt,
   roadGrid: roadGridOpt,
   parkGrid: parkGridOpt,
   obstacleGrid: obstacleGridOpt,
   worldToNavGrid: worldToNavGridOpt,
+  isInAnyPark: isInAnyParkOpt,
   getWalkableGroundY: getWalkableGroundYOpt,
 } = {}) {
   const navData = nav ? nav.getNavData() : {};
@@ -771,61 +994,223 @@ export function populateStreetDetails({
   const parkGrid = parkGridOpt || navData.parkGrid;
   const obstacleGrid = obstacleGridOpt || navData.obstacleGrid;
   const worldToNavGrid = worldToNavGridOpt || nav.worldToNavGrid;
+  const isInAnyPark = isInAnyParkOpt || (nav && nav.isInAnyPark) || ((x, z) => isInCentralPark(x, z));
   const getWalkableGroundY = getWalkableGroundYOpt || nav.getWalkableGroundY;
 
-  const markings = [];   // dashed lane lines & white zebra crosswalks (flat on asphalt)
-  const poles = [];      // streetlights, bus-stop posts, bench legs
-  const canopies = [];   // bus stop roofs, bench seats, lamp arms
-  const lampBulbs = [];  // warm glowing streetlamp heads
+  const asphaltRibbons = []; // smooth matte asphalt overlays bridging street dips
+  const markings = [];       // dashed lane lines & white zebra crosswalks (flat on asphalt)
+  const poles = [];          // bus-stop posts & park bench iron frames
+  const canopies = [];       // bus stop roofs
+  const benchesWood = [];    // slatted cedar park benches & shelter seats
+  const lampMasts = [];      // tapered cylindrical streetlight masts
+  const lampBases = [];      // stepped cast-iron plinth bases
+  const lampArms = [];       // angled cantilever arms
+  const lampHoods = [];      // sleek cobra luminaire caps
+  const lampBulbs = [];      // warm glowing luminaire lenses
+  const lampGlobes = [];     // spherical colonial park lantern globes
+  const lampFinials = [];    // pointed conical finials on park globes
+  const planterBoxes = [];   // warm terracotta/brick urban sidewalk planter boxes
+  const planterTrunks = [];  // small ornamental street tree trunks
+  const planterFoliage = []; // lush sidewalk shrubs, flowering bushes & small street tree crowns
 
-  // 1) Dashed lane lines along all discovered trafficLanes (yellow on Calle 39 Boulevard, white on neighborhood streets)
+  function isRoadCell(wx, wz) {
+    if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.96) return false;
+    const { gx, gz } = worldToNavGrid(wx, wz);
+    if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
+    const idx = gz * NAV_RES + gx;
+    return roadGrid[idx] === 1 && parkGrid[idx] === 0 && !isInAnyPark(wx, wz);
+  }
+
+  function isObstacleCell(wx, wz) {
+    if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.97) return true;
+    const { gx, gz } = worldToNavGrid(wx, wz);
+    if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return true;
+    return obstacleGrid[gz * NAV_RES + gx] === 1;
+  }
+
+  function isParkCell(wx, wz) {
+    if (isInAnyPark(wx, wz)) return true;
+    const { gx, gz } = worldToNavGrid(wx, wz);
+    if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return false;
+    return parkGrid[gz * NAV_RES + gx] === 1;
+  }
+
+  function isStrictAsphalt(wx, wz) {
+    return isRoadCell(wx, wz) && !isObstacleCell(wx, wz);
+  }
+
+  // 0) Continuous smooth asphalt road ribbons along secondary neighborhood streets (Boulevard is seamlessly shader-leveled)
+  trafficLanes.forEach((lane) => {
+    if (lane.isMain || lane.totalLen < 2.0) return;
+    const segStep = 0.30;
+    const maxHalfW = lane.isMain ? 0.22 : 0.28;
+    for (let d0 = 0; d0 < lane.totalLen - 0.08; d0 += segStep) {
+      const d1 = Math.min(lane.totalLen, d0 + segStep);
+      const p0 = sampleLanePoint(lane, d0);
+      const p1 = sampleLanePoint(lane, d1);
+      const mx = (p0.x + p1.x) * 0.5;
+      const mz = (p0.z + p1.z) * 0.5;
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      const segLen = Math.hypot(dx, dz);
+      if (segLen < 0.05) continue;
+      if (!isStrictAsphalt(mx, mz)) continue;
+      // Keep the shader-leveled Av. 66 corridor completely free of crooked grid-scanned asphalt patches
+      if (mx >= -11.8 && mx <= 0.65 && Math.abs(mz - getAv66WestCenterZ(mx)) < 0.48) continue;
+      if (mx >= 0.65 && mx <= RUTA_207_AV66_X + 0.3 && Math.abs(mz - getAv66EastCenterZ(mx)) < 0.48) continue;
+
+      let rcx = mx;
+      let rcz = mz;
+      let width = 0.42;
+      if (!lane.isMain) {
+        const tx = dx / segLen;
+        const tz = dz / segLen;
+        const nx = -tz;
+        const nz = tx;
+
+        let posD = 0;
+        while (posD + 0.03 <= maxHalfW && isStrictAsphalt(mx + nx * (posD + 0.03), mz + nz * (posD + 0.03))) {
+          posD += 0.03;
+        }
+        let negD = 0;
+        while (negD + 0.03 <= maxHalfW && isStrictAsphalt(mx - nx * (negD + 0.03), mz - nz * (negD + 0.03))) {
+          negD += 0.03;
+        }
+        const span = posD + negD;
+        if (span < 0.16) continue;
+
+        const latShift = (posD - negD) * 0.5;
+        rcx = mx + nx * latShift;
+        rcz = mz + nz * latShift;
+        width = Math.min(0.48, span * 0.86);
+      }
+      const rotY = Math.atan2(dx, dz);
+
+      const hw = width * 0.46;
+      const hl = segLen * 0.42;
+      const cR = Math.cos(rotY);
+      const sR = Math.sin(rotY);
+      const cornersOk = [
+        [hw, hl], [-hw, hl], [hw, -hl], [-hw, -hl],
+      ].every(([lx, lz]) => {
+        const wx = rcx + lx * cR + lz * sR;
+        const wz = rcz - lx * sR + lz * cR;
+        return !isObstacleCell(wx, wz) && !isParkCell(wx, wz);
+      });
+      if (!cornersOk) continue;
+
+      const gy = getWalkableGroundY(rcx, rcz);
+      const ribbonY = THREE.MathUtils.clamp(gy + 0.0014, ROAD_MIN_Y, avgRoadY + 0.005);
+      asphaltRibbons.push({
+        x: rcx,
+        y: ribbonY,
+        z: rcz,
+        sx: width,
+        sy: 0.003,
+        sz: segLen + 0.045,
+        rotY,
+        color: 0x282f38,
+      });
+    }
+  });
+
+  // 1) Lane markings:
+  //    - Bulevar C. 39 divided carriageways (one-way each side of the median): crisp white directional arrows!
+  //    - Neighborhood streets: white dashed centerlines
   trafficLanes.forEach((lane) => {
     if (lane.totalLen < 4.0) return;
     const isBlvd = lane.isMain;
-    const dashStep = 0.72;
-    const dashColor = isBlvd ? 0xfacc15 : 0xe2e8f0;
 
-    for (let d = 0.6; d < lane.totalLen - 0.6; d += dashStep) {
-      const p = sampleLanePoint(lane, d);
-      const { gx, gz } = worldToNavGrid(p.x, p.z);
-      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
-      const idx = gz * NAV_RES + gx;
-      if (roadGrid[idx] !== 1 || parkGrid[idx] === 1 || obstacleGrid[idx] === 1) continue;
+    if (isBlvd) {
+      const arrowStep = 2.6;
+      for (let d = 1.4; d < lane.totalLen - 1.2; d += arrowStep) {
+        const p = sampleLanePoint(lane, d);
+        if (!isStrictAsphalt(p.x, p.z)) continue;
+        const gy = getWalkableGroundY(p.x, p.z);
+        const markY = THREE.MathUtils.clamp(gy + 0.0046, avgRoadY + 0.003, avgRoadY + 0.008);
+        const fwdX = Math.sin(p.rotY);
+        const fwdZ = Math.cos(p.rotY);
+        const rightX = Math.cos(p.rotY);
+        const rightZ = -Math.sin(p.rotY);
+        // Arrow shaft aligned with travel direction (one-way per carriageway!)
+        markings.push({
+          x: p.x,
+          y: markY,
+          z: p.z,
+          sx: 0.030,
+          sy: 0.0025,
+          sz: 0.24,
+          rotY: p.rotY,
+          color: 0xf8fafc,
+        });
+        // Two chevron wings forming a crisp forward arrowhead
+        for (const side of [-1, 1]) {
+          markings.push({
+            x: p.x + fwdX * 0.115 + rightX * (side * 0.044),
+            y: markY,
+            z: p.z + fwdZ * 0.115 + rightZ * (side * 0.044),
+            sx: 0.028,
+            sy: 0.0025,
+            sz: 0.125,
+            rotY: p.rotY - side * 0.68,
+            color: 0xf8fafc,
+          });
+        }
+      }
+    } else {
+      const dashStep = 0.72;
+      for (let d = 0.6; d < lane.totalLen - 0.6; d += dashStep) {
+        const p = sampleLanePoint(lane, d);
+        if (!isStrictAsphalt(p.x, p.z)) continue;
+        // Skip grid-scanned dashes on Av. 66 & Av. 68 (replaced by exact ruler-straight analytical dashes below!)
+        if (p.x >= -11.8 && p.x <= 0.65 && Math.abs(p.z - getAv66WestCenterZ(p.x)) < 0.45) continue;
+        if (p.x >= 0.65 && p.x <= RUTA_207_AV66_X + 0.3 && Math.abs(p.z - getAv66EastCenterZ(p.x)) < 0.45) continue;
+        if (p.x >= -10.8 && p.x <= 7.8 && Math.abs(p.z - getAv68CenterZ(p.x)) < 0.50) continue;
 
-      const gy = getWalkableGroundY(p.x, p.z);
-      markings.push({
-        x: p.x,
-        y: gy + 0.004,
-        z: p.z,
-        sx: isBlvd ? 0.024 : 0.018,
-        sy: 0.004,
-        sz: 0.24,
-        rotY: p.rotY,
-        color: dashColor,
-      });
+        const gy = getWalkableGroundY(p.x, p.z);
+        const markY = THREE.MathUtils.clamp(gy + 0.0044, avgRoadY + 0.003, avgRoadY + 0.008);
+        markings.push({
+          x: p.x,
+          y: markY,
+          z: p.z,
+          sx: 0.018,
+          sy: 0.0025,
+          sz: 0.24,
+          rotY: p.rotY,
+          color: 0xe2e8f0,
+        });
+      }
     }
 
-    // Add white zebra crosswalks at regular intervals along the main Boulevard & major avenues
-    if (isBlvd || lane.id === "ew_0" || lane.id === "ew_1") {
-      const cwStep = isBlvd ? 4.4 : 5.2;
-      for (let d = 2.2; d < lane.totalLen - 2.2; d += cwStep) {
+    // Add clean zebra crosswalks strictly on Bulevar C. 39 straight segments OUTSIDE all cross-street intersections!
+    // (Removes overlapping white square pileup at Av. 66/Bulevar and crooked mid-block crosswalks on Av. 66!)
+    if (isBlvd) {
+      const isClearOfBlvdCrossings = (x, z) => {
+        if (Math.abs(z - getAv66WestCenterZ(x)) < 0.68) return false;
+        if (Math.abs(z - getAv66EastCenterZ(x)) < 0.68) return false;
+        if (Math.abs(z - getAv60EastCenterZ(x)) < 0.68) return false;
+        if (Math.abs(z - getAv68CenterZ(x)) < 0.68) return false;
+        // Verify perpendicular side curbs aren't open cross-streets (e.g. C. 37A / C. 41 / Av. 58 / Av. 58A)
+        const bx = getBoulevardCenterX(z);
+        if (isRoadCell(bx - 0.88, z) || isRoadCell(bx + 0.88, z)) return false;
+        return true;
+      };
+      const cwStep = 4.2;
+      for (let d = 2.4; d < lane.totalLen - 2.4; d += cwStep) {
         const p = sampleLanePoint(lane, d);
-        const { gx, gz } = worldToNavGrid(p.x, p.z);
-        if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
-        const idx = gz * NAV_RES + gx;
-        if (roadGrid[idx] !== 1 || parkGrid[idx] === 1 || obstacleGrid[idx] === 1) continue;
+        if (!isStrictAsphalt(p.x, p.z) || !isClearOfBlvdCrossings(p.x, p.z)) continue;
         const gy = getWalkableGroundY(p.x, p.z);
+        const zebraY = THREE.MathUtils.clamp(gy + 0.0052, avgRoadY + 0.004, avgRoadY + 0.009);
         const cR = Math.cos(p.rotY);
         const sR = Math.sin(p.rotY);
-        // 4 crisp white zebra bars across the lane
         for (let b = -1.5; b <= 1.5; b += 1.0) {
           const lx = b * 0.068;
           markings.push({
             x: p.x + lx * cR,
-            y: gy + 0.005,
+            y: zebraY,
             z: p.z - lx * sR,
             sx: 0.036,
-            sy: 0.004,
+            sy: 0.0025,
             sz: 0.22,
             rotY: p.rotY,
             color: 0xf8fafc,
@@ -835,64 +1220,215 @@ export function populateStreetDetails({
     }
   });
 
-  // 2) Alumbrado público (streetlights + warm night light pools) across Boulevard, neighborhood streets & Parque El Bosque
+  // 1b) Ruler-straight analytical white dashed centerlines along Av. 66 (C. 33 -> Parque El Bosque -> Bulevar -> Vía 207)
+  // Cleanly skips inside every cross-street intersection so dashes never pile up or bend!
+  const addAnalyticalAv66Dashes = (xStart, xEnd, fnZ, slope, isEast) => {
+    const rotY = Math.atan2(1, slope);
+    const stepX = 0.68 / Math.hypot(1, slope);
+    for (let wx = xStart; wx <= xEnd; wx += stepX) {
+      const wz = fnZ(wx);
+      if (!isStrictAsphalt(wx, wz)) continue;
+      // Skip inside perpendicular intersections
+      const bx = getBoulevardCenterX(wz);
+      if (Math.abs(wx - bx) < 0.78) continue;
+      if (!isEast && Math.abs(wx - getCalle35CenterX(wz)) < 0.36) continue;
+      if (isEast) {
+        if (Math.abs(wx - getCalle43CenterX(wz)) < 0.36) continue;
+        if (Math.abs(wx - getCalle45CenterX(wz)) < 0.36) continue;
+        if (Math.abs(wx - getCalle45ACenterX(wz)) < 0.36) continue;
+        if (Math.abs(wx - getCalle47CenterX(wz)) < 0.36) continue;
+        if (Math.abs(wx - getRuta207SectorCenterX(wz)) < 0.48) continue;
+      }
+      const gy = getWalkableGroundY(wx, wz);
+      const markY = THREE.MathUtils.clamp(gy + 0.0046, avgRoadY + 0.003, avgRoadY + 0.008);
+      markings.push({
+        x: wx,
+        y: markY,
+        z: wz,
+        sx: 0.020,
+        sy: 0.0025,
+        sz: 0.26,
+        rotY,
+        color: 0xe2e8f0,
+      });
+    }
+  };
+  addAnalyticalAv66Dashes(-11.2, -0.15, getAv66WestCenterZ, AV66_WEST_SLOPE, false);
+  addAnalyticalAv66Dashes(1.55, RUTA_207_AV66_X - 0.55, getAv66EastCenterZ, AV66_EAST_SLOPE, true);
+
+  // 1c) Ruler-straight analytical white dashed centerlines along Av. 68 (C. 35 -> Bulevar C. 39 -> C. 41 -> Calle 43 -> C. 45 -> Vía 207)
+  // Cleanly divides both lanes without crooked dashes or intersection clutter!
+  {
+    const rotY = Math.atan2(1, AV68_SLOPE);
+    const invLen = 1 / Math.hypot(1, AV68_SLOPE);
+    const tx = invLen;
+    const tz = AV68_SLOPE * invLen;
+    // Northward unit normal perpendicular to Av. 68
+    const nx = AV68_SLOPE * invLen;
+    const nz = -invLen;
+    const stepX = 0.68 * invLen;
+    for (let wx = -10.25; wx <= 7.10; wx += stepX) {
+      const wz = getAv68CenterZ(wx);
+      if (!isStrictAsphalt(wx, wz)) continue;
+      if (Math.abs(wx - getBoulevardCenterX(wz)) < 0.84) continue;
+      if (Math.abs(wx - getCalle35CenterX(wz)) < 0.38) continue;
+      if (Math.abs(wx - getCalle43CenterX(wz)) < 0.38) continue;
+      if (Math.abs(wx - getCalle45CenterX(wz)) < 0.38) continue;
+      if (Math.abs(wx - getRuta207SectorCenterX(wz)) < 0.52) continue;
+      // Pause dashes cleanly inside any north T-junction (C. 35A, C. 37, C. 37A, C. 41, etc.)
+      if (
+        isStrictAsphalt(wx + nx * 0.48, wz + nz * 0.48) ||
+        isStrictAsphalt(wx + nx * 0.48 + tx * 0.16, wz + nz * 0.48 + tz * 0.16) ||
+        isStrictAsphalt(wx + nx * 0.48 - tx * 0.16, wz + nz * 0.48 - tz * 0.16)
+      ) {
+        continue;
+      }
+      const gy = getWalkableGroundY(wx, wz);
+      const markY = THREE.MathUtils.clamp(gy + 0.0046, avgRoadY + 0.003, avgRoadY + 0.008);
+      markings.push({
+        x: wx,
+        y: markY,
+        z: wz,
+        sx: 0.020,
+        sy: 0.0025,
+        sz: 0.26,
+        rotY,
+        color: 0xe2e8f0,
+      });
+    }
+  }
+
+  // 2) Alumbrado público (sculpted composite streetlights + warm night light pools)
   const lightPools = []; // { x, y, z, size }
   const bulbHalos = [];  // { x, y, z, size }
 
   function addStreetLampAt(px, pz, poleH, armRotY, isTwinArm = false, isParkGlobe = false) {
     const gy = getWalkableGroundY(px, pz);
-    poles.push({ x: px, y: gy + poleH * 0.5, z: pz, sx: 0.036, sy: poleH, sz: 0.036, rotY: 0, color: isParkGlobe ? 0x1e293b : 0x64748b });
+    const mastColor = isParkGlobe ? 0x1e293b : 0x566374;
+    const baseColor = isParkGlobe ? 0x0f172a : 0x334155;
+    const hoodColor = 0x334155;
+
+    lampMasts.push({ x: px, y: gy + poleH * 0.5, z: pz, sx: 0.022, sy: poleH, sz: 0.022, rotY: 0, color: mastColor });
+    lampBases.push({ x: px, y: gy + 0.024, z: pz, sx: 0.038, sy: 0.048, sz: 0.038, rotY: 0, color: baseColor });
+
     if (isParkGlobe) {
-      // Classic park globe lantern
-      lampBulbs.push({ x: px, y: gy + poleH + 0.035, z: pz, sx: 0.085, sy: 0.085, sz: 0.085, rotY: 0, color: 0xfef3c7 });
-      bulbHalos.push({ x: px, y: gy + poleH + 0.025, z: pz, size: 0.24 });
-      lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.05 });
+      // Colonial park lantern: dark collar, warm frosted glass globe & conical finial cap
+      lampBases.push({ x: px, y: gy + poleH - 0.012, z: pz, sx: 0.042, sy: 0.018, sz: 0.042, rotY: 0, color: 0x334155 });
+      lampGlobes.push({ x: px, y: gy + poleH + 0.038, z: pz, sx: 0.088, sy: 0.092, sz: 0.088, rotY: 0, color: 0xfef3c7 });
+      lampFinials.push({ x: px, y: gy + poleH + 0.096, z: pz, sx: 0.068, sy: 0.038, sz: 0.068, rotY: 0, color: 0x0f172a });
+      bulbHalos.push({ x: px, y: gy + poleH + 0.036, z: pz, size: 0.28 });
+      lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.15 });
     } else if (isTwinArm) {
+      const pitch = 0.14;
+      const armLen = 0.16;
+      const reach = 0.145;
       const cR = Math.cos(armRotY);
       const sR = Math.sin(armRotY);
-      canopies.push({ x: px, y: gy + poleH, z: pz, sx: 0.34, sy: 0.026, sz: 0.028, rotY: armRotY, color: 0x94a3b8 });
-      const b1x = px + 0.13 * cR;
-      const b1z = pz - 0.13 * sR;
-      const b2x = px - 0.13 * cR;
-      const b2z = pz + 0.13 * sR;
-      lampBulbs.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, sx: 0.068, sy: 0.026, sz: 0.046, rotY: armRotY, color: 0xfef3c7 });
-      lampBulbs.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, sx: 0.068, sy: 0.026, sz: 0.046, rotY: armRotY, color: 0xfef3c7 });
-      bulbHalos.push({ x: b1x, y: gy + poleH - 0.01, z: b1z, size: 0.22 });
-      bulbHalos.push({ x: b2x, y: gy + poleH - 0.01, z: b2z, size: 0.22 });
+
+      lampArms.push({
+        x: px + (armLen * 0.45) * cR,
+        y: gy + poleH + 0.008,
+        z: pz - (armLen * 0.45) * sR,
+        sx: armLen,
+        sy: 0.016,
+        sz: 0.018,
+        rotY: armRotY,
+        rotZ: pitch,
+        color: 0x7c8a99,
+      });
+      lampArms.push({
+        x: px - (armLen * 0.45) * cR,
+        y: gy + poleH + 0.008,
+        z: pz + (armLen * 0.45) * sR,
+        sx: armLen,
+        sy: 0.016,
+        sz: 0.018,
+        rotY: armRotY + Math.PI,
+        rotZ: pitch,
+        color: 0x7c8a99,
+      });
+
+      const b1x = px + reach * cR;
+      const b1z = pz - reach * sR;
+      const b2x = px - reach * cR;
+      const b2z = pz + reach * sR;
+      const tipY = gy + poleH + 0.020;
+
+      lampHoods.push({ x: b1x, y: tipY + 0.008, z: b1z, sx: 0.072, sy: 0.016, sz: 0.044, rotY: armRotY, color: hoodColor });
+      lampHoods.push({ x: b2x, y: tipY + 0.008, z: b2z, sx: 0.072, sy: 0.016, sz: 0.044, rotY: armRotY, color: hoodColor });
+      lampBulbs.push({ x: b1x, y: tipY - 0.004, z: b1z, sx: 0.056, sy: 0.014, sz: 0.036, rotY: armRotY, color: 0xfef3c7 });
+      lampBulbs.push({ x: b2x, y: tipY - 0.004, z: b2z, sx: 0.056, sy: 0.014, sz: 0.036, rotY: armRotY, color: 0xfef3c7 });
+      bulbHalos.push({ x: b1x, y: tipY - 0.006, z: b1z, size: 0.22 });
+      bulbHalos.push({ x: b2x, y: tipY - 0.006, z: b2z, size: 0.22 });
       lightPools.push({ x: px, y: gy + 0.012, z: pz, size: 1.45 });
     } else {
-      // Single-arm neighborhood streetlight leaning toward the asphalt street
+      // Single angled cantilever neighborhood streetlight leaning cleanly over the asphalt
       const cR = Math.cos(armRotY);
       const sR = Math.sin(armRotY);
-      const armMidX = px + 0.075 * cR;
-      const armMidZ = pz - 0.075 * sR;
-      const tipX = px + 0.145 * cR;
-      const tipZ = pz - 0.145 * sR;
-      canopies.push({ x: armMidX, y: gy + poleH, z: armMidZ, sx: 0.20, sy: 0.024, sz: 0.026, rotY: armRotY, color: 0x94a3b8 });
-      lampBulbs.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, sx: 0.064, sy: 0.024, sz: 0.042, rotY: armRotY, color: 0xfef3c7 });
-      bulbHalos.push({ x: tipX, y: gy + poleH - 0.01, z: tipZ, size: 0.26 });
-      lightPools.push({ x: tipX, y: getWalkableGroundY(tipX, tipZ) + 0.012, z: tipZ, size: 1.52 });
+      const armLen = 0.175;
+      const armMidX = px + 0.078 * cR;
+      const armMidZ = pz - 0.078 * sR;
+      const tipX = px + 0.155 * cR;
+      const tipZ = pz - 0.155 * sR;
+      const tipY = gy + poleH + 0.018;
+
+      lampArms.push({
+        x: armMidX,
+        y: gy + poleH + 0.006,
+        z: armMidZ,
+        sx: armLen,
+        sy: 0.016,
+        sz: 0.018,
+        rotY: armRotY,
+        rotZ: 0.14,
+        color: 0x7c8a99,
+      });
+      lampHoods.push({ x: tipX, y: tipY + 0.008, z: tipZ, sx: 0.068, sy: 0.016, sz: 0.042, rotY: armRotY, color: hoodColor });
+      lampBulbs.push({ x: tipX, y: tipY - 0.004, z: tipZ, sx: 0.052, sy: 0.014, sz: 0.034, rotY: armRotY, color: 0xfef3c7 });
+      bulbHalos.push({ x: tipX, y: tipY - 0.006, z: tipZ, size: 0.25 });
+      lightPools.push({
+        x: tipX,
+        y: THREE.MathUtils.clamp(getWalkableGroundY(tipX, tipZ) + 0.010, avgRoadY + 0.006, sidewalkY + 0.02),
+        z: tipZ,
+        size: 1.48,
+      });
     }
   }
 
   const placedLampCoords = [];
   function canPlaceLamp(px, pz, minSep = 2.0) {
-    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.99) return false;
+    if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.96) return false;
     for (let i = 0; i < placedLampCoords.length; i++) {
       if (Math.hypot(px - placedLampCoords[i].x, pz - placedLampCoords[i].z) < minSep) return false;
     }
     return true;
   }
 
-  // 2a) Calle 39 Boulevard twin-arm median lamps
-  for (let wz = -14.0; wz <= 14.0; wz += 2.6) {
-    const bx = getBoulevardCenterX(wz);
-    if (!canPlaceLamp(bx, wz, 2.2)) continue;
-    addStreetLampAt(bx, wz, 0.56, -0.23, true, false);
-    placedLampCoords.push({ x: bx, z: wz });
+  // Helper to detect cross-street intersections cutting perpendicular across Boulevard Calle 39
+  function isBlvdCrossStreet(bx, wz) {
+    for (const dz of [-0.24, 0, 0.24]) {
+      if (isRoadCell(bx + 1.05, wz + dz) || isRoadCell(bx - 1.05, wz + dz)) return true;
+    }
+    return false;
   }
 
-  // 2b) Neighborhood streetlamp posts along all discovered avenues & cross streets
+  // 2a) Calle 39 Boulevard twin-arm center lamps alternating cleanly half-phase between the uniform Roble de Sabana trees
+  for (let wz = -14.80; wz <= 14.80; wz += 2.96) {
+    const bx = getBoulevardCenterX(wz);
+    if (isBlvdCrossStreet(bx, wz)) continue;
+    if (
+      isStreetlightSpotSafe(isRoadCell, isObstacleCell, isParkCell, getWalkableGroundY, bx, wz, {
+        allowRoadCenter: true,
+        obstPad: 0.18,
+      }) &&
+      canPlaceLamp(bx, wz, 2.2)
+    ) {
+      addStreetLampAt(bx, wz, 0.56, -0.23, true, false);
+      placedLampCoords.push({ x: bx, z: wz });
+    }
+  }
+
+  // 2b) Neighborhood streetlamp posts along all discovered avenues & cross streets (strict curb + roof guard)
   trafficLanes.forEach((lane) => {
     if (lane.isMain || lane.totalLen < 2.2) return;
     let sideToggle = 1;
@@ -900,35 +1436,38 @@ export function populateStreetDetails({
       const p = sampleLanePoint(lane, d);
       const cR = Math.cos(p.rotY);
       const sR = Math.sin(p.rotY);
-      // Step laterally off asphalt onto sidewalk curb
       const side = sideToggle;
       sideToggle *= -1;
-      let curbX = p.x + side * 0.30 * cR;
-      let curbZ = p.z - side * 0.30 * sR;
+
+      let curbX = 0;
+      let curbZ = 0;
       let ok = false;
-      for (let off = 0.24; off <= 0.48; off += 0.06) {
-        const tx = p.x + side * off * cR;
-        const tz = p.z - side * off * sR;
-        const g = worldToNavGrid(tx, tz);
-        if (g.gx >= 1 && g.gx < NAV_RES - 1 && g.gz >= 1 && g.gz < NAV_RES - 1) {
-          const cIdx = g.gz * NAV_RES + g.gx;
-          if (roadGrid[cIdx] === 0 && obstacleGrid[cIdx] === 0) {
+      for (const sTry of [side, -side]) {
+        for (let off = 0.26; off <= 0.50; off += 0.04) {
+          const tx = p.x + sTry * off * cR;
+          const tz = p.z - sTry * off * sR;
+          if (
+            isStreetlightSpotSafe(isRoadCell, isObstacleCell, isParkCell, getWalkableGroundY, tx, tz, {
+              roadPad: 0.08,
+              obstPad: 0.18,
+            })
+          ) {
             curbX = tx;
             curbZ = tz;
             ok = true;
             break;
           }
         }
+        if (ok) break;
       }
-      if (!ok || !canPlaceLamp(curbX, curbZ, 1.85)) continue;
-      // Arm points back from curb toward the street center
+      if (!ok || !canPlaceLamp(curbX, curbZ, 1.95)) continue;
       const armRot = Math.atan2(-(p.z - curbZ), p.x - curbX);
       addStreetLampAt(curbX, curbZ, 0.50, armRot, false, false);
       placedLampCoords.push({ x: curbX, z: curbZ });
     }
   });
 
-  // 2b-extra) Cobertura fina de alumbrado en todas las calles (alineada a 0.23 rad)
+  // 2b-extra) Cobertura fina de alumbrado en calles secundarias (STRICT curb-only: ZERO poles on asphalt or roofs!)
   const scanHalf = mapRadius * 0.74;
   const cS = Math.cos(0.23);
   const sS = Math.sin(0.23);
@@ -936,36 +1475,30 @@ export function populateStreetDetails({
   for (let wx = mapCenter.x - scanHalf; wx <= mapCenter.x + scanHalf; wx += 0.55) {
     for (let wz = mapCenter.z - scanHalf; wz <= mapCenter.z + scanHalf; wz += 0.55) {
       if (isInCentralPark(wx, wz)) continue;
-      const g = worldToNavGrid(wx, wz);
-      if (g.gx < 1 || g.gx >= NAV_RES - 1 || g.gz < 1 || g.gz >= NAV_RES - 1) continue;
-      const cIdx = g.gz * NAV_RES + g.gx;
-      if (roadGrid[cIdx] !== 1 || obstacleGrid[cIdx] !== 0) continue;
+      if (Math.abs(wx - getBoulevardCenterX(wz)) < 0.95) continue;
+      if (!isStrictAsphalt(wx, wz)) continue;
 
       let curbPos = null;
       let backDir = null;
       for (let d = 0; d < perpDirs.length && !curbPos; d++) {
         const dx = perpDirs[d][0];
         const dz = perpDirs[d][1];
-        for (const off of [0.18, 0.26, 0.34, 0.42]) {
+        for (const off of [0.24, 0.30, 0.36, 0.42, 0.48]) {
           const tx = wx + dx * off;
           const tz = wz + dz * off;
-          const ng = worldToNavGrid(tx, tz);
-          if (ng.gx < 1 || ng.gx >= NAV_RES - 1 || ng.gz < 1 || ng.gz >= NAV_RES - 1) continue;
-          const nIdx = ng.gz * NAV_RES + ng.gx;
-          if (roadGrid[nIdx] === 0 && obstacleGrid[nIdx] === 0) {
+          if (
+            isStreetlightSpotSafe(isRoadCell, isObstacleCell, isParkCell, getWalkableGroundY, tx, tz, {
+              roadPad: 0.08,
+              obstPad: 0.18,
+            })
+          ) {
             curbPos = { x: tx, z: tz };
-            backDir = { x: -dx, z: -dz };
-            break;
-          }
-          if (roadGrid[nIdx] === 0 && obstacleGrid[nIdx] === 1) {
-            // Calle angosta donde la casa toca el cordón: colocar poste justo en la orilla
-            curbPos = { x: wx + dx * Math.max(0.10, off - 0.08), z: wz + dz * Math.max(0.10, off - 0.08) };
             backDir = { x: -dx, z: -dz };
             break;
           }
         }
       }
-      if (!curbPos || !canPlaceLamp(curbPos.x, curbPos.z, 1.85)) continue;
+      if (!curbPos || !canPlaceLamp(curbPos.x, curbPos.z, 1.95)) continue;
       const armRot = Math.atan2(-backDir.z, backDir.x);
       addStreetLampAt(curbPos.x, curbPos.z, 0.50, armRot, false, false);
       placedLampCoords.push({ x: curbPos.x, z: curbPos.z });
@@ -976,53 +1509,54 @@ export function populateStreetDetails({
   const parkLampSpots = [
     { x: -5.2, z: -4.1 },
     { x: -3.0, z: -4.3 },
-    { x: -0.9, z: -3.8 },
+    { x: -1.1, z: -3.8 },
     { x: -5.4, z: -1.8 },
     { x: -3.2, z: -1.9 },
-    { x: -1.0, z: -1.5 },
+    { x: -1.1, z: -1.5 },
     { x: -5.2, z: 0.6 },
     { x: -2.8, z: 0.9 },
-    { x: -0.9, z: 0.7 },
+    { x: -1.1, z: 0.7 },
   ];
   parkLampSpots.forEach((sp) => {
     if (!isInCentralPark(sp.x, sp.z) || isInMiniPlanche(sp.x, sp.z, 0.25)) return;
+    if (
+      !isStreetlightSpotSafe(isRoadCell, isObstacleCell, isParkCell, getWalkableGroundY, sp.x, sp.z, {
+        allowPark: true,
+        obstPad: 0.14,
+      })
+    ) {
+      return;
+    }
     if (!canPlaceLamp(sp.x, sp.z, 1.4)) return;
     addStreetLampAt(sp.x, sp.z, 0.36, 0, false, true);
     placedLampCoords.push({ x: sp.x, z: sp.z });
   });
 
-  // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly on the sidewalk curb beside Calle 39 (never in the lane!)
+  // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly on Calle 39's normal outer sidewalks (0.74..0.86)
   const busStopZs = [-6.2, -1.6, 4.8];
   busStopZs.forEach((wz, idx) => {
     const dir = idx % 2 === 0 ? 1 : -1;
-    // Start at boulevard center and step outward past the asphalt edge onto the sidewalk curb
-    let bx = getBoulevardCenterX(wz) + dir * 0.68;
-    for (let stepOut = 0.62; stepOut <= 0.96; stepOut += 0.06) {
+    let bx = null;
+    for (let stepOut = 0.74; stepOut <= 0.88; stepOut += 0.04) {
       const testX = getBoulevardCenterX(wz) + dir * stepOut;
-      const g = worldToNavGrid(testX, wz);
-      if (g.gx >= 1 && g.gx < NAV_RES - 1 && g.gz >= 1 && g.gz < NAV_RES - 1) {
-        const cIdx = g.gz * NAV_RES + g.gx;
-        if (roadGrid[cIdx] === 0 && obstacleGrid[cIdx] === 0) {
-          bx = testX;
-          break;
-        }
+      const gyTest = getWalkableGroundY(testX, wz);
+      if (!isRoadCell(testX, wz) && !isObstacleCell(testX, wz) && gyTest <= 1.24) {
+        bx = testX;
+        break;
       }
     }
-    const { gx, gz } = worldToNavGrid(bx, wz);
-    if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return;
-    if (obstacleGrid[gz * NAV_RES + gx] === 1 || roadGrid[gz * NAV_RES + gx] === 1) return;
+    if (bx === null) return;
     const gy = getWalkableGroundY(bx, wz);
     const rotY = -0.23;
     const cR = Math.cos(rotY);
     const sR = Math.sin(rotY);
-    // Shelter roof (blue/slate metal) + 2 posts + wooden bench
     canopies.push({ x: bx, y: gy + 0.21, z: wz, sx: 0.12, sy: 0.018, sz: 0.32, rotY, color: 0x1d4ed8 });
     poles.push({ x: bx + 0.12 * sR, y: gy + 0.105, z: wz + 0.12 * cR, sx: 0.018, sy: 0.21, sz: 0.018, rotY, color: 0x475569 });
     poles.push({ x: bx - 0.12 * sR, y: gy + 0.105, z: wz - 0.12 * cR, sx: 0.018, sy: 0.21, sz: 0.018, rotY, color: 0x475569 });
-    canopies.push({ x: bx, y: gy + 0.055, z: wz, sx: 0.05, sy: 0.018, sz: 0.22, rotY, color: 0x92400e });
+    benchesWood.push({ x: bx, y: gy + 0.055, z: wz, sx: 0.05, sy: 0.018, sz: 0.22, rotY, color: 0x92400e });
   });
 
-  // 4) Wooden park benches around Parque El Bosque's central clearings & footpaths
+  // 4) Slatted cedar park benches with iron legs & armrests around Parque El Bosque
   const benchSpots = [
     { x: -3.2, z: -2.4, rotY: -0.23 },
     { x: -1.6, z: -2.6, rotY: -0.23 + Math.PI * 0.5 },
@@ -1033,25 +1567,245 @@ export function populateStreetDetails({
   benchSpots.forEach((b) => {
     if (!isInCentralPark(b.x, b.z) || isInMiniPlanche(b.x, b.z, 0.25)) return;
     const gy = getWalkableGroundY(b.x, b.z);
-    // Bench seat & backrest (warm cedar wood) + dark iron legs
-    canopies.push({ x: b.x, y: gy + 0.042, z: b.z, sx: 0.17, sy: 0.016, sz: 0.055, rotY: b.rotY, color: 0x92400e });
-    canopies.push({ x: b.x, y: gy + 0.072, z: b.z, sx: 0.17, sy: 0.032, sz: 0.014, rotY: b.rotY, color: 0x78350f });
-    poles.push({ x: b.x, y: gy + 0.021, z: b.z, sx: 0.14, sy: 0.042, sz: 0.045, rotY: b.rotY, color: 0x334155 });
+    const cR = Math.cos(b.rotY);
+    const sR = Math.sin(b.rotY);
+    benchesWood.push({ x: b.x + sR * 0.014, y: gy + 0.042, z: b.z + cR * 0.014, sx: 0.18, sy: 0.012, sz: 0.024, rotY: b.rotY, color: 0xa15c24 });
+    benchesWood.push({ x: b.x - sR * 0.014, y: gy + 0.042, z: b.z - cR * 0.014, sx: 0.18, sy: 0.012, sz: 0.024, rotY: b.rotY, color: 0x92400e });
+    benchesWood.push({ x: b.x - sR * 0.024, y: gy + 0.075, z: b.z - cR * 0.024, sx: 0.18, sy: 0.032, sz: 0.012, rotY: b.rotY, color: 0x78350f });
+    [-0.072, 0.072].forEach((lx) => {
+      const fx = b.x + cR * lx;
+      const fz = b.z - sR * lx;
+      poles.push({ x: fx, y: gy + 0.024, z: fz, sx: 0.016, sy: 0.048, sz: 0.056, rotY: b.rotY, color: 0x1e293b });
+      poles.push({ x: fx, y: gy + 0.058, z: fz, sx: 0.012, sy: 0.012, sz: 0.056, rotY: b.rotY, color: 0x334155 });
+    });
   });
 
+  // 5) Urban sidewalk planter boxes (jardineras urbanas) & small ornamental street trees along wide sidewalks
+  const planterRng = createSeededRng(73109);
+  const placedPlanters = [];
+  const planterShrubPalette = [0x266e2c, 0x307d36, 0x3b8a3f, 0x225f34];
+  const planterFlowerPalette = [0xd6244b, 0xe08a14, 0xd9468f, 0xea6718, 0x9c4be0];
+  trafficLanes.forEach((lane) => {
+    if (lane.isMain || lane.totalLen < 2.6) return;
+    let sideFlip = 1;
+    for (let d = 1.1; d < lane.totalLen - 1.1; d += 1.65) {
+      const p = sampleLanePoint(lane, d);
+      const cR = Math.cos(p.rotY);
+      const sR = Math.sin(p.rotY);
+      const side = sideFlip;
+      sideFlip *= -1;
+      for (const sTry of [side, -side]) {
+        let placed = false;
+        for (let off = 0.28; off <= 0.56; off += 0.06) {
+          const tx = p.x + sTry * off * cR;
+          const tz = p.z - sTry * off * sR;
+          if (!isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, tx, tz, 0.095)) continue;
+          if (placedLampCoords.some((lp) => Math.hypot(tx - lp.x, tz - lp.z) < 0.62)) continue;
+          if (placedPlanters.some((pp) => Math.hypot(tx - pp.x, tz - pp.z) < 1.15)) continue;
+
+          const gy = getWalkableGroundY(tx, tz);
+          if (gy > 1.24 || gy < 0.92) continue;
+          const isTreePlanter = planterRng() < 0.42;
+          const boxColor = planterRng() < 0.55 ? 0x9e593e : 0xb29e88;
+          planterBoxes.push({ x: tx, y: gy + 0.022, z: tz, sx: 0.11, sy: 0.044, sz: 0.17, rotY: p.rotY, color: boxColor });
+          if (isTreePlanter) {
+            const baseLeaf = planterShrubPalette[Math.floor(planterRng() * planterShrubPalette.length)];
+            const bloomCrown = planterRng() < 0.32 ? planterFlowerPalette[Math.floor(planterRng() * planterFlowerPalette.length)] : baseLeaf;
+            planterTrunks.push({ x: tx, y: gy + 0.095, z: tz, sx: 0.018, sy: 0.15, sz: 0.018, rotY: 0, color: 0x5c3e26 });
+            // Multi-lobe organic street tree crown matching our Costa Rican arboretum style
+            planterFoliage.push({ x: tx, y: gy + 0.175, z: tz, sx: 0.16, sy: 0.11, sz: 0.16, rotY: planterRng() * Math.PI, color: baseLeaf });
+            planterFoliage.push({ x: tx + 0.032, y: gy + 0.215, z: tz - 0.024, sx: 0.12, sy: 0.10, sz: 0.12, rotY: 0.8, color: bloomCrown });
+            planterFoliage.push({ x: tx - 0.030, y: gy + 0.205, z: tz + 0.026, sx: 0.11, sy: 0.095, sz: 0.11, rotY: 2.1, color: bloomCrown });
+          } else {
+            planterFoliage.push({
+              x: tx,
+              y: gy + 0.068,
+              z: tz,
+              sx: 0.11,
+              sy: 0.075,
+              sz: 0.15,
+              rotY: p.rotY,
+              color: planterShrubPalette[Math.floor(planterRng() * planterShrubPalette.length)],
+            });
+            if (planterRng() < 0.72) {
+              planterFoliage.push({
+                x: tx,
+                y: gy + 0.098,
+                z: tz,
+                sx: 0.065,
+                sy: 0.045,
+                sz: 0.085,
+                rotY: p.rotY,
+                color: planterFlowerPalette[Math.floor(planterRng() * planterFlowerPalette.length)],
+              });
+            }
+          }
+          placedPlanters.push({ x: tx, z: tz });
+          placed = true;
+          break;
+        }
+        if (placed) break;
+      }
+    }
+  });
+
+  // 6) Neighborhood Mini-Plazas & Shaded Pocket Parks (turns open triangular corners & urban pockets into lively native Costa Rican pocket parks)
+  const plazaRng = createSeededRng(91247);
+  const placedPlazas = [];
+  const plazaTreeColors = [0x1c5925, 0x276e30, 0x35853b, 0x164c23];
+  // Authentic native blooms: Roble de Sabana pink, Corteza Amarilla gold, Jacaranda violet, Poró coral-orange
+  const plazaBloomColors = [0xf270b0, 0xfacc15, 0x8b5cf6, 0xf97316];
+  const plazaMinX = mapCenter.x - mapRadius * 0.82;
+  const plazaMaxX = mapCenter.x + mapRadius * 0.82;
+  const plazaMinZ = mapCenter.z - mapRadius * 0.82;
+  const plazaMaxZ = mapCenter.z + mapRadius * 0.82;
+
+  function isOpenUrbanPocket(px, pz, rad = 0.42) {
+    if (isRoadCell(px, pz) || isObstacleCell(px, pz) || isParkCell(px, pz) || isInAnyPark(px, pz) || isInChurchLot(px, pz, 0.45) || isInCalle47Via207Block(px, pz, 0.35)) return false;
+    if (Math.abs(px - getBoulevardCenterX(pz)) < 1.05) return false;
+    for (let ring = 1; ring <= 2; ring++) {
+      const r = rad * (ring * 0.5);
+      for (let a = 0; a < 8; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        const tx = px + Math.cos(ang) * r;
+        const tz = pz + Math.sin(ang) * r;
+        if (isRoadCell(tx, tz) || isObstacleCell(tx, tz) || isParkCell(tx, tz) || isInAnyPark(tx, tz) || isInChurchLot(tx, tz, 0.35) || isInCalle47Via207Block(tx, tz, 0.25)) return false;
+      }
+    }
+    return true;
+  }
+
+  for (let pz = plazaMinZ; pz <= plazaMaxZ; pz += 0.62) {
+    for (let px = plazaMinX; px <= plazaMaxX; px += 0.62) {
+      if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > mapRadius * 0.84) continue;
+      if (!isOpenUrbanPocket(px, pz, 0.44)) continue;
+      if (placedPlazas.some((pp) => Math.hypot(px - pp.x, pz - pp.z) < 2.15)) continue;
+
+      const gy = getWalkableGroundY(px, pz);
+      if (gy < 1.08 || gy > 1.24) continue;
+      const rotY = -0.23;
+      const cR = Math.cos(rotY);
+      const sR = Math.sin(rotY);
+
+      // Architectural stone paver pad + darker cobblestone trim border
+      planterBoxes.push({ x: px, y: gy + 0.006, z: pz, sx: 0.78, sy: 0.012, sz: 0.78, rotY, color: 0x8d8982 });
+      planterBoxes.push({ x: px, y: gy + 0.012, z: pz, sx: 0.68, sy: 0.016, sz: 0.68, rotY, color: 0xbcb7ae });
+
+      // 2-3 native Costa Rican shade / flowering trees framing the mini-plaza corners with 3-lobe layered crowns
+      const treeOffsets = [
+        [-0.27, -0.25],
+        [0.27, -0.24],
+        [-0.24, 0.27],
+      ];
+      const treeCount = plazaRng() < 0.65 ? 3 : 2;
+      for (let t = 0; t < treeCount; t++) {
+        const [lx, lz] = treeOffsets[t];
+        const tx = px + lx * cR + lz * sR;
+        const tz = pz - lx * sR + lz * cR;
+        const tScale = 0.94 + plazaRng() * 0.30;
+        const isBloom = t === 1 || (t === 2 && plazaRng() < 0.48);
+        const baseLeaf = plazaTreeColors[Math.floor(plazaRng() * plazaTreeColors.length)];
+        const crownColor = isBloom
+          ? plazaBloomColors[Math.floor(plazaRng() * plazaBloomColors.length)]
+          : baseLeaf;
+        planterBoxes.push({ x: tx, y: gy + 0.022, z: tz, sx: 0.14, sy: 0.032, sz: 0.14, rotY, color: 0x8f523a });
+        planterTrunks.push({ x: tx, y: gy + 0.115 * tScale, z: tz, sx: 0.024, sy: 0.19 * tScale, sz: 0.024, rotY: 0, color: 0x5c3e26 });
+        // Shaded lower green canopy skirt + two sculpted upper crown puffs
+        planterFoliage.push({
+          x: tx,
+          y: gy + 0.215 * tScale,
+          z: tz,
+          sx: 0.23 * tScale,
+          sy: 0.15 * tScale,
+          sz: 0.23 * tScale,
+          rotY: plazaRng() * Math.PI,
+          color: baseLeaf,
+        });
+        planterFoliage.push({
+          x: tx + 0.048 * tScale,
+          y: gy + 0.265 * tScale,
+          z: tz - 0.036 * tScale,
+          sx: 0.17 * tScale,
+          sy: 0.14 * tScale,
+          sz: 0.17 * tScale,
+          rotY: 0.6,
+          color: crownColor,
+        });
+        planterFoliage.push({
+          x: tx - 0.045 * tScale,
+          y: gy + 0.255 * tScale,
+          z: tz + 0.042 * tScale,
+          sx: 0.15 * tScale,
+          sy: 0.13 * tScale,
+          sz: 0.15 * tScale,
+          rotY: 1.9,
+          color: crownColor,
+        });
+      }
+
+      // 1-2 cedar park benches facing inward around the plaza
+      const benchDefs = [
+        { lx: 0.02, lz: 0.18, bRot: rotY },
+        { lx: 0.20, lz: 0.02, bRot: rotY + Math.PI * 0.5 },
+      ];
+      benchDefs.forEach((bd) => {
+        const bx = px + bd.lx * cR + bd.lz * sR;
+        const bz = pz - bd.lx * sR + bd.lz * cR;
+        const bc = Math.cos(bd.bRot);
+        const bs = Math.sin(bd.bRot);
+        benchesWood.push({ x: bx, y: gy + 0.044, z: bz, sx: 0.16, sy: 0.014, sz: 0.038, rotY: bd.bRot, color: 0x9a5522 });
+        benchesWood.push({ x: bx - bs * 0.02, y: gy + 0.072, z: bz - bc * 0.02, sx: 0.16, sy: 0.028, sz: 0.012, rotY: bd.bRot, color: 0x78350f });
+        poles.push({ x: bx + bc * 0.064, y: gy + 0.024, z: bz - bs * 0.064, sx: 0.014, sy: 0.044, sz: 0.046, rotY: bd.bRot, color: 0x1e293b });
+        poles.push({ x: bx - bc * 0.064, y: gy + 0.024, z: bz + bs * 0.064, sx: 0.014, sy: 0.044, sz: 0.046, rotY: bd.bRot, color: 0x1e293b });
+      });
+
+      // Terracotta flower planter accent in the remaining corner
+      const fx = px + 0.25 * cR + 0.25 * sR;
+      const fz = pz - 0.25 * sR + 0.25 * cR;
+      planterBoxes.push({ x: fx, y: gy + 0.024, z: fz, sx: 0.14, sy: 0.044, sz: 0.14, rotY, color: 0x9e593e });
+      planterFoliage.push({ x: fx, y: gy + 0.066, z: fz, sx: 0.12, sy: 0.075, sz: 0.12, rotY: 0, color: 0x2c7a33 });
+      planterFoliage.push({
+        x: fx,
+        y: gy + 0.098,
+        z: fz,
+        sx: 0.075,
+        sy: 0.048,
+        sz: 0.075,
+        rotY: 0,
+        color: planterFlowerPalette[Math.floor(plazaRng() * planterFlowerPalette.length)],
+      });
+
+      // Warm colonial globe lantern lighting the plaza at dusk/night
+      const lx = px - 0.03 * cR - 0.03 * sR;
+      const lz = pz + 0.03 * sR - 0.03 * cR;
+      if (canPlaceLamp(lx, lz, 1.15)) {
+        addStreetLampAt(lx, lz, 0.34, 0, false, true);
+        placedLampCoords.push({ x: lx, z: lz });
+      }
+
+      placedPlazas.push({ x: px, z: pz });
+    }
+  }
+
   const mDummy = new THREE.Object3D();
+  mDummy.rotation.order = "YXZ";
   const cTmp = new THREE.Color();
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const mastGeo = new THREE.CylinderGeometry(0.55, 1.0, 1, 8);
+  const baseGeo = new THREE.CylinderGeometry(0.82, 1.0, 1, 8);
+  const globeGeo = new THREE.SphereGeometry(0.5, 10, 10);
+  const finialGeo = new THREE.ConeGeometry(0.5, 1, 8);
+  const planterCrownGeo = new THREE.DodecahedronGeometry(0.5, 1);
 
-  function makeInst(list, mat, castShadow = false) {
+  function makeInst(list, geo, mat, castShadow = false, receiveShadow = true) {
     if (list.length === 0) return null;
-    const mesh = new THREE.InstancedMesh(boxGeo, mat, list.length);
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     mesh.castShadow = castShadow;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = receiveShadow;
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       mDummy.position.set(it.x, it.y, it.z);
-      mDummy.rotation.set(0, it.rotY || 0, 0);
+      mDummy.rotation.set(0, it.rotY || 0, it.rotZ || 0);
       mDummy.scale.set(it.sx, it.sy, it.sz);
       mDummy.updateMatrix();
       mesh.setMatrixAt(i, mDummy.matrix);
@@ -1063,18 +1817,63 @@ export function populateStreetDetails({
     return mesh;
   }
 
-  const markMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.02 });
-  const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.45 });
-  const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.12 });
+  const stoneMaps = getStoneMasonryMaps();
+  const woodMaps = getWoodPlankMaps();
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    roughness: 0.92,
+    metalness: 0.02,
+    envMapIntensity: 0.12,
+    bumpMap: stoneMaps?.bumpMap || null,
+    bumpScale: 0.003,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const markMat = new THREE.MeshStandardMaterial({
+    roughness: 0.86,
+    metalness: 0.02,
+    envMapIntensity: 0.14,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.48, metalness: 0.50, envMapIntensity: 0.30 });
+  const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.12, envMapIntensity: 0.20 });
+  const woodInstMat = new THREE.MeshStandardMaterial({
+    roughness: 0.78,
+    metalness: 0.04,
+    envMapIntensity: 0.16,
+    bumpMap: woodMaps?.bumpMap || null,
+    bumpScale: 0.01,
+  });
   const bulbMat = new THREE.MeshStandardMaterial({ roughness: 0.2, emissive: 0xfde68a, emissiveIntensity: 0.65 });
   const streetLampBulbMat = bulbMat;
+  const planterMat = new THREE.MeshStandardMaterial({
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.14,
+    bumpMap: stoneMaps?.bumpMap || null,
+    bumpScale: 0.008,
+  });
+  const planterFoliageMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02, envMapIntensity: 0.14 });
 
   const streetDetailsGroup = new THREE.Group();
   [
-    makeInst(markings, markMat, false),
-    makeInst(poles, poleMat, true),
-    makeInst(canopies, canopyMat, true),
-    makeInst(lampBulbs, bulbMat, false),
+    makeInst(asphaltRibbons, boxGeo, asphaltMat, false, true),
+    makeInst(markings, boxGeo, markMat, false, true),
+    makeInst(poles, boxGeo, poleMat, true, true),
+    makeInst(canopies, boxGeo, canopyMat, true, true),
+    makeInst(benchesWood, boxGeo, woodInstMat, true, true),
+    makeInst(lampMasts, mastGeo, poleMat, true, true),
+    makeInst(lampBases, baseGeo, poleMat, true, true),
+    makeInst(lampArms, boxGeo, poleMat, true, true),
+    makeInst(lampHoods, boxGeo, poleMat, true, true),
+    makeInst(lampBulbs, boxGeo, bulbMat, false, false),
+    makeInst(lampGlobes, globeGeo, bulbMat, false, false),
+    makeInst(lampFinials, finialGeo, poleMat, true, true),
+    makeInst(planterBoxes, boxGeo, planterMat, true, true),
+    makeInst(planterTrunks, mastGeo, woodInstMat, true, true),
+    makeInst(planterFoliage, planterCrownGeo, planterFoliageMat, true, true),
   ].forEach((m) => {
     if (m) streetDetailsGroup.add(m);
   });

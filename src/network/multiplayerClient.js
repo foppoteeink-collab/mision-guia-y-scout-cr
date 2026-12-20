@@ -12,11 +12,21 @@ import {
   applyScarfColorsEverywhere, reloadGroupFogVisuals, applyFogReveals, paintFogReveal,
   flushPendingFogReveals, syncCampUpgrades, syncCommunityEventVisuals,
 } from "../state/runtime.js";
-import { markersLayer, liveStatusPillEl, scarfPrimaryInput, scarfBorderInput, saveScarfBtn, showMapToast } from "../ui/domRefs.js";
+import {
+  markersLayer, liveStatusPillEl, scarfPrimaryInput, scarfBorderInput, saveScarfBtn, showMapToast,
+  chatDrawerEl, chatMessagesEl, chatFormEl, chatInputEl, chatPingBtn, chatCloseBtn,
+  toggleChatBtn, chatUnreadBadgeEl, sidePanel, togglePanelBtn,
+} from "../ui/domRefs.js";
 import { projectToScreen } from "../ui/markers.js";
 import { renderAllUI } from "../ui/hudRenderer.js";
+import { walkPlayerTo } from "../controls/inputController.js";
+import {
+  getPatrolById,
+  normalizeAvatarCustomization,
+  normalizePatrolId,
+} from "../gameplay/neighborhoodExploration.js";
 
-// --- LIVE MULTIPLAYER ROOM CLIENT, GROUP STATE SYNC, SCARF CONFIG, RESET & QUICK SIGNALS ---
+// --- LIVE MULTIPLAYER ROOM CLIENT, GROUP STATE SYNC, SCARF CONFIG, RESET, CHAT & QUICK SIGNALS ---
 export function syncAllWorldPropsFromState() {
   if (!rt.terrainBounds) return;
   ZONES.forEach((z) => {
@@ -25,6 +35,7 @@ export function syncAllWorldPropsFromState() {
   });
   syncCampUpgrades();
   syncCommunityEventVisuals();
+  if (rt.exploration) rt.exploration.syncFromState();
 }
 
 export function applyServerGroupState(serverState, meta = null) {
@@ -37,6 +48,12 @@ export function applyServerGroupState(serverState, meta = null) {
   state.communityPoints =
     typeof serverState.communityPoints === "number" ? serverState.communityPoints : state.communityPoints;
   state.completedZones = Array.isArray(serverState.completedZones) ? serverState.completedZones : [];
+  state.completedLandmarks = Array.isArray(serverState.completedLandmarks) ? serverState.completedLandmarks : [];
+  state.collectedSecrets = Array.isArray(serverState.collectedSecrets) ? serverState.collectedSecrets : [];
+  state.patrolScores =
+    serverState.patrolScores && typeof serverState.patrolScores === "object"
+      ? { aguilas: 0, jaguares: 0, quetzales: 0, tucanes: 0, ...serverState.patrolScores }
+      : state.patrolScores || { aguilas: 0, jaguares: 0, quetzales: 0, tucanes: 0 };
   state.completedEvents = Array.isArray(serverState.completedEvents) ? serverState.completedEvents : [];
   state.eventCooldowns = serverState.eventCooldowns || {};
   state.completedBranchMissions = Array.isArray(serverState.completedBranchMissions)
@@ -106,7 +123,9 @@ export function syncLocalStateWithServer() {
     (state.xp || 0) > 0 ||
     (state.bitacora || []).length > 0 ||
     (state.fogReveals || []).length > 0 ||
-    (state.completedZones || []).length > 0;
+    (state.completedZones || []).length > 0 ||
+    (state.completedLandmarks || []).length > 0 ||
+    (state.collectedSecrets || []).length > 0;
 
   if (hasLocalProgress) {
     // Merge any offline progress cleanly into the shared group state
@@ -211,11 +230,14 @@ export function connectLiveRoom() {
           let rp = remotePlayers.get(p.id);
           if (!rp) {
             const scarfColors = getActiveScarfColors();
+            const remoteCustom = p.avatarCustom && typeof p.avatarCustom === "object" ? p.avatarCustom : null;
             const mesh = createScoutAvatar(BRANCH_COLORS[p.branch] || 0x22c55e, false, {
               avatarType: p.avatarType === "guia" ? "guia" : "scout",
               role: p.role === "dirigente" ? "dirigente" : "joven",
               scarfPrimary: scarfColors.primary,
               scarfBorder: scarfColors.border,
+              avatarCustom: remoteCustom || undefined,
+              badgeCount: Number(remoteCustom?.badgeCount) || 0,
             });
             mesh.position.set(p.x, p.y, p.z);
             scene.add(mesh);
@@ -229,7 +251,9 @@ export function connectLiveRoom() {
               id: p.id,
               name: p.name,
               branch: p.branch,
+              patrol: p.patrol || "aguilas",
               avatarType: p.avatarType || "scout",
+              avatarCustomSig: JSON.stringify(remoteCustom || {}),
               role: p.role || "joven",
               mesh,
               label,
@@ -244,6 +268,25 @@ export function connectLiveRoom() {
             rp.targetPos.set(p.x, p.y, p.z);
             rp.targetRotY = p.rotY || 0;
             rp.moving = Boolean(p.moving);
+            const nextSig = JSON.stringify(p.avatarCustom || {});
+            if (nextSig !== rp.avatarCustomSig && p.avatarCustom) {
+              rp.avatarCustomSig = nextSig;
+              const prevPos = rp.mesh.position.clone();
+              const prevRot = rp.mesh.rotation.y;
+              scene.remove(rp.mesh);
+              const scarfColors = getActiveScarfColors();
+              rp.mesh = createScoutAvatar(BRANCH_COLORS[p.branch] || 0x22c55e, false, {
+                avatarType: p.avatarType === "guia" ? "guia" : "scout",
+                role: p.role === "dirigente" ? "dirigente" : "joven",
+                scarfPrimary: scarfColors.primary,
+                scarfBorder: scarfColors.border,
+                avatarCustom: p.avatarCustom,
+                badgeCount: Number(p.avatarCustom?.badgeCount) || 0,
+              });
+              rp.mesh.position.copy(prevPos);
+              rp.mesh.rotation.y = prevRot;
+              scene.add(rp.mesh);
+            }
             if (rp.name !== p.name) {
               rp.name = p.name;
               const badgePrefix = rp.role === "dirigente" ? "🧭" : rp.avatarType === "guia" ? "⚜️" : "🟢";
@@ -276,7 +319,32 @@ export function connectLiveRoom() {
       try {
         const sig = JSON.parse(e.data);
         if (sig.fromId !== CLIENT_ID) playScoutWhistle();
+        if (typeof sig.x === "number" && typeof sig.z === "number") {
+          registerMapPing(sig.x, sig.z, sig.name, sig.text);
+        }
         showMapToast(`${sig.name}: ${sig.text}`, 3600);
+      } catch {
+        // ignore
+      }
+    });
+
+    rt.liveEventSource.addEventListener("chat_history", (e) => {
+      try {
+        const history = JSON.parse(e.data);
+        if (Array.isArray(history)) {
+          rt.chatMessages = history.slice(-30);
+          renderChatDrawer();
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    rt.liveEventSource.addEventListener("chat", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (!msg || !msg.text) return;
+        appendChatMessage(msg);
       } catch {
         // ignore
       }
@@ -334,10 +402,15 @@ export function connectLiveRoom() {
 }
 
 export function syncSelfToServer(force = false, moving = false) {
+  if (!rt.terrainBounds) return;
   const now = performance.now();
-  const interval = moving ? 160 : 2800;
+  const interval = moving ? 320 : 4000;
   if (!force && now - rt.lastSyncTime < interval) return;
   rt.lastSyncTime = now;
+
+  const collectedCount = (state.collectedSecrets || []).length;
+  const badgeCount = (state.completedZones || []).length + (state.completedLandmarks || []).length;
+  const normalizedCustom = normalizeAvatarCustomization(session.avatarCustom, collectedCount, badgeCount);
 
   fetch("/api/sync", {
     method: "POST",
@@ -347,7 +420,9 @@ export function syncSelfToServer(force = false, moving = false) {
       group: session.groupNumber,
       name: session.playerName,
       branch: session.branch,
+      patrol: normalizePatrolId(session.patrol),
       avatarType: session.avatarType || "scout",
+      avatarCustom: { ...normalizedCustom, badgeCount },
       role: session.role || "joven",
       x: playerPos.x,
       y: playerPos.y,
@@ -356,6 +431,145 @@ export function syncSelfToServer(force = false, moving = false) {
       moving,
     }),
   }).catch(() => {});
+}
+
+// --- LIVE GROUP CHAT & INTERACTIVE MAP PINGS ---
+function updateChatUnreadBadge() {
+  if (!chatUnreadBadgeEl) return;
+  const count = rt.unreadChatCount || 0;
+  chatUnreadBadgeEl.textContent = count > 9 ? "9+" : String(count);
+  chatUnreadBadgeEl.classList.toggle("hidden", count <= 0);
+}
+
+export function registerMapPing(x, z, name, text) {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  rt.activeMapPings = (rt.activeMapPings || []).filter((p) => Date.now() - p.ts < 20000);
+  rt.activeMapPings.push({ x, z, name: name || "Scout", text: text || "Alerta", ts: Date.now() });
+  if (rt.activeMapPings.length > 8) rt.activeMapPings.shift();
+}
+
+export function renderChatDrawer() {
+  if (!chatMessagesEl) return;
+  chatMessagesEl.innerHTML = "";
+  const list = rt.chatMessages || [];
+  if (list.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "chat-empty";
+    empty.textContent = "Aún no hay mensajes. Envía un saludo, aviso o tu ubicación en el barrio.";
+    chatMessagesEl.appendChild(empty);
+    return;
+  }
+
+  for (const msg of list) {
+    const isMine = msg.fromId === CLIENT_ID;
+    const item = document.createElement("div");
+    item.className = `chat-msg ${isMine ? "is-mine" : ""} ${msg.kind === "signal" || msg.kind === "ping" ? "is-ping" : ""}`;
+
+    const head = document.createElement("div");
+    head.className = "chat-msg-head";
+    const patrol = getPatrolById(msg.patrol);
+    const authorSpan = document.createElement("span");
+    authorSpan.textContent = `${patrol.icon} ${msg.name || "Scout"}${isMine ? " (Tú)" : ""}`;
+    const timeSpan = document.createElement("span");
+    const d = new Date(msg.ts || Date.now());
+    timeSpan.textContent = d.toLocaleTimeString("es-CR", { hour: "2-digit", minute: "2-digit" });
+    head.appendChild(authorSpan);
+    head.appendChild(timeSpan);
+    item.appendChild(head);
+
+    const body = document.createElement("div");
+    body.className = "chat-msg-body";
+    body.textContent = msg.text || "";
+    item.appendChild(body);
+
+    if (typeof msg.x === "number" && typeof msg.z === "number") {
+      const goBtn = document.createElement("button");
+      goBtn.type = "button";
+      goBtn.className = "chat-go-ping-btn";
+      goBtn.textContent = "📍 Ir a ubicación";
+      goBtn.addEventListener("click", () => {
+        walkPlayerTo(msg.x, msg.z, false);
+        registerMapPing(msg.x, msg.z, msg.name, msg.text);
+        playClickPop();
+        showMapToast(`🧭 Caminando hacia la alerta de ${msg.name || "tu compañero"}`, 2400);
+        if (window.innerWidth <= 820 && chatDrawerEl) {
+          rt.chatDrawerOpen = false;
+          chatDrawerEl.classList.add("hidden");
+        }
+      });
+      item.appendChild(goBtn);
+    }
+
+    chatMessagesEl.appendChild(item);
+  }
+  chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+}
+
+function appendChatMessage(msg) {
+  rt.chatMessages = rt.chatMessages || [];
+  if (msg.id && rt.chatMessages.some((m) => m.id === msg.id)) return;
+  rt.chatMessages.push(msg);
+  if (rt.chatMessages.length > 30) rt.chatMessages.shift();
+
+  if (typeof msg.x === "number" && typeof msg.z === "number") {
+    registerMapPing(msg.x, msg.z, msg.name, msg.text);
+  }
+
+  if (!rt.chatDrawerOpen && msg.fromId !== CLIENT_ID) {
+    rt.unreadChatCount = (rt.unreadChatCount || 0) + 1;
+    updateChatUnreadBadge();
+    if (msg.kind === "ping") {
+      playScoutWhistle();
+      showMapToast(`📍 ${msg.name}: ${msg.text}`, 3400);
+    } else if (msg.kind !== "signal") {
+      playClickPop();
+      showMapToast(`💬 ${msg.name}: ${msg.text}`, 2800);
+    }
+  }
+  renderChatDrawer();
+}
+
+export function sendGroupChat(text, { includePing = false, kind = "chat" } = {}) {
+  const clean = String(text || "").trim().slice(0, 180);
+  if (!clean) return;
+  const payload = {
+    id: CLIENT_ID,
+    group: session.groupNumber,
+    name: session.playerName,
+    patrol: normalizePatrolId(session.patrol),
+    kind: includePing ? "ping" : kind,
+    text: clean,
+    x: includePing ? playerPos.x : null,
+    z: includePing ? playerPos.z : null,
+  };
+  if (includePing) {
+    registerMapPing(playerPos.x, playerPos.z, session.playerName, clean);
+  }
+  fetch("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && data.ok && data.message) {
+        appendChatMessage(data.message);
+      }
+    })
+    .catch(() => {
+      // Offline fallback: show locally so user always gets feedback
+      appendChatMessage({
+        id: `local_${Date.now()}`,
+        fromId: CLIENT_ID,
+        name: session.playerName,
+        patrol: normalizePatrolId(session.patrol),
+        kind: includePing ? "ping" : kind,
+        text: clean,
+        x: includePing ? playerPos.x : null,
+        z: includePing ? playerPos.z : null,
+        ts: Date.now(),
+      });
+    });
 }
 
 // Smoothly animate live connected multiplayer teammates
@@ -475,6 +689,7 @@ export function initMultiplayerControls() {
     btn.addEventListener("click", () => {
       const text = btn.dataset.signal;
       playScoutWhistle();
+      registerMapPing(playerPos.x, playerPos.z, session.playerName, text);
       showMapToast(`Tú: ${text}`, 2400);
       fetch("/api/signal", {
         method: "POST",
@@ -483,6 +698,7 @@ export function initMultiplayerControls() {
           id: CLIENT_ID,
           group: session.groupNumber,
           name: session.playerName,
+          patrol: normalizePatrolId(session.patrol),
           text,
           x: playerPos.x,
           z: playerPos.z,
@@ -490,4 +706,54 @@ export function initMultiplayerControls() {
       }).catch(() => {});
     });
   });
+
+  // Live Group Chat Drawer controls
+  const setChatOpen = (open) => {
+    rt.chatDrawerOpen = open;
+    if (chatDrawerEl) chatDrawerEl.classList.toggle("hidden", !open);
+    if (open) {
+      rt.unreadChatCount = 0;
+      updateChatUnreadBadge();
+      renderChatDrawer();
+      if (window.innerWidth <= 820 && sidePanel && !sidePanel.classList.contains("collapsed")) {
+        sidePanel.classList.add("collapsed");
+        if (togglePanelBtn) togglePanelBtn.textContent = "🎯 Menú";
+      }
+      if (chatInputEl) chatInputEl.focus();
+    }
+  };
+
+  if (toggleChatBtn) {
+    toggleChatBtn.addEventListener("click", () => {
+      setChatOpen(!rt.chatDrawerOpen);
+      playClickPop();
+    });
+  }
+  if (chatCloseBtn) {
+    chatCloseBtn.addEventListener("click", () => {
+      setChatOpen(false);
+      playClickPop();
+    });
+  }
+  if (chatFormEl && chatInputEl) {
+    chatFormEl.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const val = chatInputEl.value.trim();
+      if (!val) return;
+      chatInputEl.value = "";
+      playClickPop();
+      sendGroupChat(val, { includePing: false, kind: "chat" });
+    });
+  }
+  if (chatPingBtn) {
+    chatPingBtn.addEventListener("click", () => {
+      const customText = chatInputEl && chatInputEl.value.trim() ? chatInputEl.value.trim() : "📍 ¡Reunámonos aquí en El Bosque!";
+      if (chatInputEl) chatInputEl.value = "";
+      playScoutWhistle();
+      sendGroupChat(customText, { includePing: true, kind: "ping" });
+      showMapToast("📍 Ubicación compartida en el minimapa y chat del grupo", 2400);
+    });
+  }
+
+  renderChatDrawer();
 }

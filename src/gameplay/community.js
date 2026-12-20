@@ -72,6 +72,8 @@ export function createCommunityController(ctx) {
     setTreeState = () => {},
     onOpenValidationModal,
     onStateChanged,
+    isSafePedestrian = null,
+    findNearestSidewalk = null,
   } = ctx;
 
   const rootGroup = new THREE.Group();
@@ -151,12 +153,14 @@ export function createCommunityController(ctx) {
     return `${d.getFullYear()}-${m}-${day}`;
   }
 
+  const snapSidewalk = (x, z, r = 3.0) => (findNearestSidewalk || findNearestWalkable)(x, z, r);
+
   function pickFarWalkableSpot(fromPos, minDist = 3.2, maxDist = 7.5) {
     const shuffled = [...RANDOM_STREET_SPOTS].sort(() => Math.random() - 0.5);
     let bestCand = null;
     let bestDiff = Infinity;
     for (const sp of shuffled) {
-      const cand = findNearestWalkable(sp.x, sp.z, 3.0);
+      const cand = snapSidewalk(sp.x, sp.z, 3.0);
       const d = Math.hypot(cand.x - fromPos.x, cand.z - fromPos.z);
       if (d >= minDist && d <= maxDist) return cand;
       const diff = d < minDist ? minDist - d : d - maxDist;
@@ -165,7 +169,7 @@ export function createCommunityController(ctx) {
         bestCand = cand;
       }
     }
-    return bestCand || findNearestWalkable(fromPos.x + 5.2, fromPos.z - 4.4, 4.0);
+    return bestCand || snapSidewalk(fromPos.x + 5.2, fromPos.z - 4.4, 4.0);
   }
 
   function computeCompassDirection(fromPos, toPos) {
@@ -220,6 +224,8 @@ export function createCommunityController(ctx) {
     tcModal, tcCanvas, tcCtx, tcIcon, tcSubtitle, tcToolBadge,
     tcProgressBar, tcProgressPct, tcDaysBar, todayDateKey,
     setActiveQuest, pickFarWalkableSpot, findNearestWalkable, isWalkable, getWalkableGroundY,
+    isSafePedestrian: isSafePedestrian || isWalkable,
+    findNearestSidewalk: findNearestSidewalk || findNearestWalkable,
     computeCompassDirection, walkPlayerTo, getPlayerPos, getBaseCampPos, projectToScreen,
     questBannerEl, questTitleEl, questStatusEl, questActionsEl,
     cleanupActiveQuestObjects, finishEventQuest,
@@ -239,7 +245,7 @@ export function createCommunityController(ctx) {
     const cdMap = getCooldownMap();
 
     COMMUNITY_EVENTS.forEach((evt, idx) => {
-      const pos = findNearestWalkable(evt.worldPos.x, evt.worldPos.z, 4.5);
+      const pos = snapSidewalk(evt.worldPos.x, evt.worldPos.z, 4.5);
       const mesh = buildEventMesh(evt.npcType);
       mesh.position.copy(pos);
       rootGroup.add(mesh);
@@ -318,7 +324,7 @@ export function createCommunityController(ctx) {
       const isCooling = actor.cooldownUntil > now;
       if (!isCooling && actor.wasCooling) {
         const spot = RANDOM_STREET_SPOTS[Math.floor(Math.random() * RANDOM_STREET_SPOTS.length)];
-        const newPos = findNearestWalkable(spot.x, spot.z, 3.5);
+        const newPos = snapSidewalk(spot.x, spot.z, 3.5);
         actor.pos.copy(newPos);
         actor.mesh.position.copy(newPos);
         if (actor.evt.npcType === "elder") {
@@ -396,7 +402,7 @@ export function createCommunityController(ctx) {
       const trashPieces = [];
       for (let i = 0; i < 5; i++) {
         const ang = (i / 5) * Math.PI * 2;
-        const tp = findNearestWalkable(
+        const tp = snapSidewalk(
           actor.pos.x + Math.cos(ang) * 0.45,
           actor.pos.z + Math.sin(ang) * 0.45,
           1.2

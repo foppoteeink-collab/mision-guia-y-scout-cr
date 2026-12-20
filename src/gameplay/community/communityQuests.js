@@ -36,7 +36,7 @@ const NEIGHBOR_POOL = [
 const ELDER_VARIANTS = ["pace_cross", "pulperia_errand", "lost_glasses", "pharmacy_delivery"];
 
 export function createCommunityQuests(shared) {
-  const { rootGroup, markersLayer, getActiveQuest, setActiveQuest, pickFarWalkableSpot, findNearestWalkable, isWalkable, getWalkableGroundY, computeCompassDirection, buildNeighborMesh, createDestinationBeacon, replaceBeacon, showMapToast, playClickPop, playSuccessFanfare, walkPlayerTo, getPlayerPos, getBaseCampPos, projectToScreen, questBannerEl, questTitleEl, questStatusEl, questActionsEl, finishEventQuest } = shared;
+  const { rootGroup, markersLayer, getActiveQuest, setActiveQuest, pickFarWalkableSpot, findNearestWalkable, isWalkable, isSafePedestrian, findNearestSidewalk, getWalkableGroundY, computeCompassDirection, buildNeighborMesh, createDestinationBeacon, replaceBeacon, showMapToast, playClickPop, playSuccessFanfare, walkPlayerTo, getPlayerPos, getBaseCampPos, projectToScreen, questBannerEl, questTitleEl, questStatusEl, questActionsEl, finishEventQuest } = shared;
   let lastElderVariantIdx = -1;
 
 
@@ -58,7 +58,7 @@ export function createCommunityQuests(shared) {
     NEIGHBOR_POOL.forEach((profile, idx) => {
       let chosen = null;
       for (const sp of candidateSpots) {
-        const cand = findNearestWalkable(sp.x, sp.z, 3.0);
+        const cand = (findNearestSidewalk || findNearestWalkable)(sp.x, sp.z, 3.0);
         const dHouse = Math.hypot(cand.x - hiddenHousePos.x, cand.z - hiddenHousePos.z);
         const dDog = Math.hypot(cand.x - actor.pos.x, cand.z - actor.pos.z);
         const tooCloseToOther = usedSpots.some((u) => Math.hypot(u.x - cand.x, u.z - cand.z) < 2.2);
@@ -69,7 +69,7 @@ export function createCommunityQuests(shared) {
       }
       if (!chosen) {
         const ang = (idx / 6) * Math.PI * 2;
-        chosen = findNearestWalkable(actor.pos.x + Math.cos(ang) * 3.8, actor.pos.z + Math.sin(ang) * 3.8, 3.5);
+        chosen = (findNearestSidewalk || findNearestWalkable)(actor.pos.x + Math.cos(ang) * 3.8, actor.pos.z + Math.sin(ang) * 3.8, 3.5);
       }
       usedSpots.push(chosen);
 
@@ -356,10 +356,10 @@ export function createCommunityQuests(shared) {
 
     // Animate & gently stroll roaming neighbors
     getActiveQuest().neighbors.forEach((nb) => {
-      const roamX = nb.origin.x + Math.cos(elapsed * 0.45 + nb.phase) * 0.42;
-      const roamZ = nb.origin.z + Math.sin(elapsed * 0.38 + nb.phase) * 0.42;
-      if (isWalkable(roamX, roamZ, 0.06)) {
-        nb.pos.set(roamX, getWalkableGroundY(roamX, roamZ), roamZ);
+      const roamX = nb.origin.x + Math.cos(elapsed * 0.45 + nb.phase) * 0.36;
+      const roamZ = nb.origin.z + Math.sin(elapsed * 0.38 + nb.phase) * 0.36;
+      if ((isSafePedestrian || isWalkable)(roamX, roamZ, 0.06)) {
+        nb.pos.set(roamX, Math.max(getWalkableGroundY(roamX, roamZ), 1.148), roamZ);
         nb.mesh.position.copy(nb.pos);
       }
       if (nb.mesh.userData.inner) {

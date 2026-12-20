@@ -12,11 +12,24 @@ import {
 import { playClickPop, playSuccessFanfare } from "./audio/soundEngine.js";
 import { createSceneSetup, ISO_HORIZ_DIST, ISO_HEIGHT } from "./world/sceneSetup.js";
 import { createScoutAvatar, animateScoutAvatar } from "./world/avatarFactory.js";
-import { createNavigationSystem } from "./world/navigation.js";
+import {
+  createNavigationSystem,
+  syncSidewalkHeights,
+  sealEnclosedMicroGaps,
+} from "./world/navigation.js";
 import { createFogOfWarSystem } from "./world/fogOfWar.js";
 import { loadTerrainModel, clearRoadAndParkObstacles } from "./world/terrainLoader.js";
-import { createMiniPlancheCourt, populateCostaRicanTrees } from "./world/environment.js";
+import {
+  createMiniPlancheCourt,
+  createNorthernPlayground,
+  createParkFountainAndFlora,
+  populateCostaRicanTrees,
+  updateParkEnvironment,
+} from "./world/environment.js";
 import { populateNeighborhoodBuildings } from "./world/neighborhood.js";
+import { createElBosqueChurchComplex } from "./world/elBosqueChurch.js";
+import { createParqueDelGrafitti } from "./world/parqueDelGrafitti.js";
+import { createTiribiRiverSector } from "./world/tiribiRiverSector.js";
 import {
   populateParkedVehicles,
   initTrafficVehicles,
@@ -24,6 +37,8 @@ import {
   updateTrafficVehicles,
 } from "./world/traffic.js";
 import { createValleCentralHorizon } from "./world/worldHorizon.js";
+import { createScoutFireworksSystem } from "./world/fireworks.js";
+import { computeCameraPose } from "./world/cameraController.js";
 import {
   createZoneMarkers,
   createCampUpgrades,
@@ -37,9 +52,17 @@ import {
   updateParkFauna,
   updateSimulatedPeers,
 } from "./world/livingWorld.js";
+import { isSafePedestrianPoint, snapToSafePedestrian } from "./world/pedestrians.js";
 import { createMinigamesController } from "./gameplay/minigames.js";
 import { createCommunityController } from "./gameplay/community.js";
 import { createZoneChallengesController } from "./gameplay/zoneChallenges.js";
+import {
+  HIDDEN_COLLECTIBLES,
+  getPatrolById,
+  normalizePatrolId,
+} from "./gameplay/neighborhoodExploration.js";
+import { createExplorationWorldController } from "./world/explorationProps.js";
+import { createTactileMinimapController } from "./ui/minimap.js";
 import {
   session,
   state,
@@ -62,6 +85,7 @@ import {
   destRing,
   playerGroup,
   playerPos,
+  remotePlayers,
   mapCenter,
   mapSize,
   zoneWorldPositions,
@@ -79,6 +103,7 @@ import {
 } from "./state/runtime.js";
 import {
   canvasContainer,
+  satelliteLabelsLayer,
   markersLayer,
   loadingOverlay,
   loadingStatus,
@@ -88,9 +113,13 @@ import {
   sidePanel,
   togglePanelBtn,
   toggleFogBtn,
+  minimapWidgetEl,
+  minimapCanvasEl,
+  minimapToggleBtn,
   showMapToast,
 } from "./ui/domRefs.js";
 import { projectToScreen, updateFloatingMarkers } from "./ui/markers.js";
+import { createSatelliteLabelsController } from "./ui/satelliteLabels.js";
 import {
   initInputControls,
   updatePlayerMovement,
@@ -100,6 +129,7 @@ import {
   connectLiveRoom,
   initMultiplayerControls,
   pushGroupUpdate,
+  sendGroupChat,
   syncSelfToServer,
   updateRemotePlayers,
 } from "./network/multiplayerClient.js";
@@ -114,22 +144,73 @@ import {
 } from "./ui/hudRenderer.js";
 import { setPendingOfflineSync } from "./state/groupStore.js";
 
-// Register Offline PWA Service Worker + Auto-update so phones NEVER stay stuck on an old cached UI!
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker
-      .register("./sw.js")
-      .then((reg) => {
-        reg.update().catch(() => {});
-      })
-      .catch(() => {});
-  });
-  let refreshing = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (refreshing) return;
-    refreshing = true;
-    window.location.reload();
-  });
+if (typeof window.__setLoadingStage === "function") {
+  window.__setLoadingStage("main-loaded");
+}
+
+// Register Offline PWA Service Worker only on standalone top-level production origins;
+// inside preview iframes / dev / ais-* hosts, safely unregister stale SWs & purge old caches without reload loops.
+function isPreviewOrIframeHost() {
+  try {
+    if (window.self !== window.top) return true;
+  } catch {
+    return true;
+  }
+  try {
+    const host = String(window.location?.hostname || "").toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host.startsWith("ais-dev-") ||
+      host.startsWith("ais-pre-")
+    );
+  } catch {
+    return true;
+  }
+}
+
+try {
+  if ("serviceWorker" in navigator) {
+    if (import.meta.env.PROD && !isPreviewOrIframeHost()) {
+      window.addEventListener("load", () => {
+        try {
+          navigator.serviceWorker
+            .register("./sw.js")
+            .then((reg) => {
+              reg.update().catch(() => {});
+            })
+            .catch(() => {});
+        } catch {
+          // ignore
+        }
+      });
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+    } else {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((registrations) => {
+          for (const reg of registrations) reg.unregister().catch(() => {});
+        })
+        .catch(() => {});
+      if ("caches" in window) {
+        caches
+          .keys()
+          .then((keys) => {
+            for (const k of keys) {
+              if (k.includes("mision-guia-y-scout")) caches.delete(k).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }
+} catch {
+  // Ignore SecurityError when Service Worker API is blocked in sandboxed iframes
 }
 
 // --- COMUNIDAD VIVA + RETOS DE ZONA (community.js / zoneChallenges.js wiring) ---
@@ -141,6 +222,26 @@ function createCommunityEvents() {
     getWalkableGroundY,
     isWalkable,
     findNearestWalkable,
+    isSafePedestrian: (wx, wz) => {
+      const navData = nav && typeof nav.getNavData === "function" ? nav.getNavData() : null;
+      return isWalkable(wx, wz, 0.06) && isSafePedestrianPoint(wx, wz, {
+        navData,
+        isInAnyPark,
+        sampleCurbSignedDist: nav && typeof nav.getCurbSignedDist === "function" ? (x, z) => nav.getCurbSignedDist(x, z) : null,
+      }, { curbMargin: 0.05, obsClearance: 0.05 });
+    },
+    findNearestSidewalk: (wx, wz, maxRadius = 3.0) => {
+      const navData = nav && typeof nav.getNavData === "function" ? nav.getNavData() : null;
+      const snapped = snapToSafePedestrian(wx, wz, {
+        navData,
+        isInAnyPark,
+        sampleCurbSignedDist: nav && typeof nav.getCurbSignedDist === "function" ? (x, z) => nav.getCurbSignedDist(x, z) : null,
+      }, maxRadius, { preferSidewalk: true });
+      if (snapped) {
+        return new THREE.Vector3(snapped.x, Math.max(getWalkableGroundY(snapped.x, snapped.z), 1.148), snapped.z);
+      }
+      return findNearestWalkable(wx, wz, maxRadius);
+    },
     showMapToast,
     projectToScreen,
     markersLayer,
@@ -199,20 +300,247 @@ function createCommunityEvents() {
   });
 }
 
+// --- LANDMARK QUEST MODAL & HIDDEN COLLECTIBLES ---
+function openLandmarkQuestModal(lm) {
+  if (!lm) return;
+  const modal = document.getElementById("challenge-modal");
+  const iconEl = document.getElementById("ch-icon");
+  const titleEl = document.getElementById("ch-title");
+  const subEl = document.getElementById("ch-subtitle");
+  const bodyEl = document.getElementById("ch-body");
+  const closeBtn = document.getElementById("ch-close-btn");
+  if (!modal || !bodyEl) return;
+
+  const alreadyDone = (state.completedLandmarks || []).includes(lm.id);
+  if (iconEl) iconEl.textContent = lm.icon;
+  if (titleEl) titleEl.textContent = lm.title;
+  if (subEl) {
+    subEl.textContent = alreadyDone
+      ? `✅ Ya completada • ${lm.sector}`
+      : `${lm.sector} • +${lm.xpReward} XP • +${lm.patrolPoints} pts Patrulla`;
+  }
+
+  bodyEl.innerHTML = "";
+  const storyP = document.createElement("p");
+  storyP.className = "ch-story";
+  storyP.textContent = lm.story;
+  bodyEl.appendChild(storyP);
+
+  const promptP = document.createElement("p");
+  promptP.style.cssText = "font-size:13px;font-weight:700;color:#fef3c7;margin:10px 0;";
+  promptP.textContent = lm.challengePrompt;
+  bodyEl.appendChild(promptP);
+
+  const feedbackEl = document.createElement("div");
+  feedbackEl.className = "ch-feedback";
+  feedbackEl.style.cssText = "margin-top:10px;font-size:12.5px;line-height:1.4;min-height:20px;";
+
+  const optionsWrap = document.createElement("div");
+  optionsWrap.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+
+  let resolved = false;
+  lm.options.forEach((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-secondary";
+    btn.style.cssText = "text-align:left;padding:10px 12px;line-height:1.35;white-space:normal;";
+    btn.textContent = opt.text;
+    btn.addEventListener("click", () => {
+      if (resolved) return;
+      if (!opt.correct) {
+        playClickPop();
+        btn.style.borderColor = "#f87171";
+        btn.style.background = "rgba(127, 29, 29, 0.45)";
+        feedbackEl.style.color = "#fca5a5";
+        feedbackEl.textContent = `⚠️ ${opt.feedback}`;
+        return;
+      }
+
+      resolved = true;
+      btn.style.borderColor = "#4ade80";
+      btn.style.background = "rgba(22, 163, 74, 0.42)";
+      feedbackEl.style.color = "#86efac";
+      feedbackEl.textContent = `✅ ${opt.feedback}`;
+
+      if (!alreadyDone) {
+        const patrolId = normalizePatrolId(session.patrol);
+        const patrolObj = getPatrolById(patrolId);
+        state.completedLandmarks = state.completedLandmarks || [];
+        state.completedLandmarks.push(lm.id);
+        state.xp += lm.xpReward;
+        state.communityPoints = (state.communityPoints || 0) + (lm.communityPoints || 0);
+        state.patrolScores = state.patrolScores || { aguilas: 0, jaguares: 0, quetzales: 0, tucanes: 0 };
+        state.patrolScores[patrolId] = (state.patrolScores[patrolId] || 0) + lm.patrolPoints;
+
+        const bitacoraEntry = {
+          id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          ts: Date.now(),
+          icon: lm.icon,
+          title: lm.title,
+          author: session.playerName,
+          branch: BRANCH_LABELS[session.branch],
+          mode: "🗺️ Exploración El Bosque",
+          note: `Completó el reto en ${lm.name} sumando +${lm.patrolPoints} pts para ${patrolObj.name}.`,
+          thumb: null,
+          xp: lm.xpReward,
+          date: new Date().toLocaleDateString("es-CR"),
+          status: "approved",
+          reviewedBy: "Reto del Barrio",
+        };
+        state.bitacora = state.bitacora || [];
+        state.bitacora.unshift(bitacoraEntry);
+        if (state.bitacora.length > 40) state.bitacora.pop();
+
+        saveGroupState();
+        pushGroupUpdate({
+          summary: `${lm.icon} Completó ${lm.name} (+${lm.xpReward} XP • +${lm.patrolPoints} pts ${patrolObj.name})`,
+          xpDelta: lm.xpReward,
+          communityPointsDelta: lm.communityPoints || 0,
+          patrolPointsDelta: { [patrolId]: lm.patrolPoints },
+          patch: { completedLandmarks: state.completedLandmarks },
+          bitacoraEntries: [bitacoraEntry],
+        });
+        sendGroupChat(`${lm.icon} ¡Completé el reto en ${lm.name} (+${lm.patrolPoints} pts ${patrolObj.name})!`, {
+          includePing: false,
+          kind: "chat",
+        });
+        if (rt.exploration) rt.exploration.syncFromState();
+        rebuildLocalPlayerAvatar();
+        renderAllUI();
+        playSuccessFanfare();
+        if (rt.celebrate) rt.celebrate(playerPos.x, playerPos.z);
+        showMapToast(`🏅 ¡${lm.name} completado! +${lm.xpReward} XP • +${lm.patrolPoints} pts ${patrolObj.name}`, 3600);
+      } else {
+        playSuccessFanfare();
+      }
+
+      const doneBtn = document.createElement("button");
+      doneBtn.type = "button";
+      doneBtn.className = "btn-primary";
+      doneBtn.style.marginTop = "12px";
+      doneBtn.textContent = "⚜️ Continuar Exploración";
+      doneBtn.addEventListener("click", () => {
+        modal.classList.add("hidden");
+        playClickPop();
+      });
+      bodyEl.appendChild(doneBtn);
+    });
+    optionsWrap.appendChild(btn);
+  });
+
+  bodyEl.appendChild(optionsWrap);
+  bodyEl.appendChild(feedbackEl);
+
+  if (closeBtn) {
+    closeBtn.onclick = () => {
+      modal.classList.add("hidden");
+      playClickPop();
+    };
+  }
+  modal.classList.remove("hidden");
+}
+
+rt.openLandmarkQuest = openLandmarkQuestModal;
+
+function handleCollectSecret(item, worldPos) {
+  if (!item) return;
+  state.collectedSecrets = state.collectedSecrets || [];
+  if (state.collectedSecrets.includes(item.id)) return;
+
+  const prevCount = state.collectedSecrets.length;
+  state.collectedSecrets.push(item.id);
+  const nextCount = state.collectedSecrets.length;
+  const patrolId = normalizePatrolId(session.patrol);
+  const patrolObj = getPatrolById(patrolId);
+
+  state.xp += item.xpReward;
+  state.patrolScores = state.patrolScores || { aguilas: 0, jaguares: 0, quetzales: 0, tucanes: 0 };
+  state.patrolScores[patrolId] = (state.patrolScores[patrolId] || 0) + item.patrolPoints;
+
+  const bitacoraEntry = {
+    id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    ts: Date.now(),
+    icon: item.icon,
+    title: `Tesoro: ${item.name}`,
+    author: session.playerName,
+    branch: BRANCH_LABELS[session.branch],
+    mode: "🧭 Secreto de Barrio",
+    note: `Encontró ${item.name} (${nextCount}/${HIDDEN_COLLECTIBLES.length}) para ${patrolObj.name}.`,
+    thumb: null,
+    xp: item.xpReward,
+    date: new Date().toLocaleDateString("es-CR"),
+    status: "approved",
+    reviewedBy: "Exploración",
+  };
+  state.bitacora = state.bitacora || [];
+  state.bitacora.unshift(bitacoraEntry);
+  if (state.bitacora.length > 40) state.bitacora.pop();
+
+  saveGroupState();
+  pushGroupUpdate({
+    summary: `${item.icon} Encontró ${item.name} (${nextCount}/${HIDDEN_COLLECTIBLES.length})`,
+    xpDelta: item.xpReward,
+    patrolPointsDelta: { [patrolId]: item.patrolPoints },
+    patch: { collectedSecrets: state.collectedSecrets },
+    bitacoraEntries: [bitacoraEntry],
+  });
+  sendGroupChat(`${item.icon} ¡Encontré el tesoro "${item.name}" (${nextCount}/${HIDDEN_COLLECTIBLES.length})!`, {
+    includePing: false,
+    kind: "chat",
+  });
+  if (rt.exploration) rt.exploration.syncFromState();
+  rebuildLocalPlayerAvatar();
+  renderAllUI();
+  playSuccessFanfare();
+  if (rt.celebrate) rt.celebrate(worldPos?.x ?? playerPos.x, worldPos?.z ?? playerPos.z);
+
+  let unlockBonus = "";
+  if (prevCount < 1 && nextCount >= 1) unlockBonus = " • 🔓 ¡Linterna Campo desbloqueada en Ajustes!";
+  else if (prevCount < 2 && nextCount >= 2) unlockBonus = " • 🔓 ¡Brújula Dorada desbloqueada en Ajustes!";
+  showMapToast(
+    `${item.icon} ¡${item.name} (${nextCount}/${HIDDEN_COLLECTIBLES.length})! +${item.xpReward} XP • +${item.patrolPoints} pts ${patrolObj.name}${unlockBonus}`,
+    4200
+  );
+}
+
 // --- MINIJUEGOS (minigames.js wiring + Arena Isolation) ---
 function setMarkersLayerVisible(visible) {
-  if (!markersLayer) return;
-  markersLayer.style.display = visible ? "" : "none";
+  if (markersLayer) {
+    markersLayer.style.display = visible ? "" : "none";
+  }
+  if (satelliteLabelsLayer && !visible) {
+    satelliteLabelsLayer.classList.remove("is-visible");
+  }
 }
+
+const _desiredCam = new THREE.Vector3();
+const _desiredLook = new THREE.Vector3();
+const _currentLook = new THREE.Vector3();
+let _hasInitLook = false;
 
 function snapCameraImmediate() {
   if (!camera || !camTarget || !cameraState) return;
-  camera.position.set(
-    camTarget.x + Math.sin(cameraState.currentAzimuth) * ISO_HORIZ_DIST * cameraState.zoom,
-    camTarget.y + ISO_HEIGHT * cameraState.zoom,
-    camTarget.z + Math.cos(cameraState.currentAzimuth) * ISO_HORIZ_DIST * cameraState.zoom
-  );
-  camera.lookAt(camTarget);
+  const activeViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
+  const activeCamMode = rt.strategyCamera
+    ? rt.strategyCamera.getCameraMode()
+    : rt.inMinigameArena
+      ? "minigame"
+      : "exploration";
+  const pose = computeCameraPose({
+    viewMode: activeViewMode,
+    cameraMode: activeCamMode,
+    camTarget,
+    playerPos,
+    currentAzimuth: cameraState.currentAzimuth,
+    zoom: cameraState.zoom,
+    isoHorizDist: ISO_HORIZ_DIST,
+    isoHeight: ISO_HEIGHT,
+  });
+  camera.position.set(pose.camX, pose.camY, pose.camZ);
+  _currentLook.set(pose.lookX, pose.lookY, pose.lookZ);
+  _hasInitLook = true;
+  camera.lookAt(_currentLook);
+  camera.updateMatrixWorld(true);
 }
 
 export function enterMinigameArena(bounds = {}, cameraPreset = {}) {
@@ -291,6 +619,8 @@ export function enterMinigameArena(bounds = {}, cameraPreset = {}) {
   if (destRing) destRing.visible = false;
 
   setMarkersLayerVisible(false);
+  if (rt.exploration) rt.exploration.setVisible(false);
+  if (rt.minimap) rt.minimap.setVisible(false);
 
   if (typeof cameraPreset.spawnX === "number" && typeof cameraPreset.spawnZ === "number") {
     const py = rt.arenaBounds.groundY;
@@ -363,6 +693,8 @@ export function exitMinigameArena() {
   }
 
   setMarkersLayerVisible(true);
+  if (rt.exploration) rt.exploration.setVisible(true);
+  if (rt.minimap) rt.minimap.setVisible(true);
   if (rt.strategyCamera) {
     rt.strategyCamera.setCameraMode("exploration", { snap: wasArena });
   }
@@ -427,8 +759,12 @@ function initMinigames() {
       fog.exitBattleFog();
     },
     onAwardReward: (xp, commPts, icon, title, note) => {
+      const patrolId = normalizePatrolId(session.patrol);
+      const patrolPts = 30;
       state.xp += xp;
       state.communityPoints = (state.communityPoints || 0) + commPts;
+      state.patrolScores = state.patrolScores || { aguilas: 0, jaguares: 0, quetzales: 0, tucanes: 0 };
+      state.patrolScores[patrolId] = (state.patrolScores[patrolId] || 0) + patrolPts;
       const bitacoraEntry = {
         id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         ts: Date.now(),
@@ -450,11 +786,13 @@ function initMinigames() {
         summary: `${icon} ${title} (+${xp} XP)`,
         xpDelta: xp,
         communityPointsDelta: commPts,
+        patrolPointsDelta: { [patrolId]: patrolPts },
         bitacoraEntries: [bitacoraEntry],
       });
       renderAllUI();
       playSuccessFanfare();
-      showMapToast(`🏆 ¡${title}! +${xp} XP • +${commPts} pts Comunidad`, 3600);
+      if (rt.celebrate) rt.celebrate(playerPos.x, playerPos.z);
+      showMapToast(`🏆 ¡${title}! +${xp} XP • +${patrolPts} pts Patrulla • +${commPts} pts Comunidad`, 3600);
     },
   });
 
@@ -479,60 +817,140 @@ function initMinigames() {
   connectLiveRoom();
 }
 
-// --- 1) SCENE, LIGHTS, ISOMETRIC CAMERA ---
-bindSceneSetup(
-  createSceneSetup({
+let _startupFailed = false;
+let _terrainLoadedOnce = false;
+let _terrainAttemptId = 0;
+
+function showStartupError(message, onRetry = null) {
+  if (loadingStatus) loadingStatus.textContent = message;
+  const act = document.getElementById("loading-actions");
+  if (!act) return;
+  act.dataset.ready = "1";
+  act.style.display = "flex";
+  act.style.flexWrap = "wrap";
+  act.innerHTML = "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "btn-primary";
+  btn.textContent = onRetry ? "Reintentar carga 3D" : "Recargar mapa 3D";
+  btn.style.cssText =
+    "padding:8px 18px;border-radius:8px;background:#f59e0b;color:#111;font-weight:700;cursor:pointer;border:none;";
+  btn.onclick = () => {
+    if (onRetry) {
+      act.style.display = "none";
+      act.dataset.ready = "";
+      onRetry();
+    } else if (typeof window.__clearCachesAndReload === "function") {
+      btn.disabled = true;
+      btn.textContent = "Limpiando caché...";
+      window.__clearCachesAndReload();
+    } else {
+      window.location.reload();
+    }
+  };
+  act.appendChild(btn);
+}
+
+try {
+  if (typeof window.__setLoadingStage === "function") {
+    window.__setLoadingStage("scene-init");
+  }
+  // --- 1) SCENE, LIGHTS, ISOMETRIC CAMERA ---
+  const sceneSetup = createSceneSetup({
     canvasContainer,
     defaultGroundY: DEFAULT_GROUND_Y,
     compassDialEl,
     width: window.innerWidth,
     height: window.innerHeight,
-  })
-);
+  });
+  bindSceneSetup(sceneSetup);
+  rt.isSoftwareGl = Boolean(sceneSetup.isSoftwareGl);
 
-// --- 2) PLAYER AVATAR + DESTINATION RING ---
-rebuildLocalPlayerAvatar();
-scene.add(playerGroup);
-bindDestRing(scene);
+  // --- 2) PLAYER AVATAR, DESTINATION RING & SCOUT FIREWORKS ---
+  rebuildLocalPlayerAvatar();
+  scene.add(playerGroup);
+  bindDestRing(scene);
+  rt.fireworks = createScoutFireworksSystem({ scene });
+  rt.celebrate = (wx, wz) => {
+    if (rt.fireworks && !rt.inMinigameArena) {
+      rt.fireworks.launchCelebrationSalvo(wx ?? playerPos.x, wz ?? playerPos.z, 5);
+    }
+  };
 
-// --- 3) NAVIGATION GRID SYSTEM (A*, walkability, collision) ---
-bindNavigation(createNavigationSystem({}));
+  // --- 3) NAVIGATION GRID SYSTEM (A*, walkability, collision) ---
+  bindNavigation(createNavigationSystem({}));
 
-// --- 4) 3D VOLUMETRIC FOG OF WAR ---
-bindFog(
-  createFogOfWarSystem({
-    scene,
-    getState: () => state,
-    getPlayerPos: () => playerPos,
-    getMapBounds: () => ({
-      terrainBounds: rt.terrainBounds,
-      mapCenter,
-      mapSize,
-      mapRadius: rt.mapRadius,
-    }),
-    exploreDisplayEl,
-    onSaveGroupState: saveGroupState,
-    getGroupNumber: () => session.groupNumber,
-    clientId: CLIENT_ID,
-    onOfflineSyncNeeded: () => setPendingOfflineSync(true),
-  })
-);
+  // --- 4) 3D VOLUMETRIC FOG OF WAR ---
+  bindFog(
+    createFogOfWarSystem({
+      scene,
+      getState: () => state,
+      getPlayerPos: () => playerPos,
+      getMapBounds: () => ({
+        terrainBounds: rt.terrainBounds,
+        mapCenter,
+        mapSize,
+        mapRadius: rt.mapRadius,
+      }),
+      exploreDisplayEl,
+      onSaveGroupState: saveGroupState,
+      getGroupNumber: () => session.groupNumber,
+      clientId: CLIENT_ID,
+      onOfflineSyncNeeded: () => setPendingOfflineSync(true),
+    })
+  );
 
-// --- 5) CONTROLS (A* tap-to-walk, joystick, WASD/Q/E, strategy camera bridge) ---
-initInputControls();
+  // --- 5) CONTROLS (A* tap-to-walk, joystick, WASD/Q/E, strategy camera bridge) ---
+  initInputControls();
 
-// --- 6) MODALS, HUD & MULTIPLAYER CONTROLS ---
-initEntryModal();
-initEvidenceModal();
-initHudControls();
-initMultiplayerControls();
+  // --- 6) MODALS, HUD, SATELLITE LABELS & MULTIPLAYER CONTROLS ---
+  rt.satelliteLabels = createSatelliteLabelsController({
+    containerEl: satelliteLabelsLayer,
+  });
+  initEntryModal();
+  initEvidenceModal();
+  initHudControls();
+  initMultiplayerControls();
+} catch (startupErr) {
+  _startupFailed = true;
+  console.error("[main] Error during synchronous startup:", startupErr);
+  showStartupError(
+    `No se pudo iniciar el entorno 3D: ${startupErr?.message || "error inesperado"}`
+  );
+}
 
 // --- 7) LOAD 3D MAP MODEL (700m x 700m EL BOSQUE + NEIGHBORHOOD) ---
 function startTerrainLoad(retryCount = 0) {
+  if (_startupFailed || _terrainLoadedOnce || !scene || !nav) return;
+  const attemptId = ++_terrainAttemptId;
   const modelUrl =
-    retryCount > 0
+    retryCount > 1
       ? `./assets/el_bosque.glb?v=${Date.now()}`
       : "./assets/el_bosque.glb";
+
+  if (typeof window.__setLoadingStage === "function") {
+    window.__setLoadingStage("terrain-fetch", retryCount > 0 ? "Reintentando descarga del terreno 3D..." : "Descargando terreno 3D...");
+  }
+  if (loadingBar && retryCount === 0) {
+    loadingBar.style.width = "10%";
+  }
+
+  let stallTimer = null;
+  const resetStallTimer = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = window.setTimeout(() => {
+      if (attemptId !== _terrainAttemptId || _terrainLoadedOnce) return;
+      if (retryCount < 1) {
+        startTerrainLoad(retryCount + 1);
+        return;
+      }
+      showStartupError(
+        "El terreno 3D está tardando demasiado en cargar. Puedes reintentar.",
+        () => startTerrainLoad(retryCount + 1)
+      );
+    }, 22000);
+  };
+  resetStallTimer();
 
   loadTerrainModel({
     scene,
@@ -543,16 +961,46 @@ function startTerrainLoad(retryCount = 0) {
     pointInTri2D: nav.pointInTri2D,
     parkGrid: nav.getNavData().parkGrid,
     roadGrid: nav.getNavData().roadGrid,
-    onProgress: ({ total, percent }) => {
-      if (total > 0) {
-        loadingBar.style.width = `${percent}%`;
-        loadingStatus.textContent = `Descargando terreno 3D (${percent}%)...`;
+    syncSidewalkHeights,
+    onProgress: ({ loaded, total, percent, retrying }) => {
+      if (attemptId !== _terrainAttemptId || _terrainLoadedOnce) return;
+      resetStallTimer();
+      const p = Math.max(12, Math.min(95, percent || 0));
+      loadingBar.style.width = `${p}%`;
+      if (retrying) {
+        loadingStatus.textContent = "Esperando turno del servidor para descargar el mapa 3D...";
+        return;
       }
+      const kb = loaded > 0 ? Math.round(loaded / 1024) : 0;
+      loadingStatus.textContent = kb > 0 ? `Descargando terreno 3D (${kb} KB)...` : `Descargando terreno 3D (${p}%)...`;
     },
     onError: () => {
-      loadingStatus.textContent = "No se pudo cargar el terreno 3D. Revisa tu conexión.";
+      clearTimeout(stallTimer);
+      if (attemptId !== _terrainAttemptId || _terrainLoadedOnce) return;
+      if (retryCount < 1) {
+        loadingStatus.textContent = "Reintentando conexión con el mapa 3D...";
+        window.setTimeout(() => {
+          if (attemptId === _terrainAttemptId && !_terrainLoadedOnce) {
+            startTerrainLoad(retryCount + 1);
+          }
+        }, 1800);
+        return;
+      }
+      showStartupError(
+        "No se pudo cargar el terreno 3D. Revisa tu conexión.",
+        () => startTerrainLoad(retryCount + 1)
+      );
     },
     onLoaded: (info) => {
+      clearTimeout(stallTimer);
+      if (attemptId !== _terrainAttemptId || _terrainLoadedOnce) {
+        if (info && info.terrainMeshRoot && scene) {
+          scene.remove(info.terrainMeshRoot);
+        }
+        return;
+      }
+      _terrainLoadedOnce = true;
+      try {
       const hasValidTerrain =
         info &&
         info.mapSize &&
@@ -562,6 +1010,7 @@ function startTerrainLoad(retryCount = 0) {
         info.mapSize.z > 0.5;
 
       if (!hasValidTerrain) {
+        _terrainLoadedOnce = false;
         if (info && info.terrainMeshRoot && scene) {
           scene.remove(info.terrainMeshRoot);
         }
@@ -578,12 +1027,15 @@ function startTerrainLoad(retryCount = 0) {
             });
           return;
         }
-        loadingStatus.textContent =
-          "El modelo 3D del terreno llegó vacío. Recarga la página para volver a descargarlo.";
+        showStartupError(
+          "El modelo 3D del terreno llegó vacío. Recarga la página para volver a descargarlo."
+        );
         return;
       }
 
-      loadingStatus.textContent = "Calibrando escala 700m, calles y niebla blanca 3D...";
+      if (typeof window.__setLoadingStage === "function") {
+        window.__setLoadingStage("world-build", "Calibrando escala 700m, calles y niebla blanca 3D...");
+      }
       loadingBar.style.width = "100%";
 
       rt.terrainMeshRoot = info.terrainMeshRoot;
@@ -592,40 +1044,100 @@ function startTerrainLoad(retryCount = 0) {
       mapSize.copy(info.mapSize);
       rt.mapRadius = info.mapRadius;
       rt.churchPeakPos = info.churchPeakPos;
+      if (info.sampleCurbSignedDist && typeof nav.setExactSurfaceSampler === "function") {
+        nav.setExactSurfaceSampler(info.sampleCurbSignedDist, info.avgRoadY, info.sidewalkY);
+      }
 
     const navData = nav.getNavData();
+    if (rt.satelliteLabels && navData.roadGrid) {
+      rt.satelliteLabels.calibrateToRoadGrid(navData.roadGrid, worldToNavGrid);
+    }
 
-    // Mini Planché de Fútbol (gray concrete court in Parque El Bosque for future Argolla India)
+    // Mini Planché de Papifútbol (reubicado en sector NW) y Parque Infantil Norte en Parque El Bosque
     createMiniPlancheCourt({ scene, getWalkableGroundY });
+    createNorthernPlayground({ scene, getWalkableGroundY });
 
-    // Authentic El Bosque / San Francisco de Dos Ríos 3D trees in Boulevard & ALL parks
+    // Parque El Bosque Central Stone Fountain & RCT3 Ornamental Flower Beds
+    createParkFountainAndFlora({
+      scene,
+      getWalkableGroundY,
+      isNearRoad: nav.isNearRoad,
+    });
+
+    // Dense Costa Rican houses, 2-story, pulperías, sodas & floristerías
+    const hood = populateNeighborhoodBuildings({
+      scene,
+      nav,
+      zones: ZONES,
+      sidewalkY: info.sidewalkY,
+      sampleCurbSignedDist: info.sampleCurbSignedDist || null,
+    });
+    rt.neighborhoodGroup = hood.neighborhoodGroup;
+    rt.neighborhoodBuildings = hood.neighborhoodBuildings;
+    rt.neighborhoodWindowGlassMat = hood.neighborhoodWindowGlassMat;
+
+    // Authentic 3D Templo Católico de El Bosque, Capilla Santa María, perimeter slate-blue wall & tropical gardens
+    rt.elBosqueChurch = createElBosqueChurchComplex({
+      scene,
+      sidewalkY: info.sidewalkY,
+      getWalkableGroundY,
+      nav,
+    });
+    rt.elBosqueChurch.setTimeOfDay(rt.timeOfDayMode);
+
+    // Keep every street & park 100% open for walking, and seal narrow enclosed dead-end gaps between houses
+    clearRoadAndParkObstacles(navData.roadGrid, navData.parkGrid, navData.obstacleGrid);
+    sealEnclosedMicroGaps(navData.obstacleGrid, navData.roadGrid, navData.parkGrid);
+
+    // Authentic 3D Parque del Grafitti (full-length north graffiti mural, concrete picnic tables with red benches,
+    // painted sunflower & Costa Rica flag poles, Seguridad Comunitaria sign & airy high-canopy shade trees)
+    rt.parqueDelGrafitti = createParqueDelGrafitti({
+      scene,
+      sidewalkY: info.sidewalkY,
+      getWalkableGroundY,
+      nav,
+    });
+    rt.parqueDelGrafitti.setTimeOfDay(rt.timeOfDayMode);
+
+    // Authentic Río Tiribí canyon, Ruta 207 bridge, end-of-Bulevar C. 39 superhero building + Scout trail,
+    // Parque Los Clavelones & Parque Los Saucitos
+    rt.tiribiRiverSector = createTiribiRiverSector({
+      scene,
+      avgRoadY: info.avgRoadY,
+      sidewalkY: info.sidewalkY,
+      nav,
+    });
+    rt.tiribiRiverSector.setTimeOfDay(rt.timeOfDayMode);
+
+    // Authentic El Bosque / San Francisco de Dos Ríos 3D native trees & map-wide 3D zacate
+    // (runs after procedural houses are stamped into obstacleGrid so yard grass & lot trees never overlap houses!)
     populateCostaRicanTrees({
       scene,
       mapCenter,
       mapRadius: rt.mapRadius,
       obstacleGrid: navData.obstacleGrid,
       roadGrid: navData.roadGrid,
+      recoveredLotGrid: navData.recoveredLotGrid,
+      extractedTreeSpots: info.extractedTreeSpots || [],
       worldToNavGrid,
       getWalkableGroundY,
       isInAnyPark,
       isNearRoad: nav.isNearRoad,
+      okayamaCenter: navData.okayamaCenter,
     });
-
-    // Dense Costa Rican houses, 2-story, pulperías, sodas & floristerías
-    const hood = populateNeighborhoodBuildings({ scene, nav, zones: ZONES });
-    rt.neighborhoodGroup = hood.neighborhoodGroup;
-    rt.neighborhoodBuildings = hood.neighborhoodBuildings;
-    rt.neighborhoodWindowGlassMat = hood.neighborhoodWindowGlassMat;
-
-    // Keep every street & park 100% open for walking
-    clearRoadAndParkObstacles(navData.roadGrid, navData.parkGrid, navData.obstacleGrid);
 
     // Phase 3: Parked cars, live moving traffic & street details
     populateParkedVehicles({ scene, nav, neighborhoodBuildings: rt.neighborhoodBuildings });
     const traffic = initTrafficVehicles({ scene, nav });
     rt.trafficLanes = traffic.trafficLanes;
     rt.trafficVehicles = traffic.trafficVehicles;
-    const street = populateStreetDetails({ scene, nav, trafficLanes: rt.trafficLanes });
+    const street = populateStreetDetails({
+      scene,
+      nav,
+      trafficLanes: rt.trafficLanes,
+      avgRoadY: info.avgRoadY,
+      sidewalkY: info.sidewalkY,
+    });
     rt.streetLampBulbMat = street.streetLampBulbMat;
     rt.streetLightHaloMat = street.streetLightHaloMat;
     rt.streetLightHaloMesh = street.streetLightHaloMesh;
@@ -667,6 +1179,7 @@ function startTerrainLoad(retryCount = 0) {
       markerElements,
     });
     rt.campFlameMesh = markers.campFlameMesh;
+    rt.baseCampGroup = markers.baseCampGroup;
     createCampUpgrades({
       scene,
       zoneWorldPositions,
@@ -676,6 +1189,40 @@ function startTerrainLoad(retryCount = 0) {
       campUpgradeMeshes,
     });
     createCommunityEvents();
+    rt.exploration = createExplorationWorldController({
+      scene,
+      getWalkableGroundY,
+      findNearestWalkable,
+      markersLayer,
+      projectToScreen,
+      walkPlayerTo,
+      getCompletedLandmarks: () => state.completedLandmarks || [],
+      getCollectedSecrets: () => state.collectedSecrets || [],
+      onOpenLandmarkQuest: (lm) => openLandmarkQuestModal(lm),
+      onCollectSecret: (item, pos) => handleCollectSecret(item, pos),
+    });
+    rt.minimap = createTactileMinimapController({
+      widgetEl: minimapWidgetEl,
+      canvasEl: minimapCanvasEl,
+      toggleBtnEl: minimapToggleBtn,
+      getMapBounds: () => ({ mapCenter, mapSize, mapRadius: rt.mapRadius }),
+      getNavData: () => nav.getNavData(),
+      getPlayerPos: () => playerPos,
+      getPlayerYaw: () => playerGroup.rotation.y,
+      getWalkTarget: () =>
+        rt.isMovingToTarget && rt.activePath && rt.activePath.length > 0
+          ? rt.activePath[rt.activePath.length - 1]
+          : null,
+      getRemotePlayers: () => remotePlayers,
+      getExplorationPoints: () => (rt.exploration ? rt.exploration.getMinimapPoints() : null),
+      getActivePings: () => rt.activeMapPings || [],
+      onTapWorld: (wx, wz) => {
+        walkPlayerTo(wx, wz, false);
+        playClickPop();
+      },
+    });
+    rt.minimap.bakeBaseMap();
+
     createSimulatedPeers({
       scene,
       terrainBounds: rt.terrainBounds,
@@ -709,21 +1256,100 @@ function startTerrainLoad(retryCount = 0) {
 
     renderAllUI();
     initMinigames();
-      setTimeout(() => {
-        loadingOverlay.classList.add("hidden");
-      }, 300);
+    if (typeof window.__setLoadingStage === "function") {
+      window.__setLoadingStage("ready");
+    }
+    setTimeout(() => {
+      loadingOverlay.classList.add("hidden");
+    }, 150);
+      } catch (err) {
+        console.error("Error setting up 3D world:", err);
+        showStartupError(
+          `Error construyendo el mapa 3D: ${err?.message || "fallo interno"}`
+        );
+      }
     },
   });
 }
 
 startTerrainLoad(0);
 
+// Emergency watchdog timer: if loading overlay takes > 10 seconds after start, offer retry & enter
+setTimeout(() => {
+  if (!_startupFailed && loadingOverlay && !loadingOverlay.classList.contains("hidden")) {
+    const act = document.getElementById("loading-actions");
+    if (act && act.dataset.ready !== "1") {
+      act.dataset.ready = "1";
+      act.style.display = "flex";
+      act.style.flexWrap = "wrap";
+      act.innerHTML = `<button type="button" id="wd-retry-btn" class="btn-primary" style="padding:8px 18px;border-radius:8px;background:#f59e0b;color:#111;font-weight:700;cursor:pointer;border:none;">Reintentar carga 3D</button><button type="button" id="wd-enter-btn" class="btn-primary" style="padding:8px 18px;border-radius:8px;background:#10b981;color:#fff;font-weight:700;cursor:pointer;border:none;">Entrar al Campamento</button>`;
+      const retryBtn = document.getElementById("wd-retry-btn");
+      if (retryBtn) {
+        retryBtn.onclick = () => {
+          act.style.display = "none";
+          act.dataset.ready = "";
+          if (_terrainLoadedOnce) {
+            loadingOverlay.classList.add("hidden");
+          } else {
+            startTerrainLoad(1);
+          }
+        };
+      }
+      const enterBtn = document.getElementById("wd-enter-btn");
+      if (enterBtn) {
+        enterBtn.onclick = () => {
+          loadingOverlay.classList.add("hidden");
+        };
+      }
+    }
+  }
+}, 10000);
+
 // --- 8) PROJECTION & ANIMATION LOOP ---
 let lastFrameMs = performance.now();
 let elapsed = 0;
+let _rafId = null;
+let _swTimer = null;
+
+function afterDraw(cb) {
+  const gl = renderer?.getContext?.();
+  if (!gl || gl.isContextLost?.() || typeof gl.fenceSync !== "function") {
+    _swTimer = window.setTimeout(() => {
+      _swTimer = null;
+      cb();
+    }, 80);
+    return;
+  }
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  const poll = () => {
+    if (gl.isContextLost?.()) {
+      _swTimer = window.setTimeout(() => {
+        _swTimer = null;
+        cb();
+      }, 200);
+      return;
+    }
+    const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+    if (status === gl.UNSIGNALED) {
+      _swTimer = window.setTimeout(poll, 5);
+    } else {
+      if (sync) gl.deleteSync(sync);
+      _swTimer = window.setTimeout(() => {
+        _swTimer = null;
+        cb();
+      }, 80);
+    }
+  };
+  _swTimer = window.setTimeout(poll, 5);
+}
 
 function animate(nowMs = performance.now()) {
-  requestAnimationFrame(animate);
+  _rafId = null;
+  if (window.__capturePause) return;
+  if (!rt.isSoftwareGl) {
+    _rafId = requestAnimationFrame(animate);
+  }
   const dt = Math.min(Math.max((nowMs - lastFrameMs) * 0.001, 0), 0.05);
   lastFrameMs = nowMs;
   elapsed += dt;
@@ -732,23 +1358,34 @@ function animate(nowMs = performance.now()) {
     // 3D white volumetric mist shaders + instanced cloud puffs (smooth dissolve as map is explored)
     fog.updateFogVisuals(dt, elapsed);
 
-    // Animate Central Park campfire flame
+    // Animate Central Park campfire flame, sparks & Scout waypoint gems
     if (rt.campFlameMesh) {
       rt.campFlameMesh.scale.y = 0.9 + Math.sin(elapsed * 11) * 0.16;
       rt.campFlameMesh.scale.x = 0.95 + Math.cos(elapsed * 8) * 0.08;
+    }
+    if (rt.baseCampGroup && rt.baseCampGroup.userData) {
+      if (rt.baseCampGroup.userData.updateSparks) rt.baseCampGroup.userData.updateSparks(elapsed);
+      if (rt.baseCampGroup.userData.updateTotemGems) rt.baseCampGroup.userData.updateTotemGems(elapsed);
     }
 
     // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
     updateTrafficVehicles(dt, { trafficVehicles: rt.trafficVehicles, playerPos, nav });
 
-    // Phase 4: Strolling neighborhood walkers, park birds/butterflies & gentle Scout flag wave
+    // Phase 4: Strolling RCT3 Peeps, park fauna, waving flag, wind-swaying trees, fountain spray & fireworks
     updateNeighborhoodWalkers(dt, elapsed);
     updateParkFauna(dt, elapsed);
+    updateParkEnvironment(elapsed);
+    if (rt.fireworks) {
+      rt.fireworks.update(dt);
+    }
     if (rt.scoutFlagCloth) {
       rt.scoutFlagCloth.rotation.y = Math.sin(elapsed * 3.4) * 0.16;
     }
     if (rt.valleHorizon) {
       rt.valleHorizon.update(dt, elapsed);
+    }
+    if (rt.tiribiRiverSector) {
+      rt.tiribiRiverSector.update(elapsed);
     }
   }
 
@@ -775,26 +1412,64 @@ function animate(nowMs = performance.now()) {
     updateSimulatedPeers(dt, elapsed);
   }
 
-  // Smooth rotatable strategy isometric camera (Follow Scout OR Free Pan / RCT Edge-Scroll)
+  // Smooth rotatable strategy isometric camera OR RCT3 Scout Cam (zero-GC pre-allocated vectors)
   if (rt.strategyCamera) {
     rt.strategyCamera.update(dt);
   } else {
-    camTarget.lerp(playerPos, 0.09);
+    camTarget.lerp(playerPos, 1 - Math.exp(-8.5 * dt));
   }
-  const desiredCam = new THREE.Vector3(
-    camTarget.x + Math.sin(cameraState.currentAzimuth) * ISO_HORIZ_DIST * cameraState.zoom,
-    camTarget.y + ISO_HEIGHT * cameraState.zoom,
-    camTarget.z + Math.cos(cameraState.currentAzimuth) * ISO_HORIZ_DIST * cameraState.zoom
-  );
-  camera.position.lerp(desiredCam, 0.12);
-  camera.lookAt(camTarget);
+  const activeViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
+  const activeCamMode = rt.strategyCamera ? rt.strategyCamera.getCameraMode() : (rt.inMinigameArena ? "minigame" : "exploration");
+  const camPose = computeCameraPose({
+    viewMode: activeViewMode,
+    cameraMode: activeCamMode,
+    camTarget,
+    playerPos,
+    currentAzimuth: cameraState.currentAzimuth,
+    zoom: cameraState.zoom,
+    isoHorizDist: ISO_HORIZ_DIST,
+    isoHeight: ISO_HEIGHT,
+  });
+  _desiredCam.set(camPose.camX, camPose.camY, camPose.camZ);
+  _desiredLook.set(camPose.lookX, camPose.lookY, camPose.lookZ);
+  if (!_hasInitLook) {
+    _currentLook.copy(_desiredLook);
+    _hasInitLook = true;
+  }
+  const dampRate = activeViewMode === "scout_cam" && activeCamMode !== "minigame" ? 10.5 : 8.5;
+  const camAlpha = 1 - Math.exp(-dampRate * dt);
+  camera.position.lerp(_desiredCam, camAlpha);
+  _currentLook.lerp(_desiredLook, camAlpha);
+  camera.lookAt(_currentLook);
+
+  // Dynamic COD/PUBG FOV: 68° wide peripheral sightline in Scout Cam, 42° in Strategy/Satellite
+  const targetFov = activeViewMode === "scout_cam" && activeCamMode !== "minigame" ? 68 : 42;
+  if (Math.abs(camera.fov - targetFov) > 0.1) {
+    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8.0 * dt));
+    camera.updateProjectionMatrix();
+  }
 
   if (!rt.inMinigameArena) {
     updateFloatingMarkers();
+    if (rt.satelliteLabels) {
+      rt.satelliteLabels.update({
+        camera,
+        isSatelliteView: activeViewMode === "satellite" && activeCamMode !== "minigame",
+        showSatelliteLabels: rt.showSatelliteLabels,
+        zoom: cameraState.zoom,
+        groundY: DEFAULT_GROUND_Y,
+      });
+    }
 
     // Update playable 3D Comunidad Viva quests & anti-farming cooldowns
     if (rt.community) {
       rt.community.update(dt, elapsed, playerPos);
+    }
+    if (rt.exploration) {
+      rt.exploration.update(dt, elapsed, playerPos, rt.labelDisplayMode !== "hidden");
+    }
+    if (rt.minimap) {
+      rt.minimap.update(elapsed);
     }
   }
 
@@ -802,27 +1477,93 @@ function animate(nowMs = performance.now()) {
     rt.minigames.update(dt, elapsed, playerPos);
   }
 
-  renderer.render(scene, camera);
+  const activeGl = renderer.getContext?.();
+  if (activeGl && !activeGl.isContextLost?.()) {
+    renderer.render(scene, camera);
+  }
+  if (window.__capturePause) return;
+  if (rt.isSoftwareGl) {
+    afterDraw(() => {
+      if (!window.__capturePause) _rafId = requestAnimationFrame(animate);
+    });
+  }
 }
 
+window.__pauseRender = () => {
+  window.__capturePause = true;
+  if (_swTimer) {
+    clearTimeout(_swTimer);
+    _swTimer = null;
+  }
+  if (_rafId) {
+    cancelAnimationFrame(_rafId);
+    _rafId = null;
+  }
+  const activeGl = renderer.getContext?.();
+  if (activeGl && !activeGl.isContextLost?.()) {
+    renderer.render(scene, camera);
+  }
+};
+
+window.__resumeAnimate = () => {
+  window.__capturePause = false;
+  if (!_rafId && !_swTimer) {
+    _rafId = requestAnimationFrame(animate);
+  }
+};
+
+window.__setCameraZoom = (z, targetX = null, targetZ = null) => {
+  cameraState.zoom = z;
+  if (typeof targetX === "number" && typeof targetZ === "number") {
+    camTarget.set(targetX, DEFAULT_GROUND_Y, targetZ);
+  }
+  snapCameraImmediate();
+  if (rt.satelliteLabels) {
+    const activeViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
+    rt.satelliteLabels.update({
+      camera,
+      isSatelliteView: activeViewMode === "satellite" && !rt.inMinigameArena,
+      showSatelliteLabels: rt.showSatelliteLabels,
+      zoom: cameraState.zoom,
+      groundY: DEFAULT_GROUND_Y,
+    });
+  }
+  if (window.__capturePause) {
+    const activeGl = renderer.getContext?.();
+    if (activeGl && !activeGl.isContextLost?.()) {
+      renderer.render(scene, camera);
+    }
+  }
+};
+
 window.addEventListener("resize", () => {
+  if (!camera || !renderer) return;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-animate();
+if (!_startupFailed && renderer && scene && camera) {
+  animate();
+}
 
-// Dynamic HUD top offset so side-panel never overlaps wrapped .hud-top
+// Dynamic HUD top & bottom offsets so panels/joystick never overlap wrapped bars
 (() => {
   const hudTop = document.querySelector(".hud-top");
-  if (!hudTop) return;
+  const hudBottom = document.querySelector(".hud-bottom");
   const sync = () => {
-    if (hudTop.offsetHeight > 0) {
+    if (hudTop && hudTop.offsetHeight > 0) {
       document.documentElement.style.setProperty("--hud-top-offset", `${hudTop.offsetTop + hudTop.offsetHeight + 10}px`);
     }
+    if (hudBottom && hudBottom.offsetHeight > 0) {
+      document.documentElement.style.setProperty("--hud-bottom-offset", `${hudBottom.offsetHeight + 16}px`);
+    }
   };
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(sync).observe(hudTop);
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(sync);
+    if (hudTop) ro.observe(hudTop);
+    if (hudBottom) ro.observe(hudBottom);
+  }
   window.addEventListener("resize", sync);
   sync();
 })();

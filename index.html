@@ -9,9 +9,52 @@
   <title>Misión Guía y Scout CR — El Bosque (Modo Estrategia)</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/styles/main.css" />
+  <style>
+    :root {
+      --bg-dark: #0d1f16;
+      --text-main: #f3f7f4;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #0d1f16;
+      color: #f3f7f4;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      background: #0d1f16;
+      z-index: 99999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #loading-overlay.hidden {
+      display: none !important;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 15, 10, 0.78);
+      backdrop-filter: blur(8px);
+      z-index: 10000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-backdrop.hidden, .hidden {
+      display: none !important;
+    }
+  </style>
 </head>
 <body>
   <div id="canvas-container"></div>
+  <div id="satellite-labels-layer" aria-hidden="true"></div>
   <div id="markers-layer"></div>
 
   <!-- Loading Overlay -->
@@ -23,8 +66,120 @@
       <div class="progress-track">
         <div id="loading-bar" class="progress-fill"></div>
       </div>
+      <p id="loading-detail" style="margin:6px 0 0;font-size:11px;opacity:0.72;word-break:break-word;"></p>
+      <div id="loading-actions" style="margin-top:14px;display:none;gap:8px;justify-content:center;"></div>
     </div>
   </div>
+  <script>
+    (function () {
+      var overlay = document.getElementById("loading-overlay");
+      var statusEl = document.getElementById("loading-status");
+      var detailEl = document.getElementById("loading-detail");
+      var actionsEl = document.getElementById("loading-actions");
+      var bootStage = "html";
+      function isOverlayVisible() {
+        return overlay && !overlay.classList.contains("hidden");
+      }
+      function setStage(stage, msg) {
+        bootStage = stage || bootStage;
+        if (msg && statusEl) statusEl.textContent = msg;
+      }
+      function clearCachesAndReload() {
+        var tasks = [];
+        try {
+          if ("caches" in window) {
+            tasks.push(
+              caches.keys().then(function (keys) {
+                return Promise.all(
+                  keys.map(function (k) {
+                    if (k.indexOf("mision-guia-y-scout") !== -1) return caches.delete(k);
+                    return null;
+                  })
+                );
+              }).catch(function () {})
+            );
+          }
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            tasks.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister().catch(function () {}); }));
+              }).catch(function () {})
+            );
+          }
+        } catch (e) {}
+        var done = false;
+        function go() {
+          if (done) return;
+          done = true;
+          try {
+            var u = new URL(window.location.href);
+            u.searchParams.set("_r", String(Date.now()));
+            window.location.replace(u.toString());
+          } catch (e) {
+            window.location.reload();
+          }
+        }
+        setTimeout(go, 1500);
+        Promise.all(tasks).then(go, go);
+      }
+      function showReloadAction(msg, detail) {
+        if (!isOverlayVisible()) return;
+        if (msg && statusEl) statusEl.textContent = msg;
+        if (detailEl) detailEl.textContent = detail || ("Etapa: " + bootStage);
+        if (!actionsEl || actionsEl.dataset.ready === "1") return;
+        actionsEl.dataset.ready = "1";
+        actionsEl.style.display = "flex";
+        actionsEl.style.flexWrap = "wrap";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "Recargar mapa 3D";
+        btn.style.cssText = "padding:8px 18px;border-radius:8px;background:#f59e0b;color:#111;font-weight:700;cursor:pointer;border:none;";
+        btn.onclick = function () {
+          btn.disabled = true;
+          btn.textContent = "Limpiando caché...";
+          clearCachesAndReload();
+        };
+        actionsEl.innerHTML = "";
+        actionsEl.appendChild(btn);
+      }
+      window.__setLoadingStage = setStage;
+      window.__clearCachesAndReload = clearCachesAndReload;
+      window.__showLoadingRecovery = showReloadAction;
+      window.addEventListener("error", function (ev) {
+        if (!isOverlayVisible()) return;
+        var tgt = ev && ev.target;
+        if (tgt && (tgt.tagName === "SCRIPT" || tgt.tagName === "LINK")) {
+          var src = tgt.src || tgt.href || "";
+          if (src && src.indexOf("manifest") === -1 && src.indexOf("icon.svg") === -1) {
+            showReloadAction("No se pudo cargar un archivo del mapa 3D.", "Archivo: " + src.split("/").slice(-2).join("/"));
+          }
+          return;
+        }
+        var detail = (ev && (ev.message || (ev.error && ev.error.message))) || "";
+        showReloadAction(
+          detail ? "Error al iniciar el mapa 3D: " + detail : "No se pudo iniciar el mapa 3D. Intenta recargar.",
+          "Etapa: " + bootStage + (detail ? " • " + detail : "")
+        );
+      }, true);
+      window.addEventListener("unhandledrejection", function (ev) {
+        if (!isOverlayVisible()) return;
+        var reason = ev && ev.reason;
+        var detail = (reason && reason.message) ? reason.message : (typeof reason === "string" ? reason : "");
+        if (detail && detail.toLowerCase().indexOf("serviceworker") !== -1) return;
+        if (detail) {
+          showReloadAction("No se pudo iniciar el mapa 3D: " + detail, "Etapa: " + bootStage);
+        }
+      });
+      setTimeout(function () {
+        if (isOverlayVisible() && statusEl && statusEl.textContent.indexOf("Preparando terreno 3D") !== -1) {
+          showReloadAction(
+            "El mapa 3D está tardando en responder en esta vista previa.",
+            "Etapa: " + bootStage
+          );
+        }
+      }, 20000);
+    })();
+  </script>
 
   <!-- Group & Branch Entry Modal -->
   <div id="entry-modal" class="modal-backdrop">
@@ -88,8 +243,18 @@
         </div>
       </div>
 
+      <div class="form-group">
+        <label for="entry-patrol-select">Patrulla / Seisena (Tabla de Puntos del Grupo)</label>
+        <select id="entry-patrol-select">
+          <option value="aguilas" selected>🦅 Patrulla Águilas</option>
+          <option value="jaguares">🐆 Patrulla Jaguares</option>
+          <option value="quetzales">🦜 Patrulla Quetzales</option>
+          <option value="tucanes">🐦 Patrulla Tucanes</option>
+        </select>
+      </div>
+
       <p class="entry-note">
-        Cada grupo tiene su propio mapa, niebla por descubrir y compañeros conectados.
+        Cada grupo tiene su propio mapa, tabla de patrullas, chat en vivo y compañeros conectados.
       </p>
 
       <button id="enter-camp-btn" class="btn-primary">Entrar al Campamento del Grupo</button>
@@ -162,8 +327,9 @@
     </div>
 
     <div class="panel-body" id="tab-missions">
-      <div class="scope-tabs" id="scope-tabs">
-        <button class="scope-btn active" data-scope="individual">👤 Individual</button>
+      <div class="scope-tabs scope-tabs-5" id="scope-tabs">
+        <button class="scope-btn active" data-scope="individual">👤 Zonas</button>
+        <button class="scope-btn" data-scope="explore">🗺️ Hitos</button>
         <button class="scope-btn" data-scope="branch">⚜️ Rama</button>
         <button class="scope-btn" data-scope="group">🏕️ Grupo</button>
         <button class="scope-btn" data-scope="community">🏘️ Barrio</button>
@@ -182,6 +348,7 @@
         <div class="mission-card" id="mission-detail"></div>
       </div>
 
+      <div id="scope-explore-view" class="hidden"></div>
       <div id="scope-branch-view" class="hidden"></div>
       <div id="scope-group-view" class="hidden"></div>
       <div id="scope-community-view" class="hidden"></div>
@@ -258,6 +425,14 @@
     <div class="panel-body hidden" id="tab-badges">
       <h3 class="section-title" id="group-panel-title">Grupo 10 — Progreso</h3>
       <p class="section-hint">Compañeros activos en tu mapa y tablero de insignias.</p>
+      <div class="impact-card" id="patrol-leaderboard-card">
+        <div class="group-config-head">
+          <h4>🏆 Tabla de Patrullas</h4>
+          <span class="status-chip approved" id="my-patrol-pill">🦅 Águilas</span>
+        </div>
+        <div id="patrol-leaderboard" class="patrol-leaderboard"></div>
+      </div>
+
       <div id="peers-list" class="peers-list"></div>
       <div class="signal-bar">
         <button class="btn-mini" data-signal="📢 ¡Reunión en el Fogón!">📢 Fogón</button>
@@ -296,6 +471,14 @@
           <button id="settings-change-profile-btn" class="btn-mini">🔄 Cambiar</button>
         </div>
         <p id="settings-profile-summary" class="section-hint" style="margin:0;">Cargando perfil...</p>
+      </div>
+
+      <div class="group-config-card" id="avatar-custom-card">
+        <div class="group-config-head">
+          <h4>🎒 Personalizar Avatar y Uniforme</h4>
+          <span class="status-chip approved" id="avatar-badges-chip">🏅 0 insignias</span>
+        </div>
+        <div id="avatar-custom-body" class="avatar-custom-body"></div>
       </div>
 
       <div class="group-config-card">
@@ -596,20 +779,76 @@
     <span id="joy-hint" class="joy-hint">Mover • Borde = Trotar</span>
   </div>
 
-  <!-- Bottom Camera Controls Hint -->
+  <!-- Interactive Tactile Minimap (Tap to Navigate Barrio El Bosque) -->
+  <div id="minimap-widget" class="minimap-widget" aria-label="Minimapa táctil de Barrio El Bosque">
+    <div class="minimap-head">
+      <span class="minimap-title">🗺️ El Bosque</span>
+      <button type="button" id="minimap-toggle-btn" class="minimap-toggle-btn" title="Ocultar minimapa">✕</button>
+    </div>
+    <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para caminar hasta ese punto"></canvas>
+    <div class="minimap-legend">
+      <span><i style="background:#34d399"></i>Hitos</span>
+      <span><i style="background:#facc15"></i>Tesoros</span>
+      <span><i style="background:#38bdf8"></i>Grupo</span>
+    </div>
+  </div>
+
+  <!-- Live Group Quick-Chat & Map Alerts Drawer -->
+  <section id="chat-drawer" class="chat-drawer hidden" aria-label="Chat rápido y alertas del grupo">
+    <div class="chat-drawer-head">
+      <div>
+        <strong>💬 Chat y Alertas del Grupo</strong>
+        <small id="chat-room-subtitle">Tiempo real • Toca un pin para ir</small>
+      </div>
+      <button type="button" id="chat-close-btn" class="btn-mini" title="Cerrar chat">✕</button>
+    </div>
+    <div class="chat-quick-signals">
+      <button type="button" class="btn-mini" data-signal="📢 ¡Reunión en el Fogón!">📢 Fogón</button>
+      <button type="button" class="btn-mini" data-signal="⛩️ ¡Nos vemos en Parque Okayama!">⛩️ Okayama</button>
+      <button type="button" class="btn-mini" data-signal="🆘 ¡Necesito ayuda aquí!">🆘 Ayuda</button>
+    </div>
+    <div id="chat-messages" class="chat-messages"></div>
+    <form id="chat-form" class="chat-form">
+      <input id="chat-input" type="text" maxlength="140" placeholder="Escribe al grupo..." autocomplete="off" />
+      <button type="button" id="chat-ping-btn" class="btn-mini" title="Enviar mensaje con tu ubicación en el mapa">📍</button>
+      <button type="submit" id="chat-send-btn" class="btn-primary chat-send-btn">Enviar</button>
+    </form>
+  </section>
+
+  <!-- Simplified Bottom HUD with Grouped Secondary Controls -->
   <footer class="hud-bottom">
-    <span>🕹️ Borde / Arrastrar: explorar mapa • Clic: caminar • Clic der. / <strong>Q/E</strong>: girar • <strong>Espacio</strong>: centrar</span>
+    <span class="hud-hint">🕹️ Clic/Minimapa: caminar • <strong>Q/E</strong>: girar • <strong>V</strong>: Scout Cam • <strong>M</strong>: Satelital</span>
     <div class="bottom-actions">
       <button id="toggle-panel-btn" class="btn-mini">◀ Panel</button>
       <button id="toggle-sprint-btn" class="btn-mini" title="Activar/desactivar trote (ideal para celular)">🏃 Trotar</button>
-      <button id="toggle-fog-btn" class="btn-mini" title="Ocultar o mostrar la niebla para inspeccionar todo el mapa">👁️ Libre</button>
-      <button id="toggle-labels-btn" class="btn-mini" title="Cambiar entre etiquetas normales, compactas o vista limpia">🏷️ Etiquetas</button>
-      <button id="toggle-time-btn" class="btn-mini" title="Cambiar hora del día: Día, Atardecer o Noche">☀️ Día</button>
-      <button id="zoom-in-btn" class="btn-mini" title="Acercar">＋</button>
-      <button id="zoom-out-btn" class="btn-mini" title="Alejar">－</button>
-      <button id="center-player-btn" class="btn-mini" title="Centrar en mí">📍</button>
-      <button id="toggle-sound-btn" class="btn-mini" title="Activar o silenciar efectos de sonido scout">🔊</button>
-      <button id="fullscreen-btn" class="btn-mini" title="Pantalla completa">⛶</button>
+      <button id="toggle-scout-cam-btn" class="btn-mini" title="Alternar Vista Scout 3D en 3ª persona (tecla V)">🎥 Scout Cam</button>
+      <button id="toggle-satellite-btn" class="btn-mini" title="Alternar Vista Satelital Cenital 90° desde arriba (tecla M)">🛰️ Satelital</button>
+      <button id="center-player-btn" class="btn-mini" title="Centrar en mí (Espacio)">📍</button>
+      <button id="toggle-chat-btn" class="btn-mini" title="Abrir chat rápido y alertas del grupo">💬 Chat <span id="chat-unread-badge" class="chat-unread-badge hidden">0</span></button>
+      <div class="hud-more-wrap">
+        <button id="hud-more-btn" class="btn-mini" aria-expanded="false" aria-controls="hud-more-menu" title="Más controles de vista, ambiente y zoom">🧰 Más ▾</button>
+        <div id="hud-more-menu" class="hud-more-menu hidden" role="menu">
+          <div class="hud-more-group">
+            <span class="hud-more-label">Vista y Mapa</span>
+            <div class="hud-more-grid">
+              <button id="toggle-fog-btn" class="btn-mini" title="Ocultar o mostrar la niebla para inspeccionar todo el mapa">👁️ Libre</button>
+              <button id="toggle-map-labels-btn" class="btn-mini switch-on" aria-pressed="true" title="Mostrar u ocultar nombres de calles y lugares del barrio (Vista Satelital)">🗺️ Calles: ON</button>
+              <button id="toggle-labels-btn" class="btn-mini switch-on" aria-pressed="true" title="Mostrar u ocultar etiquetas del juego">🏷️ Juego: ON</button>
+              <button id="toggle-time-btn" class="btn-mini" title="Cambiar hora del día: Día, Atardecer o Noche">☀️ Día</button>
+            </div>
+          </div>
+          <div class="hud-more-group">
+            <span class="hud-more-label">Zoom y Extras</span>
+            <div class="hud-more-grid">
+              <button id="zoom-in-btn" class="btn-mini" title="Acercar">＋ Acercar</button>
+              <button id="zoom-out-btn" class="btn-mini" title="Alejar">－ Alejar</button>
+              <button id="trigger-fireworks-btn" class="btn-mini" title="Lanzar espectáculo de Fuegos Artificiales Scout">🎆 Fuegos</button>
+              <button id="toggle-sound-btn" class="btn-mini" title="Activar o silenciar efectos de sonido scout">🔊</button>
+              <button id="fullscreen-btn" class="btn-mini" title="Pantalla completa">⛶ Pantalla</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </footer>
 

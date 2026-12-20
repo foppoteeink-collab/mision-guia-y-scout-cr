@@ -1,0 +1,1274 @@
+import * as THREE from "three";
+import { MINI_PLANCHE, NORTH_PLAYGROUND, DEFAULT_GROUND_Y, NAV_RES } from "../config/constants.js";
+import {
+  ARPOZA_PARK_CENTER,
+  AV62_SLOPE,
+  AV62A_SLOPE,
+  AV66B_POCKET_CENTER,
+  AV66_EAST_SLOPE,
+  BOSQUE_TRES_PARK_CENTER,
+  CALLE_47_SLOPE,
+  CLAVELONES_PARK_CENTER,
+  OKAYAMA_PARK_CENTER,
+  PERI_SAN_ANTONIO_CENTER,
+  SAUCITOS_PARK_CENTER,
+  WEST_POCKET_CENTERS,
+  getAv56NeCenterZ,
+  getAv58NeCenterZ,
+  getAv58ANeCenterZ,
+  getAv60EastCenterZ,
+  getAv62CenterZ,
+  getAv62ACenterZ,
+  getAv68CenterZ,
+  getBoulevardCenterX,
+  getCalle35CenterX,
+  getAv66EastCenterZ,
+  getAv66AEastCenterZ,
+  getAv66BEastCenterZ,
+  getAv66CEastCenterZ,
+  getAv66OkayamaCenterZ,
+  getAv68ACenterZ,
+  getCalle41NorthCenterX,
+  getCalle43CenterX,
+  getCalle45CenterX,
+  getCalle45ACenterX,
+  getCalle45ANorthCenterX,
+  getCalle47CenterX,
+  getCalle49CenterX,
+  getCalle49ACenterX,
+  getRioTiribiCenterZ,
+  getRuta207SectorCenterX,
+  getDiag66CenterX,
+} from "../world/geometry.js";
+
+/**
+ * Curated cartographic labels for El Bosque (San Francisco de Dos Ríos, San José, CR),
+ * shown exclusively in 90° Satellite View with clean, subtle Google-Maps-inspired typography.
+ *
+ * Tiers control progressive reveal by camera zoom (smaller zoom = closer to ground):
+ *  - tier 1: Primary arteries & main landmarks (visible from full-map overview down to street level)
+ *  - tier 2: Secondary neighborhood streets & avenues (fade in at medium/close zoom)
+ *  - tier 3: Fine park sub-areas (fade in only when zoomed close into Parque El Bosque)
+ */
+
+export const SATELLITE_MAP_LABELS = [
+  // --- TIER 1: PRIMARY LANDMARKS & MAIN ARTERIES ---
+  {
+    id: "poi-parque-el-bosque",
+    text: "Parque El Bosque",
+    kind: "park",
+    tier: 1,
+    x: -2.95,
+    z: -2.35,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-iglesia-el-bosque",
+    text: "Iglesia El Bosque",
+    kind: "landmark",
+    tier: 1,
+    x: 5.95,
+    z: 1.45,
+    maxZoom: 2.1,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-capilla-santa-maria",
+    text: "Capilla Católica Santa María",
+    kind: "landmark",
+    tier: 3,
+    x: 6.26,
+    z: 2.68,
+    maxZoom: 0.36,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-del-grafitti",
+    text: "Parque del Grafitti",
+    kind: "park",
+    tier: 2,
+    x: 8.65,
+    z: 2.45,
+    maxZoom: 1.15,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-el-bosque-2",
+    text: "Parque El Bosque 2",
+    kind: "park",
+    tier: 3,
+    x: 8.55,
+    z: 3.05,
+    maxZoom: 0.72,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-villa-peperonni",
+    text: "Parque Villa Peperonni",
+    kind: "park",
+    tier: 2,
+    x: BOSQUE_TRES_PARK_CENTER.x,
+    z: BOSQUE_TRES_PARK_CENTER.z,
+    maxZoom: 1.85,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-okayama",
+    text: "Parque Okayama",
+    kind: "park",
+    tier: 1,
+    x: OKAYAMA_PARK_CENTER.x,
+    z: OKAYAMA_PARK_CENTER.z,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-clavelones",
+    text: "Parque Clavelones",
+    kind: "park",
+    tier: 1,
+    x: CLAVELONES_PARK_CENTER.x,
+    z: CLAVELONES_PARK_CENTER.z,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-los-saucitos",
+    text: "Parque Los Saucitos",
+    kind: "park",
+    tier: 1,
+    x: SAUCITOS_PARK_CENTER.x,
+    z: SAUCITOS_PARK_CENTER.z,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-peri-san-antonio",
+    text: "Peri • San Antonio",
+    kind: "market",
+    tier: 1,
+    x: PERI_SAN_ANTONIO_CENTER.x,
+    z: PERI_SAN_ANTONIO_CENTER.z,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-residencial-el-bosque",
+    text: "Residencial El Bosque",
+    kind: "neighborhood",
+    tier: 2,
+    x: 2.35,
+    z: 5.55,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-arpoza",
+    text: "Parque Arpoza",
+    kind: "park",
+    tier: 1,
+    x: ARPOZA_PARK_CENTER.x,
+    z: ARPOZA_PARK_CENTER.z,
+    maxZoom: 2.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-c29a",
+    text: "Parque C. 29A",
+    kind: "park",
+    tier: 2,
+    x: -14.2,
+    z: -14.6,
+    maxZoom: 1.65,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-parque-c31",
+    text: "Parque C. 31",
+    kind: "park",
+    tier: 2,
+    x: WEST_POCKET_CENTERS[0].x,
+    z: WEST_POCKET_CENTERS[0].z,
+    maxZoom: 1.45,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-area-verde-av66b",
+    text: "Área Verde Av. 66B",
+    kind: "park",
+    tier: 3,
+    x: AV66B_POCKET_CENTER.x,
+    z: AV66B_POCKET_CENTER.z,
+    maxZoom: 0.95,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-rio-tiribi",
+    text: "Río Tiribí",
+    kind: "water",
+    tier: 1,
+    x: -4.0,
+    z: getRioTiribiCenterZ(-4.0),
+    dx: 1.0,
+    dz: 0.18,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c39-park",
+    text: "Bulevar C. 39",
+    kind: "boulevard",
+    tier: 1,
+    x: getBoulevardCenterX(-2.2),
+    z: -2.2,
+    dx: -0.11,
+    dz: 1.0,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c39-north",
+    text: "C. 39",
+    kind: "boulevard",
+    tier: 2,
+    x: getBoulevardCenterX(-11.2),
+    z: -11.2,
+    dx: 0.02,
+    dz: 1.0,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c39-south",
+    text: "C. 39",
+    kind: "boulevard",
+    tier: 2,
+    x: getBoulevardCenterX(6.2),
+    z: 6.2,
+    dx: -0.23,
+    dz: 1.0,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av60-park",
+    text: "Av. 60",
+    kind: "road",
+    tier: 1,
+    x: -2.6,
+    z: -6.0,
+    dx: 1.0,
+    dz: 0.0,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-av60-east",
+    text: "Av. 60",
+    kind: "road",
+    tier: 2,
+    x: 13.8,
+    z: getAv60EastCenterZ(13.8),
+    dx: 1.0,
+    dz: 0.0,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av60-west",
+    text: "Av. 60",
+    kind: "road",
+    tier: 2,
+    x: -11.4,
+    z: -6.5,
+    dx: 1.0,
+    dz: 0.1,
+    maxZoom: 1.3,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-av66-park",
+    text: "Av. 66",
+    kind: "road",
+    tier: 1,
+    x: -3.2,
+    z: 1.78,
+    dx: 1.0,
+    dz: 0.115,
+    maxZoom: 2.35,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-av66-east",
+    text: "Av. 66",
+    kind: "road",
+    tier: 2,
+    x: 8.2,
+    z: getAv66EastCenterZ(8.2),
+    dx: 1.0,
+    dz: AV66_EAST_SLOPE,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av66-okayama",
+    text: "Av. 66",
+    kind: "road",
+    tier: 2,
+    x: 15.5,
+    z: getAv66OkayamaCenterZ(15.5),
+    dx: 1.0,
+    dz: 0.495,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-via-207-north",
+    text: "Vía 207",
+    kind: "boulevard",
+    tier: 1,
+    x: getRuta207SectorCenterX(-0.15),
+    z: -0.15,
+    dx: -0.52,
+    dz: 1.0,
+    maxZoom: 2.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-ruta-207-south",
+    text: "Ruta Nacional Secundaria 207",
+    kind: "boulevard",
+    tier: 1,
+    x: getRuta207SectorCenterX(7.15),
+    z: 7.15,
+    dx: -0.803,
+    dz: 1.0,
+    maxZoom: 2.05,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-diag-66-upper",
+    text: "Diag. 66",
+    kind: "road",
+    tier: 3,
+    x: getDiag66CenterX(5.75),
+    z: 5.75,
+    dx: -0.28,
+    dz: 1.0,
+    maxZoom: 0.65,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-diag-66-lower",
+    text: "Diag. 66",
+    kind: "road",
+    tier: 2,
+    x: getDiag66CenterX(11.40),
+    z: 11.40,
+    dx: -0.26,
+    dz: 1.0,
+    maxZoom: 1.65,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c35-park",
+    text: "C. 35",
+    kind: "road",
+    tier: 1,
+    x: getCalle35CenterX(-2.2),
+    z: -2.2,
+    dx: -0.116,
+    dz: 1.0,
+    maxZoom: 2.2,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c35-north",
+    text: "C. 35",
+    kind: "road",
+    tier: 2,
+    x: getCalle35CenterX(-8.6),
+    z: -8.6,
+    dx: -0.116,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c35-south",
+    text: "C. 35",
+    kind: "road",
+    tier: 2,
+    x: getCalle35CenterX(5.8),
+    z: 5.8,
+    dx: -0.233,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c43-mid",
+    text: "Calle 43",
+    kind: "road",
+    tier: 1,
+    x: getCalle43CenterX(-1.0),
+    z: -1.0,
+    dx: -0.275,
+    dz: 1.0,
+    maxZoom: 2.1,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c43-south",
+    text: "Calle 43",
+    kind: "road",
+    tier: 2,
+    x: getCalle43CenterX(6.4),
+    z: 6.4,
+    dx: -0.275,
+    dz: 1.0,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+
+  // --- TIER 2: SECONDARY AVENUES & STREETS ---
+  {
+    id: "poi-parque-la-copa",
+    text: "Parque La Copa",
+    kind: "park",
+    tier: 3,
+    x: ARPOZA_PARK_CENTER.x,
+    z: ARPOZA_PARK_CENTER.z + 0.56,
+    maxZoom: 0.95,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av56-east",
+    text: "Av. 56",
+    kind: "road",
+    tier: 2,
+    x: 3.45,
+    z: getAv56NeCenterZ(3.45),
+    dx: 1.0,
+    dz: 0.082,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av56-ne",
+    text: "Av. 56",
+    kind: "road",
+    tier: 2,
+    x: 8.15,
+    z: getAv56NeCenterZ(8.15),
+    dx: 1.0,
+    dz: 0.082,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av58-west",
+    text: "Av. 58",
+    kind: "road",
+    tier: 2,
+    x: -5.4,
+    z: -13.0,
+    dx: 1.0,
+    dz: 0.06,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-av58-east",
+    text: "Av. 58",
+    kind: "road",
+    tier: 2,
+    x: 6.85,
+    z: getAv58NeCenterZ(6.85),
+    dx: 1.0,
+    dz: 0.067,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av58a-west",
+    text: "Av. 58A",
+    kind: "road",
+    tier: 2,
+    x: -3.2,
+    z: -9.5,
+    dx: 1.0,
+    dz: 0.06,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-av58a-east",
+    text: "Av. 58A",
+    kind: "road",
+    tier: 2,
+    x: 5.4,
+    z: getAv58ANeCenterZ(5.4),
+    dx: 1.0,
+    dz: -0.052,
+    maxZoom: 1.3,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av58a-ne",
+    text: "Av. 58A",
+    kind: "road",
+    tier: 2,
+    x: 15.2,
+    z: getAv58ANeCenterZ(15.2),
+    dx: 1.0,
+    dz: -0.026,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c41-north",
+    text: "C. 41",
+    kind: "road",
+    tier: 2,
+    x: getCalle41NorthCenterX(-13.8),
+    z: -13.8,
+    dx: -0.194,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c43-north",
+    text: "Calle 43",
+    kind: "road",
+    tier: 2,
+    x: getCalle43CenterX(-13.6),
+    z: -13.6,
+    dx: -0.275,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c45-north",
+    text: "C. 45",
+    kind: "road",
+    tier: 2,
+    x: getCalle45CenterX(-13.6),
+    z: -13.6,
+    dx: -0.295,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c45a-north",
+    text: "C. 45A",
+    kind: "road",
+    tier: 2,
+    x: getCalle45ANorthCenterX(-11.3),
+    z: -11.3,
+    dx: -0.378,
+    dz: 1.0,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av62-okayama",
+    text: "Av. 62",
+    kind: "road",
+    tier: 2,
+    x: 18.20,
+    z: getAv62CenterZ(18.20),
+    dx: 1.0,
+    dz: AV62_SLOPE,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av62-west",
+    text: "Av. 62",
+    kind: "road",
+    tier: 2,
+    x: 13.00,
+    z: getAv62CenterZ(13.00),
+    dx: 1.0,
+    dz: AV62_SLOPE,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av62a",
+    text: "Av. 62A",
+    kind: "road",
+    tier: 2,
+    x: 14.90,
+    z: getAv62ACenterZ(14.90),
+    dx: 1.0,
+    dz: AV62A_SLOPE,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av62a-west",
+    text: "Av. 62A",
+    kind: "road",
+    tier: 2,
+    x: 9.85,
+    z: getAv62ACenterZ(9.85),
+    dx: 1.0,
+    dz: AV62A_SLOPE,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av64a",
+    text: "Av. 64A",
+    kind: "road",
+    tier: 2,
+    x: 18.26,
+    z: 1.68,
+    dx: 1.0,
+    dz: 0.26,
+    maxZoom: 1.15,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av66a-west",
+    text: "Av. 66A",
+    kind: "road",
+    tier: 2,
+    x: -12.6,
+    z: 6.3,
+    dx: 1.0,
+    dz: 0.48,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-av66a-east",
+    text: "Av. 66A",
+    kind: "road",
+    tier: 2,
+    x: 9.4,
+    z: getAv66AEastCenterZ(9.4),
+    dx: 1.0,
+    dz: AV66_EAST_SLOPE,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av66b",
+    text: "Av. 66B",
+    kind: "road",
+    tier: 2,
+    x: 7.05,
+    z: getAv66BEastCenterZ(7.05),
+    dx: 1.0,
+    dz: AV66_EAST_SLOPE,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av66c",
+    text: "Av. 66C",
+    kind: "road",
+    tier: 2,
+    x: 6.25,
+    z: getAv66CEastCenterZ(6.25),
+    dx: 1.0,
+    dz: AV66_EAST_SLOPE,
+    maxZoom: 1.15,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av68a",
+    text: "Av. 68A",
+    kind: "road",
+    tier: 2,
+    x: 15.65,
+    z: getAv68ACenterZ(15.65),
+    dx: 1.0,
+    dz: 0.22,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av68-west",
+    text: "Av. 68",
+    kind: "road",
+    tier: 1,
+    x: -5.2,
+    z: getAv68CenterZ(-5.2),
+    dx: 1.0,
+    dz: 0.20,
+    maxZoom: 2.15,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-av68-east",
+    text: "Av. 68",
+    kind: "road",
+    tier: 2,
+    x: 2.0,
+    z: getAv68CenterZ(2.0),
+    dx: 1.0,
+    dz: 0.203,
+    maxZoom: 1.35,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c31",
+    text: "C. 31",
+    kind: "road",
+    tier: 2,
+    x: -14.8,
+    z: -7.2,
+    dx: -0.15,
+    dz: 1.0,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c31a",
+    text: "C. 31A",
+    kind: "road",
+    tier: 2,
+    x: -12.4,
+    z: -2.0,
+    dx: -0.16,
+    dz: 1.0,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c33",
+    text: "C. 33",
+    kind: "road",
+    tier: 2,
+    x: -10.5,
+    z: -2.2,
+    dx: -0.17,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c33a",
+    text: "C. 33A",
+    kind: "road",
+    tier: 2,
+    x: -8.35,
+    z: -2.0,
+    dx: -0.17,
+    dz: 1.0,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c35a",
+    text: "C. 35A",
+    kind: "road",
+    tier: 2,
+    x: -5.85,
+    z: 5.4,
+    dx: -0.21,
+    dz: 1.0,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c37",
+    text: "C. 37",
+    kind: "road",
+    tier: 2,
+    x: -4.25,
+    z: 5.7,
+    dx: -0.21,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c37a",
+    text: "C. 37A",
+    kind: "road",
+    tier: 2,
+    x: -2.15,
+    z: 6.1,
+    dx: -0.22,
+    dz: 1.0,
+    maxZoom: 1.2,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c41-mid",
+    text: "C. 41",
+    kind: "road",
+    tier: 2,
+    x: 3.55,
+    z: -2.2,
+    dx: -0.16,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c41-south",
+    text: "C. 41",
+    kind: "road",
+    tier: 2,
+    x: 2.1,
+    z: 7.8,
+    dx: -0.23,
+    dz: 1.0,
+    maxZoom: 1.15,
+    minZoom: 0.12,
+    snapToRoad: true,
+  },
+  {
+    id: "road-c45-mid",
+    text: "C. 45",
+    kind: "road",
+    tier: 2,
+    x: getCalle45CenterX(-0.6),
+    z: -0.6,
+    dx: -0.295,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c45-south",
+    text: "C. 45",
+    kind: "road",
+    tier: 2,
+    x: getCalle45CenterX(6.6),
+    z: 6.6,
+    dx: -0.295,
+    dz: 1.0,
+    maxZoom: 1.15,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c45a",
+    text: "C. 45A",
+    kind: "road",
+    tier: 2,
+    x: getCalle45ACenterX(-0.35),
+    z: -0.35,
+    dx: -0.365,
+    dz: 1.0,
+    maxZoom: 1.05,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c47",
+    text: "Calle 47",
+    kind: "road",
+    tier: 2,
+    x: getCalle47CenterX(1.10),
+    z: 1.10,
+    dx: CALLE_47_SLOPE,
+    dz: 1.0,
+    maxZoom: 1.05,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c49",
+    text: "C. 49",
+    kind: "road",
+    tier: 2,
+    x: getCalle49CenterX(5.75),
+    z: 5.75,
+    dx: -0.498,
+    dz: 1.0,
+    maxZoom: 1.25,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "road-c49a",
+    text: "C. 49A",
+    kind: "road",
+    tier: 2,
+    x: getCalle49ACenterX(6.15),
+    z: 6.15,
+    dx: -0.302,
+    dz: 1.0,
+    maxZoom: 1.15,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+
+  // --- TIER 3: CLOSE-ZOOM PARK DETAILS ---
+  {
+    id: "poi-cancha",
+    text: "Cancha El Bosque",
+    kind: "park-detail",
+    tier: 3,
+    x: MINI_PLANCHE.x,
+    z: MINI_PLANCHE.z,
+    maxZoom: 0.72,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+  {
+    id: "poi-zona-infantil",
+    text: "Zona Infantil",
+    kind: "park-detail",
+    tier: 3,
+    x: NORTH_PLAYGROUND.x,
+    z: NORTH_PLAYGROUND.z,
+    maxZoom: 0.72,
+    minZoom: 0.12,
+    snapToRoad: false,
+  },
+];
+
+/**
+ * Pure zoom-based smooth opacity curve for progressive label disclosure.
+ * Returns 0 when outside [minZoom, maxZoom], fading smoothly near maxZoom.
+ */
+export function computeSatelliteLabelOpacity({ zoom, minZoom = 0.12, maxZoom = 2.2 }) {
+  if (!Number.isFinite(zoom) || zoom < minZoom || zoom > maxZoom) return 0;
+  const fadeBand = Math.max(0.14, (maxZoom - minZoom) * 0.18);
+  if (zoom > maxZoom - fadeBand) {
+    return Math.max(0, Math.min(1, (maxZoom - zoom) / fadeBand));
+  }
+  return 1;
+}
+
+/**
+ * Normalize a screen-space rotation angle into (-90, 90] degrees so rotated
+ * street labels always read upright from left to right regardless of compass azimuth.
+ */
+export function normalizeUprightLabelAngleDeg(rawDeg) {
+  if (!Number.isFinite(rawDeg)) return 0;
+  let deg = ((rawDeg + 180) % 360 + 360) % 360 - 180;
+  if (deg > 90) deg -= 180;
+  if (deg <= -90) deg += 180;
+  return deg;
+}
+
+/**
+ * Pure screen-space transform helper for a satellite label.
+ * For road/boulevard/water labels, projects two tangent points along (dx, dz) so
+ * the text tracks the exact asphalt orientation even as the camera rotates.
+ */
+export function computeSatelliteLabelScreenTransform({
+  x,
+  z,
+  dx = 1,
+  dz = 0,
+  kind = "road",
+  projectPoint,
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  marginPx = 80,
+}) {
+  const c = projectPoint(x, z);
+  if (!c || c.behind) return { visible: false, sx: 0, sy: 0, angleDeg: 0 };
+  if (
+    c.sx < -marginPx ||
+    c.sx > viewportWidth + marginPx ||
+    c.sy < -marginPx ||
+    c.sy > viewportHeight + marginPx
+  ) {
+    return { visible: false, sx: c.sx, sy: c.sy, angleDeg: 0 };
+  }
+
+  const alignToTangent = kind === "road" || kind === "boulevard" || kind === "water";
+  if (!alignToTangent) {
+    return { visible: true, sx: c.sx, sy: c.sy, angleDeg: 0 };
+  }
+
+  const len = Math.hypot(dx, dz) || 1;
+  const tx = (dx / len) * 0.45;
+  const tz = (dz / len) * 0.45;
+  const p0 = projectPoint(x - tx, z - tz);
+  const p1 = projectPoint(x + tx, z + tz);
+  let angleDeg = 0;
+  if (p0 && p1 && !p0.behind && !p1.behind) {
+    const rawDeg = (Math.atan2(p1.sy - p0.sy, p1.sx - p0.sx) * 180) / Math.PI;
+    angleDeg = normalizeUprightLabelAngleDeg(rawDeg);
+  }
+  return { visible: true, sx: c.sx, sy: c.sy, angleDeg };
+}
+
+/**
+ * Snaps road labels perpendicular to their tangent (dx, dz) onto the exact geometric
+ * center of the nearest painted asphalt lane in roadGrid, preventing sidewalk drift.
+ */
+export function snapStreetLabelsToRoadGrid(labels, { roadGrid, worldToNavGrid, maxOffset = 1.35 }) {
+  if (!Array.isArray(labels) || !roadGrid || typeof worldToNavGrid !== "function") {
+    return labels;
+  }
+
+  const isRoadAt = (wx, wz) => {
+    const cell = worldToNavGrid(wx, wz);
+    if (!cell) return false;
+    const { gx, gz } = cell;
+    if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return false;
+    return roadGrid[gz * NAV_RES + gx] === 1;
+  };
+
+  const step = 0.06;
+  const steps = Math.round(maxOffset / step);
+
+  return labels.map((item) => {
+    if (!item.snapToRoad || item.kind !== "road") return { ...item };
+
+    const len = Math.hypot(item.dx || 1, item.dz || 0) || 1;
+    const tx = (item.dx || 1) / len;
+    const tz = (item.dz || 0) / len;
+    // Unit normal perpendicular to street tangent
+    const nx = -tz;
+    const nz = tx;
+
+    // Collect contiguous road runs along the perpendicular sweep
+    const runs = [];
+    let runStart = null;
+    for (let i = -steps; i <= steps; i++) {
+      const off = i * step;
+      const sx = item.x + nx * off;
+      const sz = item.z + nz * off;
+      const hit = isRoadAt(sx, sz);
+      if (hit && runStart === null) {
+        runStart = off;
+      } else if (!hit && runStart !== null) {
+        const runEnd = (i - 1) * step;
+        const width = runEnd - runStart;
+        if (width >= 0.12 && width <= 1.25) {
+          const mid = (runStart + runEnd) * 0.5;
+          runs.push({ mid, absMid: Math.abs(mid) });
+        }
+        runStart = null;
+      }
+    }
+    if (runStart !== null) {
+      const runEnd = steps * step;
+      const width = runEnd - runStart;
+      if (width >= 0.12 && width <= 1.25) {
+        const mid = (runStart + runEnd) * 0.5;
+        runs.push({ mid, absMid: Math.abs(mid) });
+      }
+    }
+
+    if (runs.length === 0) return { ...item };
+    runs.sort((a, b) => a.absMid - b.absMid);
+    const bestOff = runs[0].mid;
+
+    return {
+      ...item,
+      x: Number((item.x + nx * bestOff).toFixed(3)),
+      z: Number((item.z + nz * bestOff).toFixed(3)),
+    };
+  });
+}
+
+function buildPoiSvg(kind) {
+  if (kind === "park") {
+    return `<svg class="sat-poi-glyph" viewBox="0 0 14 14" width="11" height="11" aria-hidden="true"><path d="M7 1.4L3.2 6.8h2.1L2.6 10.6h3.6V13h1.6v-2.4h3.6L8.7 6.8h2.1L7 1.4z" fill="currentColor"/></svg>`;
+  }
+  if (kind === "landmark") {
+    return `<svg class="sat-poi-glyph" viewBox="0 0 14 14" width="11" height="11" aria-hidden="true"><path d="M6.2 1.2h1.6v2.3h2.1v1.5H7.8v2.2h3.4V13H2.8V7.2h3.4V5H4.1V3.5h2.1V1.2z" fill="currentColor"/></svg>`;
+  }
+  if (kind === "market") {
+    return `<svg class="sat-poi-glyph" viewBox="0 0 14 14" width="11" height="11" aria-hidden="true"><path d="M1.2 2h1.8l1.2 6h6.4l1.1-4.5H3.9M5 11.4a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8zm5 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+  if (kind === "neighborhood") {
+    return `<svg class="sat-poi-glyph" viewBox="0 0 14 14" width="10" height="10" aria-hidden="true"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="7" r="1.6" fill="currentColor"/></svg>`;
+  }
+  if (kind === "park-detail") {
+    return `<svg class="sat-poi-glyph" viewBox="0 0 10 10" width="7" height="7" aria-hidden="true"><circle cx="5" cy="5" r="3.2" fill="currentColor"/></svg>`;
+  }
+  return "";
+}
+
+/**
+ * DOM controller for subtle Google-Maps-style street & landmark labels shown only in Satellite View.
+ * Pre-allocates a single THREE.Vector3 to keep the per-frame animation loop 100% GC-free.
+ */
+export function createSatelliteLabelsController({ containerEl, labels = SATELLITE_MAP_LABELS }) {
+  const _projVec = new THREE.Vector3();
+  let activeLabels = labels.map((l) => ({ ...l }));
+  const nodeMap = new Map();
+  let layerVisible = false;
+
+  function buildDom() {
+    if (!containerEl) return;
+    containerEl.innerHTML = "";
+    nodeMap.clear();
+    for (const item of activeLabels) {
+      const el = document.createElement("div");
+      el.className = `sat-map-label sat-kind-${item.kind} sat-tier-${item.tier}`;
+      el.dataset.labelId = item.id;
+      const glyph = buildPoiSvg(item.kind);
+      if (glyph) {
+        el.innerHTML = `${glyph}<span>${item.text}</span>`;
+      } else {
+        el.textContent = item.text;
+      }
+      containerEl.appendChild(el);
+      nodeMap.set(item.id, el);
+    }
+  }
+
+  buildDom();
+
+  function calibrateToRoadGrid(roadGrid, worldToNavGrid) {
+    activeLabels = snapStreetLabelsToRoadGrid(labels, { roadGrid, worldToNavGrid });
+  }
+
+  function update({
+    camera,
+    isSatelliteView = false,
+    showSatelliteLabels = true,
+    zoom = 0.4,
+    groundY = DEFAULT_GROUND_Y,
+  }) {
+    if (!containerEl || !camera) return;
+    const shouldShow = isSatelliteView && showSatelliteLabels;
+    if (!shouldShow) {
+      if (layerVisible) {
+        containerEl.classList.remove("is-visible");
+        layerVisible = false;
+      }
+      return;
+    }
+    if (!layerVisible) {
+      containerEl.classList.add("is-visible");
+      layerVisible = true;
+    }
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const yWorld = groundY + 0.08;
+
+    const projectPoint = (wx, wz) => {
+      _projVec.set(wx, yWorld, wz);
+      _projVec.project(camera);
+      if (_projVec.z > 1) return { behind: true, sx: 0, sy: 0 };
+      return {
+        behind: false,
+        sx: (_projVec.x * 0.5 + 0.5) * vw,
+        sy: (-_projVec.y * 0.5 + 0.5) * vh,
+      };
+    };
+
+    for (let i = 0; i < activeLabels.length; i++) {
+      const item = activeLabels[i];
+      const el = nodeMap.get(item.id);
+      if (!el) continue;
+
+      const opacity = computeSatelliteLabelOpacity({
+        zoom,
+        minZoom: item.minZoom,
+        maxZoom: item.maxZoom,
+      });
+      if (opacity <= 0.02) {
+        if (el.style.display !== "none") el.style.display = "none";
+        continue;
+      }
+
+      const tf = computeSatelliteLabelScreenTransform({
+        x: item.x,
+        z: item.z,
+        dx: item.dx,
+        dz: item.dz,
+        kind: item.kind,
+        projectPoint,
+        viewportWidth: vw,
+        viewportHeight: vh,
+      });
+
+      if (!tf.visible) {
+        if (el.style.display !== "none") el.style.display = "none";
+        continue;
+      }
+
+      if (el.style.display !== "inline-flex") el.style.display = "inline-flex";
+      el.style.opacity = opacity.toFixed(2);
+      el.style.transform = `translate3d(${tf.sx.toFixed(1)}px, ${tf.sy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${tf.angleDeg.toFixed(1)}deg)`;
+    }
+  }
+
+  return {
+    calibrateToRoadGrid,
+    update,
+    getLabels: () => activeLabels,
+  };
+}

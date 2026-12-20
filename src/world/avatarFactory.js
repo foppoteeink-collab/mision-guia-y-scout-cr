@@ -1,5 +1,9 @@
 import * as THREE from "three";
 import { AVATAR_SCALE } from "../config/constants.js";
+import {
+  getPackHexColor,
+  normalizeAvatarCustomization,
+} from "../gameplay/neighborhoodExploration.js";
 
 // --- GROUP NECKERCHIEF (PAÑOLETA) UTILITIES ---
 export function getGroupScarfColors(state) {
@@ -84,6 +88,15 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   const isDirigente = options.role === "dirigente";
   const scarfPrimaryColor = options.scarfPrimary || colorHex || 0x16a34a;
   const scarfBorderColor = options.scarfBorder || 0xfacc15;
+  const branchAccentHex = colorHex || 0x22c55e;
+  const badgeCount = Math.max(0, Math.min(12, Math.round(Number(options.badgeCount) || 0)));
+  const custom = options.avatarCustom || {
+    uniformStyle: "rama",
+    headgear: "default",
+    accessory: "ninguno",
+    packColor: avatarType === "guia" ? "azul" : "oliva",
+    showSash: true,
+  };
 
   const g = new THREE.Group();
   const body = new THREE.Group();
@@ -159,6 +172,51 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   belt.position.y = 0.04;
   upperBody.add(belt);
 
+  // Branch uniform accents (epaulets / field vest / merit badge sash)
+  if (custom.uniformStyle === "rama" || custom.uniformStyle === "expedicion") {
+    const epMat = new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.45 });
+    const epL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.14), epMat);
+    epL.position.set(-0.22, 0.61, 0);
+    const epR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.14), epMat);
+    epR.position.set(0.22, 0.61, 0);
+    upperBody.add(epL, epR);
+  }
+  if (custom.uniformStyle === "expedicion") {
+    const vestMat = new THREE.MeshStandardMaterial({ color: 0x6b705c, roughness: 0.85 });
+    const vestL = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.48, 0.33), vestMat);
+    vestL.position.set(-0.15, 0.31, 0.005);
+    const vestR = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.48, 0.33), vestMat);
+    vestR.position.set(0.15, 0.31, 0.005);
+    upperBody.add(vestL, vestR);
+  }
+  if (custom.showSash && badgeCount > 0) {
+    const sashGroup = new THREE.Group();
+    const sashMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.65 });
+    const sashBand = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.62, 0.33), sashMat);
+    sashBand.position.set(0, 0.31, 0.006);
+    sashBand.rotation.z = -0.46;
+    sashGroup.add(sashBand);
+    const badgePalette = [0xfacc15, 0x38bdf8, 0xf97316, 0x22c55e, 0xec4899, 0xa855f7];
+    const shownBadges = Math.min(6, badgeCount);
+    for (let bi = 0; bi < shownBadges; bi++) {
+      const t = (bi - (shownBadges - 1) * 0.5) * 0.085;
+      const pin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.032, 0.032, 0.025, 10),
+        new THREE.MeshStandardMaterial({
+          color: badgePalette[bi % badgePalette.length],
+          emissive: badgePalette[bi % badgePalette.length],
+          emissiveIntensity: 0.25,
+          roughness: 0.35,
+          metalness: 0.35,
+        })
+      );
+      pin.rotation.x = Math.PI / 2;
+      pin.position.set(-t * 0.45, 0.31 + t * 0.9, 0.175);
+      sashGroup.add(pin);
+    }
+    upperBody.add(sashGroup);
+  }
+
   // Arms (pivoted at shoulder)
   const armMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.74 });
   const armGeo = new THREE.BoxGeometry(0.15, 0.45, 0.15);
@@ -173,12 +231,67 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   armR.castShadow = true;
   upperBody.add(armL, armR);
 
-  // Scout backpack (mochila)
+  // Scout Accessories (Bordón, Cantimplora, Linterna, Brújula Dorada)
+  if (custom.accessory === "bordon") {
+    const staff = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.032, 1.38, 8),
+      new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.82 })
+    );
+    staff.position.set(0.04, -0.15, 0.12);
+    staff.rotation.x = 0.12;
+    const grip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.036, 0.16, 8),
+      new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.5 })
+    );
+    grip.position.set(0.04, -0.18, 0.12);
+    grip.rotation.x = 0.12;
+    armR.add(staff, grip);
+  } else if (custom.accessory === "cantimplora") {
+    const canteen = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.095, 0.095, 0.07, 12),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.32 })
+    );
+    canteen.rotation.z = Math.PI / 2;
+    canteen.position.set(-0.29, 0.06, 0.04);
+    upperBody.add(canteen);
+  } else if (custom.accessory === "linterna") {
+    const lanternBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.065, 0.16, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 })
+    );
+    lanternBody.position.set(0.28, 0.05, 0.07);
+    const lanternGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.05, 8, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 0.9,
+      })
+    );
+    lanternGlow.position.set(0.28, 0.02, 0.07);
+    upperBody.add(lanternBody, lanternGlow);
+  } else if (custom.accessory === "brujula") {
+    const compass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.085, 0.085, 0.035, 14),
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xb45309,
+        emissiveIntensity: 0.35,
+        metalness: 0.78,
+        roughness: 0.22,
+      })
+    );
+    compass.rotation.x = Math.PI / 2;
+    compass.position.set(0.16, 0.12, 0.18);
+    upperBody.add(compass);
+  }
+
+  // Scout backpack (mochila) with customizable color
   const pack = new THREE.Mesh(
     new THREE.BoxGeometry(0.38, 0.46, 0.22),
     new THREE.MeshStandardMaterial({
-      color: avatarType === "guia" ? 0x1d4ed8 : 0x3f6212,
-      roughness: 0.88,
+      color: getPackHexColor(custom.packColor, avatarType),
+      roughness: 0.86,
     })
   );
   pack.position.set(0, 0.34, -0.24);
@@ -225,7 +338,7 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   upperBody.add(head);
 
   if (avatarType === "guia") {
-    // Guía hairstyle (ponytail) + Official Guía Beret (Boina azul + emblema dorado)
+    // Guía hairstyle (ponytail)
     const hairMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.85 });
     const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), hairMat);
     hairBack.position.set(0, 0.85, -0.07);
@@ -236,7 +349,36 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     ponytail.rotation.x = -0.35;
     ponytail.castShadow = true;
     upperBody.add(ponytail);
+  }
 
+  if (custom.headgear === "gorra") {
+    const capMat = new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.65 });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), capMat);
+    dome.position.set(0, 0.90, 0);
+    dome.castShadow = true;
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.24), capMat);
+    visor.position.set(0, 0.96, 0.21);
+    const pin = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.6, roughness: 0.3 })
+    );
+    pin.position.set(0, 1.02, 0.22);
+    upperBody.add(dome, visor, pin);
+  } else if (custom.headgear === "safari") {
+    const safMat = new THREE.MeshStandardMaterial({ color: 0xb79b6b, roughness: 0.82 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.43, 0.045, 16), safMat);
+    brim.position.y = 1.02;
+    brim.castShadow = true;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.24, 0.19, 16), safMat);
+    crown.position.y = 1.12;
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.245, 0.245, 0.045, 16),
+      new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.5 })
+    );
+    band.position.y = 1.055;
+    upperBody.add(brim, crown, band);
+  } else if (avatarType === "guia") {
+    // Official Guía Beret (Boina azul + emblema dorado)
     const beret = new THREE.Mesh(
       new THREE.CylinderGeometry(0.28, 0.23, 0.12, 16),
       new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.7 })
@@ -328,11 +470,22 @@ export function rebuildPlayerAvatar({
     playerGroup.remove(currentAvatarMesh);
   }
   const scarfColors = getGroupScarfColors(state);
+  const collectedCount = Array.isArray(state?.collectedSecrets) ? state.collectedSecrets.length : 0;
+  const badgeCount =
+    (Array.isArray(state?.completedZones) ? state.completedZones.length : 0) +
+    (Array.isArray(state?.completedLandmarks) ? state.completedLandmarks.length : 0);
+  const avatarCustom = normalizeAvatarCustomization(
+    session?.avatarCustom,
+    collectedCount,
+    badgeCount
+  );
   const avatarMesh = createScoutAvatar(branchColors[session.branch], true, {
     avatarType: session.avatarType || "scout",
     role: session.role || "joven",
     scarfPrimary: scarfColors.primary,
     scarfBorder: scarfColors.border,
+    avatarCustom,
+    badgeCount,
   });
   if (playerGroup) {
     playerGroup.add(avatarMesh);
@@ -366,15 +519,15 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
   );
 
   if (isMoving) {
-    const strideFreq = isSprinting ? 14 : 9.5;
-    const strideAmp = isSprinting ? 0.85 : 0.6;
+    const strideFreq = isSprinting ? 9.5 : 5.4;
+    const strideAmp = isSprinting ? 0.65 : 0.45;
     avatar.userData.walkPhase += safeDt * strideFreq;
     const p = avatar.userData.walkPhase;
     legL.rotation.x = Math.sin(p) * strideAmp;
     legR.rotation.x = -Math.sin(p) * strideAmp;
     armL.rotation.x = -Math.sin(p) * strideAmp * 0.75;
     armR.rotation.x = Math.sin(p) * strideAmp * 0.75;
-    body.position.y = Math.abs(Math.sin(p)) * 0.08;
+    body.position.y = Math.abs(Math.sin(p)) * 0.038;
   } else {
     const settleAlpha = 1 - Math.exp(-13.0 * safeDt);
     legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, 0, settleAlpha);

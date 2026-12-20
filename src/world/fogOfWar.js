@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-// --- 3D VOLUMETRIC WHITE FOG OF WAR (PERMANENT PER GROUP) ---
+// --- 3D VOLUMETRIC MOUNTAIN-CLOUD FOG OF WAR (PUFFLESS & SMOOTH DISSIPATION) ---
 export const FOG_RES = 256;
 
 export const volumetricFogVertexShader = `
@@ -17,6 +17,7 @@ export const volumetricFogFragmentShader = `
   uniform vec2 uDrift;
   uniform float uOpacity;
   uniform float uNoiseScale;
+  uniform float uEdgeExpand;
   varying vec2 vUv;
 
   float hash(vec2 p) {
@@ -46,26 +47,44 @@ export const volumetricFogFragmentShader = `
   }
 
   void main() {
-    // Only alpha from persistent fog mask matters (compatible with any saved mask)
-    float maskAlpha = texture2D(uFogMask, vUv).a;
-    if (maskAlpha < 0.02) discard;
+    // 9-tap soft spatial filter for wide cloud-feather edge dissipation
+    float r = 0.011 + uEdgeExpand;
+    float mCenter = texture2D(uFogMask, vUv).a;
+    float mRing =
+      texture2D(uFogMask, vUv + vec2(r, 0.0)).a +
+      texture2D(uFogMask, vUv + vec2(-r, 0.0)).a +
+      texture2D(uFogMask, vUv + vec2(0.0, r)).a +
+      texture2D(uFogMask, vUv + vec2(0.0, -r)).a +
+      texture2D(uFogMask, vUv + vec2(r * 0.72, r * 0.72)).a +
+      texture2D(uFogMask, vUv + vec2(-r * 0.72, r * 0.72)).a +
+      texture2D(uFogMask, vUv + vec2(r * 0.72, -r * 0.72)).a +
+      texture2D(uFogMask, vUv + vec2(-r * 0.72, -r * 0.72)).a;
+    float maskAlpha = mCenter * 0.36 + (mRing / 8.0) * 0.64;
+    if (maskAlpha < 0.012) discard;
 
     // Circular soft edge around map perimeter
     float edgeDist = length(vUv - 0.5) * 2.0;
-    float circleFade = 1.0 - smoothstep(0.86, 1.02, edgeDist);
+    float circleFade = 1.0 - smoothstep(0.84, 1.02, edgeDist);
 
+    // Domain-warped dense mountain cloud billows
     vec2 cloudUv = vUv * uNoiseScale + uDrift * uTime;
-    float n1 = fbm(cloudUv);
-    float n2 = fbm(cloudUv * 1.8 - uDrift * uTime * 0.6);
-    float billow = smoothstep(0.22, 0.85, n1 * 0.65 + n2 * 0.35);
+    vec2 warp = vec2(fbm(cloudUv * 0.65), fbm(cloudUv * 0.65 + vec2(4.3, 1.9))) * 0.42;
+    float n1 = fbm(cloudUv + warp);
+    float n2 = fbm(cloudUv * 1.95 - uDrift * uTime * 0.65);
+    float cloudDensity = n1 * 0.64 + n2 * 0.36;
+    float billow = smoothstep(0.16, 0.86, cloudDensity);
 
-    // Sunlit cloud white with gentle cool mountain-mist shading
-    vec3 shadowMist = vec3(0.84, 0.90, 0.96);
-    vec3 sunlitWhite = vec3(0.99, 0.995, 1.0);
+    // Soft wispy dissipation along clearing borders instead of a sharp geometric ring
+    float wispEdge = (cloudDensity - 0.5) * 0.28 * (1.0 - smoothstep(0.55, 0.95, maskAlpha));
+    float softMask = smoothstep(0.02, 0.92, clamp(maskAlpha + wispEdge, 0.0, 1.0));
+
+    // Sunlit mountain cloud tops over cool atmospheric mist depth
+    vec3 shadowMist = vec3(0.82, 0.89, 0.95);
+    vec3 sunlitWhite = vec3(0.99, 0.996, 1.0);
     vec3 col = mix(shadowMist, sunlitWhite, billow);
 
-    float finalAlpha = maskAlpha * circleFade * uOpacity * (0.68 + 0.32 * billow);
-    gl_FragColor = vec4(col, finalAlpha);
+    float finalAlpha = softMask * circleFade * uOpacity * (0.74 + 0.26 * billow);
+    gl_FragColor = vec4(col, clamp(finalAlpha, 0.0, 0.94));
   }
 `;
 
@@ -93,6 +112,15 @@ export function createFogOfWarSystem({
   fogCanvas.height = FOG_RES;
   const fogCtx = fogCanvas.getContext("2d", { willReadFrequently: true });
 
+  // Smoothed GPU display canvas so revealed cloud edges fade away progressively as the player moves
+  const displayCanvas = document.createElement("canvas");
+  displayCanvas.width = FOG_RES;
+  displayCanvas.height = FOG_RES;
+  const displayCtx = displayCanvas.getContext("2d", { willReadFrequently: true });
+  const displayAlphaF = new Float32Array(FOG_RES * FOG_RES).fill(255);
+  let targetDirty = false;
+  let cachedTargetData = null;
+
   let fogTexture = null;
   let fogLoaded = true;
   let fogVisible = true;
@@ -100,9 +128,8 @@ export function createFogOfWarSystem({
 
   const fogLayerMeshes = [];
   const fogLayerMaterials = [];
-  let cloudPuffMesh = null;
+  const cloudPuffMesh = null;
   const cloudPuffs = [];
-  const dummyObj = new THREE.Object3D();
 
   let appliedFogCells = new Set();
   let pendingFogReveals = [];
@@ -133,12 +160,28 @@ export function createFogOfWarSystem({
     return typeof getPlayerPos === "function" ? getPlayerPos() : playerPos;
   }
 
+  function syncDisplayImmediate() {
+    try {
+      const targetImg = fogCtx.getImageData(0, 0, FOG_RES, FOG_RES);
+      const data = targetImg.data;
+      for (let i = 0, p = 3; i < displayAlphaF.length; i++, p += 4) {
+        displayAlphaF[i] = data[p];
+      }
+      displayCtx.putImageData(targetImg, 0, 0);
+      cachedTargetData = null;
+      targetDirty = false;
+      if (fogTexture) fogTexture.needsUpdate = true;
+    } catch {
+      // Headless / test environment guard
+    }
+  }
+
   function resetFogCanvas() {
     fogCtx.globalCompositeOperation = "source-over";
     fogCtx.clearRect(0, 0, FOG_RES, FOG_RES);
     fogCtx.fillStyle = "rgba(255, 255, 255, 1.0)";
     fogCtx.fillRect(0, 0, FOG_RES, FOG_RES);
-    if (fogTexture) fogTexture.needsUpdate = true;
+    syncDisplayImmediate();
   }
 
   function worldToFogPixel(worldX, worldZ) {
@@ -157,67 +200,16 @@ export function createFogOfWarSystem({
     };
   }
 
+  // Puffless volumetric fog: discrete sphere meshes intentionally omitted ("sin bolitas")
   function initVolumetricCloudPuffs() {
-    const { mapCenter, mapRadius } = resolveBounds();
     cloudPuffs.length = 0;
-    const safeRadius = Number.isFinite(mapRadius) && mapRadius > 0.5 ? mapRadius : 21;
-    const spacing = 1.25;
-    const maxR = safeRadius * 1.02;
-
-    for (let wx = mapCenter.x - maxR; wx <= mapCenter.x + maxR; wx += spacing) {
-      for (let wz = mapCenter.z - maxR; wz <= mapCenter.z + maxR; wz += spacing) {
-        const jx = wx + (Math.random() - 0.5) * spacing * 0.65;
-        const jz = wz + (Math.random() - 0.5) * spacing * 0.65;
-        if (Math.hypot(jx - mapCenter.x, jz - mapCenter.z) > maxR) continue;
-
-        const baseScale = 0.55 + Math.random() * 0.38;
-        cloudPuffs.push({
-          x: jx,
-          y: 1.54 + Math.random() * 0.34,
-          z: jz,
-          baseScale,
-          currentScale: baseScale,
-          targetScale: baseScale,
-          rotY: Math.random() * Math.PI * 2,
-          phase: Math.random() * Math.PI * 2,
-        });
-      }
-    }
-
-    const puffGeom = new THREE.SphereGeometry(0.72, 10, 8);
-    puffGeom.scale(1.18, 0.38, 1.12); // Smooth, soft 3D cumulus cloud pillows
-    const puffMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xe0f2fe,
-      emissiveIntensity: 0.22,
-      roughness: 0.96,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.68,
-      depthWrite: false,
-    });
-
-    cloudPuffMesh = new THREE.InstancedMesh(puffGeom, puffMat, cloudPuffs.length);
-    cloudPuffMesh.renderOrder = 6;
-    if (scene) {
-      scene.add(cloudPuffMesh);
-    }
   }
 
   function syncCloudPuffsFromFogCanvas(instant = false) {
-    if (!cloudPuffMesh || cloudPuffs.length === 0) return;
-    const imgData = fogCtx.getImageData(0, 0, FOG_RES, FOG_RES).data;
-    for (let i = 0; i < cloudPuffs.length; i++) {
-      const p = cloudPuffs[i];
-      const { px, py } = worldToFogPixel(p.x, p.z);
-      const alpha = imgData[(py * FOG_RES + px) * 4 + 3];
-      const fogFactor = THREE.MathUtils.clamp((alpha - 70) / 140, 0, 1);
-      p.targetScale = p.baseScale * fogFactor;
-      if (instant) p.currentScale = p.targetScale;
-    }
+    if (instant) syncDisplayImmediate();
   }
 
-  function paintFogReveal(worldX, worldZ, radiusPx = 20) {
+  function paintFogReveal(worldX, worldZ, radiusPx = 28) {
     const { terrainBounds, mapCenter, mapSize } = resolveBounds();
     if (!terrainBounds || !mapSize || !(mapSize.x > 0) || !(mapSize.z > 0)) return;
     if (!Number.isFinite(worldX) || !Number.isFinite(worldZ) || !Number.isFinite(radiusPx) || radiusPx <= 0) {
@@ -229,29 +221,22 @@ export function createFogOfWarSystem({
     const py = v * FOG_RES;
     if (!Number.isFinite(px) || !Number.isFinite(py)) return;
 
+    // Wide multi-stop Gaussian dissipation brush so edges dissipate softly over a broad halo
     fogCtx.save();
     fogCtx.globalCompositeOperation = "destination-out";
-    const grad = fogCtx.createRadialGradient(px, py, radiusPx * 0.4, px, py, radiusPx);
-    grad.addColorStop(0, "rgba(0,0,0,1)");
-    grad.addColorStop(1, "rgba(0,0,0,0)");
+    const grad = fogCtx.createRadialGradient(px, py, radiusPx * 0.14, px, py, radiusPx);
+    grad.addColorStop(0.0, "rgba(0,0,0,1.0)");
+    grad.addColorStop(0.42, "rgba(0,0,0,0.84)");
+    grad.addColorStop(0.74, "rgba(0,0,0,0.34)");
+    grad.addColorStop(1.0, "rgba(0,0,0,0.0)");
     fogCtx.fillStyle = grad;
     fogCtx.beginPath();
     fogCtx.arc(px, py, radiusPx, 0, Math.PI * 2);
     fogCtx.fill();
     fogCtx.restore();
 
-    if (fogTexture) fogTexture.needsUpdate = true;
-
-    // Quickly clear nearby 3D cloud puffs with generous sightline clearance
-    const clearWorldRadius = (radiusPx / FOG_RES) * mapSize.x * 1.15 * 1.12;
-    for (let i = 0; i < cloudPuffs.length; i++) {
-      const p = cloudPuffs[i];
-      if (p.targetScale <= 0.001) continue;
-      const d = Math.hypot(p.x - worldX, p.z - worldZ);
-      if (d < clearWorldRadius) {
-        p.targetScale = 0;
-      }
-    }
+    targetDirty = true;
+    cachedTargetData = null;
   }
 
   function updateExplorePercentage() {
@@ -281,7 +266,7 @@ export function createFogOfWarSystem({
       if (!Array.isArray(pt) || pt.length < 2) continue;
       const x = Number(pt[0]);
       const z = Number(pt[1]);
-      const r = Number(pt[2]) || 20;
+      const r = Number(pt[2]) || 28;
       if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
       const key = fogCellKeyLocal(x, z);
       if (!appliedFogCells.has(key)) {
@@ -291,7 +276,7 @@ export function createFogOfWarSystem({
       }
     }
     if (changed) {
-      if (syncCloudsNow) syncCloudPuffsFromFogCanvas(true);
+      if (syncCloudsNow) syncDisplayImmediate();
       updateExplorePercentage();
     }
   }
@@ -310,10 +295,9 @@ export function createFogOfWarSystem({
       }
       const pos = resolvePlayerPos();
       if (pos) {
-        paintFogReveal(pos.x, pos.z, 20);
+        paintFogReveal(pos.x, pos.z, 28);
       }
-      if (fogTexture) fogTexture.needsUpdate = true;
-      syncCloudPuffsFromFogCanvas(true);
+      syncDisplayImmediate();
       updateExplorePercentage();
       if (onDone) onDone();
     };
@@ -346,7 +330,7 @@ export function createFogOfWarSystem({
     });
   }
 
-  function queueFogRevealForServer(worldX, worldZ, radiusPx = 20, immediate = false) {
+  function queueFogRevealForServer(worldX, worldZ, radiusPx = 28, immediate = false) {
     const x = Math.round(worldX * 100) / 100;
     const z = Math.round(worldZ * 100) / 100;
     const key = fogCellKeyLocal(x, z);
@@ -373,10 +357,13 @@ export function createFogOfWarSystem({
     if (!fogLoaded) return;
     if (inBattleFogMode) {
       // In battle mode (Robando la Caza), reveal ONLY the battle fog circle without overwriting saved group exploration!
-      paintFogReveal(worldX, worldZ, 13);
+      paintFogReveal(worldX, worldZ, 16);
       return;
     }
-    paintFogReveal(worldX, worldZ, 20);
+    paintFogReveal(worldX, worldZ, 28);
+    if (forceSave) {
+      syncDisplayImmediate();
+    }
     const dist = lastRevealPos
       ? Math.hypot(lastRevealPos.x - worldX, lastRevealPos.z - worldZ)
       : 999;
@@ -384,7 +371,7 @@ export function createFogOfWarSystem({
     if (forceSave || (dist > 0.55 && now - lastFogSaveTime > 350)) {
       lastRevealPos = { x: worldX, z: worldZ };
       lastFogSaveTime = now;
-      queueFogRevealForServer(worldX, worldZ, 20, forceSave);
+      queueFogRevealForServer(worldX, worldZ, 28, forceSave);
       const activeState = resolveState();
       if (activeState) {
         activeState.fogDataUrl = fogCanvas.toDataURL("image/png");
@@ -411,7 +398,7 @@ export function createFogOfWarSystem({
       if (pos) {
         revealAtWorldPos(pos.x, pos.z, true);
       }
-      syncCloudPuffsFromFogCanvas(true);
+      syncDisplayImmediate();
       updateExplorePercentage();
     }
   }
@@ -429,18 +416,20 @@ export function createFogOfWarSystem({
     const { terrainBounds, mapCenter, mapSize } = resolveBounds();
     if (!terrainBounds || !mapSize || !(mapSize.x > 0) || !(mapSize.z > 0)) return;
 
-    fogTexture = new THREE.CanvasTexture(fogCanvas);
+    fogTexture = new THREE.CanvasTexture(displayCanvas);
     fogTexture.minFilter = THREE.LinearFilter;
     fogTexture.magFilter = THREE.LinearFilter;
     resetFogCanvas();
 
-    // 1) Three stacked parallax white volumetric mist layers hugging rooftops/treetops
+    // Five dense parallax mountain-cloud mist layers with staggered wide edge feathering (NO sphere puffs)
     const planeW = mapSize.x * 1.15;
     const planeD = mapSize.z * 1.15;
     const layerConfigs = [
-      { y: 1.42, opacity: 0.72, scale: 9.0, drift: new THREE.Vector2(0.014, 0.008) },
-      { y: 1.66, opacity: 0.56, scale: 6.5, drift: new THREE.Vector2(-0.011, 0.012) },
-      { y: 1.90, opacity: 0.40, scale: 4.5, drift: new THREE.Vector2(0.009, -0.010) },
+      { y: 1.28, opacity: 0.78, scale: 9.8, drift: new THREE.Vector2(0.010, 0.006), edgeExpand: 0.0 },
+      { y: 1.46, opacity: 0.72, scale: 7.2, drift: new THREE.Vector2(-0.009, 0.009), edgeExpand: 0.004 },
+      { y: 1.64, opacity: 0.66, scale: 5.2, drift: new THREE.Vector2(0.007, -0.008), edgeExpand: 0.008 },
+      { y: 1.84, opacity: 0.56, scale: 3.8, drift: new THREE.Vector2(-0.006, -0.007), edgeExpand: 0.012 },
+      { y: 2.04, opacity: 0.42, scale: 2.7, drift: new THREE.Vector2(0.005, 0.005), edgeExpand: 0.016 },
     ];
 
     layerConfigs.forEach((cfg, idx) => {
@@ -451,6 +440,7 @@ export function createFogOfWarSystem({
           uDrift: { value: cfg.drift },
           uOpacity: { value: cfg.opacity },
           uNoiseScale: { value: cfg.scale },
+          uEdgeExpand: { value: cfg.edgeExpand },
         },
         vertexShader: volumetricFogVertexShader,
         fragmentShader: volumetricFogFragmentShader,
@@ -468,37 +458,53 @@ export function createFogOfWarSystem({
       fogLayerMaterials.push(mat);
     });
 
-    // 2) Instanced 3D white cumulus cloud puffs across the circular map
     initVolumetricCloudPuffs();
-
     reloadGroupFogVisuals();
   }
 
   function updateFogVisuals(dt, elapsed) {
-    // Update 3D white volumetric mist shaders
     for (let i = 0; i < fogLayerMaterials.length; i++) {
       fogLayerMaterials[i].uniforms.uTime.value = elapsed;
     }
 
-    // Update 3D instanced cloud puffs (smooth dissolve as map is explored)
-    if (cloudPuffMesh && cloudPuffs.length > 0) {
-      for (let i = 0; i < cloudPuffs.length; i++) {
-        const p = cloudPuffs[i];
-        p.currentScale = THREE.MathUtils.lerp(p.currentScale, p.targetScale, Math.min(1, dt * 4.5));
-        if (p.currentScale < 0.01) {
-          dummyObj.scale.set(0, 0, 0);
-          dummyObj.position.set(p.x, -50, p.z);
-        } else {
-          const driftX = Math.sin(elapsed * 0.25 + p.phase) * 0.14;
-          const driftY = Math.cos(elapsed * 0.45 + p.phase) * 0.06;
-          dummyObj.position.set(p.x + driftX, p.y + driftY, p.z);
-          dummyObj.rotation.set(0, p.rotY + elapsed * 0.04, 0);
-          dummyObj.scale.setScalar(p.currentScale);
-        }
-        dummyObj.updateMatrix();
-        cloudPuffMesh.setMatrixAt(i, dummyObj.matrix);
+    // Smooth temporal dissipation of fog mask as user walks
+    if (targetDirty && fogTexture) {
+      if (!cachedTargetData) {
+        cachedTargetData = fogCtx.getImageData(0, 0, FOG_RES, FOG_RES);
       }
-      cloudPuffMesh.instanceMatrix.needsUpdate = true;
+      const targetData = cachedTargetData.data;
+      const dispImg = displayCtx.getImageData(0, 0, FOG_RES, FOG_RES);
+      const dispData = dispImg.data;
+      const rate = Math.min(1, Math.max(0.08, dt * 4.4));
+      let maxDiff = 0;
+
+      for (let i = 0, p = 0; i < displayAlphaF.length; i++, p += 4) {
+        const tgt = targetData[p + 3];
+        const cur = displayAlphaF[i];
+        const diff = Math.abs(tgt - cur);
+        if (diff > 0.35) {
+          const next = cur + (tgt - cur) * rate;
+          displayAlphaF[i] = next;
+          dispData[p] = 255;
+          dispData[p + 1] = 255;
+          dispData[p + 2] = 255;
+          dispData[p + 3] = Math.round(next);
+          if (diff > maxDiff) maxDiff = diff;
+        } else if (cur !== tgt) {
+          displayAlphaF[i] = tgt;
+          dispData[p] = 255;
+          dispData[p + 1] = 255;
+          dispData[p + 2] = 255;
+          dispData[p + 3] = tgt;
+        }
+      }
+
+      displayCtx.putImageData(dispImg, 0, 0);
+      fogTexture.needsUpdate = true;
+      if (maxDiff <= 0.5) {
+        targetDirty = false;
+        cachedTargetData = null;
+      }
     }
   }
 
@@ -507,7 +513,6 @@ export function createFogOfWarSystem({
     fogLayerMeshes.forEach((m) => {
       m.visible = fogVisible;
     });
-    if (cloudPuffMesh) cloudPuffMesh.visible = fogVisible;
     return fogVisible;
   }
 
@@ -519,12 +524,12 @@ export function createFogOfWarSystem({
     inBattleFogMode = true;
     setFogVisible(true);
     resetFogCanvas();
-    paintFogReveal(sx, sz, 13); // ONLY the starting circle around player is revealed!
-    syncCloudPuffsFromFogCanvas(true);
+    paintFogReveal(sx, sz, 16); // ONLY the starting circle around player is revealed!
+    syncDisplayImmediate();
   }
 
   function revealBattleFog(wx, wz) {
-    if (inBattleFogMode) paintFogReveal(wx, wz, 13);
+    if (inBattleFogMode) paintFogReveal(wx, wz, 16);
   }
 
   function exitBattleFog() {

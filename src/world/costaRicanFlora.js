@@ -1,0 +1,1511 @@
+import * as THREE from "three";
+import { NAV_RES } from "../config/constants.js";
+import {
+  BOULEVARD_END_Z,
+  BOULEVARD_MEDIAN_HALF_WIDTH,
+  computeBoulevardMedianSegments,
+  createSeededRng,
+  getBoulevardCenterX,
+  sampleBoulevardMedianCapsulePoints,
+  isInArpozaPark,
+  isInAv66bPocketPark,
+  isInBosqueTresPark,
+  isInBulevarEndLandmark,
+  isInCentralPark,
+  isInChurchLot,
+  isInChurchMiniPark,
+  isInMiniPlanche,
+  isInNorthernPlayground,
+  isInPeriSanAntonio,
+  isInScoutRiverAccessTrail,
+  isInTiribiWater,
+  isInWestPocketParks,
+  isPointOnArpozaWalkway,
+  isPointOnParkWalkway,
+} from "./geometry.js";
+import { getBarkMaps, getSoftContactShadowTexture } from "./proceduralTextures.js";
+
+// =========================================================================
+// NATIVE COSTA RICAN BOTANICAL CATALOG (8 SPECIES WITH DISTINCT SILHOUETTES)
+// =========================================================================
+export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
+  guanacaste: {
+    id: "guanacaste",
+    commonName: "Guanacaste (Árbol Nacional)",
+    silhouette: "umbrella",
+    barkHex: 0x6b4e38,
+    foliageHexes: [0x1c5925, 0x276e30, 0x35853b],
+    blossomHexes: [],
+    shadowScale: 1.55,
+    trunkScale: [1.45, 1.12, 1.45],
+  },
+  roble_sabana: {
+    id: "roble_sabana",
+    commonName: "Roble de Sabana",
+    silhouette: "flowering_broad",
+    barkHex: 0x867464,
+    foliageHexes: [0x2a6932, 0x357c3c],
+    blossomHexes: [0xf270b0, 0xf79bc8, 0xfce1ef],
+    shadowScale: 1.15,
+    trunkScale: [1.02, 1.04, 1.02],
+  },
+  corteza_amarilla: {
+    id: "corteza_amarilla",
+    commonName: "Corteza Amarilla",
+    silhouette: "flowering_broad",
+    barkHex: 0x5c4230,
+    foliageHexes: [0x35692c, 0x457d34],
+    blossomHexes: [0xfacc15, 0xeab308, 0xfde047],
+    shadowScale: 1.12,
+    trunkScale: [0.98, 1.02, 0.98],
+  },
+  jacaranda: {
+    id: "jacaranda",
+    commonName: "Jacaranda",
+    silhouette: "flowering_broad",
+    barkHex: 0x766457,
+    foliageHexes: [0x296e3d, 0x368049],
+    blossomHexes: [0x8b5cf6, 0xa78bfa, 0xc4b5fd],
+    shadowScale: 1.14,
+    trunkScale: [0.96, 1.06, 0.96],
+  },
+  poro: {
+    id: "poro",
+    commonName: "Poró Gigante",
+    silhouette: "flowering_broad",
+    barkHex: 0x6e533c,
+    foliageHexes: [0x235e29, 0x2f7535],
+    blossomHexes: [0xea580c, 0xf97316, 0xfb923c],
+    shadowScale: 1.15,
+    trunkScale: [1.06, 1.00, 1.06],
+  },
+  higueron: {
+    id: "higueron",
+    commonName: "Higuerón / Ceiba",
+    silhouette: "dense_rainforest",
+    barkHex: 0x665242,
+    foliageHexes: [0x154a22, 0x1f612c, 0x2d7a38],
+    blossomHexes: [],
+    shadowScale: 1.38,
+    trunkScale: [1.34, 1.06, 1.34],
+  },
+  palma_real: {
+    id: "palma_real",
+    commonName: "Palma Real",
+    silhouette: "palm",
+    barkHex: 0x9b9082,
+    foliageHexes: [0x247330, 0x30873b, 0x3f9946],
+    blossomHexes: [],
+    shadowScale: 0.92,
+    trunkScale: [0.80, 1.52, 0.80],
+  },
+  cipres: {
+    id: "cipres",
+    commonName: "Ciprés de Montaña",
+    silhouette: "conifer",
+    barkHex: 0x573b27,
+    foliageHexes: [0x143d22, 0x1a4f2b, 0x226336],
+    blossomHexes: [],
+    shadowScale: 0.86,
+    trunkScale: [0.92, 0.92, 0.92],
+  },
+});
+
+export const COSTA_RICAN_SPECIES_LIST = Object.freeze(Object.keys(COSTA_RICAN_TREE_SPECIES));
+export const BOULEVARD_UNIFORM_SPECIES = "roble_sabana";
+
+/**
+ * Deterministic species picker tuned by ecological zone:
+ * - "central_park" (Parque El Bosque): rich showcase of all 8 species with Guanacaste anchors & blooms
+ * - "okayama" (Parque Okayama): iconic pink Roble de Sabana (Sakura CR), Corteza Amarilla, Palma Real & Higuerón
+ * - "park" (all other neighborhood parks & green pockets): diverse tropical mix of all native species
+ * - "boulevard": 100% uniform iconic Costa Rican species (Roble de Sabana) lining the center of Calle 39
+ * - "riparian": lush Higuerón, Guanacaste, Poró, Roble de Sabana & Palma Real along Río Tiribí
+ */
+export function pickNativeCostaRicanSpecies(rng, zoneType = "park") {
+  if (zoneType === "boulevard") {
+    return BOULEVARD_UNIFORM_SPECIES;
+  }
+  const r = rng();
+  if (zoneType === "okayama") {
+    if (r < 0.34) return "roble_sabana";
+    if (r < 0.52) return "corteza_amarilla";
+    if (r < 0.66) return "palma_real";
+    if (r < 0.78) return "jacaranda";
+    if (r < 0.90) return "higueron";
+    return "guanacaste";
+  }
+  if (zoneType === "central_park") {
+    if (r < 0.16) return "guanacaste";
+    if (r < 0.34) return "roble_sabana";
+    if (r < 0.48) return "corteza_amarilla";
+    if (r < 0.60) return "jacaranda";
+    if (r < 0.72) return "poro";
+    if (r < 0.83) return "higueron";
+    if (r < 0.92) return "palma_real";
+    return "cipres";
+  }
+  if (zoneType === "riparian") {
+    if (r < 0.28) return "higueron";
+    if (r < 0.50) return "guanacaste";
+    if (r < 0.68) return "roble_sabana";
+    if (r < 0.82) return "poro";
+    if (r < 0.92) return "palma_real";
+    return "cipres";
+  }
+  // General neighborhood parks & green pockets
+  if (r < 0.18) return "guanacaste";
+  if (r < 0.35) return "roble_sabana";
+  if (r < 0.50) return "corteza_amarilla";
+  if (r < 0.63) return "jacaranda";
+  if (r < 0.76) return "poro";
+  if (r < 0.87) return "higueron";
+  if (r < 0.95) return "palma_real";
+  return "cipres";
+}
+
+/**
+ * Pure descriptor generator for a single Costa Rican tree instance.
+ * Returns structured arrays of parts (trunk, branches, canopyClumps, umbrellaPads,
+ * blossomClumps, palmFronds, coniferTiers) for fast GPU InstancedMesh batching and unit testing.
+ */
+export function buildNativeTreeParts(tree, rng = () => 0.5) {
+  const spec = COSTA_RICAN_TREE_SPECIES[tree.species] || COSTA_RICAN_TREE_SPECIES.higueron;
+  const s = (tree.scale || 1.0) * 0.94;
+  const cR = Math.cos(tree.rotY || 0);
+  const sR = Math.sin(tree.rotY || 0);
+  const toWorldXZ = (lx, lz) => ({
+    x: tree.x + lx * cR - lz * sR,
+    z: tree.z + lx * sR + lz * cR,
+  });
+
+  const trunkH = 0.34 * s * spec.trunkScale[1];
+  const trunk = {
+    x: tree.x,
+    y: tree.y + trunkH * 0.5,
+    z: tree.z,
+    sx: s * spec.trunkScale[0],
+    sy: s * spec.trunkScale[1],
+    sz: s * spec.trunkScale[2],
+    rotY: tree.rotY || 0,
+    color: spec.barkHex,
+  };
+
+  const shadow = {
+    x: tree.x,
+    y: tree.y + 0.011,
+    z: tree.z,
+    scale: s * spec.shadowScale,
+  };
+
+  const branches = [];
+  const canopyClumps = [];
+  const umbrellaPads = [];
+  const blossomClumps = [];
+  const palmFronds = [];
+  const coniferTiers = [];
+
+  if (spec.silhouette === "umbrella") {
+    // GUANACASTE: Wide majestic flat-topped umbrella crown + 4 visible radiating Y-branches
+    const bCount = 4;
+    for (let b = 0; b < bCount; b++) {
+      const ang = (tree.rotY || 0) + (b / bCount) * Math.PI * 2 + (rng() - 0.5) * 0.25;
+      const bLen = 0.22 * s;
+      const bx = tree.x + Math.cos(ang) * (bLen * 0.38);
+      const bz = tree.z + Math.sin(ang) * (bLen * 0.38);
+      branches.push({
+        x: bx,
+        y: tree.y + trunkH * 0.86,
+        z: bz,
+        sx: 0.022 * s,
+        sy: bLen,
+        sz: 0.022 * s,
+        rotX: 0,
+        rotY: -ang,
+        rotZ: -0.78,
+        color: spec.barkHex,
+      });
+    }
+    // 5 wide overlapping umbrella foliage tiers (shaded lower skirts -> bright sunlit wide crown)
+    const padDefs = [
+      { lx: 0, lz: 0, dy: 0.10, sx: 1.55, sy: 0.52, sz: 1.48, colIdx: 2 },
+      { lx: 0.16, lz: 0.06, dy: 0.04, sx: 1.15, sy: 0.44, sz: 1.10, colIdx: 1 },
+      { lx: -0.15, lz: 0.09, dy: 0.05, sx: 1.18, sy: 0.45, sz: 1.08, colIdx: 1 },
+      { lx: 0.03, lz: -0.16, dy: 0.03, sx: 1.12, sy: 0.43, sz: 1.14, colIdx: 0 },
+      { lx: -0.05, lz: 0.03, dy: 0.145, sx: 0.96, sy: 0.42, sz: 0.92, colIdx: 2 },
+    ];
+    for (let i = 0; i < padDefs.length; i++) {
+      const p = padDefs[i];
+      const pos = toWorldXZ(p.lx * s, p.lz * s);
+      umbrellaPads.push({
+        x: pos.x,
+        y: tree.y + trunkH + p.dy * s,
+        z: pos.z,
+        sx: p.sx * s,
+        sy: p.sy * s,
+        sz: p.sz * s,
+        rotY: (tree.rotY || 0) + i * 0.9,
+        color: spec.foliageHexes[p.colIdx % spec.foliageHexes.length],
+      });
+    }
+  } else if (spec.silhouette === "palm") {
+    // PALMA REAL: Tall ringed trunk + vivid green crownshaft collar + 7 gracefully arching 3D fronds
+    branches.push({
+      x: tree.x,
+      y: tree.y + trunkH + 0.045 * s,
+      z: tree.z,
+      sx: 0.030 * s,
+      sy: 0.11 * s,
+      sz: 0.030 * s,
+      rotX: 0,
+      rotY: tree.rotY || 0,
+      rotZ: 0,
+      color: 0x358c3c,
+    });
+    const frondCount = 7;
+    for (let f = 0; f < frondCount; f++) {
+      const ang = (tree.rotY || 0) + (f / frondCount) * Math.PI * 2 + (rng() - 0.5) * 0.18;
+      const isUpper = f % 2 === 0;
+      palmFronds.push({
+        x: tree.x,
+        y: tree.y + trunkH + (isUpper ? 0.095 : 0.072) * s,
+        z: tree.z,
+        sx: s * (0.95 + rng() * 0.18),
+        sy: s * (isUpper ? 1.05 : 0.90),
+        sz: s * (1.02 + rng() * 0.18),
+        rotX: isUpper ? -0.18 : 0.16,
+        rotY: ang,
+        rotZ: 0,
+        color: spec.foliageHexes[f % spec.foliageHexes.length],
+      });
+    }
+  } else if (spec.silhouette === "conifer") {
+    // CIPRÉS DE MONTAÑA: 4-tier layered evergreen conifer spire with shade-to-sun gradient
+    const tiers = [
+      { dy: 0.62, sx: 1.14, sy: 0.92, colIdx: 0 },
+      { dy: 0.96, sx: 0.94, sy: 0.88, colIdx: 1 },
+      { dy: 1.28, sx: 0.72, sy: 0.84, colIdx: 1 },
+      { dy: 1.56, sx: 0.48, sy: 0.78, colIdx: 2 },
+    ];
+    for (let t = 0; t < tiers.length; t++) {
+      const ti = tiers[t];
+      coniferTiers.push({
+        x: tree.x,
+        y: tree.y + trunkH * ti.dy,
+        z: tree.z,
+        sx: s * ti.sx,
+        sy: s * ti.sy,
+        sz: s * ti.sx,
+        rotY: (tree.rotY || 0) + t * 0.45,
+        color: spec.foliageHexes[ti.colIdx % spec.foliageHexes.length],
+      });
+    }
+  } else if (spec.silhouette === "dense_rainforest") {
+    // HIGUERÓN / CEIBA: Thick buttressed trunk, 3 gnarled limbs & 6 layered sculptural foliage puffs
+    for (let b = 0; b < 3; b++) {
+      const ang = (tree.rotY || 0) + (b / 3) * Math.PI * 2 + 0.35;
+      const bLen = 0.17 * s;
+      branches.push({
+        x: tree.x + Math.cos(ang) * (bLen * 0.35),
+        y: tree.y + trunkH * 0.84,
+        z: tree.z + Math.sin(ang) * (bLen * 0.35),
+        sx: 0.024 * s,
+        sy: bLen,
+        sz: 0.024 * s,
+        rotX: 0,
+        rotY: -ang,
+        rotZ: -0.62,
+        color: spec.barkHex,
+      });
+    }
+    const puffs = [
+      { lx: 0, lz: 0, dy: 0.12, sx: 1.32, sy: 0.88, sz: 1.28, colIdx: 1 },
+      { lx: 0.12, lz: 0.05, dy: 0.04, sx: 1.02, sy: 0.76, sz: 0.98, colIdx: 0 },
+      { lx: -0.11, lz: 0.08, dy: 0.05, sx: 1.04, sy: 0.78, sz: 1.02, colIdx: 1 },
+      { lx: -0.04, lz: -0.12, dy: 0.03, sx: 0.98, sy: 0.74, sz: 1.02, colIdx: 0 },
+      { lx: 0.08, lz: -0.09, dy: 0.08, sx: 0.92, sy: 0.76, sz: 0.90, colIdx: 2 },
+      { lx: -0.02, lz: 0.02, dy: 0.18, sx: 0.88, sy: 0.72, sz: 0.86, colIdx: 2 },
+    ];
+    for (let i = 0; i < puffs.length; i++) {
+      const p = puffs[i];
+      const pos = toWorldXZ(p.lx * s, p.lz * s);
+      canopyClumps.push({
+        x: pos.x,
+        y: tree.y + trunkH + p.dy * s,
+        z: pos.z,
+        sx: p.sx * s,
+        sy: p.sy * s,
+        sz: p.sz * s,
+        rotY: (tree.rotY || 0) + i * 1.1,
+        color: spec.foliageHexes[p.colIdx % spec.foliageHexes.length],
+      });
+    }
+  } else {
+    // FLOWERING BROADLEAF (Roble de Sabana, Corteza Amarilla, Jacaranda, Poró)
+    // 3 visible forked limbs + 3 lush green under-foliage puffs + 4 sculpted vibrant blossom clouds
+    for (let b = 0; b < 3; b++) {
+      const ang = (tree.rotY || 0) + (b / 3) * Math.PI * 2 + 0.2;
+      const bLen = 0.15 * s;
+      branches.push({
+        x: tree.x + Math.cos(ang) * (bLen * 0.34),
+        y: tree.y + trunkH * 0.85,
+        z: tree.z + Math.sin(ang) * (bLen * 0.34),
+        sx: 0.017 * s,
+        sy: bLen,
+        sz: 0.017 * s,
+        rotX: 0,
+        rotY: -ang,
+        rotZ: -0.58,
+        color: spec.barkHex,
+      });
+    }
+    const baseClumps = [
+      { lx: 0, lz: 0, dy: 0.045, sx: 1.06, sy: 0.72, sz: 1.04, colIdx: 0 },
+      { lx: 0.09, lz: 0.04, dy: 0.02, sx: 0.84, sy: 0.66, sz: 0.82, colIdx: 0 },
+      { lx: -0.08, lz: -0.05, dy: 0.03, sx: 0.88, sy: 0.68, sz: 0.86, colIdx: 1 },
+    ];
+    for (let i = 0; i < baseClumps.length; i++) {
+      const p = baseClumps[i];
+      const pos = toWorldXZ(p.lx * s, p.lz * s);
+      canopyClumps.push({
+        x: pos.x,
+        y: tree.y + trunkH + p.dy * s,
+        z: pos.z,
+        sx: p.sx * s,
+        sy: p.sy * s,
+        sz: p.sz * s,
+        rotY: (tree.rotY || 0) + i * 1.2,
+        color: spec.foliageHexes[p.colIdx % spec.foliageHexes.length],
+      });
+    }
+    const isFullBloom = tree.species === "corteza_amarilla" || tree.species === "roble_sabana" || tree.species === "jacaranda";
+    const bloomDefs = [
+      { lx: 0.01, lz: 0.01, dy: 0.14, sx: isFullBloom ? 1.18 : 1.02, sy: 0.74, sz: isFullBloom ? 1.14 : 1.00, colIdx: 0 },
+      { lx: 0.10, lz: -0.04, dy: 0.085, sx: isFullBloom ? 0.96 : 0.84, sy: 0.64, sz: isFullBloom ? 0.94 : 0.82, colIdx: 1 },
+      { lx: -0.09, lz: 0.06, dy: 0.095, sx: isFullBloom ? 0.98 : 0.86, sy: 0.66, sz: isFullBloom ? 0.95 : 0.84, colIdx: 2 },
+      { lx: -0.03, lz: -0.09, dy: 0.075, sx: isFullBloom ? 0.88 : 0.78, sy: 0.60, sz: isFullBloom ? 0.88 : 0.76, colIdx: 1 },
+    ];
+    for (let i = 0; i < bloomDefs.length; i++) {
+      const b = bloomDefs[i];
+      const pos = toWorldXZ(b.lx * s, b.lz * s);
+      const hex = spec.blossomHexes[b.colIdx % spec.blossomHexes.length] || spec.foliageHexes[0];
+      blossomClumps.push({
+        x: pos.x,
+        y: tree.y + trunkH + b.dy * s,
+        z: pos.z,
+        sx: b.sx * s,
+        sy: b.sy * s,
+        sz: b.sz * s,
+        rotY: (tree.rotY || 0) + i * 1.35,
+        color: hex,
+      });
+    }
+  }
+
+  return {
+    trunk,
+    shadow,
+    branches,
+    canopyClumps,
+    umbrellaPads,
+    blossomClumps,
+    palmFronds,
+    coniferTiers,
+  };
+}
+
+// =========================================================================
+// PROCEDURAL BOTANICAL TEXTURES & SCULPTED GEOMETRIES
+// =========================================================================
+let _leafMapsCache = null;
+export function getLeafClusterMaps() {
+  if (_leafMapsCache) return _leafMapsCache;
+  if (typeof document === "undefined") return { map: null, bumpMap: null };
+
+  const size = 128;
+  const colCanvas = document.createElement("canvas");
+  colCanvas.width = size;
+  colCanvas.height = size;
+  const cCtx = colCanvas.getContext("2d");
+
+  const bmpCanvas = document.createElement("canvas");
+  bmpCanvas.width = size;
+  bmpCanvas.height = size;
+  const bCtx = bmpCanvas.getContext("2d");
+
+  // Bright neutral base so per-instance botanical colors stay true & vivid
+  cCtx.fillStyle = "#e6ece4";
+  cCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = "#808080";
+  bCtx.fillRect(0, 0, size, size);
+
+  const rng = createSeededRng(50923);
+  for (let i = 0; i < 190; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const rx = 4 + rng() * 6.5;
+    const ry = 2.5 + rng() * 3.8;
+    const rot = rng() * Math.PI * 2;
+    const bright = rng();
+
+    // Tile across edges seamlessly
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const px = x + ox;
+        const py = y + oy;
+        if (px < -12 || px > size + 12 || py < -12 || py > size + 12) continue;
+
+        cCtx.save();
+        cCtx.translate(px, py);
+        cCtx.rotate(rot);
+        cCtx.beginPath();
+        cCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        cCtx.fillStyle =
+          bright > 0.62
+            ? "rgba(255, 255, 255, 0.24)"
+            : bright < 0.32
+              ? "rgba(18, 32, 20, 0.22)"
+              : "rgba(218, 228, 214, 0.16)";
+        cCtx.fill();
+        cCtx.restore();
+
+        bCtx.save();
+        bCtx.translate(px, py);
+        bCtx.rotate(rot);
+        bCtx.beginPath();
+        bCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        bCtx.fillStyle = bright > 0.5 ? "rgba(235,235,235,0.45)" : "rgba(45,45,45,0.42)";
+        bCtx.fill();
+        bCtx.restore();
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(colCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 2);
+
+  const bumpMap = new THREE.CanvasTexture(bmpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(2, 2);
+
+  _leafMapsCache = { map, bumpMap };
+  return _leafMapsCache;
+}
+
+// Tapered trunk with flared organic root buttresses at base
+export function createFlaredTrunkGeometry() {
+  const geo = new THREE.CylinderGeometry(0.019, 0.044, 0.34, 8, 3);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Subtle organic root buttress flare near ground (y < -0.10)
+    if (y < -0.09) {
+      const ang = Math.atan2(z, x);
+      const flare = 1.0 + Math.max(0, (-0.09 - y) / 0.08) * (0.28 + 0.14 * Math.cos(ang * 4));
+      pos.setX(i, x * flare);
+      pos.setZ(i, z * flare);
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Sculpted tufted tropical canopy clump (not a geometric soccer ball!)
+export function createOrganicCanopyGeometry(radius = 0.145) {
+  const geo = new THREE.IcosahedronGeometry(radius, 1);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    const nx = x / len;
+    const ny = y / len;
+    const nz = z / len;
+    const lobe = 1.0 + 0.13 * Math.sin(nx * 5.2 + nz * 3.7) * Math.cos(ny * 4.4);
+    const flatBottom = ny < -0.25 ? 0.78 : 1.0;
+    pos.setXYZ(i, x * lobe, y * lobe * flatBottom, z * lobe);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Wide flat-topped scalloped umbrella dome for Costa Rica's National Tree (Guanacaste)
+export function createUmbrellaCanopyGeometry() {
+  const geo = new THREE.IcosahedronGeometry(0.165, 1);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ang = Math.atan2(z, x);
+    const radial = Math.hypot(x, z);
+    const scallop = 1.0 + 0.10 * Math.sin(ang * 5.0 + 0.4) + 0.06 * Math.cos(ang * 3.0);
+    // Broad arched upper crown, gently flattened underside
+    const ny = y < 0 ? y * 0.42 : y * 0.85;
+    pos.setXYZ(i, x * scallop, ny + radial * 0.05, z * scallop);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Gracefully arching 3D feathered palm frond radiating from the crownshaft (+Z outward)
+export function createPalmFrondGeometry() {
+  const segs = 6;
+  const length = 0.34;
+  const maxHalfW = 0.072;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = t * length;
+    // Graceful upward lift near crownshaft, arching droop toward tip
+    const y = Math.sin(t * Math.PI * 0.86) * 0.075 - t * t * 0.095;
+    // Leaf blade widens quickly then tapers to a sharp tropical tip
+    const halfW = Math.sin(Math.pow(t, 0.72) * Math.PI) * maxHalfW;
+    const droopEdge = -halfW * 0.36;
+
+    // 3 vertices per cross-section: left leaflet tip, central rachis rib, right leaflet tip (V-shaped 3D frond!)
+    positions.push(-halfW, y + droopEdge, z);
+    positions.push(0, y + 0.008 * (1 - t), z);
+    positions.push(halfW, y + droopEdge, z);
+
+    uvs.push(0, t, 0.5, t, 1, t);
+
+    if (i < segs) {
+      const row = i * 3;
+      const next = (i + 1) * 3;
+      // Left half
+      indices.push(row, next, row + 1);
+      indices.push(row + 1, next, next + 1);
+      // Right half
+      indices.push(row + 1, next + 1, row + 2);
+      indices.push(row + 2, next + 1, next + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Helper to create a standalone hero Costa Rican tree THREE.Group (e.g. for Parque Okayama's koi pond showcase)
+ * using the exact same detailed multi-part botanical geometry & materials.
+ */
+export function createHeroNativeTree(speciesId, scale = 1.0, rotY = 0) {
+  const rng = createSeededRng(Math.floor(Math.abs(rotY * 1000) + scale * 317));
+  const parts = buildNativeTreeParts({ x: 0, y: 0, z: 0, species: speciesId, scale, rotY }, rng);
+  const group = new THREE.Group();
+  const barkMaps = getBarkMaps();
+  const leafMaps = getLeafClusterMaps();
+
+  const trunkGeo = createFlaredTrunkGeometry();
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: parts.trunk.color,
+    map: barkMaps.map || null,
+    bumpMap: barkMaps.bumpMap || null,
+    bumpScale: 0.015,
+    roughness: 0.92,
+  });
+  const trunkMesh = new THREE.Mesh(trunkGeo, trunkMat);
+  trunkMesh.position.set(parts.trunk.x, parts.trunk.y, parts.trunk.z);
+  trunkMesh.rotation.y = parts.trunk.rotY;
+  trunkMesh.scale.set(parts.trunk.sx, parts.trunk.sy, parts.trunk.sz);
+  trunkMesh.castShadow = true;
+  group.add(trunkMesh);
+
+  if (parts.branches.length > 0) {
+    const bGeo = new THREE.CylinderGeometry(0.45, 0.85, 1, 6);
+    parts.branches.forEach((b) => {
+      const m = new THREE.Mesh(
+        bGeo,
+        new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.88 })
+      );
+      m.position.set(b.x, b.y, b.z);
+      m.rotation.set(b.rotX || 0, b.rotY || 0, b.rotZ || 0);
+      m.scale.set(b.sx, b.sy, b.sz);
+      m.castShadow = true;
+      group.add(m);
+    });
+  }
+
+  const addFoliageList = (list, geo, roughness = 0.82, doubleSide = false) => {
+    list.forEach((p) => {
+      const mat = new THREE.MeshStandardMaterial({
+        color: p.color,
+        map: leafMaps.map || null,
+        bumpMap: leafMaps.bumpMap || null,
+        bumpScale: 0.010,
+        roughness,
+        metalness: 0.02,
+        envMapIntensity: 0.16,
+        side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(p.x, p.y, p.z);
+      m.rotation.set(p.rotX || 0, p.rotY || 0, p.rotZ || 0);
+      m.scale.set(p.sx, p.sy, p.sz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      group.add(m);
+    });
+  };
+
+  if (parts.canopyClumps.length > 0) addFoliageList(parts.canopyClumps, createOrganicCanopyGeometry(0.145), 0.84);
+  if (parts.umbrellaPads.length > 0) addFoliageList(parts.umbrellaPads, createUmbrellaCanopyGeometry(), 0.84);
+  if (parts.blossomClumps.length > 0) addFoliageList(parts.blossomClumps, createOrganicCanopyGeometry(0.118), 0.76);
+  if (parts.palmFronds.length > 0) addFoliageList(parts.palmFronds, createPalmFrondGeometry(), 0.78, true);
+  if (parts.coniferTiers.length > 0) addFoliageList(parts.coniferTiers, new THREE.ConeGeometry(0.118, 0.24, 8), 0.88);
+
+  return group;
+}
+
+/**
+ * Populates detailed native Costa Rican trees across:
+ * 1) Parque El Bosque (curated anchor Guanacastes + colorful blooms + Palmas Reales)
+ * 2) Parque Okayama & surrounding east-side park lawns
+ * 3) ALL auto-detected neighborhood parks & green pockets across the 700m map
+ * 4) Boulevard Calle 39 median & Río Tiribí / Quebrada Méndez lush riparian corridor
+ */
+export function buildCostaRicanArboretum({
+  scene,
+  mapCenter,
+  mapRadius,
+  obstacleGrid,
+  roadGrid,
+  recoveredLotGrid = null,
+  extractedTreeSpots = [],
+  worldToNavGrid,
+  getWalkableGroundY,
+  isInAnyPark,
+  isNearRoad,
+  okayamaCenter = null,
+  fountainCenter = { x: -2.95, z: -2.85 },
+  applyWindFn = null,
+}) {
+  const rng = createSeededRng(77105);
+  const trees = [];
+
+  const isRoadCellAt = (x, z) => {
+    const { gx, gz } = worldToNavGrid(x, z);
+    if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return false;
+    return roadGrid[gz * NAV_RES + gx] === 1;
+  };
+
+  const isBlvdCrossStreet = (bx, wz) => {
+    for (const dz of [-0.24, 0, 0.24]) {
+      if (isRoadCellAt(bx + 1.05, wz + dz) || isRoadCellAt(bx - 1.05, wz + dz)) return true;
+    }
+    return false;
+  };
+
+  const isTooCloseToExisting = (x, z, minDist = 0.56) => {
+    for (let i = 0; i < trees.length; i++) {
+      const dx = trees[i].x - x;
+      const dz = trees[i].z - z;
+      if (dx * dx + dz * dz < minDist * minDist) return true;
+    }
+    return false;
+  };
+
+  const isParkLandmarkClear = (x, z) => {
+    if (isNearRoad(x, z, 0.24)) return false;
+    if (Math.abs(x - getBoulevardCenterX(z)) < 0.94) return false;
+    if (isInMiniPlanche(x, z, 0.36)) return false;
+    if (isInNorthernPlayground(x, z, 0.28)) return false;
+    // Keep Parque El Bosque and Parque Arpoza walkways / play court clear of trees
+    if (isPointOnParkWalkway(x, z, 0.16)) return false;
+    if (isPointOnArpozaWalkway(x, z, 0.16)) return false;
+    // Keep central circular lawn clearing open for scouts
+    if (Math.hypot(x - -2.19, z - -1.25) < 1.02) return false;
+    // Keep Central Park campfire base clear
+    if (Math.hypot(x - -2.2, z - -1.2) < 0.85) return false;
+    // Keep Parque Okayama's smaller Koi Pond, red bridge & Torii gate clear
+    if (okayamaCenter && Math.hypot(x - okayamaCenter.x, z - okayamaCenter.z) < 0.85) return false;
+    return true;
+  };
+
+  // 1) Curated Tall & Lush Hero Native Costa Rican Showcase Trees inside Parque El Bosque
+  const elBosqueHeroSpots = [
+    { x: -5.15, z: -4.85, species: "guanacaste", scale: 1.72 },
+    { x: -1.45, z: -4.45, species: "corteza_amarilla", scale: 1.54 },
+    { x: -3.72, z: -4.92, species: "higueron", scale: 1.66 },
+    { x: -5.65, z: -1.35, species: "jacaranda", scale: 1.52 },
+    { x: -1.42, z: 0.48, species: "guanacaste", scale: 1.74 },
+    { x: -4.15, z: -4.10, species: "palma_real", scale: 1.58 },
+    { x: -1.68, z: -3.55, species: "palma_real", scale: 1.52 },
+    { x: -1.45, z: -2.05, species: "corteza_amarilla", scale: 1.48 },
+    { x: -5.35, z: -2.45, species: "higueron", scale: 1.62 },
+    { x: -2.85, z: 0.58, species: "jacaranda", scale: 1.52 },
+    { x: -3.85, z: 0.35, species: "roble_sabana", scale: 1.50 },
+    { x: -4.85, z: 0.25, species: "guanacaste", scale: 1.68 },
+    { x: -0.75, z: -3.25, species: "roble_sabana", scale: 1.52 },
+    { x: -5.45, z: -3.75, species: "poro", scale: 1.50 },
+  ];
+  elBosqueHeroSpots.forEach((spot) => {
+    if (!isInCentralPark(spot.x, spot.z) || !isParkLandmarkClear(spot.x, spot.z)) return;
+    if (isTooCloseToExisting(spot.x, spot.z, 0.68)) return;
+    trees.push({
+      x: spot.x,
+      y: getWalkableGroundY(spot.x, spot.z),
+      z: spot.z,
+      species: spot.species,
+      scale: spot.scale,
+      rotY: rng() * Math.PI * 2,
+    });
+  });
+
+  // 2) Curated Native Costa Rican Grove framing Parque Okayama's outer park lawn (all around the Japanese garden!)
+  if (okayamaCenter) {
+    const okayamaRingSpecies = [
+      "roble_sabana",
+      "corteza_amarilla",
+      "palma_real",
+      "jacaranda",
+      "guanacaste",
+      "roble_sabana",
+      "higueron",
+      "poro",
+      "palma_real",
+      "corteza_amarilla",
+    ];
+    for (let i = 0; i < okayamaRingSpecies.length; i++) {
+      const ang = (i / okayamaRingSpecies.length) * Math.PI * 2 + 0.18;
+      const rad = 1.55 + (i % 2) * 0.52;
+      const ox = okayamaCenter.x + Math.cos(ang) * rad;
+      const oz = okayamaCenter.z + Math.sin(ang) * rad;
+      if (!isInAnyPark(ox, oz) || !isParkLandmarkClear(ox, oz)) continue;
+      if (isTooCloseToExisting(ox, oz, 0.72)) continue;
+      trees.push({
+        x: ox,
+        y: getWalkableGroundY(ox, oz),
+        z: oz,
+        species: okayamaRingSpecies[i],
+        scale: 1.05 + rng() * 0.30,
+        rotY: rng() * Math.PI * 2,
+      });
+    }
+  }
+
+  // 2b) Curated native Costa Rican showcase trees in Parque Arpoza, Parque El Bosque 3, Av. 66B pocket & West pockets
+  const neighborhoodParkShowcase = [
+    { x: -4.45, z: -13.65, species: "guanacaste", scale: 1.24, check: isInArpozaPark },
+    { x: -2.05, z: -13.85, species: "corteza_amarilla", scale: 1.12, check: isInArpozaPark },
+    { x: -1.95, z: -14.92, species: "roble_sabana", scale: 1.08, check: isInArpozaPark },
+    { x: -4.25, z: -14.20, species: "palma_real", scale: 1.10, check: isInArpozaPark },
+    { x: 10.45, z: -4.80, species: "roble_sabana", scale: 1.06, check: isInBosqueTresPark },
+    { x: 9.88, z: -3.72, species: "higueron", scale: 1.04, check: isInBosqueTresPark },
+    { x: 10.36, z: 7.42, species: "corteza_amarilla", scale: 0.84, check: isInAv66bPocketPark },
+    { x: -12.88, z: -8.35, species: "roble_sabana", scale: 0.98, check: isInWestPocketParks },
+    { x: -12.55, z: -4.92, species: "jacaranda", scale: 0.94, check: isInWestPocketParks },
+    { x: -15.10, z: 6.45, species: "guanacaste", scale: 1.08, check: isInWestPocketParks },
+  ];
+  for (const spot of neighborhoodParkShowcase) {
+    if (!spot.check(spot.x, spot.z) || !isParkLandmarkClear(spot.x, spot.z)) continue;
+    if (isTooCloseToExisting(spot.x, spot.z, 0.62)) continue;
+    trees.push({
+      x: spot.x,
+      y: getWalkableGroundY(spot.x, spot.z),
+      z: spot.z,
+      species: spot.species,
+      scale: spot.scale,
+      rotY: rng() * Math.PI * 2,
+    });
+  }
+
+  // 3) Boulevard Calle 39: Discrete slightly-narrower rounded-capsule grass median islands with yellow curbs
+  // broken cleanly at every cross-street intersection (matching real Google Street View C. 39!)
+  const blvdMedianSegments = computeBoulevardMedianSegments(isBlvdCrossStreet, {
+    startZ: -17.2,
+    endZ: BOULEVARD_END_Z - 0.56,
+    step: 0.08,
+    gapPad: 0.44,
+    minLen: 0.52,
+  });
+
+  const buildCurvedCapsuleGeo = (zStart, zEnd, halfW, height, bevel = false) => {
+    const pts = sampleBoulevardMedianCapsulePoints(zStart, zEnd, halfW, 16);
+    const shape = new THREE.Shape();
+    // Shape lives in (x, -z) because rotateX(-PI/2) maps (x, y, z_ext) -> (x, z_ext, -y)
+    shape.moveTo(pts[0].x, -pts[0].z);
+    for (let i = 1; i < pts.length; i++) {
+      shape.lineTo(pts[i].x, -pts[i].z);
+    }
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: height,
+      bevelEnabled: bevel,
+      bevelThickness: bevel ? 0.005 : 0,
+      bevelSize: bevel ? 0.003 : 0,
+      bevelSegments: bevel ? 2 : 0,
+      curveSegments: 16,
+    });
+    geo.rotateX(-Math.PI / 2);
+    return geo;
+  };
+
+  const blvdMedianGroup = new THREE.Group();
+  blvdMedianGroup.name = "boulevardMedianIslands";
+  const blvdYellowCurbMat = new THREE.MeshStandardMaterial({
+    color: 0xe3b62d,
+    roughness: 0.64,
+    metalness: 0.04,
+    envMapIntensity: 0.14,
+  });
+  const blvdGrassTopMat = new THREE.MeshStandardMaterial({
+    color: 0x34782e,
+    roughness: 0.94,
+    metalness: 0.01,
+    envMapIntensity: 0.12,
+  });
+  const blvdBaseRoadY = 1.122;
+
+  const curbRimW = 0.018;
+  blvdMedianSegments.forEach((seg) => {
+    // Inset straight body endpoints by halfW so the outward semicircular caps finish exactly at [zStart, zEnd]
+    const bodyStart = seg.zStart + BOULEVARD_MEDIAN_HALF_WIDTH;
+    const bodyEnd = seg.zEnd - BOULEVARD_MEDIAN_HALF_WIDTH;
+    if (bodyEnd - bodyStart < 0.12) return;
+    const baseY = Math.min(getWalkableGroundY(seg.cx, seg.zMid), blvdBaseRoadY + 0.012);
+
+    const curbMesh = new THREE.Mesh(
+      buildCurvedCapsuleGeo(bodyStart, bodyEnd, BOULEVARD_MEDIAN_HALF_WIDTH, 0.036, true),
+      blvdYellowCurbMat
+    );
+    curbMesh.position.y = baseY - 0.008;
+    curbMesh.receiveShadow = true;
+    curbMesh.castShadow = true;
+    blvdMedianGroup.add(curbMesh);
+
+    // Concentric grass interior hugs the exact same centerlines [bodyStart, bodyEnd] with radius (halfW - curbRimW)
+    const grassMesh = new THREE.Mesh(
+      buildCurvedCapsuleGeo(
+        bodyStart,
+        bodyEnd,
+        Math.max(0.032, BOULEVARD_MEDIAN_HALF_WIDTH - curbRimW),
+        0.044,
+        false
+      ),
+      blvdGrassTopMat
+    );
+    grassMesh.position.y = baseY - 0.006;
+    grassMesh.receiveShadow = true;
+    blvdMedianGroup.add(grassMesh);
+
+    // Populate each real median island with centered native trees (never overhanging intersections!)
+    const segLen = bodyEnd - bodyStart;
+    if (segLen >= 0.46) {
+      const treeSpacing = 1.56;
+      const treeMargin = Math.min(0.32, segLen * 0.35);
+      const usable = Math.max(0, segLen - treeMargin * 2);
+      const count = usable < 0.1 ? 1 : Math.floor(usable / treeSpacing) + 1;
+      for (let t = 0; t < count; t++) {
+        const tz =
+          count === 1
+            ? (bodyStart + bodyEnd) * 0.5
+            : THREE.MathUtils.lerp(bodyStart + treeMargin, bodyEnd - treeMargin, t / (count - 1));
+        const tx = getBoulevardCenterX(tz);
+        if (Math.hypot(tx - mapCenter.x, tz - mapCenter.z) > mapRadius * 0.88) continue;
+        if (isTooCloseToExisting(tx, tz, 0.72)) continue;
+        const tBaseY = Math.min(getWalkableGroundY(tx, tz), 1.155);
+        trees.push({
+          x: tx,
+          y: tBaseY,
+          z: tz,
+          species: pickNativeCostaRicanSpecies(rng, "boulevard"),
+          scale: 1.02 + rng() * 0.22,
+          rotY: rng() * Math.PI * 2,
+        });
+      }
+    }
+  });
+
+  // 3a) Parque del Grafitti (east of Iglesia El Bosque) now has its own curated high-canopy shade trees in parqueDelGrafitti.js
+
+  // 3b) Repopulate 100% of stripped old blocky GLB tree spots across Parque El Bosque, other parks & open corner lots
+  // using our sculpted native Costa Rican species (preserving real Google Maps forest density!)
+  const MAX_TREES = 410;
+  for (let i = 0; i < extractedTreeSpots.length && trees.length < MAX_TREES; i++) {
+    const spot = extractedTreeSpots[i];
+    if (!spot || spot.onBlvd) continue;
+    if (isInChurchMiniPark(spot.x, spot.z, 0.14)) continue;
+    if (
+      isInTiribiWater(spot.x, spot.z, 0.25) ||
+      isInScoutRiverAccessTrail(spot.x, spot.z, 0.15) ||
+      isInBulevarEndLandmark(spot.x, spot.z, 0.08) ||
+      isInPeriSanAntonio(spot.x, spot.z, 0.12)
+    ) continue;
+    if (Math.abs(spot.x - getBoulevardCenterX(spot.z)) < 0.96) continue;
+    if (Math.hypot(spot.x - mapCenter.x, spot.z - mapCenter.z) > mapRadius * 0.90) continue;
+    if (isNearRoad(spot.x, spot.z, 0.24)) continue;
+
+    const inPark = isInAnyPark(spot.x, spot.z) || spot.inPark;
+    if (inPark) {
+      if (!isParkLandmarkClear(spot.x, spot.z)) continue;
+      if (isTooCloseToExisting(spot.x, spot.z, 0.64)) continue;
+      const inCentral = isInCentralPark(spot.x, spot.z);
+      const nearOkayama = okayamaCenter && Math.hypot(spot.x - okayamaCenter.x, spot.z - okayamaCenter.z) < 4.5;
+      const zoneType = inCentral ? "central_park" : nearOkayama ? "okayama" : "park";
+      const species = pickNativeCostaRicanSpecies(rng, zoneType);
+      const centralScale =
+        species === "guanacaste" || species === "higueron"
+          ? 1.44 + rng() * 0.34
+          : 1.30 + rng() * 0.36;
+      trees.push({
+        x: spot.x,
+        y: getWalkableGroundY(spot.x, spot.z),
+        z: spot.z,
+        species,
+        scale: inCentral ? centralScale : species === "guanacaste" ? 1.16 + rng() * 0.28 : 0.96 + rng() * 0.36,
+        rotY: rng() * Math.PI * 2,
+      });
+    } else {
+      // Open neighborhood green lot or recovered corner plaza (strictly off buildings, roads & reserved Church lot)
+      if (isInChurchLot(spot.x, spot.z, 0.25)) continue;
+      const { gx, gz } = worldToNavGrid(spot.x, spot.z);
+      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
+      const idx = gz * NAV_RES + gx;
+      if (obstacleGrid[idx] === 1 || roadGrid[idx] === 1) continue;
+      if (isTooCloseToExisting(spot.x, spot.z, 0.78)) continue;
+      const species = pickNativeCostaRicanSpecies(rng, "park");
+      trees.push({
+        x: spot.x,
+        y: getWalkableGroundY(spot.x, spot.z),
+        z: spot.z,
+        species,
+        scale: 0.98 + rng() * 0.30,
+        rotY: rng() * Math.PI * 2,
+      });
+    }
+  }
+
+  // 4) Dense diverse tall native Costa Rican trees across Parque El Bosque, Parque Okayama & EVERY auto-detected park!
+  const step = 0.88;
+  const maxR = mapRadius * 0.89;
+  for (let wx = mapCenter.x - maxR; wx <= mapCenter.x + maxR && trees.length < MAX_TREES; wx += step) {
+    for (let wz = mapCenter.z - maxR; wz <= mapCenter.z + maxR && trees.length < MAX_TREES; wz += step) {
+      const jx = wx + (rng() - 0.5) * 0.48;
+      const jz = wz + (rng() - 0.5) * 0.48;
+      if (Math.hypot(jx - mapCenter.x, jz - mapCenter.z) > maxR) continue;
+      if (!isInAnyPark(jx, jz)) continue;
+      if (isInChurchMiniPark(jx, jz, 0.14)) continue;
+      if (
+        isInTiribiWater(jx, jz, 0.25) ||
+        isInScoutRiverAccessTrail(jx, jz, 0.15) ||
+        isInBulevarEndLandmark(jx, jz, 0.08) ||
+        isInPeriSanAntonio(jx, jz, 0.12)
+      ) continue;
+      if (!isParkLandmarkClear(jx, jz)) continue;
+
+      const inCentral = isInCentralPark(jx, jz);
+      const nearOkayama = okayamaCenter && Math.hypot(jx - okayamaCenter.x, jz - okayamaCenter.z) < 4.5;
+      const zoneType = inCentral ? "central_park" : nearOkayama ? "okayama" : "park";
+
+      const keepChance = inCentral ? 0.68 : 0.68;
+      if (rng() > keepChance) continue;
+      if (isTooCloseToExisting(jx, jz, inCentral ? 0.66 : 0.68)) continue;
+
+      const species = pickNativeCostaRicanSpecies(rng, zoneType);
+      const baseScale = inCentral
+        ? species === "guanacaste" || species === "higueron"
+          ? 1.46 + rng() * 0.32
+          : 1.28 + rng() * 0.38
+        : species === "guanacaste"
+          ? 1.18 + rng() * 0.28
+          : 0.94 + rng() * 0.40;
+      trees.push({
+        x: jx,
+        y: getWalkableGroundY(jx, jz),
+        z: jz,
+        species,
+        scale: baseScale,
+        rotY: rng() * Math.PI * 2,
+      });
+    }
+  }
+
+  // 5) Lush riparian native forest corridor along Río Tiribí / Quebrada Méndez & outer green rim
+  const rimStep = 1.24;
+  for (let wx = mapCenter.x - mapRadius * 0.94; wx <= mapCenter.x + mapRadius * 0.94 && trees.length < MAX_TREES; wx += rimStep) {
+    for (let wz = mapCenter.z - mapRadius * 0.94; wz <= mapCenter.z + mapRadius * 0.94 && trees.length < MAX_TREES; wz += rimStep) {
+      const jx = wx + (rng() - 0.5) * 0.66;
+      const jz = wz + (rng() - 0.5) * 0.66;
+      const dist = Math.hypot(jx - mapCenter.x, jz - mapCenter.z);
+      if (dist < mapRadius * 0.80 || dist > mapRadius * 0.94) continue;
+      if (isInAnyPark(jx, jz) || isNearRoad(jx, jz, 0.34)) continue;
+      if (
+        isInTiribiWater(jx, jz, 0.25) ||
+        isInScoutRiverAccessTrail(jx, jz, 0.15) ||
+        isInBulevarEndLandmark(jx, jz, 0.08) ||
+        isInPeriSanAntonio(jx, jz, 0.12)
+      ) continue;
+
+      const { gx, gz } = worldToNavGrid(jx, jz);
+      if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
+      const idx = gz * NAV_RES + gx;
+      if (obstacleGrid[idx] === 1 || roadGrid[idx] === 1) continue;
+
+      const isRiverSide = jz > mapCenter.z + 2.0 || jx < mapCenter.x - 4.0;
+      if (rng() > (isRiverSide ? 0.64 : 0.30)) continue;
+      if (isTooCloseToExisting(jx, jz, 0.70)) continue;
+
+      trees.push({
+        x: jx,
+        y: getWalkableGroundY(jx, jz),
+        z: jz,
+        species: pickNativeCostaRicanSpecies(rng, "riparian"),
+        scale: 0.96 + rng() * 0.44,
+        rotY: rng() * Math.PI * 2,
+      });
+    }
+  }
+
+  if (trees.length === 0) {
+    return { trees: [], meshes: [] };
+  }
+
+  // Collect all composite parts across every tree for ultra-fast GPU instanced rendering
+  const allTrunks = [];
+  const allShadows = [];
+  const allBranches = [];
+  const allCanopy = [];
+  const allUmbrellas = [];
+  const allBlossoms = [];
+  const allPalmFronds = [];
+  const allConifers = [];
+
+  for (let i = 0; i < trees.length; i++) {
+    const parts = buildNativeTreeParts(trees[i], rng);
+    allTrunks.push(parts.trunk);
+    allShadows.push(parts.shadow);
+    for (let k = 0; k < parts.branches.length; k++) allBranches.push(parts.branches[k]);
+    for (let k = 0; k < parts.canopyClumps.length; k++) allCanopy.push(parts.canopyClumps[k]);
+    for (let k = 0; k < parts.umbrellaPads.length; k++) allUmbrellas.push(parts.umbrellaPads[k]);
+    for (let k = 0; k < parts.blossomClumps.length; k++) allBlossoms.push(parts.blossomClumps[k]);
+    for (let k = 0; k < parts.palmFronds.length; k++) allPalmFronds.push(parts.palmFronds[k]);
+    for (let k = 0; k < parts.coniferTiers.length; k++) allConifers.push(parts.coniferTiers[k]);
+  }
+
+  const barkMaps = getBarkMaps();
+  const leafMaps = getLeafClusterMaps();
+  const shadowTex = getSoftContactShadowTexture();
+  const dummy = new THREE.Object3D();
+  dummy.rotation.order = "YXZ";
+  const cTmp = new THREE.Color();
+
+  function bakeInstanced(list, geo, mat, castShadow = true, receiveShadow = true) {
+    if (!list.length) return null;
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.rotation.set(it.rotX || 0, it.rotY || 0, it.rotZ || 0);
+      dummy.scale.set(it.sx, it.sy, it.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      if (typeof it.color === "number") {
+        cTmp.setHex(it.color);
+        mesh.setColorAt(i, cTmp);
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    return mesh;
+  }
+
+  // 1) Ground contact shadows scaled per species canopy footprint
+  const shadowGeo = new THREE.PlaneGeometry(0.46, 0.46).rotateX(-Math.PI * 0.5);
+  const shadowMat = shadowTex
+    ? new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.44, depthWrite: false })
+    : new THREE.MeshBasicMaterial({ color: 0x0b1610, transparent: true, opacity: 0.2, depthWrite: false });
+  const treeShadowMesh = new THREE.InstancedMesh(shadowGeo, shadowMat, allShadows.length);
+  treeShadowMesh.renderOrder = 1;
+  for (let i = 0; i < allShadows.length; i++) {
+    const sh = allShadows[i];
+    dummy.position.set(sh.x, sh.y, sh.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(sh.scale, 1, sh.scale);
+    dummy.updateMatrix();
+    treeShadowMesh.setMatrixAt(i, dummy.matrix);
+  }
+  treeShadowMesh.instanceMatrix.needsUpdate = true;
+  treeShadowMesh.computeBoundingSphere();
+
+  // 2) Flared buttressed trunks with textured bark + per-species bark tint
+  const trunkMat = new THREE.MeshStandardMaterial({
+    map: barkMaps.map || null,
+    bumpMap: barkMaps.bumpMap || null,
+    bumpScale: 0.016,
+    roughness: 0.92,
+    metalness: 0.02,
+    envMapIntensity: 0.12,
+  });
+  const trunkMesh = bakeInstanced(allTrunks, createFlaredTrunkGeometry(), trunkMat, true, true);
+
+  // 3) Secondary forked limbs & palm crownshafts
+  const branchMat = new THREE.MeshStandardMaterial({
+    map: barkMaps.map || null,
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.12,
+  });
+  const branchMesh = bakeInstanced(allBranches, new THREE.CylinderGeometry(0.45, 0.85, 1, 6), branchMat, true, false);
+
+  // 4) Sculpted organic broadleaf clumps (Higuerón + flowering trees under-foliage)
+  const canopyMat = new THREE.MeshStandardMaterial({
+    map: leafMaps.map || null,
+    bumpMap: leafMaps.bumpMap || null,
+    bumpScale: 0.011,
+    roughness: 0.84,
+    metalness: 0.02,
+    envMapIntensity: 0.16,
+  });
+  if (typeof applyWindFn === "function") applyWindFn(canopyMat, 0.014);
+  const canopyMesh = bakeInstanced(allCanopy, createOrganicCanopyGeometry(0.145), canopyMat, true, true);
+
+  // 5) Guanacaste wide scalloped umbrella canopy pads
+  const umbrellaMat = new THREE.MeshStandardMaterial({
+    map: leafMaps.map || null,
+    bumpMap: leafMaps.bumpMap || null,
+    bumpScale: 0.012,
+    roughness: 0.83,
+    metalness: 0.02,
+    envMapIntensity: 0.16,
+  });
+  if (typeof applyWindFn === "function") applyWindFn(umbrellaMat, 0.012);
+  const umbrellaMesh = bakeInstanced(allUmbrellas, createUmbrellaCanopyGeometry(), umbrellaMat, true, true);
+
+  // 6) Vibrant Costa Rican flowering blossom clouds (Roble pink, Corteza gold, Jacaranda violet, Poró orange)
+  const blossomMat = new THREE.MeshStandardMaterial({
+    map: leafMaps.map || null,
+    bumpMap: leafMaps.bumpMap || null,
+    bumpScale: 0.009,
+    roughness: 0.74,
+    metalness: 0.02,
+    envMapIntensity: 0.18,
+  });
+  if (typeof applyWindFn === "function") applyWindFn(blossomMat, 0.017);
+  const blossomMesh = bakeInstanced(allBlossoms, createOrganicCanopyGeometry(0.118), blossomMat, true, true);
+
+  // 7) Arching 3D Palma Real fronds
+  const palmMat = new THREE.MeshStandardMaterial({
+    map: leafMaps.map || null,
+    bumpMap: leafMaps.bumpMap || null,
+    bumpScale: 0.010,
+    roughness: 0.78,
+    metalness: 0.03,
+    envMapIntensity: 0.18,
+    side: THREE.DoubleSide,
+  });
+  if (typeof applyWindFn === "function") applyWindFn(palmMat, 0.022, "radial");
+  const palmFrondMesh = bakeInstanced(allPalmFronds, createPalmFrondGeometry(), palmMat, true, true);
+
+  // 8) 4-tier sculpted Ciprés conifer spires
+  const cipresMat = new THREE.MeshStandardMaterial({
+    map: leafMaps.map || null,
+    bumpMap: leafMaps.bumpMap || null,
+    bumpScale: 0.010,
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.14,
+  });
+  if (typeof applyWindFn === "function") applyWindFn(cipresMat, 0.010);
+  const cipresMesh = bakeInstanced(allConifers, new THREE.ConeGeometry(0.118, 0.24, 8), cipresMat, true, true);
+
+  // 8b) Rounded yellow-curbed grass median islands replace the old flat grey tree-pit cylinders
+  const blvdTreeCurbMesh = blvdMedianGroup.children.length > 0 ? blvdMedianGroup : null;
+
+  // 9) Real 3D swaying tropical grass tufts + subtle wildflowers across ALL parks, interior yards & river corridor (strictly off roads & sidewalks!)
+  const { grassTuftMesh, wildflowerMesh } = buildParkGrassTufts({
+    mapCenter,
+    mapRadius,
+    obstacleGrid,
+    roadGrid,
+    recoveredLotGrid,
+    worldToNavGrid,
+    getWalkableGroundY,
+    isInAnyPark,
+    isNearRoad,
+    okayamaCenter,
+    fountainCenter,
+    applyWindFn,
+  });
+
+  const created = [
+    treeShadowMesh,
+    trunkMesh,
+    branchMesh,
+    canopyMesh,
+    umbrellaMesh,
+    blossomMesh,
+    palmFrondMesh,
+    cipresMesh,
+    blvdTreeCurbMesh,
+    grassTuftMesh,
+    wildflowerMesh,
+  ].filter(Boolean);
+
+  if (scene) {
+    created.forEach((m) => scene.add(m));
+  }
+
+  return {
+    trees,
+    treeShadowMesh,
+    trunkMesh,
+    branchMesh,
+    canopyMesh,
+    umbrellaMesh,
+    blossomMesh,
+    palmFrondMesh,
+    cipresMesh,
+    blvdTreeCurbMesh,
+    grassTuftMesh,
+    wildflowerMesh,
+  };
+}
+
+// Sculpted 3D tuft of 7 angled tapered tropical grass blades (zacate) with root-to-tip vertex color shading
+export function createGrassTuftGeometry() {
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const indices = [];
+  const bladeCount = 7;
+
+  // Dark earthy soil-green root -> rich mid-green -> warm sunlit fresh tip
+  const rootC = [0.22, 0.36, 0.18];
+  const midC = [0.64, 0.80, 0.48];
+  const tipC = [1.0, 1.0, 0.82];
+
+  for (let b = 0; b < bladeCount; b++) {
+    const ang = (b / bladeCount) * Math.PI * 2 + (b % 2) * 0.24;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const px = -sa;
+    const pz = ca;
+    const w = 0.022 + (b % 2) * 0.004;
+    const h = 0.072 + (b % 3) * 0.022;
+    const lean = 0.036 + (b % 3) * 0.014;
+    const ox = ca * (0.016 + (b % 2) * 0.010);
+    const oz = sa * (0.016 + (b % 2) * 0.010);
+
+    const base = b * 5;
+    // Bottom-left, bottom-right, mid-left, mid-right, pointed tip leaning outward
+    positions.push(
+      ox - px * w, 0, oz - pz * w,
+      ox + px * w, 0, oz + pz * w,
+      ox + ca * (lean * 0.48) - px * (w * 0.62), h * 0.56, oz + sa * (lean * 0.48) - pz * (w * 0.62),
+      ox + ca * (lean * 0.48) + px * (w * 0.62), h * 0.56, oz + sa * (lean * 0.48) + pz * (w * 0.62),
+      ox + ca * lean, h, oz + sa * lean
+    );
+    uvs.push(0, 0, 1, 0, 0.15, 0.56, 0.85, 0.56, 0.5, 1);
+    colors.push(
+      ...rootC,
+      ...rootC,
+      ...midC,
+      ...midC,
+      ...tipC
+    );
+    indices.push(
+      base, base + 1, base + 2,
+      base + 1, base + 3, base + 2,
+      base + 2, base + 3, base + 4
+    );
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function buildParkGrassTufts({
+  mapCenter,
+  mapRadius,
+  obstacleGrid = null,
+  roadGrid = null,
+  recoveredLotGrid = null,
+  worldToNavGrid = null,
+  getWalkableGroundY,
+  isInAnyPark,
+  isNearRoad,
+  okayamaCenter = null,
+  fountainCenter = { x: -2.95, z: -2.85 },
+  applyWindFn = null,
+}) {
+  const rng = createSeededRng(88421);
+  const tufts = [];
+  const wildflowers = [];
+  const step = 0.50;
+  const maxR = mapRadius * 0.91;
+  const MAX_TUFTS = 1450;
+  // Brighter natural zacate tints (multiplied with root-to-tip dark->light vertex shading!)
+  const grassPalette = [0x4c9a3d, 0x5da943, 0x3d8836, 0x6cb247, 0x45903a, 0x76b042];
+  const flowerPalette = [0xfefce8, 0xfef08a, 0xfbcfe8, 0xfde68a];
+
+  for (let wx = mapCenter.x - maxR; wx <= mapCenter.x + maxR && tufts.length < MAX_TUFTS; wx += step) {
+    for (let wz = mapCenter.z - maxR; wz <= mapCenter.z + maxR && tufts.length < MAX_TUFTS; wz += step) {
+      const jx = wx + (rng() - 0.5) * 0.38;
+      const jz = wz + (rng() - 0.5) * 0.38;
+      const dist = Math.hypot(jx - mapCenter.x, jz - mapCenter.z);
+      if (dist > maxR) continue;
+
+      // Strict road, boulevard & landmark exclusion so ZERO 3D zacate ever touches asphalt or concrete sidewalks!
+      if (Math.abs(jx - getBoulevardCenterX(jz)) < 0.94) continue;
+      if (isNearRoad(jx, jz, 0.24)) continue;
+      if (isInMiniPlanche(jx, jz, 0.22)) continue;
+      if (isInNorthernPlayground(jx, jz, 0.16)) continue;
+      if (Math.hypot(jx - fountainCenter.x, jz - fountainCenter.z) < 0.58) continue;
+      if (Math.hypot(jx - -4.65, jz - -2.55) < 0.54) continue;
+      if (okayamaCenter && Math.hypot(jx - okayamaCenter.x, jz - okayamaCenter.z) < 1.18) continue;
+
+      let idx = -1;
+      if (worldToNavGrid) {
+        const { gx, gz } = worldToNavGrid(jx, jz);
+        if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) continue;
+        idx = gz * NAV_RES + gx;
+        if (roadGrid && roadGrid[idx] === 1) continue;
+        if (obstacleGrid && obstacleGrid[idx] === 1) continue;
+      }
+
+      if (isInChurchLot(jx, jz, 0.20)) continue;
+      if (isInTiribiWater(jx, jz, 0.42)) continue;
+      if (isInScoutRiverAccessTrail(jx, jz, 0.14)) continue;
+      if (isInPeriSanAntonio(jx, jz, 0.14)) continue;
+      const gy = getWalkableGroundY(jx, jz);
+      if (gy < 0.88 || gy >= 1.168) continue;
+
+      const inPark = isInAnyPark(jx, jz);
+      const inRecoveredLot = idx >= 0 && recoveredLotGrid && recoveredLotGrid[idx] === 1;
+      const inRiparian = !inPark && dist >= mapRadius * 0.78 && dist <= mapRadius * 0.91;
+
+      const clumpWave = Math.sin(jx * 1.35 + jz * 0.95) * Math.cos(jz * 1.25 - jx * 0.8);
+      let keepProb = 0;
+      let scaleBase = 1.04;
+      let scaleSpan = 0.68;
+
+      if (inPark) {
+        // Keep tufts off raised park concrete footpaths (y >= 1.158) and concrete/arpoza walkways
+        if (gy >= 1.158 || isPointOnParkWalkway(jx, jz, 0.10) || isPointOnArpozaWalkway(jx, jz, 0.10)) continue;
+        const inHeroPark =
+          isInCentralPark(jx, jz) ||
+          (okayamaCenter && Math.hypot(jx - okayamaCenter.x, jz - okayamaCenter.z) < 4.5);
+        keepProb = (inHeroPark ? 0.66 : 0.48) + clumpWave * 0.16;
+      } else if (inRiparian) {
+        if (isNearRoad(jx, jz, 0.36)) continue;
+        keepProb = 0.36 + clumpWave * 0.14;
+        scaleBase = 1.06;
+        scaleSpan = 0.68;
+      } else {
+        // Interior residential block gardens & recovered open corner lots (strictly off concrete sidewalks!)
+        if (isNearRoad(jx, jz, 0.38)) continue;
+        keepProb = (inRecoveredLot ? 0.42 : 0.28) + clumpWave * 0.10;
+        scaleBase = 0.84;
+        scaleSpan = 0.48;
+      }
+
+      if (rng() > keepProb) continue;
+
+      const scale = scaleBase + rng() * scaleSpan;
+      tufts.push({
+        x: jx,
+        y: gy - 0.005,
+        z: jz,
+        scale,
+        rotY: rng() * Math.PI * 2,
+        color: grassPalette[Math.floor(rng() * grassPalette.length)],
+      });
+
+      if (inPark && rng() < 0.14) {
+        wildflowers.push({
+          x: jx + (rng() - 0.5) * 0.04,
+          y: gy + 0.056 * scale,
+          z: jz + (rng() - 0.5) * 0.04,
+          scale: 0.75 + rng() * 0.55,
+          color: flowerPalette[Math.floor(rng() * flowerPalette.length)],
+        });
+      }
+    }
+  }
+
+  if (tufts.length === 0) return { grassTuftMesh: null, wildflowerMesh: null };
+
+  const geo = createGrassTuftGeometry();
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.84,
+    metalness: 0.01,
+    envMapIntensity: 0.14,
+    side: THREE.DoubleSide,
+  });
+  if (typeof applyWindFn === "function") applyWindFn(mat, 0.015, "root");
+
+  const mesh = new THREE.InstancedMesh(geo, mat, tufts.length);
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+
+  const dummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+  for (let i = 0; i < tufts.length; i++) {
+    const tf = tufts[i];
+    dummy.position.set(tf.x, tf.y, tf.z);
+    dummy.rotation.set(0, tf.rotY, 0);
+    dummy.scale.set(tf.scale, tf.scale * (0.88 + (i % 3) * 0.16), tf.scale);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    cTmp.setHex(tf.color);
+    mesh.setColorAt(i, cTmp);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.computeBoundingSphere();
+
+  let wildflowerMesh = null;
+  if (wildflowers.length > 0) {
+    const flGeo = new THREE.DodecahedronGeometry(0.014, 0);
+    const flMat = new THREE.MeshStandardMaterial({
+      roughness: 0.65,
+      metalness: 0.01,
+      envMapIntensity: 0.16,
+    });
+    wildflowerMesh = new THREE.InstancedMesh(flGeo, flMat, wildflowers.length);
+    wildflowerMesh.castShadow = false;
+    wildflowerMesh.receiveShadow = false;
+    for (let i = 0; i < wildflowers.length; i++) {
+      const fl = wildflowers[i];
+      dummy.position.set(fl.x, fl.y, fl.z);
+      dummy.rotation.set(0, i * 1.1, 0);
+      dummy.scale.setScalar(fl.scale);
+      dummy.updateMatrix();
+      wildflowerMesh.setMatrixAt(i, dummy.matrix);
+      cTmp.setHex(fl.color);
+      wildflowerMesh.setColorAt(i, cTmp);
+    }
+    wildflowerMesh.instanceMatrix.needsUpdate = true;
+    if (wildflowerMesh.instanceColor) wildflowerMesh.instanceColor.needsUpdate = true;
+    wildflowerMesh.computeBoundingSphere();
+  }
+
+  return { grassTuftMesh: mesh, wildflowerMesh };
+}
+

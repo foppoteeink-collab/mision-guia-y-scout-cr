@@ -9,34 +9,47 @@ export function setPendingOfflineSync(value) {
 }
 
 export function loadSession() {
-  try {
-    const saved = localStorage.getItem(SESSION_KEY);
-    if (saved) {
-      return {
-        playerName: "Juan Diego",
-        groupNumber: 10,
-        branch: "tropa",
-        avatarType: "scout",
-        role: "joven",
-        leaderPin: "",
-        ...JSON.parse(saved),
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return {
+  const defaults = {
     playerName: "Juan Diego",
     groupNumber: 10,
     branch: "tropa",
     avatarType: "scout",
     role: "joven",
     leaderPin: "",
+    patrol: "aguilas",
+    avatarCustom: {
+      uniformStyle: "rama",
+      headgear: "default",
+      accessory: "bordon",
+      packColor: "oliva",
+      showSash: true,
+    },
   };
+  try {
+    const saved = localStorage.getItem(SESSION_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      return {
+        ...defaults,
+        ...parsed,
+        avatarCustom: {
+          ...defaults.avatarCustom,
+          ...(parsed && typeof parsed.avatarCustom === "object" ? parsed.avatarCustom : {}),
+        },
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return defaults;
 }
 
 export function saveSession() {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // ignore storage quota/privacy restrictions in sandboxed previews
+  }
 }
 
 export function groupStorageKey(groupNum) {
@@ -51,6 +64,14 @@ export function createDefaultGroupState() {
     communityPoints: 0,
     completedZones: [],
     completedEvents: [],
+    completedLandmarks: [],
+    collectedSecrets: [],
+    patrolScores: {
+      aguilas: 0,
+      jaguares: 0,
+      quetzales: 0,
+      tucanes: 0,
+    },
     eventCooldowns: {},
     completedBranchMissions: [],
     groupMissionProgress: {},

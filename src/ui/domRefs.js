@@ -1,5 +1,6 @@
 // DOM node cache + non-intrusive map toast (extracted verbatim from app.js)
 export const canvasContainer = document.getElementById("canvas-container");
+export const satelliteLabelsLayer = document.getElementById("satellite-labels-layer");
 export const markersLayer = document.getElementById("markers-layer");
 export const loadingOverlay = document.getElementById("loading-overlay");
 export const loadingStatus = document.getElementById("loading-status");
@@ -8,6 +9,7 @@ export const entryModal = document.getElementById("entry-modal");
 export const playerNameInput = document.getElementById("player-name-input");
 export const groupNumberInput = document.getElementById("group-number-input");
 export const entryBranchSelect = document.getElementById("entry-branch-select");
+export const entryPatrolSelect = document.getElementById("entry-patrol-select");
 export const entryRoleSelect = document.getElementById("entry-role-select");
 export const leaderPinGroup = document.getElementById("leader-pin-group");
 export const leaderPinInput = document.getElementById("leader-pin-input");
@@ -41,9 +43,14 @@ export const badgesDisplayEl = document.getElementById("badges-display");
 export const zonePillsEl = document.getElementById("zone-pills");
 export const missionDetailEl = document.getElementById("mission-detail");
 export const scopeIndividualEl = document.getElementById("scope-individual-view");
+export const scopeExploreEl = document.getElementById("scope-explore-view");
 export const scopeBranchEl = document.getElementById("scope-branch-view");
 export const scopeGroupEl = document.getElementById("scope-group-view");
 export const scopeCommunityEl = document.getElementById("scope-community-view");
+export const patrolLeaderboardEl = document.getElementById("patrol-leaderboard");
+export const myPatrolPillEl = document.getElementById("my-patrol-pill");
+export const avatarCustomBodyEl = document.getElementById("avatar-custom-body");
+export const avatarBadgesChipEl = document.getElementById("avatar-badges-chip");
 export const techTreeListEl = document.getElementById("tech-tree-list");
 export const badgesGridEl = document.getElementById("badges-grid");
 export const bitacoraListEl = document.getElementById("bitacora-list");
@@ -68,6 +75,21 @@ export const compassDialEl = document.getElementById("compass-dial");
 export const sidePanel = document.getElementById("side-panel");
 export const togglePanelBtn = document.getElementById("toggle-panel-btn");
 export const toggleFogBtn = document.getElementById("toggle-fog-btn");
+
+// Minimap, Live Group Chat & Grouped Bottom HUD Popover
+export const minimapWidgetEl = document.getElementById("minimap-widget");
+export const minimapCanvasEl = document.getElementById("minimap-canvas");
+export const minimapToggleBtn = document.getElementById("minimap-toggle-btn");
+export const chatDrawerEl = document.getElementById("chat-drawer");
+export const chatMessagesEl = document.getElementById("chat-messages");
+export const chatFormEl = document.getElementById("chat-form");
+export const chatInputEl = document.getElementById("chat-input");
+export const chatPingBtn = document.getElementById("chat-ping-btn");
+export const chatCloseBtn = document.getElementById("chat-close-btn");
+export const toggleChatBtn = document.getElementById("toggle-chat-btn");
+export const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
+export const hudMoreBtn = document.getElementById("hud-more-btn");
+export const hudMoreMenu = document.getElementById("hud-more-menu");
 
 // Non-intrusive map toast (e.g. when clicking a building roof)
 const mapToastEl = document.createElement("div");

@@ -1,0 +1,909 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getTimeOfDayPreset } from "../src/world/lightingPresets.js";
+import {
+  healRoadGridGaps,
+  syncSidewalkHeights,
+  sealEnclosedMicroGaps,
+  expandParkLawnSeeds,
+  findLargestEastParkCenter,
+  pruneAsphaltInvadedLots,
+} from "../src/world/navigation.js";
+import { MINI_PLANCHE, NORTH_PLAYGROUND } from "../src/config/constants.js";
+import {
+  getBoulevardCenterX,
+  isInCentralPark,
+  getCentralParkSignedDist,
+  isInCentralParkResidentialRing,
+  isInNorthernPlayground,
+  isPointOnParkWalkway,
+  isInLaCopaPark,
+  isInSaucesPark,
+  isInAnyNeighborhoodPark,
+  isInChurchLot,
+} from "../src/world/geometry.js";
+import { createFogOfWarSystem } from "../src/world/fogOfWar.js";
+import { computeCameraPose } from "../src/world/cameraController.js";
+import {
+  computeLeveledVertexY,
+  isNearStreetGrid,
+  computeRoadDistanceField,
+  buildSignedRoadDistanceField,
+  straightenRoadSdfAlongTangents,
+  classifyTerrainSurfaceType,
+  shouldStripGlbTriangle,
+} from "../src/world/terrainLoader.js";
+import {
+  extractIsoContours,
+  simplifyClosedPolygon,
+  regularizeBlockEdgesToStreetGrid,
+  filletPolygonCorners,
+  buildVectorSidewalkGeometry,
+  buildVectorCurbDistanceField,
+  UNIFORM_SIDEWALK_WIDTH,
+} from "../src/world/vectorSidewalks.js";
+import { isRotatedRectClear, measureSpanEdgeStretch } from "../src/world/neighborhood.js";
+import {
+  isFootprintRoadClear,
+  isBoulevardMedianClear,
+  isStreetlightSpotSafe,
+} from "../src/world/traffic.js";
+import {
+  COSTA_RICAN_TREE_SPECIES,
+  COSTA_RICAN_SPECIES_LIST,
+  BOULEVARD_UNIFORM_SPECIES,
+  pickNativeCostaRicanSpecies,
+  buildNativeTreeParts,
+  createGrassTuftGeometry,
+  createPalmFrondGeometry,
+} from "../src/world/costaRicanFlora.js";
+import {
+  isDistantHouseOutsideMainMap,
+  sampleValleCentralProfile,
+} from "../src/world/worldHorizon.js";
+
+test("lightingPresets maintain cinematic Key-to-Fill contrast and restrained studio IBL", () => {
+  const day = getTimeOfDayPreset("day");
+  const dusk = getTimeOfDayPreset("dusk");
+  const night = getTimeOfDayPreset("night");
+
+  assert.ok(day.sunIntensity / day.hemiIntensity >= 3.0, "Day key-to-fill contrast must carve clear shadows");
+  assert.ok(dusk.sunIntensity / dusk.hemiIntensity >= 3.0, "Dusk sunset sun must contrast warm/cool fill");
+  assert.ok(day.environmentIntensity <= 0.25 && dusk.environmentIntensity <= 0.20);
+  assert.ok(night.environmentIntensity <= 0.10);
+  assert.ok(day.toneMappingExposure <= 0.90 && dusk.toneMappingExposure < day.toneMappingExposure);
+  assert.ok(night.toneMappingExposure < dusk.toneMappingExposure);
+
+  assert.equal(day.lampHaloOpacity, 0);
+  assert.ok(dusk.lampHaloOpacity > 0 && night.lampHaloOpacity > dusk.lampHaloOpacity);
+  assert.equal(day.windowEmissiveIntensity, 0);
+  assert.ok(dusk.windowEmissiveIntensity > 0.5 && night.windowEmissiveIntensity > dusk.windowEmissiveIntensity);
+});
+
+test("healRoadGridGaps seals broken street dips while preserving parks, obstacles, and low lots", () => {
+  const res = 7;
+  const roadGrid = new Uint8Array(res * res);
+  const obstacleGrid = new Uint8Array(res * res);
+  const parkGrid = new Uint8Array(res * res);
+  const heightGrid = new Float32Array(res * res).fill(1.13);
+
+  // Horizontal street along gz = 4 with a 1-cell dip at gx = 3
+  for (let gx = 0; gx < res; gx++) roadGrid[4 * res + gx] = 1;
+  roadGrid[4 * res + 3] = 0;
+  heightGrid[4 * res + 3] = 1.10; // slight crack above minRoadY = 1.085
+
+  // Vertical street along gx = 5 with an obstacle cell at gz = 2 (must NOT become road)
+  for (let gz = 0; gz < res; gz++) roadGrid[gz * res + 5] = 1;
+  roadGrid[2 * res + 5] = 0;
+  obstacleGrid[2 * res + 5] = 1;
+
+  // Urban block dip surrounded by two opposite streets (gz = 1 and gz = 3) BELOW minRoadY (must remain lot, not road)
+  roadGrid[1 * res + 1] = 1;
+  roadGrid[3 * res + 1] = 1;
+  heightGrid[2 * res + 1] = 1.02;
+
+  healRoadGridGaps(roadGrid, obstacleGrid, parkGrid, heightGrid, res, 1.085);
+
+  assert.equal(roadGrid[4 * res + 3], 1, "Single-cell street dip should heal cleanly");
+  assert.equal(roadGrid[2 * res + 5], 0, "Obstacle cell must never turn into road");
+  assert.equal(roadGrid[2 * res + 1], 0, "Deep non-road terrain below minRoadY must stay non-road");
+});
+
+test("isRotatedRectClear and measureSpanEdgeStretch prevent wide merged lots and corners crossing streets", () => {
+  const cosA = Math.cos(0.23);
+  const sinA = Math.sin(0.23);
+  // Thin diagonal road strip cutting strictly across the interior center line (u in [0.10, 0.22])
+  const isClear = (px, pz) => {
+    const u = px * cosA + pz * sinA;
+    return !(u >= 0.10 && u <= 0.22);
+  };
+
+  // Corners only might miss an interior strip at u=0.16, whereas full rotated grid catches it
+  assert.equal(isRotatedRectClear(isClear, 0, 0, 0.44, 0.44, cosA, sinA, 0.07), false);
+  assert.equal(isRotatedRectClear(isClear, -0.40, 0, 0.20, 0.20, cosA, sinA, 0.07), true);
+
+  // If a road intrudes ONLY near the outer corner (perp = +0.34, dist = 0.30), full-span stretch stops early
+  const cornerRoadClear = (px, pz) => {
+    const u = px * cosA + pz * sinA;
+    const v = -px * sinA + pz * cosA;
+    return !(u > 0.24 && v > 0.25);
+  };
+  const extra = measureSpanEdgeStretch(cornerRoadClear, 0, 0, 1, 0, 0.20, 0.38, cosA, sinA, 0.36);
+  assert.equal(extra, 0, "Stretch must stop when an outer corner meets a street edge");
+});
+
+test("Streetlight guards reject asphalt cells, obstacles, parks, and boulevard intersections", () => {
+  // Street runs horizontally across z in [-0.20, +0.20], curb outside that
+  const isRoad = (_x, z) => Math.abs(z) <= 0.20;
+  const isObst = (x, _z) => x >= 2.0;
+  const isPark = (x, _z) => x <= -2.0;
+
+  assert.equal(isFootprintRoadClear(isRoad, isObst, isPark, 0, 0.18), false, "Base pole on asphalt rejected");
+  assert.equal(isFootprintRoadClear(isRoad, isObst, isPark, 0, 0.23), false, "Pole touching asphalt within 0.06 margin rejected");
+  assert.equal(isFootprintRoadClear(isRoad, isObst, isPark, 0, 0.30), true, "Clean sidewalk curb pole accepted");
+  assert.equal(isFootprintRoadClear(isRoad, isObst, isPark, 2.02, 0.30), false, "Pole clipping house obstacle rejected");
+
+  // Cross street cuts across boulevard median at z in [-0.45, -0.25]
+  assert.equal(isBoulevardMedianClear(isRoad, 0, -0.10, 0.11, 0.22), false, "Median lamp inside intersection rejected");
+  assert.equal(isBoulevardMedianClear(isRoad, 0, 0.80, 0.11, 0.22), true, "Median lamp safely past intersection accepted");
+});
+
+test("computeLeveledVertexY elevates sunken urban trenches to raised sidewalk without altering parks, roads, or plaque rim", () => {
+  const opts = { avgRoadY: 1.148, sidewalkY: 1.175 };
+  assert.equal(computeLeveledVertexY(0.98, { ...opts, inPark: false }), 1.175, "Sunken urban trench lifts to sidewalkY");
+  assert.equal(computeLeveledVertexY(1.06, { ...opts, inPark: false, isHealedRoadTri: true }), 1.148, "Healed road dip flattens to avgRoadY");
+  assert.equal(computeLeveledVertexY(1.02, { ...opts, inPark: true }), 1.02, "Park terrain stays untouched");
+  assert.equal(computeLeveledVertexY(0.45, { ...opts, inPark: false }), 0.45, "Plaque rim below 0.80 stays untouched");
+  assert.equal(computeLeveledVertexY(1.145, { ...opts, inPark: false }), 1.145, "Asphalt road vertex stays untouched");
+  assert.equal(computeLeveledVertexY(1.62, { ...opts, inPark: false }), 1.62, "Building roof stays untouched");
+});
+
+test("syncSidewalkHeights and sealEnclosedMicroGaps keep sidewalks elevated & open while sealing interior house crevices", () => {
+  const res = 7;
+  const heightGrid = new Float32Array(res * res).fill(1.00);
+  const roadGrid = new Uint8Array(res * res);
+  const parkGrid = new Uint8Array(res * res);
+  const obstacleGrid = new Uint8Array(res * res);
+
+  // Street along row gz = 1
+  for (let gx = 0; gx < res; gx++) {
+    roadGrid[1 * res + gx] = 1;
+    heightGrid[1 * res + gx] = 1.135;
+  }
+  // Park cell at (5, 5)
+  parkGrid[5 * res + 5] = 1;
+  heightGrid[5 * res + 5] = 1.05;
+
+  // Two houses flanking a 1-cell interior crevice at (3, 4) (NOT touching road)
+  obstacleGrid[4 * res + 2] = 1;
+  obstacleGrid[4 * res + 4] = 1;
+
+  // Two houses flanking a street-adjacent sidewalk cell at (3, 2) (touches road at gz=1)
+  obstacleGrid[2 * res + 2] = 1;
+  obstacleGrid[2 * res + 4] = 1;
+
+  syncSidewalkHeights(heightGrid, roadGrid, parkGrid, 1.148, 1.175, res);
+  sealEnclosedMicroGaps(obstacleGrid, roadGrid, parkGrid, res);
+
+  assert.ok(Math.abs(heightGrid[2 * res + 3] - 1.175) < 1e-5, "Sidewalk cell rises to sidewalkY");
+  assert.ok(Math.abs(heightGrid[1 * res + 3] - 1.148) < 1e-5, "Road cell syncs up to avgRoadY");
+  assert.ok(Math.abs(heightGrid[5 * res + 5] - 1.175) < 1e-5, "Park cell unifies cleanly onto flat Level 2 (sidewalkY)");
+
+  assert.equal(obstacleGrid[4 * res + 3], 1, "Interior crevice pinched between houses is sealed");
+  assert.equal(obstacleGrid[2 * res + 3], 0, "Street-fronting pedestrian sidewalk stays open");
+  assert.equal(obstacleGrid[1 * res + 3], 0, "Street stays open");
+});
+
+test("isNearStreetGrid limits sidewalk painting to street-adjacent strips and leaves interior block yards green", () => {
+  const res = 9;
+  const roadGrid = new Uint8Array(res * res);
+  // Horizontal street at gz = 1
+  for (let gx = 0; gx < res; gx++) roadGrid[1 * res + gx] = 1;
+
+  assert.equal(isNearStreetGrid(roadGrid, 4, 2, 1, res), true, "Immediate 1-cell curb strip is near street");
+  assert.equal(isNearStreetGrid(roadGrid, 4, 3, 1, res), false, "Interior block yard 2 cells away stays green lawn");
+  assert.equal(isNearStreetGrid(roadGrid, 4, 5, 1, res), false, "Deep block interior stays green lawn");
+});
+
+test("expandParkLawnSeeds expands mini-parks across open lawns while stopping strictly at streets and buildings", () => {
+  const res = 9;
+  const parkGrid = new Uint8Array(res * res);
+  const roadGrid = new Uint8Array(res * res);
+  const obstacleGrid = new Uint8Array(res * res);
+
+  // Seed at (4, 4)
+  parkGrid[4 * res + 4] = 1;
+  // Road barrier at gx = 6
+  for (let gz = 0; gz < res; gz++) roadGrid[gz * res + 6] = 1;
+  // Building barrier at gz = 2
+  for (let gx = 0; gx < res; gx++) obstacleGrid[2 * res + gx] = 1;
+
+  expandParkLawnSeeds(parkGrid, roadGrid, obstacleGrid, res, 3);
+
+  assert.equal(parkGrid[4 * res + 5], 1, "Adjacent open lawn becomes protected park");
+  assert.equal(parkGrid[4 * res + 6], 0, "Park expansion stops at street");
+  assert.equal(parkGrid[4 * res + 7], 0, "Park expansion never leaks across street");
+  assert.equal(parkGrid[2 * res + 4], 0, "Park expansion stops at GLB building");
+  assert.equal(parkGrid[1 * res + 4], 0, "Park expansion never leaks past building");
+});
+
+test("findLargestEastParkCenter locates the largest open east-side park clearing without ever landing on a building", () => {
+  const res = 32;
+  const parkGrid = new Uint8Array(res * res);
+  const roadGrid = new Uint8Array(res * res);
+  const obstacleGrid = new Uint8Array(res * res);
+  const mapCenter = { x: 0, y: 0, z: 0 };
+  const mapSize = { x: 40, y: 5, z: 40 };
+  const mapRadius = 20;
+
+  // Smaller west park (should be ignored because west of Boulevard)
+  for (let gz = 10; gz <= 18; gz++) {
+    for (let gx = 4; gx <= 10; gx++) parkGrid[gz * res + gx] = 1;
+  }
+
+  // Hollow east park surrounding a warehouse obstacle at gx=24..25, gz=14..15
+  for (let gz = 12; gz <= 17; gz++) {
+    for (let gx = 22; gx <= 27; gx++) parkGrid[gz * res + gx] = 1;
+  }
+  for (let gz = 14; gz <= 15; gz++) {
+    for (let gx = 24; gx <= 25; gx++) {
+      obstacleGrid[gz * res + gx] = 1;
+      parkGrid[gz * res + gx] = 0;
+    }
+  }
+
+  // Genuine wide unobstructed east park at gx=21..27, gz=20..26 (no obstacles inside!)
+  for (let gz = 20; gz <= 26; gz++) {
+    for (let gx = 21; gx <= 27; gx++) parkGrid[gz * res + gx] = 1;
+  }
+
+  const center = findLargestEastParkCenter(parkGrid, roadGrid, obstacleGrid, mapCenter, mapSize, mapRadius, res);
+  assert.ok(center, "Should find an unobstructed east-side park center");
+  assert.ok(center.x > 5 && center.x < 18, `Expected east-side X, got ${center.x}`);
+  assert.ok(center.z > 5, `Should pick the unobstructed clearing (z > 5) rather than hollow building ring, got z=${center.z}`);
+  assert.ok(center.clearRadius >= 1.5, `Expected generous obstacle-free clearRadius, got ${center.clearRadius}`);
+});
+
+test("isInCentralPark rotated polygon covers full NW green lawn while protecting north residential houses", () => {
+  // NW wedge of Parque El Bosque (previously clipped by flat minZ = -4.9)
+  assert.equal(isInCentralPark(-4.5, -5.4), true, "NW green lawn of Parque El Bosque must be inside rotated polygon");
+  assert.equal(isInCentralPark(-2.5, -2.5), true, "Center of Parque El Bosque must be inside polygon");
+
+  // North residential block across the northern street (must stay residential so houses spawn!)
+  assert.equal(isInCentralPark(-3.0, -6.8), false, "North residential block must stay outside Central Park");
+  assert.equal(isInCentralParkResidentialRing(-3.0, -6.8), true, "North residential block must be guarded from park seed spill");
+  assert.equal(isInCentralParkResidentialRing(-2.5, -2.5), false, "Park interior is not part of the outer residential ring");
+});
+
+test("computeRoadDistanceField accurately computes 2-pass Chamfer road distances", () => {
+  const res = 9;
+  const roadGrid = new Uint8Array(res * res);
+  // Single road cell at center (4, 4)
+  roadGrid[4 * res + 4] = 1;
+
+  const dist = computeRoadDistanceField(roadGrid, res, 6);
+  assert.equal(dist[4 * res + 4], 0, "Road cell itself has distance 0");
+  assert.equal(dist[4 * res + 5], 1, "Cardinal neighbor has distance 1");
+  assert.ok(Math.abs(dist[5 * res + 5] - 1.414) < 0.01, "Diagonal neighbor has distance ~1.414");
+  assert.equal(dist[4 * res + 6], 2, "Two cells away cardinally has distance 2");
+  assert.ok(dist[0] <= 6 && dist[0] >= 5.5, "Far cells clamp cleanly at maxDistCells");
+});
+
+test("costaRicanFlora catalog defines 8 distinct native species across all ecological zones", () => {
+  assert.equal(COSTA_RICAN_SPECIES_LIST.length, 8, "Catalog must provide all 8 native Costa Rican tree species");
+  const expected = [
+    "guanacaste",
+    "roble_sabana",
+    "corteza_amarilla",
+    "jacaranda",
+    "poro",
+    "higueron",
+    "palma_real",
+    "cipres",
+  ];
+  for (const id of expected) {
+    assert.ok(COSTA_RICAN_TREE_SPECIES[id], `Species ${id} must exist in catalog`);
+  }
+
+  const parkZones = ["central_park", "okayama", "park", "riparian"];
+  for (const zone of parkZones) {
+    const picked = new Set();
+    for (let i = 0; i < 100; i++) {
+      const sp = pickNativeCostaRicanSpecies(() => i / 100, zone);
+      assert.ok(COSTA_RICAN_TREE_SPECIES[sp], `Zone ${zone} returned invalid species ${sp}`);
+      picked.add(sp);
+    }
+    assert.ok(picked.size >= 6, `Zone ${zone} must produce rich biodiversity (got ${picked.size} species)`);
+  }
+
+  // Boulevard Calle 39 MUST use a single uniform native species down the dead center
+  const blvdPicked = new Set();
+  for (let i = 0; i < 50; i++) {
+    blvdPicked.add(pickNativeCostaRicanSpecies(() => i / 50, "boulevard"));
+  }
+  assert.equal(blvdPicked.size, 1, "Boulevard Calle 39 must use a single uniform tree species");
+  assert.equal([...blvdPicked][0], BOULEVARD_UNIFORM_SPECIES, "Boulevard uniform species must match BOULEVARD_UNIFORM_SPECIES");
+});
+
+test("pruneAsphaltInvadedLots reclaims wide asphalt lakes inside lots/plazas while preserving straight streets", () => {
+  const res = 24;
+  const roadGrid = new Uint8Array(res * res);
+  const recoveredLotGrid = new Uint8Array(res * res);
+  const mapCenter = { x: 10, y: 0, z: 10 };
+  const mapSize = { x: 24, y: 5, z: 24 };
+
+  // Narrow 2-cell straight street along gz = 3..4 (must stay road!)
+  for (let gx = 2; gx < res - 2; gx++) {
+    roadGrid[3 * res + gx] = 1;
+    roadGrid[4 * res + gx] = 1;
+  }
+  // Wide 9x9 asphalt lake invading an open plaza/lot at gx = 10..18, gz = 10..18
+  for (let gz = 10; gz <= 18; gz++) {
+    for (let gx = 10; gx <= 18; gx++) {
+      roadGrid[gz * res + gx] = 1;
+    }
+  }
+
+  const reclaimed = pruneAsphaltInvadedLots(roadGrid, recoveredLotGrid, mapCenter, mapSize, res, 3);
+  assert.ok(reclaimed > 0, "Wide asphalt lake must be detected and reclaimed");
+  assert.equal(roadGrid[3 * res + 12], 1, "Straight 2-cell street must remain intact asphalt");
+  assert.equal(roadGrid[14 * res + 14], 0, "Center of asphalt-invaded lot must be cleared from roadGrid");
+  assert.equal(recoveredLotGrid[14 * res + 14], 1, "Reclaimed lot must be marked in recoveredLotGrid");
+  assert.equal(roadGrid[10 * res + 14], 1, "Outer perimeter street around lot must stay intact");
+});
+
+test("classifyTerrainSurfaceType assigns exact triangle surface types without wavy road-mask bleeding", () => {
+  assert.equal(classifyTerrainSurfaceType({ cy: 1.14, worldUpDot: 0.99, inPark: false, inRecoveredLot: false, triOnHealedRoad: true }), 0, "Flat road triangle = 0");
+  assert.equal(classifyTerrainSurfaceType({ cy: 1.05, worldUpDot: 0.99, inPark: true, inRecoveredLot: false }), 1, "Park lawn triangle = 1");
+  assert.equal(classifyTerrainSurfaceType({ cy: 1.14, worldUpDot: 0.99, inPark: false, inRecoveredLot: true }), 2, "Recovered flat lot/plaza = 2 (NOT asphalt)");
+  assert.equal(classifyTerrainSurfaceType({ cy: 1.06, worldUpDot: 0.99, inPark: false, inRecoveredLot: false }), 2, "Urban sidewalk/block slab = 2");
+  assert.equal(classifyTerrainSurfaceType({ cy: 1.65, worldUpDot: 0.99, inPark: false, inRecoveredLot: false }), 3, "Building roof = 3");
+  assert.equal(classifyTerrainSurfaceType({ cy: 1.14, worldUpDot: 0.25, inPark: false, inRecoveredLot: false }), 3, "Vertical wall = 3");
+});
+
+test("isStreetlightSpotSafe blocks building roofs, wall ledges, and obstacle overlaps while allowing clean curbs", () => {
+  const isRoad = (_x, z) => Math.abs(z) <= 0.18;
+  const isObst = (x, _z) => x >= 1.5;
+  const isPark = (x, _z) => x <= -3.0;
+  const getGroundY = (x, _z) => (x >= 1.2 ? 1.58 : 1.15);
+
+  assert.equal(isStreetlightSpotSafe(isRoad, isObst, isPark, getGroundY, 1.35, 0.40), false, "Elevated roof (y=1.58) must be rejected");
+  assert.equal(isStreetlightSpotSafe(isRoad, isObst, isPark, () => 1.15, 1.38, 0.40), false, "Spot within 0.18 of building obstacle must be rejected");
+  assert.equal(isStreetlightSpotSafe(isRoad, isObst, isPark, () => 1.15, 0.0, 0.22), false, "Spot within 0.08 of asphalt must be rejected");
+  assert.equal(isStreetlightSpotSafe(isRoad, isObst, isPark, () => 1.15, 0.0, 0.34), true, "Clean level sidewalk curb must be accepted");
+  assert.equal(
+    isStreetlightSpotSafe(isRoad, isObst, isPark, () => 1.15, 0.0, 0.0, { allowRoadCenter: true }),
+    true,
+    "Boulevard center lamp allowed when allowRoadCenter is true"
+  );
+});
+
+test("buildNativeTreeParts constructs authentic multi-part silhouettes for Guanacaste, Palma Real, flowering trees, Higuerón, and Ciprés", () => {
+  const guan = buildNativeTreeParts({ x: 0, y: 1.0, z: 0, species: "guanacaste", scale: 1.2, rotY: 0.4 });
+  assert.equal(guan.branches.length, 4, "Guanacaste builds 4 radiating Y-branches");
+  assert.equal(guan.umbrellaPads.length, 5, "Guanacaste builds 5 overlapping umbrella canopy pads");
+  assert.ok(guan.shadow.scale > 1.5, "Guanacaste casts wide canopy shadow");
+
+  const palm = buildNativeTreeParts({ x: 1, y: 1.0, z: 2, species: "palma_real", scale: 1.1, rotY: 0.1 });
+  assert.equal(palm.branches.length, 1, "Palma Real includes green crownshaft collar");
+  assert.equal(palm.palmFronds.length, 7, "Palma Real builds 7 arching 3D fronds");
+
+  for (const sp of ["roble_sabana", "corteza_amarilla", "jacaranda", "poro"]) {
+    const fl = buildNativeTreeParts({ x: 0, y: 1.0, z: 0, species: sp, scale: 1.0, rotY: 0 });
+    assert.equal(fl.branches.length, 3, `${sp} builds 3 forked branches`);
+    assert.equal(fl.canopyClumps.length, 3, `${sp} builds 3 green under-foliage puffs`);
+    assert.equal(fl.blossomClumps.length, 4, `${sp} builds 4 blossom clouds`);
+  }
+
+  const hig = buildNativeTreeParts({ x: 0, y: 1.0, z: 0, species: "higueron", scale: 1.0, rotY: 0 });
+  assert.equal(hig.branches.length, 3, "Higuerón builds 3 gnarled limbs");
+  assert.equal(hig.canopyClumps.length, 6, "Higuerón builds 6 rainforest canopy puffs");
+
+  const cip = buildNativeTreeParts({ x: 0, y: 1.0, z: 0, species: "cipres", scale: 1.0, rotY: 0 });
+  assert.equal(cip.coniferTiers.length, 4, "Ciprés builds 4 evergreen conifer tiers");
+});
+
+test("3D grass tuft and palm frond procedural geometries build valid non-empty indexed meshes anchored at origin", () => {
+  const tuft = createGrassTuftGeometry();
+  const tuftPos = tuft.attributes.position;
+  assert.ok(tuftPos && tuftPos.count === 35, "7-blade grass tuft must have 35 vertices");
+  assert.ok(tuft.attributes.color && tuft.attributes.color.count === 35, "7-blade grass tuft must carry root-to-tip vertex colors");
+  assert.ok(tuft.index && tuft.index.count === 63, "7-blade grass tuft must have 21 triangles (63 indices)");
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < tuftPos.count; i++) {
+    minY = Math.min(minY, tuftPos.getY(i));
+    maxY = Math.max(maxY, tuftPos.getY(i));
+  }
+  assert.equal(minY, 0, "Grass tuft root must sit cleanly at y = 0");
+  assert.ok(maxY > 0.07 && maxY < 0.15, `Grass tuft height must be realistic scale (got ${maxY})`);
+
+  const frond = createPalmFrondGeometry();
+  const frondPos = frond.attributes.position;
+  assert.ok(frondPos && frondPos.count === 21, "Arching palm frond must have 21 vertices across 7 cross-sections");
+  assert.ok(frond.index && frond.index.count === 72, "Arching palm frond must have 24 triangles (72 indices)");
+});
+
+test("isPointOnParkWalkway accurately identifies widened original GLB circular loop and radial walkways while preserving central lawn", () => {
+  // Center of GLB circle (-2.19, -1.25) is inside the open lawn clearing, NOT on the walkway rim
+  assert.equal(isPointOnParkWalkway(-2.19, -1.25), false, "Center of circle is grass lawn");
+
+  // On the circle ring at radius 1.18 (e.g. -2.19, -1.25 + 1.18 = -0.07)
+  assert.equal(isPointOnParkWalkway(-2.19, -0.07), true, "Walkway circular loop rim is on walkway");
+
+  // On radial paths connecting NW & NE Av. 60 park entrances
+  assert.equal(isPointOnParkWalkway(-5.58, -5.56), true, "NW entrance path reaches Av. 60 / C. 35 corner");
+  assert.equal(isPointOnParkWalkway(0.46, -5.54), true, "NE entrance path reaches Av. 60 / C. 39 corner");
+
+  // Far outside park
+  assert.equal(isPointOnParkWalkway(2.0, 2.0), false, "Outside park is not on park walkway");
+});
+
+test("computeCameraPose calculates 90-degree top-down satellite view directly over focus", () => {
+  const pose = computeCameraPose({
+    viewMode: "satellite",
+    camTarget: { x: -2.5, y: 1.14, z: -1.6 },
+    currentAzimuth: 0,
+    zoom: 0.25,
+    isoHorizDist: 14,
+    isoHeight: 14.5,
+  });
+
+  // In satellite view, camX and camZ must sit directly above focus within epsilon
+  assert.ok(Math.abs(pose.camX - -2.5) < 0.01, "Camera X sits directly overhead in satellite view");
+  assert.ok(Math.abs(pose.camZ - -1.6) < 0.01, "Camera Z sits directly overhead in satellite view");
+
+  // Altitude must be high above ground for full bird's eye vista
+  assert.ok(pose.camY > 15, `Camera altitude must be overhead (> 15), got ${pose.camY}`);
+
+  // Look target must be identical to focus
+  assert.equal(pose.lookX, -2.5);
+  assert.equal(pose.lookY, 1.14);
+  assert.equal(pose.lookZ, -1.6);
+});
+
+test("isInAnyNeighborhoodPark strictly protects residential and commercial blocks from artificial park lawns", () => {
+  // Inside real Parque El Bosque
+  assert.equal(isInAnyNeighborhoodPark(-2.5, -2.5), true, "Central park is recognized");
+
+  // Outside residential blocks (must be false so houses and stores exist)
+  assert.equal(isInAnyNeighborhoodPark(0.0, -8.0), false, "Residential block is not a park");
+  assert.equal(isInAnyNeighborhoodPark(-7.2, -5.7), false, "Northwest residential block is not a park");
+  assert.equal(isInAnyNeighborhoodPark(10.0, 10.0), false);
+});
+
+test("computeCameraPose calculates centered Call of Duty / PUBG chase view with forward horizon sightline", () => {
+  const player = { x: 0, y: 1.15, z: 0 };
+  const pose = computeCameraPose({
+    viewMode: "scout_cam",
+    playerPos: player,
+    currentAzimuth: 0,
+    zoom: 0.25,
+  });
+
+  // At azimuth 0 (looking north along -Z):
+  // Camera should be directly behind (+Z) and centered (X = player.x)
+  assert.ok(pose.camZ > 0.45 && pose.camZ < 0.65, `Camera must sit close behind player, got ${pose.camZ}`);
+  assert.ok(Math.abs(pose.camX - player.x) < 0.01, `Camera must be centered directly behind player, got ${pose.camX}`);
+  assert.ok(pose.camY > player.y + 0.14 && pose.camY < player.y + 0.23, `Camera elevation must match eye level, got ${pose.camY}`);
+
+  // Look target must look far forward down the street (-Z) along horizon level
+  assert.ok(pose.lookZ < -3.0, `Look target must project far down street ahead, got ${pose.lookZ}`);
+  assert.ok(Math.abs(pose.lookY - (player.y + 0.155)) < 0.01, `Sightline must remain level with street horizon`);
+});
+
+test("getBoulevardCenterX is strictly C1-continuous across wz = -4 and all spline knots without street kinks", () => {
+  const eps = 1e-3;
+  for (const zCheck of [-14, -8, -4, -2, 0, 4, 10]) {
+    const xMinus = getBoulevardCenterX(zCheck - eps);
+    const xCenter = getBoulevardCenterX(zCheck);
+    const xPlus = getBoulevardCenterX(zCheck + eps);
+
+    assert.ok(Math.abs(xPlus - xMinus) < 0.001, `No positional step jump allowed at z=${zCheck}`);
+    const slopeLeft = (xCenter - xMinus) / eps;
+    const slopeRight = (xPlus - xCenter) / eps;
+    assert.ok(
+      Math.abs(slopeRight - slopeLeft) < 0.005,
+      `Derivative must remain continuous at z=${zCheck} (dL=${slopeLeft}, dR=${slopeRight})`
+    );
+  }
+});
+
+test("inverted curb levels lower asphalt roads below raised sidewalks (~3-4 cm curb step)", () => {
+  const avgRoadY = 1.122;
+  const sidewalkY = avgRoadY + 0.026; // 1.148
+
+  // Bumped road vertex (previously sticking up above sidewalks) must drop DOWN to avgRoadY
+  assert.equal(
+    computeLeveledVertexY(1.185, { avgRoadY, sidewalkY, inPark: false, isRoadVertex: true, isSidewalkVertex: false }),
+    avgRoadY,
+    "High asphalt vertex must flatten down to lowered avgRoadY"
+  );
+  // Urban sidewalk vertex must sit at sidewalkY strictly ABOVE avgRoadY
+  const swY = computeLeveledVertexY(1.132, { avgRoadY, sidewalkY, inPark: false, isRoadVertex: false, isSidewalkVertex: true });
+  assert.equal(swY, sidewalkY, "Urban sidewalk vertex must level to sidewalkY");
+  assert.ok(swY - avgRoadY >= 0.022 && swY - avgRoadY <= 0.036, "Curb step must stay realistic (~3-4 cm)");
+
+  // Roofs (>1.24) and plaque rim (<0.80) stay untouched even when marked non-road
+  assert.equal(computeLeveledVertexY(1.62, { avgRoadY, sidewalkY, inPark: false, isRoadVertex: false, isSidewalkVertex: true }), 1.62);
+  assert.equal(computeLeveledVertexY(0.45, { avgRoadY, sidewalkY, inPark: false, isRoadVertex: false, isSidewalkVertex: true }), 0.45);
+
+  // Navigation heightGrid sync must lower high road cells down to avgRoadY
+  const res = 5;
+  const heightGrid = new Float32Array(res * res).fill(1.135);
+  const roadGrid = new Uint8Array(res * res);
+  const parkGrid = new Uint8Array(res * res);
+  roadGrid[2 * res + 2] = 1;
+  heightGrid[2 * res + 2] = 1.168; // Old raised road cell
+  syncSidewalkHeights(heightGrid, roadGrid, parkGrid, avgRoadY, sidewalkY, res);
+  assert.ok(Math.abs(heightGrid[2 * res + 2] - avgRoadY) < 1e-5, "Nav heightGrid road cell must lower to avgRoadY");
+  assert.ok(Math.abs(heightGrid[2 * res + 3] - sidewalkY) < 1e-5, "Nav heightGrid sidewalk cell must sit above road");
+});
+
+test("isDistantHouseOutsideMainMap excludes all marginal & corner rim streets inside circular map perimeter", () => {
+  const mapRadius = 20;
+  // Diagonal point at r ≈ 19.8 (< mapRadius) where old square halfBox (0.705*20 = 14.1) failed!
+  assert.equal(
+    isDistantHouseOutsideMainMap(14.5, 13.5, 0, 0, mapRadius),
+    false,
+    "Diagonal peripheral rim point inside circle must be excluded"
+  );
+  // Barely outside rim inside 1.045 safety buffer (r = 20.6)
+  assert.equal(isDistantHouseOutsideMainMap(20.6, 0, 0, 0, mapRadius), false, "Perimeter safety buffer must block edge clipping");
+  // Safely outside on surrounding valley slope (r = 22.0 > 20 * 1.045 = 20.9)
+  assert.equal(isDistantHouseOutsideMainMap(22.0, 0, 0, 0, mapRadius), true, "Houses cleanly outside perimeter must be allowed");
+});
+
+test("sampleValleCentralProfile sculptures Costa Rican cardinal green mountains (Barva, Carpintera, Pico Blanco, Cruz de Alajuelita, Desamparados)", () => {
+  const R = 21;
+  const northBarva = sampleValleCentralProfile(0, -R * 3.5, 0, 0, R);
+  const eastCartago = sampleValleCentralProfile(R * 3.5, 0, 0, 0, R);
+  const westEscazu = sampleValleCentralProfile(-R * 3.5, 0, 0, 0, R);
+  const southDesamparados = sampleValleCentralProfile(0, R * 3.5, 0, 0, R);
+
+  // North Macizo Barva & West Escazú tower well above the lower open South (Desamparados)
+  assert.ok(northBarva.y > southDesamparados.y + 4.0, `North Macizo Barva (${northBarva.y}) must tower over South hills (${southDesamparados.y})`);
+  assert.ok(westEscazu.y > southDesamparados.y + 3.0, `West Escazú (${westEscazu.y}) must rise steeply above South hills (${southDesamparados.y})`);
+  assert.ok(eastCartago.y > southDesamparados.y + 2.0, `East Cartago ridges (${eastCartago.y}) must exceed open South valley`);
+
+  // Cerro Chompipe NNE (-1.18 rad, 3.72*R) elevates distinctly above adjacent flank
+  const chompipe = sampleValleCentralProfile(Math.cos(-1.18) * R * 3.72, Math.sin(-1.18) * R * 3.72, 0, 0, R);
+  const chompipeFlank = sampleValleCentralProfile(Math.cos(-0.72) * R * 3.72, Math.sin(-0.72) * R * 3.72, 0, 0, R);
+  assert.ok(chompipe.chompipeWeight > 0.9 && chompipe.y > chompipeFlank.y + 2.0, "Cerro Chompipe must crest distinctly above flank");
+
+  // Cerro Pico Blanco WSW (2.76 rad, 3.58*R) rises as a high sharp triangular western summit
+  const picoBlanco = sampleValleCentralProfile(Math.cos(2.76) * R * 3.58, Math.sin(2.76) * R * 3.58, 0, 0, R);
+  const picoFlank = sampleValleCentralProfile(Math.cos(2.05) * R * 3.58, Math.sin(2.05) * R * 3.58, 0, 0, R);
+  assert.ok(picoBlanco.picoBlancoWeight > 0.9 && picoBlanco.y > picoFlank.y + 4.0, "Cerro Pico Blanco must rise cleanly above flank");
+
+  // Cerro San Miguel / Cruz de Alajuelita SW (2.38 rad, 3.18*R) creates a distinct summit near Pico Blanco
+  const cruz = sampleValleCentralProfile(Math.cos(2.38) * R * 3.18, Math.sin(2.38) * R * 3.18, 0, 0, R);
+  assert.ok(cruz.alajuelitaWeight > 0.9 && cruz.y > southDesamparados.y + 4.0, "Cruz de Alajuelita ridge must crest clearly");
+});
+
+test("flattenPark unifies Parque El Bosque flush with sidewalkY and locates relocated NW planché & northern playground", () => {
+  const opts = { avgRoadY: 1.122, sidewalkY: 1.148, inPark: true, isParkVertex: true, flattenPark: true };
+  assert.equal(computeLeveledVertexY(1.05, opts), 1.148, "Sunken park lawn lifts flush to sidewalkY");
+  assert.equal(computeLeveledVertexY(1.175, opts), 1.148, "Raised old park path flattens flush to sidewalkY");
+  assert.equal(computeLeveledVertexY(1.252, opts), 1.148, "Old elevated GLB gray planché flattens flush to sidewalkY");
+
+  // Relocated MINI_PLANCHE sits inside NW Parque El Bosque
+  assert.ok(isInCentralPark(MINI_PLANCHE.x, MINI_PLANCHE.z), "Relocated planché must sit inside Parque El Bosque");
+  // Northern Playground sits inside northern Parque El Bosque and avoids the central circle
+  assert.ok(isInCentralPark(NORTH_PLAYGROUND.x, NORTH_PLAYGROUND.z), "Northern playground must sit inside Parque El Bosque");
+  assert.equal(isInNorthernPlayground(NORTH_PLAYGROUND.x, NORTH_PLAYGROUND.z), true);
+  assert.equal(isInNorthernPlayground(-2.19, -1.25), false, "Central campfire clearing stays outside northern playground");
+});
+
+test("fogOfWar runs puffless volumetric cloud layers without sphere puffs", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: () => ({
+      width: 256,
+      height: 256,
+      getContext: () => ({
+        clearRect() {},
+        fillRect() {},
+        save() {},
+        restore() {},
+        beginPath() {},
+        arc() {},
+        fill() {},
+        createRadialGradient: () => ({ addColorStop() {} }),
+        getImageData: () => ({ data: new Uint8ClampedArray(256 * 256 * 4).fill(255) }),
+        putImageData() {},
+      }),
+    }),
+  };
+  try {
+    const sys = createFogOfWarSystem({});
+    sys.initVolumetricCloudPuffs();
+    const st = sys.getFogState();
+    assert.equal(st.cloudPuffMesh, null, "No InstancedMesh sphere puffs may exist");
+    assert.equal(st.cloudPuffs.length, 0, "cloudPuffs must remain empty (sin bolitas)");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("shouldStripGlbTriangle removes all low GLB ground triangles & oversized stray bridges while keeping Church & compact buildings", () => {
+  // Irregular GLB street/lot/park ground triangles inside disc must be stripped
+  assert.equal(
+    shouldStripGlbTriangle({ cy: 1.135, triSpanXZ: 1.8, worldUpDot: 0.99, rCenter: 8.5, mapRadius: 21 }),
+    true,
+    "Low GLB ground triangle inside disc must be stripped in favor of flat discs"
+  );
+  // Outer dark plaque rim (< 0.72) stays intact
+  assert.equal(
+    shouldStripGlbTriangle({ cy: 0.45, triSpanXZ: 1.5, worldUpDot: 0.5, rCenter: 20.5, mapRadius: 21 }),
+    false,
+    "Dark diorama plaque rim must remain intact"
+  );
+  // Giant SW stray orange bridge triangle crossing streets/blocks (> 1.65 span) must be stripped
+  assert.equal(
+    shouldStripGlbTriangle({ cy: 1.62, triSpanXZ: 2.35, worldUpDot: 0.92, rCenter: 10.0, mapRadius: 21, isChurchZone: false }),
+    true,
+    "Oversized stray bridge shard outside church zone must be stripped"
+  );
+  // Compact intact GLB building stays intact
+  assert.equal(
+    shouldStripGlbTriangle({ cy: 1.65, triSpanXZ: 0.72, worldUpDot: 0.95, rCenter: 12.0, mapRadius: 21, isChurchZone: false }),
+    false,
+    "Compact GLB house roof must remain intact"
+  );
+  // Old ugly GLB church structure AND its stray dark street-level ground slabs must be stripped completely
+  assert.equal(
+    shouldStripGlbTriangle({ cy: 1.95, triSpanXZ: 2.2, worldUpDot: 0.90, rCenter: 6.5, mapRadius: 21, isChurchZone: true }),
+    true,
+    "Old low-poly GLB church mesh must be stripped cleanly"
+  );
+  assert.equal(
+    shouldStripGlbTriangle({ cy: 1.15, triSpanXZ: 0.9, worldUpDot: 0.95, rCenter: 6.5, mapRadius: 21, isChurchZone: true }),
+    true,
+    "Stray GLB ground slabs inside old church zone must be stripped so streets stay flat"
+  );
+  // Slanted low diorama skirt peeking up into streets (cy < 0.72 but triMaxY >= 1.05) must also be stripped
+  assert.equal(
+    shouldStripGlbTriangle({ cy: 0.45, triMaxY: 1.18, triSpanXZ: 0.8, worldUpDot: 0.25, rCenter: 8.0, mapRadius: 21 }),
+    true,
+    "Slanted GLB shard poking above avgRoadY must be stripped"
+  );
+});
+
+test("buildSignedRoadDistanceField produces negative road interiors, positive sidewalk exteriors, and smooth zero-crossing", () => {
+  const res = 15;
+  const roadMask = new Uint8Array(res * res);
+  // Horizontal 4-cell wide road across rows 6..9
+  for (let z = 6; z <= 9; z++) {
+    for (let x = 2; x < res - 2; x++) {
+      roadMask[z * res + x] = 1;
+    }
+  }
+  const sdf = buildSignedRoadDistanceField(roadMask, res, 8);
+  assert.ok(sdf[7 * res + 7] < -0.5, `Road center must be strictly negative SDF, got ${sdf[7 * res + 7]}`);
+  assert.ok(sdf[4 * res + 7] > 1.0, `Sidewalk/block interior must be positive SDF, got ${sdf[4 * res + 7]}`);
+  // Boundary transition between road edge (z=6) and sidewalk edge (z=5) straddles 0 cleanly
+  assert.ok(sdf[6 * res + 7] < 0 && sdf[5 * res + 7] > 0, "Zero crossing must occur cleanly between road cell and sidewalk cell");
+});
+
+test("straightenRoadSdfAlongTangents irons out wavy zig-zag curb ripples while preserving road centerline and sharp 90-degree corners", () => {
+  const res = 64;
+  const roadMask = new Uint8Array(res * res);
+  // Horizontal street with periodic ±1px wavy scalloped edges (period = 8px)
+  for (let x = 4; x < res - 4; x++) {
+    const wave = Math.round(Math.sin((x / 8) * Math.PI * 2));
+    const zMin = 26 + wave;
+    const zMax = 38 + wave;
+    for (let z = zMin; z <= zMax; z++) {
+      roadMask[z * res + x] = 1;
+    }
+  }
+  const rawSdf = buildSignedRoadDistanceField(roadMask, res, 14);
+  const straightSdf = straightenRoadSdfAlongTangents(rawSdf, res, 3, 7);
+
+  // Measure zero-crossing Z variance along the north curb (x = 14..50)
+  const measureEdgeVariance = (field) => {
+    const zs = [];
+    for (let x = 14; x <= 50; x++) {
+      for (let z = 20; z < 32; z++) {
+        const a = field[z * res + x];
+        const b = field[(z + 1) * res + x];
+        if (a >= 0 && b < 0) {
+          zs.push(z + a / (a - b));
+          break;
+        }
+      }
+    }
+    const mean = zs.reduce((acc, v) => acc + v, 0) / zs.length;
+    return zs.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / zs.length;
+  };
+
+  const rawVar = measureEdgeVariance(rawSdf);
+  const straightVar = measureEdgeVariance(straightSdf);
+  assert.ok(
+    straightVar < rawVar * 0.35,
+    `Expected wavy curb variance to drop by >65% (raw=${rawVar.toFixed(4)}, straight=${straightVar.toFixed(4)})`
+  );
+  // Road center must stay strictly negative
+  assert.ok(
+    straightSdf[32 * res + 32] < -4.0,
+    `Road centerline must remain strongly negative, got ${straightSdf[32 * res + 32]}`
+  );
+});
+
+test("vectorSidewalks simplifies wavy block contours into ruler-straight edges and smooth corner fillets", () => {
+  // Construct a noisy wavy 4m x 2m rectangle with 120 vertices along its perimeter
+  const wavy = [];
+  for (let i = 0; i < 30; i++) {
+    const t = i / 30;
+    wavy.push({ x: t * 4.0, z: Math.sin(i * 1.3) * 0.03 });
+  }
+  for (let i = 0; i < 30; i++) {
+    const t = i / 30;
+    wavy.push({ x: 4.0 + Math.sin(i * 1.1) * 0.03, z: t * 2.0 });
+  }
+  for (let i = 0; i < 30; i++) {
+    const t = i / 30;
+    wavy.push({ x: (1 - t) * 4.0, z: 2.0 + Math.sin(i * 1.4) * 0.03 });
+  }
+  for (let i = 0; i < 30; i++) {
+    const t = i / 30;
+    wavy.push({ x: Math.sin(i * 1.2) * 0.03, z: (1 - t) * 2.0 });
+  }
+
+  const straight = simplifyClosedPolygon(wavy, 0.068, 0.085);
+  assert.ok(
+    straight.length >= 4 && straight.length <= 6,
+    `Expected wavy 120-pt block to collapse to ~4 clean corners, got ${straight.length}`
+  );
+
+  const filleted = filletPolygonCorners(straight, 0.13, 4);
+  assert.ok(
+    filleted.length > straight.length,
+    `Corner filleting should replace sharp corners with smooth arcs (got ${filleted.length} verts)`
+  );
+});
+
+test("buildVectorSidewalkGeometry extracts closed 3D extruded curb blocks with 2 material groups", () => {
+  const res = 64;
+  const roadMask = new Uint8Array(res * res);
+  // Outer perimeter road + cross-shaped street dividing the map into 4 crisp closed urban blocks
+  for (let i = 0; i < res; i++) {
+    roadMask[i] = 1;
+    roadMask[(res - 1) * res + i] = 1;
+    roadMask[i * res] = 1;
+    roadMask[i * res + (res - 1)] = 1;
+    for (let w = 29; w <= 34; w++) {
+      roadMask[w * res + i] = 1;
+      roadMask[i * res + w] = 1;
+    }
+  }
+  const sdf = buildSignedRoadDistanceField(roadMask, res, 14);
+  const loops = extractIsoContours(sdf, res, -10, -10, 20, 20, 0);
+  assert.ok(loops.length >= 4, `Marching Squares must extract 4 closed block contours, got ${loops.length}`);
+
+  const result = buildVectorSidewalkGeometry(sdf, {
+    srcRes: res,
+    mapCenter: { x: 0, z: 0 },
+    mapSize: { x: 20, z: 20 },
+    mapRadius: 10,
+    curbHeight: 0.026,
+    traceRes: 64,
+    simplifyEpsilon: 0.06,
+    filletRadius: 0.12,
+  });
+  assert.ok(result.geometry, "Must produce a merged THREE.ExtrudeGeometry");
+  assert.ok(result.blockCount >= 3, `Expected >= 3 extruded blocks (Parque El Bosque merges central-west), got ${result.blockCount}`);
+  assert.ok(result.geometry.attributes.position.count > 100, "Extruded geometry must have valid vertices");
+  assert.ok(
+    result.geometry.groups.length >= 2 &&
+      new Set(result.geometry.groups.map((g) => g.materialIndex)).size === 2,
+    "ExtrudeGeometry must expose 2 distinct material groups (top cap + vertical curb wall)"
+  );
+  result.geometry.dispose();
+});
+
+test("regularizeBlockEdgesToStreetGrid collapses mid-block dog-legs and aligns residential block edges to exact 0.23 rad street grid", () => {
+  const angle = 0.23;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const rot = (u, v) => ({ x: u * c - v * s, z: u * s + v * c });
+
+  // 8m x 3m block rotated at 0.23 rad, with a mid-block 0.11m dog-leg bend on the north edge and slight ~3 deg skew on east edge
+  const blockWithDogLeg = [
+    rot(0.0, 0.0),
+    rot(4.0, 0.11), // mid-block dog-leg bump
+    rot(8.0, -0.02),
+    rot(8.12, 3.0), // slight angular drift (~2.3 deg)
+    rot(4.2, 2.91), // mid-block wobble on south edge
+    rot(0.0, 3.0),
+  ];
+
+  const reg = regularizeBlockEdgesToStreetGrid(blockWithDogLeg, {
+    streetAngle: 0.23,
+    maxAngleDeg: 8.5,
+    minEdgeLen: 0.45,
+    maxMergeOffset: 0.16,
+    maxVertexShift: 0.18,
+  });
+
+  assert.equal(reg.length, 4, `Expected mid-block dog-legs to collapse cleanly to 4 crisp corners, got ${reg.length}`);
+
+  // Every edge must be aligned to 0.23 + k*(PI/2) within < 0.5 degrees!
+  for (let i = 0; i < reg.length; i++) {
+    const a = reg[i];
+    const b = reg[(i + 1) % reg.length];
+    const edgeAng = Math.atan2(b.z - a.z, b.x - a.x);
+    const k = Math.round((edgeAng - angle) / (Math.PI * 0.5));
+    let diff = edgeAng - (angle + k * Math.PI * 0.5);
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const degErr = Math.abs((diff * 180) / Math.PI);
+    assert.ok(degErr < 0.5, `Edge ${i} must align to exact 0.23 rad street grid (<0.5 deg), got ${degErr.toFixed(3)} deg`);
+  }
+});
+
+test("getCentralParkSignedDist matches isInCentralPark sign and vanishes smoothly along all 4 boundaries", () => {
+  // Deep inside Parque El Bosque -> strictly positive
+  const dInside = getCentralParkSignedDist(-2.5, -2.0);
+  assert.ok(dInside > 1.0, `Park interior signed distance must be > 1.0, got ${dInside}`);
+  assert.equal(isInCentralPark(-2.5, -2.0), true);
+
+  // Outside park (north across Av. 60) -> strictly negative
+  const dOutside = getCentralParkSignedDist(-2.5, -7.0);
+  assert.ok(dOutside < -1.0, `Outside park signed distance must be < -1.0, got ${dOutside}`);
+  assert.equal(isInCentralPark(-2.5, -7.0), false);
+
+  // Northern green strip of Parque El Bosque right up to Av. 60 (where stray houses used to spawn) MUST be inside the park!
+  assert.equal(isInCentralPark(-2.39, -5.54), true, "NW-center northern park lawn must be inside Parque El Bosque");
+  assert.equal(isInCentralPark(0.25, -4.91), true, "NE corner northern park lawn must be inside Parque El Bosque");
+  assert.equal(isInCentralPark(0.31, -5.35), true, "NE Av. 60 edge inside park must be inside Parque El Bosque");
+
+  // Exact point on straight horizontal Av. 60 northEdge (z = -5.74) -> ~0
+  const dOnBorder = getCentralParkSignedDist(-2.5, -5.74);
+  assert.ok(Math.abs(dOnBorder) < 1e-5, `Signed distance right on straight Av. 60 northEdge must be 0, got ${dOnBorder}`);
+
+  // Reserved church lot bounds match cleared GLB church footprint
+  assert.equal(isInChurchLot(6.3, 2.2), true);
+  assert.equal(isInChurchLot(-2.5, -2.0), false);
+});
+
+test("buildVectorCurbDistanceField computes exact world-unit signed distance to 3D vector curbs for uniform sidewalk width", () => {
+  // Single crisp 6m x 4m raised urban block from x in [-3, 3], z in [-2, 2]
+  const block = {
+    pts: [
+      { x: -3, z: -2 },
+      { x: 3, z: -2 },
+      { x: 3, z: 2 },
+      { x: -3, z: 2 },
+    ],
+    holes: [],
+  };
+  const { sampleCurbSignedDist } = buildVectorCurbDistanceField([block], [], {
+    res: 256,
+    mapCenter: { x: 0, z: 0 },
+    mapSize: { x: 12, z: 12 },
+    mapRadius: 6,
+    bandRadius: 0.85,
+    maxBand: 1.2,
+  });
+
+  // Exactly UNIFORM_SIDEWALK_WIDTH (0.22) inside north curb (z = -2 + 0.22 = -1.78)
+  const dInsideSw = sampleCurbSignedDist(0, -2 + UNIFORM_SIDEWALK_WIDTH);
+  assert.ok(
+    Math.abs(dInsideSw - UNIFORM_SIDEWALK_WIDTH) < 0.025,
+    `Expected exact +${UNIFORM_SIDEWALK_WIDTH} world distance at sidewalk inner line, got ${dInsideSw.toFixed(4)}`
+  );
+
+  // Right on curb edge (z = -2.0) -> ~0
+  const dOnCurb = sampleCurbSignedDist(0, -2.0);
+  assert.ok(Math.abs(dOnCurb) < 0.03, `Expected ~0 right on curb wall, got ${dOnCurb.toFixed(4)}`);
+
+  // Inside street (0.40 outside north curb, z = -2.40) -> ~ -0.40
+  const dInStreet = sampleCurbSignedDist(0, -2.40);
+  assert.ok(
+    Math.abs(dInStreet - -0.40) < 0.03,
+    `Expected exact -0.40 world distance inside street, got ${dInStreet.toFixed(4)}`
+  );
+});
+

@@ -1,4 +1,4 @@
-const CACHE_NAME = "mision-guia-y-scout-cr-offline-v20";
+const CACHE_NAME = "mision-guia-y-scout-cr-offline-v23";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -8,18 +8,24 @@ const PRECACHE_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS))
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .catch(() => {})
   );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      )
+      .then(() => self.clients.claim())
+      .catch(() => {})
   );
-  self.clients.claim();
 });
 
 function isValidHeavyResponse(resp, pathname) {
@@ -41,21 +47,30 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || event.request.method !== "GET") return;
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/src/") ||
+    url.pathname.startsWith("/@") ||
+    event.request.method !== "GET"
+  ) {
+    return;
+  }
 
-  // Heavy static assets (.glb, .wasm, Vite hashed bundles): cache-first for instant load & offline play
-  const isHeavyStatic =
-    url.pathname.includes("/assets/") || url.pathname.includes("/draco/");
-  if (isHeavyStatic) {
+  const lowerPath = url.pathname.toLowerCase();
+  const isBinaryAsset = lowerPath.endsWith(".glb") || lowerPath.endsWith(".wasm");
+  const isCacheBust = url.searchParams.has("v") || url.searchParams.has("t");
+
+  // Only heavy immutable binary assets (.glb, .wasm) use cache-first (and bypass cache on explicit ?v=/?t= retries)
+  if (isBinaryAsset && !isCacheBust) {
     event.respondWith(
-      caches.match(event.request, { ignoreSearch: true }).then((cached) => {
-        if (cached && isValidHeavyResponse(cached, url.pathname)) {
+      caches.match(event.request).then((cached) => {
+        if (cached && isValidHeavyResponse(cached, lowerPath)) {
           return cached;
         }
         return fetch(event.request).then((resp) => {
-          if (isValidHeavyResponse(resp, url.pathname)) {
+          if (isValidHeavyResponse(resp, lowerPath)) {
             const clone = resp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
           }
           return resp;
         });
@@ -64,16 +79,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // App shell (HTML/manifest): network-first when online, fallback to cache when offline
+  // App shell & Vite JS/CSS bundles: always network-first so preview/deploys never serve stale mismatched chunks
   event.respondWith(
     fetch(event.request)
       .then((resp) => {
         if (resp && resp.status === 200) {
           const clone = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
         }
         return resp;
       })
-      .catch(() => caches.match(event.request, { ignoreSearch: true }))
+      .catch(() => caches.match(event.request, { ignoreSearch: isCacheBust ? false : true }))
   );
 });

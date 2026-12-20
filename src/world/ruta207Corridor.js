@@ -1,0 +1,722 @@
+import * as THREE from "three";
+import {
+  DIAG_66_MALEZA_MAX_WIDTH,
+  RUTA_207_HALF_WIDTH,
+  RUTA_207_POLYLINE,
+  RUTA_207_WEST_MALEZA_WIDTH,
+  createSeededRng,
+  getDiag66CenterX,
+  isInDiag66MedianIsland,
+  isInRuta207WestMaleza,
+} from "./geometry.js";
+import { createHeroNativeTree } from "./costaRicanFlora.js";
+
+/**
+ * Smooth elevation factor along Ruta Nacional Secundaria 207:
+ * - Low near Av. 66 fork (z ~ 4.5)
+ * - Climbs gradually into a lush highway cut / hillside (z ~ 7.3..10.3)
+ * - Drops smoothly back down approaching Parque Los Saucitos & Río Tiribí (z ~ 11.0..12.4)
+ */
+export function getRuta207SlopeFactor(wz) {
+  const rise = THREE.MathUtils.smoothstep(wz, 4.55, 7.60);
+  const fall = 1.0 - THREE.MathUtils.smoothstep(wz, 10.25, 12.40);
+  return rise * fall;
+}
+
+/**
+ * Interpolates X and unit tangent (tx, tz) along the smooth RUTA_207_POLYLINE
+ * at any wz coordinate between -4.0 and 15.8.
+ */
+function sampleRuta207(wz) {
+  const pts = RUTA_207_POLYLINE;
+  let x0 = pts[0][0], z0 = pts[0][1], x1 = pts[1][0], z1 = pts[1][1];
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (wz <= pts[i + 1][1] || i === pts.length - 2) {
+      x0 = pts[i][0]; z0 = pts[i][1];
+      x1 = pts[i + 1][0]; z1 = pts[i + 1][1];
+      break;
+    }
+  }
+  const dz = z1 - z0;
+  const dx = x1 - x0;
+  const t = Math.abs(dz) > 1e-6 ? (wz - z0) / dz : 0;
+  const x = x0 + dx * t;
+  const len = Math.hypot(dx, dz) || 1;
+  // Unit tangent pointing toward increasing Z (+Z), and unit right-hand perpendicular (+X side)
+  const tx = dx / len;
+  const tz = dz / len;
+  const nx = tz;
+  const nz = -tx;
+  return { x, z: wz, tx, tz, nx, nz };
+}
+
+/**
+ * Realistic multi-blade arching tropical grass clump (zacate estrella / guinea).
+ * Anchored at bottom-center (y = 0) with root-to-tip vertex color gradient
+ * so roadside maleza drapes organically down slopes instead of looking like cones.
+ */
+export function createTropicalGrassClumpGeometry() {
+  const positions = [];
+  const colors = [];
+  const indices = [];
+  const baseCol = new THREE.Color(0x1f3d16);
+  const midCol = new THREE.Color(0x3f7126);
+  const tipCol = new THREE.Color(0x88aa45);
+  const tmpCol = new THREE.Color();
+
+  const bladeCount = 7;
+  const segs = 3;
+  let vOffset = 0;
+
+  for (let b = 0; b < bladeCount; b++) {
+    const angle = (b / bladeCount) * Math.PI * 2 + (b % 2) * 0.24;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    const px = -sinA;
+    const pz = cosA;
+
+    const bladeH = 0.095 + ((b * 37) % 10) * 0.0085;
+    const archReach = 0.045 + ((b * 19) % 7) * 0.007;
+    const baseW = 0.017;
+
+    for (let s = 0; s <= segs; s++) {
+      const f = s / segs;
+      const w = baseW * (1 - f * 0.88);
+      const r = archReach * f * f;
+      const y = bladeH * (f - 0.26 * f * f * f);
+      const cx = cosA * r;
+      const cz = sinA * r;
+
+      if (f < 0.5) {
+        tmpCol.copy(baseCol).lerp(midCol, f * 2);
+      } else {
+        tmpCol.copy(midCol).lerp(tipCol, (f - 0.5) * 2);
+      }
+
+      if (s === segs) {
+        positions.push(cx, y, cz);
+        colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+      } else {
+        positions.push(cx - px * w, y, cz - pz * w);
+        positions.push(cx + px * w, y, cz + pz * w);
+        colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+        colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+      }
+    }
+
+    for (let s = 0; s < segs - 1; s++) {
+      const i0 = vOffset + s * 2;
+      const i1 = i0 + 1;
+      const i2 = i0 + 2;
+      const i3 = i0 + 3;
+      indices.push(i0, i1, i2, i1, i3, i2);
+    }
+    const lastPair = vOffset + (segs - 1) * 2;
+    const tip = lastPair + 2;
+    indices.push(lastPair, lastPair + 1, tip);
+    vOffset += segs * 2 + 1;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Multi-lobe organic tropical bush geometry (replaces flat single dodecahedrons).
+ * Anchored near bottom-center (y = 0) with shaded lower leaves and sunlit top lobes.
+ */
+export function createLayeredShrubGeometry() {
+  const lobes = [
+    { ox: 0.0, oy: 0.065, oz: 0.0, sx: 0.105, sy: 0.078, sz: 0.095, shade: 1.04 },
+    { ox: 0.068, oy: 0.048, oz: 0.036, sx: 0.082, sy: 0.060, sz: 0.076, shade: 0.90 },
+    { ox: -0.066, oy: 0.052, oz: -0.032, sx: 0.084, sy: 0.064, sz: 0.078, shade: 0.96 },
+    { ox: 0.015, oy: 0.046, oz: -0.060, sx: 0.078, sy: 0.056, sz: 0.072, shade: 0.84 },
+  ];
+
+  const positions = [];
+  const colors = [];
+  const indices = [];
+  let vOffset = 0;
+
+  for (const lobe of lobes) {
+    const g = new THREE.IcosahedronGeometry(1, 1);
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      // Slight organic ripple so every bush reads soft and botanical
+      const ripple = 0.90 + 0.16 * Math.sin(vx * 3.7 + vz * 2.9) * Math.cos(vy * 3.1);
+      const x = lobe.ox + vx * lobe.sx * ripple;
+      const y = Math.max(0.0, lobe.oy + vy * lobe.sy * ripple);
+      const z = lobe.oz + vz * lobe.sz * ripple;
+      positions.push(x, y, z);
+
+      const sun = THREE.MathUtils.clamp((vy + 1.0) * 0.5, 0, 1);
+      const r = (0.20 + 0.18 * sun) * lobe.shade;
+      const gr = (0.36 + 0.24 * sun) * lobe.shade;
+      const b = (0.14 + 0.09 * sun) * lobe.shade;
+      colors.push(r, gr, b);
+    }
+    const idx = g.getIndex();
+    if (idx) {
+      for (let i = 0; i < idx.count; i++) {
+        indices.push(idx.getX(i) + vOffset);
+      }
+    } else {
+      for (let i = 0; i < pos.count; i++) {
+        indices.push(i + vOffset);
+      }
+    }
+    vOffset += pos.count;
+    g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  merged.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  merged.setIndex(indices);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/**
+ * Builds a continuous flat/draped quad ribbon along wzStart..wzEnd aligned with Ruta 207.
+ */
+function buildRuta207Ribbon({
+  wzStart,
+  wzEnd,
+  step = 0.30,
+  offsetMin,
+  offsetMax,
+  getY,
+  getWidth = null,
+}) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  const samples = [];
+  for (let wz = wzStart; wz < wzEnd; wz += step) samples.push(wz);
+  samples.push(wzEnd);
+
+  let totalArc = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const wz = samples[i];
+    const s = sampleRuta207(wz);
+    if (i > 0) {
+      const prev = sampleRuta207(samples[i - 1]);
+      totalArc += Math.hypot(s.x - prev.x, s.z - prev.z);
+    }
+    const dyn = getWidth ? getWidth(wz, s) : { min: offsetMin, max: offsetMax };
+    const xL = s.x + s.nx * dyn.min;
+    const zL = s.z + s.nz * dyn.min;
+    const xR = s.x + s.nx * dyn.max;
+    const zR = s.z + s.nz * dyn.max;
+    const yL = getY(wz, 0, xL, zL);
+    const yR = getY(wz, 1, xR, zR);
+
+    positions.push(xL, yL, zL, xR, yR, zR);
+    uvs.push(0, totalArc * 0.5, 1, totalArc * 0.5);
+
+    if (i > 0) {
+      const a = (i - 1) * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a multi-segment sloped green embankment (talud) with vertex color blending
+ * from damp soil/moss at the drainage gutter up to lush tropical greens & dry straw tips.
+ */
+function buildSlopedEmbankmentGeometry({
+  wzStart,
+  wzEnd,
+  zStep = 0.28,
+  side, // "east" (Diag. 66 left side looking NE) | "west" (house backs right side)
+  maxHeight,
+  getSpanWidth,
+  getBaseY,
+  rng,
+}) {
+  const crossSegs = 5;
+  const positions = [];
+  const colors = [];
+  const indices = [];
+
+  const soilCol = new THREE.Color(0x3a4326);
+  const lushCol = new THREE.Color(0x356422);
+  const midCol = new THREE.Color(0x4b7c2d);
+  const ridgeCol = new THREE.Color(0x6b8f38);
+  const cTmp = new THREE.Color();
+
+  const zList = [];
+  for (let wz = wzStart; wz < wzEnd; wz += zStep) zList.push(wz);
+  zList.push(wzEnd);
+
+  const stride = crossSegs + 1;
+  const sign = side === "east" ? 1 : -1;
+
+  for (let iz = 0; iz < zList.length; iz++) {
+    const wz = zList[iz];
+    const s = sampleRuta207(wz);
+    const slopeFac = getRuta207SlopeFactor(wz);
+    const spanW = getSpanWidth(wz, s.x);
+    const baseY = getBaseY(s.x, wz);
+    const innerOff = sign * (RUTA_207_HALF_WIDTH + 0.015);
+
+    for (let ix = 0; ix <= crossSegs; ix++) {
+      const u = ix / crossSegs; // 0 = gutter base, 1 = upper ridge / retaining wall
+      const off = innerOff + sign * (u * spanW);
+      const px = s.x + s.nx * off;
+      const pz = s.z + s.nz * off;
+
+      // Convex-to-concave natural Costa Rican roadside talud profile
+      const profile = Math.pow(u, 0.72) * (1.0 - 0.14 * Math.pow(u, 3.0));
+      const bump = (u > 0.08 && u < 0.96 ? (Math.sin(wz * 2.4 + u * 5.2) * 0.025 + (rng() - 0.5) * 0.015) : 0);
+      const py = baseY + 0.008 + slopeFac * maxHeight * profile + bump * slopeFac;
+
+      positions.push(px, py, pz);
+
+      if (u < 0.18) {
+        cTmp.copy(soilCol).lerp(lushCol, u / 0.18);
+      } else if (u < 0.65) {
+        cTmp.copy(lushCol).lerp(midCol, (u - 0.18) / 0.47);
+      } else {
+        cTmp.copy(midCol).lerp(ridgeCol, (u - 0.65) / 0.35);
+      }
+      const mottle = 0.92 + 0.14 * Math.sin(wz * 3.1 + px * 2.7);
+      colors.push(cTmp.r * mottle, cTmp.g * mottle, cTmp.b * mottle);
+    }
+
+    if (iz > 0) {
+      for (let ix = 0; ix < crossSegs; ix++) {
+        const a = (iz - 1) * stride + ix;
+        const b = a + 1;
+        const c = iz * stride + ix;
+        const d = c + 1;
+        if (side === "east") {
+          indices.push(a, c, b, b, c, d);
+        } else {
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds the entire upgraded Ruta Nacional Secundaria 207 corridor:
+ * 1) Uniform major-arterial asphalt ribbon + double solid yellow centerline + white lane/edge markings
+ * 2) Concrete drainage gutters (cunetas) along both sides
+ * 3) Sculpted sloped green embankments (taludes) rising from Av. 66 up through Diag. 66 & dropping toward Parque Los Saucitos
+ * 4) Dense realistic InstancedMesh arching wild grass clumps + layered organic shrubs + crest canopy trees
+ */
+export function buildRuta207CorridorGroup({
+  getWalkableGroundY,
+  avgRoadY = 1.122,
+} = {}) {
+  const group = new THREE.Group();
+  group.name = "ruta207CorridorUpgrade";
+  const rng = createSeededRng(2072026);
+
+  const sampleRoadSurfaceY = (wz, rx) => {
+    // Match bridge deck cleanly over Río Tiribí (z ~ 12.55 .. 14.35)
+    if (wz >= 12.48 && wz <= 14.42) {
+      const ramp =
+        wz < 12.78
+          ? THREE.MathUtils.smoothstep(wz, 12.48, 12.78)
+          : wz > 14.12
+            ? 1.0 - THREE.MathUtils.smoothstep(wz, 14.12, 14.42)
+            : 1.0;
+      const groundY = getWalkableGroundY ? getWalkableGroundY(rx, wz) : avgRoadY;
+      return THREE.MathUtils.lerp(groundY + 0.006, avgRoadY + 0.032, ramp);
+    }
+    const groundY = getWalkableGroundY ? getWalkableGroundY(rx, wz) : avgRoadY;
+    return groundY + 0.006;
+  };
+
+  // ------------------------------------------------------------------
+  // 1) UNIFORM ARTERIAL ASPHALT + DOUBLE YELLOW & WHITE MARKINGS
+  // ------------------------------------------------------------------
+  const arterialMat = new THREE.MeshStandardMaterial({
+    color: 0x262d36,
+    roughness: 0.84,
+    metalness: 0.03,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const arterialGeo = buildRuta207Ribbon({
+    wzStart: -7.58,
+    wzEnd: 15.6,
+    step: 0.34,
+    offsetMin: -RUTA_207_HALF_WIDTH,
+    offsetMax: RUTA_207_HALF_WIDTH,
+    getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x),
+  });
+  const arterialMesh = new THREE.Mesh(arterialGeo, arterialMat);
+  arterialMesh.receiveShadow = true;
+  group.add(arterialMesh);
+
+  const yellowLineMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    roughness: 0.62,
+    metalness: 0.05,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const whiteLineMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.68,
+    metalness: 0.03,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  // Double solid yellow centerlines (doble línea amarilla) along all of Ruta 207
+  for (const off of [-0.017, 0.017]) {
+    const lineGeo = buildRuta207Ribbon({
+      wzStart: -7.48,
+      wzEnd: 15.4,
+      step: 0.32,
+      offsetMin: off - 0.008,
+      offsetMax: off + 0.008,
+      getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x) + 0.0035,
+    });
+    group.add(new THREE.Mesh(lineGeo, yellowLineMat));
+  }
+
+  // Crisp continuous white shoulder edge lines (líneas blancas laterales)
+  for (const off of [-RUTA_207_HALF_WIDTH + 0.028, RUTA_207_HALF_WIDTH - 0.028]) {
+    const edgeGeo = buildRuta207Ribbon({
+      wzStart: -7.48,
+      wzEnd: 15.4,
+      step: 0.32,
+      offsetMin: off - 0.008,
+      offsetMax: off + 0.008,
+      getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x) + 0.0032,
+    });
+    group.add(new THREE.Mesh(edgeGeo, whiteLineMat));
+  }
+
+  // White dashed lane dividers (4-lane major arterial feel matching Street View)
+  const dashGeo = new THREE.BoxGeometry(0.013, 0.003, 0.24);
+  const dashMatrices = [];
+  const _m = new THREE.Matrix4();
+  const _p = new THREE.Vector3();
+  const _q = new THREE.Quaternion();
+  const _e = new THREE.Euler();
+  const _s = new THREE.Vector3(1, 1, 1);
+
+  for (let wz = -7.25; wz <= 15.2; wz += 0.66) {
+    const s = sampleRuta207(wz);
+    const y = sampleRoadSurfaceY(wz, s.x) + 0.0032;
+    const rotY = Math.atan2(s.tx, s.tz);
+    _e.set(0, rotY, 0);
+    _q.setFromEuler(_e);
+    for (const laneOff of [-0.185, 0.185]) {
+      _p.set(s.x + s.nx * laneOff, y, s.z + s.nz * laneOff);
+      _m.compose(_p, _q, _s);
+      dashMatrices.push(_m.clone());
+    }
+  }
+  if (dashMatrices.length > 0) {
+    const dashInst = new THREE.InstancedMesh(dashGeo, whiteLineMat, dashMatrices.length);
+    dashMatrices.forEach((m, i) => dashInst.setMatrixAt(i, m));
+    dashInst.instanceMatrix.needsUpdate = true;
+    dashInst.computeBoundingSphere();
+    group.add(dashInst);
+  }
+
+  // No concrete sidewalks or raised gutter curbs along the two sidewalk-free stretches of Vía 207:
+  // east side from Diagonal 66 south, and west side between Av. 66A and Av. 68.
+  // The asphalt transitions straight into the grass embankments (taludes).
+
+  // ------------------------------------------------------------------
+  // 2) SCULPTED SLOPED EMBANKMENTS (TALUDES) ON BOTH SIDES
+  // ------------------------------------------------------------------
+  const taludMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.96,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+
+  const getEastSpanWidth = (wz, rx) => {
+    const eastBase = rx + RUTA_207_HALF_WIDTH + 0.015;
+    const diagEdge = getDiag66CenterX(wz) - 0.29;
+    const rawSpan = Math.max(0.18, diagEdge - eastBase);
+    return wz >= 8.4 ? Math.min(rawSpan, DIAG_66_MALEZA_MAX_WIDTH - 0.02) : Math.min(rawSpan, 0.98);
+  };
+
+  const eastTaludGeo = buildSlopedEmbankmentGeometry({
+    wzStart: 4.65,
+    wzEnd: 12.40,
+    zStep: 0.28,
+    side: "east",
+    maxHeight: 0.44,
+    getSpanWidth: getEastSpanWidth,
+    getBaseY: (x, z) => (getWalkableGroundY ? getWalkableGroundY(x, z) : avgRoadY),
+    rng,
+  });
+  const eastTalud = new THREE.Mesh(eastTaludGeo, taludMat);
+  eastTalud.receiveShadow = true;
+  eastTalud.castShadow = true;
+  group.add(eastTalud);
+
+  const westTaludGeo = buildSlopedEmbankmentGeometry({
+    wzStart: 7.05,
+    wzEnd: 10.65,
+    zStep: 0.26,
+    side: "west",
+    maxHeight: 0.34,
+    getSpanWidth: () => RUTA_207_WEST_MALEZA_WIDTH - 0.02,
+    getBaseY: (x, z) => (getWalkableGroundY ? getWalkableGroundY(x, z) : avgRoadY),
+    rng,
+  });
+  const westTalud = new THREE.Mesh(westTaludGeo, taludMat);
+  westTalud.receiveShadow = true;
+  westTalud.castShadow = true;
+  group.add(westTalud);
+
+  // Helper returning exact embankment surface height so flora sits 100% flush on the slope
+  const getEastSlopeY = (wz, u, px, pz) => {
+    const base = getWalkableGroundY ? getWalkableGroundY(px, pz) : avgRoadY;
+    const profile = Math.pow(u, 0.72) * (1.0 - 0.14 * Math.pow(u, 3.0));
+    return base + 0.008 + getRuta207SlopeFactor(wz) * 0.44 * profile;
+  };
+  const getWestSlopeY = (wz, u, px, pz) => {
+    const base = getWalkableGroundY ? getWalkableGroundY(px, pz) : avgRoadY;
+    const profile = Math.pow(u, 0.72) * (1.0 - 0.14 * Math.pow(u, 3.0));
+    return base + 0.008 + getRuta207SlopeFactor(wz) * 0.34 * profile;
+  };
+
+  // ------------------------------------------------------------------
+  // 3) REALISTIC INSTANCED ARCHING GRASS CLUMPS & LAYERED SHRUBS
+  //    (zero spiky cones, strictly seated on the sloped embankments!)
+  // ------------------------------------------------------------------
+  const grassClumpGeo = createTropicalGrassClumpGeometry();
+  const shrubGeo = createLayeredShrubGeometry();
+
+  const clumpMatrices = [];
+  const clumpColors = [];
+  const shrubMatrices = [];
+  const shrubColors = [];
+
+  const grassTints = [
+    new THREE.Color(0xffffff),
+    new THREE.Color(0xf4f9e6),
+    new THREE.Color(0xeef6da),
+    new THREE.Color(0xf9f3d2),
+    new THREE.Color(0xe4f0d6),
+  ];
+  const shrubTints = [
+    new THREE.Color(0xffffff),
+    new THREE.Color(0xf0f7e2),
+    new THREE.Color(0xe0eed4),
+    new THREE.Color(0xf6f6d8),
+  ];
+
+  // East (Diag. 66 left) embankment flora
+  for (let wz = 4.95; wz <= 12.25; wz += 0.24) {
+    const s = sampleRuta207(wz);
+    const spanW = getEastSpanWidth(wz, s.x);
+    if (spanW < 0.16) continue;
+    const slopeFac = getRuta207SlopeFactor(wz);
+
+    const clumps = 4 + Math.floor(rng() * 3);
+    for (let c = 0; c < clumps; c++) {
+      const u = 0.08 + rng() * 0.84;
+      const off = RUTA_207_HALF_WIDTH + 0.055 + u * spanW;
+      const px = s.x + s.nx * off;
+      const pz = s.z + s.nz * off + (rng() - 0.5) * 0.18;
+      if (!isInDiag66MedianIsland(px, pz, 0.0)) continue;
+      if (Math.hypot(px, pz) > 19.0) continue;
+
+      const py = getEastSlopeY(pz, u, px, pz) - 0.01;
+      const sc = (0.78 + rng() * 0.72) * (0.75 + 0.40 * slopeFac);
+      _p.set(px, py, pz);
+      _e.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
+      _q.setFromEuler(_e);
+      _s.set(sc, sc * (0.85 + rng() * 0.55), sc);
+      _m.compose(_p, _q, _s);
+      clumpMatrices.push(_m.clone());
+      clumpColors.push(grassTints[Math.floor(rng() * grassTints.length)]);
+    }
+
+    if (rng() < 0.68) {
+      const u = 0.28 + rng() * 0.58;
+      const off = RUTA_207_HALF_WIDTH + 0.055 + u * spanW;
+      const px = s.x + s.nx * off;
+      const pz = s.z + s.nz * off;
+      if (isInDiag66MedianIsland(px, pz, -0.02) && Math.hypot(px, pz) <= 18.8) {
+        const py = getEastSlopeY(pz, u, px, pz) - 0.02;
+        const sc = (0.85 + rng() * 0.75) * (0.7 + 0.35 * slopeFac);
+        _p.set(px, py, pz);
+        _e.set(0, rng() * Math.PI * 2, 0);
+        _q.setFromEuler(_e);
+        _s.set(sc * 1.15, sc * 0.92, sc * 1.05);
+        _m.compose(_p, _q, _s);
+        shrubMatrices.push(_m.clone());
+        shrubColors.push(shrubTints[Math.floor(rng() * shrubTints.length)]);
+      }
+    }
+  }
+
+  // East continuation south of Parque Los Saucitos toward Diag. 66 / bridge (flat-to-low natural maleza)
+  for (let wz = 12.50; wz <= 14.40; wz += 0.36) {
+    const s = sampleRuta207(wz);
+    const spanW = getEastSpanWidth(wz, s.x);
+    if (spanW < 0.20) continue;
+    for (let c = 0; c < 3; c++) {
+      const u = 0.14 + rng() * 0.74;
+      const off = RUTA_207_HALF_WIDTH + 0.06 + u * spanW;
+      const px = s.x + s.nx * off;
+      const pz = s.z + s.nz * off;
+      if (!isInDiag66MedianIsland(px, pz, 0.0) || Math.hypot(px, pz) > 19.0) continue;
+      const py = (getWalkableGroundY ? getWalkableGroundY(px, pz) : avgRoadY) - 0.005;
+      const sc = 0.72 + rng() * 0.55;
+      _p.set(px, py, pz);
+      _e.set(0, rng() * Math.PI * 2, 0);
+      _q.setFromEuler(_e);
+      _s.set(sc, sc * 0.9, sc);
+      _m.compose(_p, _q, _s);
+      clumpMatrices.push(_m.clone());
+      clumpColors.push(grassTints[Math.floor(rng() * grassTints.length)]);
+    }
+  }
+
+  // West (Av. 66A -> Av. 68 house backs) embankment flora
+  for (let wz = 7.12; wz <= 10.56; wz += 0.22) {
+    const s = sampleRuta207(wz);
+    const slopeFac = getRuta207SlopeFactor(wz);
+    const spanW = RUTA_207_WEST_MALEZA_WIDTH - 0.02;
+
+    const clumps = 3 + Math.floor(rng() * 3);
+    for (let c = 0; c < clumps; c++) {
+      const u = 0.10 + rng() * 0.80;
+      const off = -(RUTA_207_HALF_WIDTH + 0.055 + u * spanW);
+      const px = s.x + s.nx * off;
+      const pz = s.z + s.nz * off + (rng() - 0.5) * 0.16;
+      if (!isInRuta207WestMaleza(px, pz, 0.0)) continue;
+
+      const py = getWestSlopeY(pz, u, px, pz) - 0.01;
+      const sc = (0.72 + rng() * 0.65) * (0.72 + 0.36 * slopeFac);
+      _p.set(px, py, pz);
+      _e.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
+      _q.setFromEuler(_e);
+      _s.set(sc, sc * (0.85 + rng() * 0.45), sc);
+      _m.compose(_p, _q, _s);
+      clumpMatrices.push(_m.clone());
+      clumpColors.push(grassTints[Math.floor(rng() * grassTints.length)]);
+    }
+
+    if (rng() < 0.65) {
+      const u = 0.34 + rng() * 0.52;
+      const off = -(RUTA_207_HALF_WIDTH + 0.055 + u * spanW);
+      const px = s.x + s.nx * off;
+      const pz = s.z + s.nz * off;
+      if (isInRuta207WestMaleza(px, pz, -0.02)) {
+        const py = getWestSlopeY(pz, u, px, pz) - 0.02;
+        const sc = (0.76 + rng() * 0.58) * (0.7 + 0.3 * slopeFac);
+        _p.set(px, py, pz);
+        _e.set(0, rng() * Math.PI * 2, 0);
+        _q.setFromEuler(_e);
+        _s.set(sc * 1.1, sc * 0.85, sc * 1.0);
+        _m.compose(_p, _q, _s);
+        shrubMatrices.push(_m.clone());
+        shrubColors.push(shrubTints[Math.floor(rng() * shrubTints.length)]);
+      }
+    }
+  }
+
+  if (clumpMatrices.length > 0) {
+    const clumpMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    const clumpInst = new THREE.InstancedMesh(grassClumpGeo, clumpMat, clumpMatrices.length);
+    clumpMatrices.forEach((m, i) => {
+      clumpInst.setMatrixAt(i, m);
+      clumpInst.setColorAt(i, clumpColors[i]);
+    });
+    clumpInst.instanceMatrix.needsUpdate = true;
+    if (clumpInst.instanceColor) clumpInst.instanceColor.needsUpdate = true;
+    clumpInst.receiveShadow = true;
+    clumpInst.computeBoundingSphere();
+    group.add(clumpInst);
+  }
+
+  if (shrubMatrices.length > 0) {
+    const shrubMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.94,
+      metalness: 0.0,
+    });
+    const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubMatrices.length);
+    shrubMatrices.forEach((m, i) => {
+      shrubInst.setMatrixAt(i, m);
+      shrubInst.setColorAt(i, shrubColors[i]);
+    });
+    shrubInst.instanceMatrix.needsUpdate = true;
+    if (shrubInst.instanceColor) shrubInst.instanceColor.needsUpdate = true;
+    shrubInst.castShadow = true;
+    shrubInst.receiveShadow = true;
+    shrubInst.computeBoundingSphere();
+    group.add(shrubInst);
+  }
+
+  // Native multi-part trees perched on top of the sloped embankments (matches Street View Image 3!)
+  [
+    { z: 6.35, u: 0.65, species: "roble_sabana", scale: 0.66, side: "east" },
+    { z: 7.55, u: 0.72, species: "higueron", scale: 0.78, side: "east" },
+    { z: 8.85, u: 0.68, species: "corteza_amarilla", scale: 0.72, side: "east" },
+    { z: 10.25, u: 0.70, species: "higueron", scale: 0.76, side: "east" },
+    { z: 11.75, u: 0.60, species: "roble_sabana", scale: 0.68, side: "east" },
+    { z: 7.82, u: 0.72, species: "roble_sabana", scale: 0.56, side: "west" },
+    { z: 8.75, u: 0.70, species: "higueron", scale: 0.60, side: "west" },
+    { z: 9.75, u: 0.68, species: "roble_sabana", scale: 0.56, side: "west" },
+  ].forEach(({ z, u, species, scale, side }, idx) => {
+    const s = sampleRuta207(z);
+    const spanW = side === "east" ? getEastSpanWidth(z, s.x) : RUTA_207_WEST_MALEZA_WIDTH - 0.02;
+    const off = (side === "east" ? 1 : -1) * (RUTA_207_HALF_WIDTH + 0.055 + u * spanW);
+    const px = s.x + s.nx * off;
+    const pz = s.z + s.nz * off;
+    if (side === "east" && !isInDiag66MedianIsland(px, pz, -0.02)) return;
+    if (side === "west" && !isInRuta207WestMaleza(px, pz, -0.02)) return;
+    if (Math.hypot(px, pz) > 18.6) return;
+    const py = side === "east" ? getEastSlopeY(pz, u, px, pz) : getWestSlopeY(pz, u, px, pz);
+    const tree = createHeroNativeTree(species, scale, idx * 1.9 + 0.5);
+    tree.position.set(px, py - 0.02, pz);
+    group.add(tree);
+  });
+
+  return group;
+}

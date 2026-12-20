@@ -1,7 +1,8 @@
 import { BRANCH_LABELS } from "../data/worldData.js";
 import { playSuccessFanfare } from "../audio/soundEngine.js";
 import { session, state, saveGroupState } from "../state/groupStore.js";
-import { rt, zoneCampProps, syncCampUpgrades, syncCommunityEventVisuals } from "../state/runtime.js";
+import { rt, zoneCampProps, syncCampUpgrades, syncCommunityEventVisuals, rebuildLocalPlayerAvatar } from "../state/runtime.js";
+import { normalizePatrolId } from "../gameplay/neighborhoodExploration.js";
 import { pushGroupUpdate } from "../network/multiplayerClient.js";
 import { renderAllUI } from "./hudRenderer.js";
 import {
@@ -124,11 +125,18 @@ export function initEvidenceModal() {
       const totalXp = (cfg.xpReward || 0) + bonusXp;
       const commPts = cfg.communityPoints || 0;
 
+      const patrolId = normalizePatrolId(session.patrol);
+      const patrolPts = cfg.patrolPoints || 25;
+
       state.xp += totalXp;
       state.communityPoints = (state.communityPoints || 0) + commPts;
+      state.patrolScores = state.patrolScores || { aguilas: 0, jaguares: 0, quetzales: 0, tucanes: 0 };
+      state.patrolScores[patrolId] = (state.patrolScores[patrolId] || 0) + patrolPts;
 
+      let earnedNewBadge = false;
       if (cfg.kind === "zone" && !state.completedZones.includes(cfg.id)) {
         state.completedZones.push(cfg.id);
+        earnedNewBadge = true;
         const prop = zoneCampProps.get(cfg.id);
         if (prop) prop.visible = true;
       } else if (cfg.kind === "community" && !state.completedEvents.includes(cfg.id)) {
@@ -140,6 +148,10 @@ export function initEvidenceModal() {
         state.groupMissionProgress = state.groupMissionProgress || {};
         state.groupMissionProgress[cfg.id] = (state.groupMissionProgress[cfg.id] || 0) + 1;
         syncCampUpgrades();
+      }
+
+      if (earnedNewBadge) {
+        rebuildLocalPlayerAvatar();
       }
 
       // Record in Group Bitácora
@@ -175,6 +187,7 @@ export function initEvidenceModal() {
         summary: `${cfg.icon || "⚜️"} ${cfg.title} (+${totalXp} XP)`,
         xpDelta: totalXp,
         communityPointsDelta: commPts,
+        patrolPointsDelta: { [patrolId]: patrolPts },
         patch: {
           completedZones: state.completedZones,
           completedEvents: state.completedEvents,
@@ -188,9 +201,10 @@ export function initEvidenceModal() {
       rt.pendingEvidenceAction = null;
 
       playSuccessFanfare();
+      if (rt.celebrate) rt.celebrate();
       showMapToast(
-        `🎉 ¡Registrado! +${totalXp} XP${commPts ? ` • +${commPts} pts Comunidad` : ""}${
-          bonusXp ? " (incluye +50 XP Evidencia Real)" : ""
+        `🎉 ¡Registrado! +${totalXp} XP • +${patrolPts} pts Patrulla${commPts ? ` • +${commPts} pts Comunidad` : ""}${
+          bonusXp ? " (+50 XP Evidencia Real)" : ""
         }`,
         3200
       );

@@ -1,0 +1,199 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_TOTAL_VEHICLES,
+  LANE_OFFSET_RESIDENTIAL,
+  LANE_OFFSET_RUTA_207,
+  LANE_OFFSET_BOULEVARD,
+  buildOffsetLanePoints,
+  buildTwoWayStreetCatalog,
+  buildConnectedRoadGraph,
+  buildTurnTransitionPoints,
+  pickNextEdge,
+  buildRoamingFleetPlan,
+  clampPointInsideAsphalt,
+  computeVehicleTargetSpeed,
+} from "../src/world/trafficPlan.js";
+import { BOULEVARD_END_Z, createSeededRng } from "../src/world/geometry.js";
+
+describe("Right-hand lane geometry & sidewalk/curb asphalt clamping", () => {
+  it("offsets right-hand lanes accurately in all 4 Costa Rican travel headings", () => {
+    const off = 0.125;
+    const north = buildOffsetLanePoints([{ x: 0, z: 2 }, { x: 0, z: -2 }], off);
+    assert.ok(Math.abs(north[0].x - off) < 1e-6);
+    const east = buildOffsetLanePoints([{ x: -2, z: 0 }, { x: 2, z: 0 }], off);
+    assert.ok(Math.abs(east[0].z - off) < 1e-6);
+    const south = buildOffsetLanePoints([{ x: 0, z: -2 }, { x: 0, z: 2 }], off);
+    assert.ok(Math.abs(south[0].x + off) < 1e-6);
+    const west = buildOffsetLanePoints([{ x: 2, z: 0 }, { x: -2, z: 0 }], off);
+    assert.ok(Math.abs(west[0].z + off) < 1e-6);
+  });
+
+  it("keeps opposing lanes cleanly separated inside asphalt (no curb clipping)", () => {
+    assert.ok(LANE_OFFSET_RESIDENTIAL * 2 >= 0.112 + 0.12);
+    assert.ok(LANE_OFFSET_RESIDENTIAL + 0.056 < 0.245);
+    assert.ok(LANE_OFFSET_RUTA_207 * 2 >= 0.14 + 0.20);
+    assert.ok(LANE_OFFSET_RUTA_207 + 0.07 < 0.375);
+    assert.ok(LANE_OFFSET_BOULEVARD > 0.28 && LANE_OFFSET_BOULEVARD + 0.07 < 0.64);
+  });
+
+  it("pulls any off-curb lane or turn point safely back onto black asphalt", () => {
+    // Straight N-S road along x=0, halfWidth=0.245 -> asphalt is d < 0 where d = |x| - 0.245
+    const curbFn = (x) => Math.abs(x) - 0.245;
+    const cl = clampPointInsideAsphalt(0.28, 0, 0, 0, curbFn, 0.055);
+    assert.equal(cl.onAsphalt, true);
+    assert.ok(curbFn(cl.x, cl.z) <= -0.055, `Expected <= -0.055, got ${curbFn(cl.x, cl.z)}`);
+  });
+
+  it("stops Bulevar C. 39 road segments cleanly before Av. 68 / Río Tiribí canyon", () => {
+    const blvd = buildTwoWayStreetCatalog().find((s) => s.id === "bulevar_c39");
+    assert.ok(blvd);
+    const maxZ = Math.max(...blvd.centerPts.map((p) => p.z));
+    assert.ok(maxZ <= BOULEVARD_END_Z);
+  });
+});
+
+describe("Connected road graph roaming & calm fleet", () => {
+  it("connects the vast majority of El Bosque streets into ONE navigable road graph", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    assert.ok(graph.nodes.length >= 25);
+    assert.ok(graph.edges.length >= 80);
+
+    // BFS from a Bulevar C. 39 node to verify seamless multi-street roaming across the barrio
+    const startEdge = graph.edges.find((e) => e.streetId === "bulevar_c39");
+    assert.ok(startEdge);
+    const visitedNodes = new Set([startEdge.from]);
+    const visitedStreets = new Set();
+    const queue = [startEdge.from];
+    while (queue.length > 0) {
+      const nid = queue.shift();
+      for (const eid of graph.nodes[nid].outEdges) {
+        const e = graph.edges[eid];
+        visitedStreets.add(e.streetId);
+        if (!visitedNodes.has(e.to)) {
+          visitedNodes.add(e.to);
+          queue.push(e.to);
+        }
+      }
+    }
+    const allStreets = new Set(graph.edges.map((e) => e.streetId));
+    assert.ok(
+      visitedStreets.size >= allStreets.size * 0.9,
+      `Expected >=90% streets reachable from Bulevar, got ${visitedStreets.size}/${allStreets.size}`
+    );
+    // Spot-check key connected arteries across West, Central, East, and South
+    for (const sid of ["ruta_207", "bulevar_c39", "av60_east", "av60_west", "av66_east", "av66_okayama", "av68_east", "calle_43", "c45", "c35", "diag_66"]) {
+      assert.equal(visitedStreets.has(sid), true, `Street ${sid} is disconnected from main graph!`);
+    }
+  });
+
+  it("produces smooth Bézier corner turns strictly inside intersection asphalt", () => {
+    // Plus intersection of x=0 and z=0, halfWidth=0.245
+    const crossCurbFn = (x, z) => Math.min(Math.abs(x), Math.abs(z)) - 0.245;
+    const node = { id: 0, x: 0, z: 0 };
+    const fromEdge = {
+      streetId: "ns", from: 1, to: 0, allowBus: false,
+      pts: [{ x: 0.125, z: 2.0 }, { x: 0.125, z: 0.15 }],
+      endDir: { x: 0, z: -1 },
+    };
+    const toEdge = {
+      streetId: "ew", from: 0, to: 2, allowBus: false,
+      pts: [{ x: 0.15, z: 0.125 }, { x: 2.0, z: 0.125 }],
+      startDir: { x: 1, z: 0 },
+    };
+    const arc = buildTurnTransitionPoints(fromEdge, toEdge, node, 6, crossCurbFn);
+    assert.equal(arc.length, 7);
+    for (const p of arc) {
+      assert.ok(crossCurbFn(p.x, p.z) <= -0.065, `Turn arc too close to curb at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`);
+    }
+  });
+
+  it("reduces total vehicle count to calm 28-vehicle roaming fleet and keeps buses on arterial roads", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const fleet = buildRoamingFleetPlan(graph, DEFAULT_TOTAL_VEHICLES, 40812);
+    assert.equal(fleet.length, 28);
+
+    const rng = createSeededRng(12345);
+    for (const v of fleet) {
+      if (v.isBus) {
+        assert.ok(v.edge.allowBus, `Bus spawned on non-bus street ${v.edge.streetId}`);
+        let cur = v.edge;
+        for (let step = 0; step < 12; step++) {
+          const next = pickNextEdge(graph, cur, { isBus: true, rng });
+          assert.ok(next && next.allowBus, "Bus left arterial network!");
+          cur = next;
+        }
+      }
+    }
+
+    // Confirm a normal car visits multiple distinct streets seamlessly via graph turns
+    let carEdge = fleet.find((v) => !v.isBus).edge;
+    const visited = new Set([carEdge.streetId]);
+    for (let step = 0; step < 40; step++) {
+      const next = pickNextEdge(graph, carEdge, { isBus: false, rng });
+      assert.ok(next);
+      carEdge = next;
+      visited.add(next.streetId);
+    }
+    assert.ok(visited.size >= 4, `Expected roaming car to visit >=4 streets, got ${visited.size}`);
+  });
+});
+
+describe("Deadlock-free vehicle spacing & intersection right-of-way", () => {
+  it("lets opposing vehicles on narrow residential lanes (±0.125) pass at full speed", () => {
+    const vehicles = [
+      { posX: 0.125, posZ: 0.25, rotY: Math.PI, curSpeed: 0.7, kind: "sedan", stuckTimer: 0 }, // heading -Z
+      { posX: -0.125, posZ: -0.15, rotY: 0, curSpeed: 0.7, kind: "sedan", stuckTimer: 0 },     // heading +Z
+    ];
+    const r0 = computeVehicleTargetSpeed(0, vehicles, { x: 0.125, z: 0.25, rotY: Math.PI }, 0.75, { kind: "sedan" });
+    const r1 = computeVehicleTargetSpeed(1, vehicles, { x: -0.125, z: -0.15, rotY: 0 }, 0.75, { kind: "sedan" });
+    assert.ok(r0.targetSpeed >= 0.74, `Expected opposing car 0 unobstructed, got ${r0.targetSpeed}`);
+    assert.ok(r1.targetSpeed >= 0.74, `Expected opposing car 1 unobstructed, got ${r1.targetSpeed}`);
+  });
+
+  it("never mutually deadlocks two crossing vehicles at an intersection", () => {
+    const vehicles = [
+      { posX: 0.0, posZ: -0.25, rotY: 0, curSpeed: 0.02, kind: "sedan", stuckTimer: 0.2 },          // heading +Z toward (0,0)
+      { posX: -0.25, posZ: 0.0, rotY: Math.PI * 0.5, curSpeed: 0.02, kind: "sedan", stuckTimer: 0.2 }, // heading +X toward (0,0)
+    ];
+    const r0 = computeVehicleTargetSpeed(0, vehicles, { x: 0.0, z: -0.25, rotY: 0 }, 0.75, { kind: "sedan" });
+    const r1 = computeVehicleTargetSpeed(1, vehicles, { x: -0.25, z: 0.0, rotY: Math.PI * 0.5 }, 0.75, { kind: "sedan" });
+    assert.ok(r0.targetSpeed > 0 || r1.targetSpeed > 0, "At least one crossing vehicle MUST have right-of-way!");
+    assert.ok(r0.targetSpeed > 0.7, `Lower-index vehicle 0 should proceed, got ${r0.targetSpeed}`);
+    assert.equal(r1.targetSpeed, 0, "Higher-index vehicle 1 should yield cleanly");
+  });
+
+  it("breaks exact head-on bottlenecks deterministically and releases via stuckTimer", () => {
+    const vehicles = [
+      { posX: 0, posZ: -0.16, rotY: 0, curSpeed: 0.0, kind: "sedan", stuckTimer: 0.0 },
+      { posX: 0, posZ: 0.16, rotY: Math.PI, curSpeed: 0.0, kind: "sedan", stuckTimer: 0.0 },
+    ];
+    const r0 = computeVehicleTargetSpeed(0, vehicles, { x: 0, z: -0.16, rotY: 0 }, 0.75, { kind: "sedan" });
+    const r1 = computeVehicleTargetSpeed(1, vehicles, { x: 0, z: 0.16, rotY: Math.PI }, 0.75, { kind: "sedan" });
+    assert.ok(r0.targetSpeed > 0, "Vehicle 0 must clear head-on bottleneck first");
+    assert.equal(r1.targetSpeed, 0, "Vehicle 1 must yield temporarily");
+
+    // Universal stuckTimer release frees even a blocked higher-index vehicle after 2s
+    const freed = computeVehicleTargetSpeed(1, vehicles, { x: 0, z: 0.16, rotY: Math.PI }, 0.75, { kind: "sedan", stuckTimer: 2.3 });
+    assert.ok(freed.targetSpeed > 0.3, `Expected stuckTimer release to resume motion, got ${freed.targetSpeed}`);
+  });
+
+  it("maintains safe same-lane follow distance and always yields to the player", () => {
+    const vehicles = [
+      { posX: 0, posZ: 0, rotY: 0, curSpeed: 0.0, kind: "sedan", stuckTimer: 0 },
+      { posX: 0, posZ: 0.34, rotY: 0, curSpeed: 0.0, kind: "sedan", stuckTimer: 0 },
+    ];
+    const follow = computeVehicleTargetSpeed(0, vehicles, { x: 0, z: 0, rotY: 0 }, 0.75, { kind: "sedan" });
+    assert.equal(follow.targetSpeed, 0, "Follower should stop behind stopped lead car inside same lane");
+
+    const playerYield = computeVehicleTargetSpeed(
+      0,
+      vehicles,
+      { x: 0, z: 0, rotY: 0 },
+      0.75,
+      { kind: "sedan", stuckTimer: 5.0, playerPos: { x: 0, z: 0.4 } }
+    );
+    assert.equal(playerYield.targetSpeed, 0);
+    assert.equal(playerYield.blockedByPlayer, true);
+  });
+});

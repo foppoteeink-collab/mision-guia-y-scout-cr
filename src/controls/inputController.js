@@ -3,6 +3,7 @@ import { WALK_SPEED, SPRINT_SPEED, NAV_RES } from "../config/constants.js";
 import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup.js";
 import { createStrategyCameraController } from "../world/cameraController.js";
 import { applyTimeOfDay } from "../world/livingWorld.js";
+import { playSuccessFanfare } from "../audio/soundEngine.js";
 import {
   scene, camera, renderer, camTarget, cameraState, rt, fog, destRing, playerPos, playerGroup,
   playerMoveTarget, mapCenter, mapSize,
@@ -294,8 +295,21 @@ function initStrategyCamera() {
     zoomBy,
     isPlayerMoving: () => latestPlayerMoving,
     isUiBlocked: () => !rt.terrainMeshRoot || isAnyOverlayModalOpen(),
+    onViewModeChanged: (mode) => {
+      rt.viewMode = mode;
+      showMapToast(
+        mode === "scout_cam"
+          ? "🎥 Scout Cam activa — camina en 3ª persona sobre El Bosque (pulsa V para volver)"
+          : mode === "satellite"
+          ? "🛰️ Vista satelital cenital 90° activa — perspectiva plana como Google Maps (pulsa M para volver)"
+          : "🗺️ Vista estratégica isométrica 3D restaurada",
+        2400
+      );
+    },
     centerBtnEl: document.getElementById("center-player-btn"),
     settingsEdgeBtnEl: settingsEdgeScrollBtn,
+    scoutCamBtnEl: document.getElementById("toggle-scout-cam-btn"),
+    satelliteBtnEl: document.getElementById("toggle-satellite-btn"),
     sidePanelEl: document.getElementById("side-panel"),
     topHudEl: document.querySelector(".hud-top"),
     bottomHudEl: document.querySelector(".hud-bottom"),
@@ -359,26 +373,56 @@ function initToolbarControls() {
     });
   }
 
-  // 3-state floating labels control: Compacto (default for cleaner park view) -> Ocultas (Vista limpia) -> Normal
+  // Independent Switch 1: Neighborhood streets & places (Google Maps Satellite overlay)
+  const toggleMapLabelsBtn = document.getElementById("toggle-map-labels-btn");
+  function applySatelliteLabelsSwitch() {
+    if (toggleMapLabelsBtn) {
+      const isOn = Boolean(rt.showSatelliteLabels);
+      toggleMapLabelsBtn.textContent = isOn ? "🗺️ Calles: ON" : "🗺️ Calles: OFF";
+      toggleMapLabelsBtn.classList.toggle("switch-on", isOn);
+      toggleMapLabelsBtn.classList.toggle("switch-off", !isOn);
+      toggleMapLabelsBtn.setAttribute("aria-pressed", String(isOn));
+    }
+    if (rt.satelliteLabels) {
+      const activeViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
+      rt.satelliteLabels.update({
+        camera,
+        isSatelliteView: activeViewMode === "satellite" && !rt.inMinigameArena,
+        showSatelliteLabels: Boolean(rt.showSatelliteLabels),
+        zoom: cameraState.zoom,
+      });
+    }
+  }
+  applySatelliteLabelsSwitch();
+  if (toggleMapLabelsBtn) {
+    toggleMapLabelsBtn.addEventListener("click", () => {
+      rt.showSatelliteLabels = !rt.showSatelliteLabels;
+      applySatelliteLabelsSwitch();
+      const activeViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
+      if (rt.showSatelliteLabels && activeViewMode !== "satellite") {
+        showMapToast("🗺️ Calles y lugares: ON (activalo en 🛰️ Satelital para verlos)", 2400);
+      }
+    });
+  }
+
+  // Independent Switch 2: Game floating labels (player name, Doña María, Perrito perdido, zones, peers)
   const toggleLabelsBtn = document.getElementById("toggle-labels-btn");
   function applyLabelDisplayMode() {
     if (!markersLayer) return;
+    const isVisible = rt.labelDisplayMode !== "hidden";
     markersLayer.classList.toggle("labels-compact", rt.labelDisplayMode === "compact");
-    markersLayer.classList.toggle("labels-hidden", rt.labelDisplayMode === "hidden");
+    markersLayer.classList.toggle("labels-hidden", !isVisible);
     if (toggleLabelsBtn) {
-      toggleLabelsBtn.textContent =
-        rt.labelDisplayMode === "compact"
-          ? "🏷️ Compacto"
-          : rt.labelDisplayMode === "hidden"
-            ? "🏞️ Limpia"
-            : "🏷️ Normal";
+      toggleLabelsBtn.textContent = isVisible ? "🏷️ Juego: ON" : "🏷️ Juego: OFF";
+      toggleLabelsBtn.classList.toggle("switch-on", isVisible);
+      toggleLabelsBtn.classList.toggle("switch-off", !isVisible);
+      toggleLabelsBtn.setAttribute("aria-pressed", String(isVisible));
     }
   }
   applyLabelDisplayMode();
   if (toggleLabelsBtn) {
     toggleLabelsBtn.addEventListener("click", () => {
-      rt.labelDisplayMode =
-        rt.labelDisplayMode === "compact" ? "hidden" : rt.labelDisplayMode === "hidden" ? "normal" : "compact";
+      rt.labelDisplayMode = rt.labelDisplayMode === "hidden" ? "compact" : "hidden";
       applyLabelDisplayMode();
     });
   }
@@ -391,6 +435,18 @@ function initToolbarControls() {
       applyTimeOfDay(nextMode);
       toggleTimeBtn.textContent =
         nextMode === "day" ? "☀️ Día" : nextMode === "dusk" ? "🌅 Tarde" : "🌙 Noche";
+    });
+  }
+
+  // Scout Fireworks manual celebration trigger
+  const fireworksBtn = document.getElementById("trigger-fireworks-btn");
+  if (fireworksBtn) {
+    fireworksBtn.addEventListener("click", () => {
+      if (rt.fireworks) {
+        rt.fireworks.launchCelebrationSalvo(playerPos.x, playerPos.z, 5);
+        playSuccessFanfare();
+        showMapToast("🎆 ¡Fuegos Artificiales Guías y Scouts sobre El Bosque!", 2600);
+      }
     });
   }
 
@@ -527,15 +583,36 @@ export function updatePlayerMovement(dt) {
   let pathArrivalClampDist = Infinity;
   let activePathMode = false;
 
+  const isScoutCam = Boolean(rt.strategyCamera && rt.strategyCamera.getViewMode() === "scout_cam");
+
+  if (isScoutCam && !rotLocked) {
+    // COD / PUBG steering: A/Left steers view & player left; D/Right steers view & player right
+    if (keysDown.has("a") || keysDown.has("arrowleft")) {
+      cameraState.targetAzimuth -= 2.2 * safeDt;
+    }
+    if (keysDown.has("d") || keysDown.has("arrowright")) {
+      cameraState.targetAzimuth += 2.2 * safeDt;
+    }
+  }
+
   // 1) Camera-relative WASD / Arrow keys & 360° Virtual Joystick
   let forwardInput = 0;
   let rightInput = 0;
   let analogFactor = 1.0;
 
   if (joyInput.active && joyInput.mag >= 0.14) {
-    forwardInput = joyInput.y;
-    rightInput = joyInput.x;
-    analogFactor = joyInput.mag >= 0.76 ? 1.0 : 0.45 + 0.55 * joyInput.mag;
+    if (isScoutCam) {
+      forwardInput = joyInput.y;
+      cameraState.targetAzimuth += joyInput.x * 2.2 * safeDt;
+      analogFactor = joyInput.mag >= 0.76 ? 1.0 : 0.45 + 0.55 * joyInput.mag;
+    } else {
+      forwardInput = joyInput.y;
+      rightInput = joyInput.x;
+      analogFactor = joyInput.mag >= 0.76 ? 1.0 : 0.45 + 0.55 * joyInput.mag;
+    }
+  } else if (isScoutCam) {
+    if (keysDown.has("w") || keysDown.has("arrowup")) forwardInput += 1;
+    if (keysDown.has("s") || keysDown.has("arrowdown")) forwardInput -= 0.75;
   } else {
     if (keysDown.has("w") || keysDown.has("arrowup")) forwardInput += 1;
     if (keysDown.has("s") || keysDown.has("arrowdown")) forwardInput -= 1;
@@ -690,7 +767,8 @@ export function updatePlayerMovement(dt) {
 
     if (moved) {
       playerMoving = currSpeed > 0.14 || hasMoveIntent;
-      playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
+      const rawGroundY = getWalkableGroundY(playerPos.x, playerPos.z);
+      playerPos.y = rawGroundY;
       playerGroup.position.copy(playerPos);
       revealAtWorldPos(playerPos.x, playerPos.z);
       if (activePathMode) updatePathVisual();
@@ -702,13 +780,21 @@ export function updatePlayerMovement(dt) {
     }
   }
 
-  // Smooth shortest-angle avatar yaw interpolation (never 1-frame snap)
-  const rotVecX = hasMoveIntent ? desiredYawDirX : playerVelocity.x;
-  const rotVecZ = hasMoveIntent ? desiredYawDirZ : playerVelocity.z;
-  if (Math.hypot(rotVecX, rotVecZ) > 0.06) {
-    const targetYaw = Math.atan2(rotVecX, rotVecZ);
-    const turnAlpha = 1 - Math.exp(-AVATAR_TURN_RATE * safeDt);
-    playerGroup.rotation.y = lerpAngleShortest(playerGroup.rotation.y, targetYaw, turnAlpha);
+  // Smooth shortest-angle avatar yaw interpolation (always facing forward in Scout Cam)
+  if (isScoutCam) {
+    playerGroup.rotation.y = lerpAngleShortest(
+      playerGroup.rotation.y,
+      cameraState.currentAzimuth,
+      1 - Math.exp(-22.0 * safeDt)
+    );
+  } else {
+    const rotVecX = hasMoveIntent ? desiredYawDirX : playerVelocity.x;
+    const rotVecZ = hasMoveIntent ? desiredYawDirZ : playerVelocity.z;
+    if (Math.hypot(rotVecX, rotVecZ) > 0.06) {
+      const targetYaw = Math.atan2(rotVecX, rotVecZ);
+      const turnAlpha = 1 - Math.exp(-AVATAR_TURN_RATE * safeDt);
+      playerGroup.rotation.y = lerpAngleShortest(playerGroup.rotation.y, targetYaw, turnAlpha);
+    }
   }
 
   // Feed normalized speed ratio to avatarFactory for velocity-proportional forward torso lean

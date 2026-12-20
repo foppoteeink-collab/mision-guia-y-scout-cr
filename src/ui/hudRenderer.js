@@ -3,23 +3,43 @@ import {
   BRANCH_COLORS, BRANCH_LABELS, BRANCH_MISSIONS, COMMUNITY_EVENTS, ERAS, GROUP_MISSIONS, SIMULATED_PEERS, ZONES,
 } from "../data/worldData.js";
 import { isAudioMuted, playClickPop, toggleAudioMute } from "../audio/soundEngine.js";
-import { session, state, saveGroupState, getCurrentEra, getActiveScarfColors } from "../state/groupStore.js";
+import { session, state, saveGroupState, saveSession, getCurrentEra, getActiveScarfColors } from "../state/groupStore.js";
 import {
   rt, playerPos, remotePlayers, peerActors, zoneWorldPositions, zoneCampProps,
-  updateExplorePercentage, syncCampUpgrades, syncCommunityEventVisuals,
+  updateExplorePercentage, syncCampUpgrades, syncCommunityEventVisuals, rebuildLocalPlayerAvatar,
 } from "../state/runtime.js";
-import { pushGroupUpdate, reviewBitacoraEntry } from "../network/multiplayerClient.js";
+import {
+  AVATAR_CUSTOM_OPTIONS,
+  HIDDEN_COLLECTIBLES,
+  LANDMARK_QUESTS,
+  PATROLS,
+  computePatrolLeaderboard,
+  findNearestUncollectedSecret,
+  getPatrolById,
+  isAccessoryUnlocked,
+  normalizeAvatarCustomization,
+  normalizePatrolId,
+} from "../gameplay/neighborhoodExploration.js";
+import { pushGroupUpdate, reviewBitacoraEntry, syncSelfToServer } from "../network/multiplayerClient.js";
 import { openEvidenceModal } from "./evidenceModal.js";
 import { walkPlayerTo } from "../controls/inputController.js";
 import {
-  showMapToast, sidePanel, togglePanelBtn, scopeIndividualEl, scopeBranchEl, scopeGroupEl,
-  scopeCommunityEl, hudGroupTag, hudPlayerSubtitle, eraNameEl, xpDisplayEl, communityDisplayEl,
+  showMapToast, sidePanel, togglePanelBtn, scopeIndividualEl, scopeExploreEl, scopeBranchEl, scopeGroupEl,
+  scopeCommunityEl, patrolLeaderboardEl, myPatrolPillEl, avatarCustomBodyEl, avatarBadgesChipEl,
+  hudGroupTag, hudPlayerSubtitle, eraNameEl, xpDisplayEl, communityDisplayEl,
   badgesDisplayEl, zonePillsEl, missionDetailEl, techTreeListEl, peersListEl, badgesGridEl,
   settingsProfileSummaryEl, settingsSoundBtn, settingsFogBtn, settingsFsBtn, demoRolePillEl,
   demoToolsHintEl, demoNextDayBtn, demoClearCooldownsBtn, scarfPrimaryInput, scarfBorderInput,
   impactGridEl, bitacoraHintEl, bitacoraListEl, copyImpactBtn, exploreDisplayEl,
-  bitacoraFiltersEl, toggleSoundBtn,
+  bitacoraFiltersEl, toggleSoundBtn, hudMoreBtn, hudMoreMenu,
 } from "./domRefs.js";
+
+function cardinalDirectionEs(dx, dz) {
+  const angle = (Math.atan2(dx, -dz) * 180) / Math.PI;
+  const norm = (angle + 360) % 360;
+  const dirs = ["Norte", "Noreste", "Este", "Sureste", "Sur", "Suroeste", "Oeste", "Noroeste"];
+  return dirs[Math.round(norm / 45) % 8];
+}
 
 // --- UI RENDERING: HUD, TABS, BITÁCORA, IMPACTO, AJUSTES & HERRAMIENTAS DEMO ---
 export function setMissionScope(scope) {
@@ -27,10 +47,11 @@ export function setMissionScope(scope) {
   document.querySelectorAll(".scope-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.scope === scope);
   });
-  scopeIndividualEl.classList.toggle("hidden", scope !== "individual");
-  scopeBranchEl.classList.toggle("hidden", scope !== "branch");
-  scopeGroupEl.classList.toggle("hidden", scope !== "group");
-  scopeCommunityEl.classList.toggle("hidden", scope !== "community");
+  if (scopeIndividualEl) scopeIndividualEl.classList.toggle("hidden", scope !== "individual");
+  if (scopeExploreEl) scopeExploreEl.classList.toggle("hidden", scope !== "explore");
+  if (scopeBranchEl) scopeBranchEl.classList.toggle("hidden", scope !== "branch");
+  if (scopeGroupEl) scopeGroupEl.classList.toggle("hidden", scope !== "group");
+  if (scopeCommunityEl) scopeCommunityEl.classList.toggle("hidden", scope !== "community");
 }
 
 export function selectZone(zoneId) {
@@ -52,14 +73,17 @@ export function renderAllUI() {
   hudGroupTag.textContent = `Grupo ${session.groupNumber}`;
   const avatarLabel = session.avatarType === "guia" ? "⚜️ Guía" : "🏕️ Scout";
   const roleLabel = session.role === "dirigente" ? " • 🧭 Dirigente" : "";
-  hudPlayerSubtitle.textContent = `${avatarLabel}${roleLabel} • ${BRANCH_LABELS[session.branch]}`;
+  const activePatrol = getPatrolById(session.patrol);
+  hudPlayerSubtitle.textContent = `${avatarLabel}${roleLabel} • ${BRANCH_LABELS[session.branch]} • ${activePatrol.icon} ${activePatrol.name.replace("Patrulla ", "")}`;
   document.getElementById("group-panel-title").textContent = `Grupo ${session.groupNumber} — Compañeros y Logros`;
 
   const era = getCurrentEra();
   eraNameEl.textContent = era.name;
   xpDisplayEl.textContent = `${state.xp} XP`;
   if (communityDisplayEl) communityDisplayEl.textContent = `${state.communityPoints || 0} pts`;
-  badgesDisplayEl.textContent = `${state.completedZones.length} / ${ZONES.length}`;
+  const earnedBadgesTotal =
+    (state.completedZones || []).length + (state.completedLandmarks || []).length;
+  badgesDisplayEl.textContent = `${earnedBadgesTotal} / ${ZONES.length + LANDMARK_QUESTS.length}`;
   updateExplorePercentage();
 
   zonePillsEl.innerHTML = "";
@@ -160,6 +184,102 @@ export function renderAllUI() {
         launchEvidence();
       }
     });
+  }
+
+  // Render Barrio Exploration Quests & Hidden Collectibles (🗺️ Explorar)
+  if (scopeExploreEl) {
+    const doneLandmarks = new Set(state.completedLandmarks || []);
+    const doneSecrets = new Set(state.collectedSecrets || []);
+    scopeExploreEl.innerHTML = `
+      <h3 class="section-title">🗺️ Puntos Clave de Barrio El Bosque</h3>
+      <p class="section-hint">Visita Parque Okayama, Parque del Grafitti, Iglesia El Bosque y Mirador Río Tiribí para ganar insignias y puntos para tu patrulla.</p>
+      <div class="mission-list-stack">
+        ${LANDMARK_QUESTS.map((lm) => {
+          const done = doneLandmarks.has(lm.id);
+          return `
+            <div class="task-card ${done ? "done" : ""}">
+              <div class="task-card-head">
+                <h4>${lm.icon} ${lm.name}</h4>
+                <span class="task-pill ${done ? "honor" : "media"}">${
+            done ? "✅ Completada" : `+${lm.patrolPoints} pts Patrulla`
+          }</span>
+              </div>
+              <p><strong>${lm.sector}:</strong> ${lm.story}</p>
+              <div class="task-card-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn-secondary" data-walk-landmark="${lm.id}" style="flex:1;min-width:110px;">🚶 Ir al lugar</button>
+                <button type="button" class="btn-primary ${done ? "completed-btn" : ""}" data-quest-landmark="${lm.id}" style="flex:1;min-width:120px;">
+                  ${done ? "🏅 Repasar Reto" : `✨ Reto (+${lm.xpReward} XP)`}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+
+      <div class="bitacora-header-row" style="margin-top:14px;">
+        <h3 class="section-title" style="margin:0;">🧭 Tesoros Escondidos (${doneSecrets.size}/${HIDDEN_COLLECTIBLES.length})</h3>
+        <button type="button" id="nearest-secret-hint-btn" class="btn-secondary" style="padding:5px 9px;font-size:11px;">🧭 Pista cercana</button>
+      </div>
+      <p class="section-hint">Camina por las cuadras del barrio para recoger secretos ocultos y desbloquear accesorios de uniforme.</p>
+      <div class="collectibles-grid">
+        ${HIDDEN_COLLECTIBLES.map((item) => {
+          const found = doneSecrets.has(item.id);
+          return `
+            <div class="collectible-tile ${found ? "found" : ""}" title="${item.hint}">
+              <div class="collectible-tile-head">
+                <span>${item.icon} ${item.name}</span>
+                <span>${found ? "✅" : "❓"}</span>
+              </div>
+              <small>${found ? `Recogido • +${item.patrolPoints} pts` : item.hint}</small>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+
+    scopeExploreEl.querySelectorAll("[data-walk-landmark]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const lm = LANDMARK_QUESTS.find((x) => x.id === btn.dataset.walkLandmark);
+        if (!lm) return;
+        const pos = rt.exploration?.getLandmarkPosition(lm.id) || lm.worldPos;
+        walkPlayerTo(pos.x, pos.z, false);
+        playClickPop();
+        showMapToast(`🚶 Caminando hacia ${lm.icon} ${lm.name}...`, 2400);
+        if (window.innerWidth <= 820) {
+          sidePanel.classList.add("collapsed");
+          togglePanelBtn.textContent = "🎯 Menú";
+        }
+      });
+    });
+
+    scopeExploreEl.querySelectorAll("[data-quest-landmark]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const lm = LANDMARK_QUESTS.find((x) => x.id === btn.dataset.questLandmark);
+        if (!lm) return;
+        playClickPop();
+        if (typeof rt.openLandmarkQuest === "function") {
+          rt.openLandmarkQuest(lm);
+        }
+      });
+    });
+
+    const hintBtn = document.getElementById("nearest-secret-hint-btn");
+    if (hintBtn) {
+      hintBtn.addEventListener("click", () => {
+        playClickPop();
+        const nearest = findNearestUncollectedSecret(playerPos.x, playerPos.z, state.collectedSecrets || []);
+        if (!nearest) {
+          showMapToast("🏆 ¡Encontraste los 8 tesoros escondidos de Barrio El Bosque!", 3200);
+          return;
+        }
+        const pos = rt.exploration?.getCollectiblePosition(nearest.item.id) || nearest.item.worldPos;
+        const dx = pos.x - playerPos.x;
+        const dz = pos.z - playerPos.z;
+        const dir = cardinalDirectionEs(dx, dz);
+        const meters = Math.max(8, Math.round(Math.hypot(dx, dz) * 18));
+        showMapToast(`🧭 ${nearest.item.icon} ${nearest.item.name}: a ~${meters} m hacia el ${dir} (${nearest.item.hint})`, 4600);
+      });
+    }
   }
 
   // Render Branch Missions (⚜️ Rama)
@@ -348,23 +468,178 @@ export function renderAllUI() {
     ).join("")}
   `;
 
-  badgesGridEl.innerHTML = ZONES.map((z) => {
-    const earned = state.completedZones.includes(z.id);
-    return `
-      <div class="badge-tile ${earned ? "earned" : ""}">
-        <span class="b-icon">${z.icon}</span>
-        <div class="b-name">${z.badgeName}</div>
-        <small>${earned ? "Obtenida" : "Pendiente"}</small>
+  // Render Patrol Competitive Leaderboard
+  const myPatrol = getPatrolById(session.patrol);
+  if (myPatrolPillEl) {
+    myPatrolPillEl.textContent = `${myPatrol.icon} ${myPatrol.name}`;
+  }
+  if (patrolLeaderboardEl) {
+    const board = computePatrolLeaderboard(state.patrolScores, session.patrol);
+    const maxPts = Math.max(40, ...board.map((r) => r.points));
+    patrolLeaderboardEl.innerHTML = board
+      .map((row) => {
+        const barPct = Math.min(100, Math.round((row.points / maxPts) * 100));
+        return `
+          <div class="patrol-row ${row.isCurrent ? "is-mine" : ""}">
+            <div class="patrol-row-top">
+              <span>${row.medal} ${row.icon} <strong>${row.name}</strong>${row.isCurrent ? " (Tu patrulla)" : ""}</span>
+              <span class="patrol-pts">${row.points} pts</span>
+            </div>
+            <div class="patrol-bar-track">
+              <div class="patrol-bar-fill" style="width:${barPct}%;background:${row.color};"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  badgesGridEl.innerHTML = [
+    ...ZONES.map((z) => ({
+      icon: z.icon,
+      name: z.badgeName,
+      earned: (state.completedZones || []).includes(z.id),
+    })),
+    ...LANDMARK_QUESTS.map((lm) => ({
+      icon: lm.icon,
+      name: lm.name,
+      earned: (state.completedLandmarks || []).includes(lm.id),
+    })),
+  ]
+    .map(
+      (b) => `
+      <div class="badge-tile ${b.earned ? "earned" : ""}">
+        <span class="b-icon">${b.icon}</span>
+        <div class="b-name">${b.name}</div>
+        <small>${b.earned ? "Obtenida" : "Pendiente"}</small>
+      </div>
+    `
+    )
+    .join("");
+
+  // Sync Settings Tab summary, Avatar Customizer & Demo Mode availability
+  const collectedCount = (state.collectedSecrets || []).length;
+  const custom = normalizeAvatarCustomization(session.avatarCustom, collectedCount, earnedBadgesTotal);
+
+  if (avatarBadgesChipEl) {
+    avatarBadgesChipEl.textContent = `🏅 ${earnedBadgesTotal} insig. • 🧭 ${collectedCount}/${HIDDEN_COLLECTIBLES.length}`;
+  }
+  if (avatarCustomBodyEl) {
+    const renderChips = (groupAttr, items, activeId, checkLocked = null) =>
+      items
+        .map((it) => {
+          const locked = checkLocked ? !checkLocked(it) : false;
+          const active = it.id === activeId;
+          const label = locked ? `🔒 ${it.label} (${it.minCollectibles})` : it.label;
+          return `<button type="button" class="custom-chip ${active ? "active" : ""} ${locked ? "locked" : ""}" data-${groupAttr}="${it.id}" ${
+            locked ? "disabled" : ""
+          } title="${it.desc || label}">${it.icon ? `${it.icon} ` : ""}${label}</button>`;
+        })
+        .join("");
+
+    avatarCustomBodyEl.innerHTML = `
+      <div class="custom-row">
+        <span class="custom-row-label">Patrulla activa</span>
+        <div class="custom-chips">
+          ${renderChips("custom-patrol", PATROLS.map((p) => ({ id: p.id, icon: p.icon, label: p.name.replace("Patrulla ", "") })), normalizePatrolId(session.patrol))}
+        </div>
+      </div>
+      <div class="custom-row">
+        <span class="custom-row-label">Estilo de uniforme</span>
+        <div class="custom-chips">
+          ${renderChips("custom-uniform", AVATAR_CUSTOM_OPTIONS.uniformStyles, custom.uniformStyle)}
+        </div>
+      </div>
+      <div class="custom-row">
+        <span class="custom-row-label">Sombrero / Gorra</span>
+        <div class="custom-chips">
+          ${renderChips("custom-headgear", AVATAR_CUSTOM_OPTIONS.headgear, custom.headgear)}
+        </div>
+      </div>
+      <div class="custom-row">
+        <span class="custom-row-label">Color de mochila</span>
+        <div class="custom-chips">
+          ${renderChips("custom-pack", AVATAR_CUSTOM_OPTIONS.packColors, custom.packColor)}
+        </div>
+      </div>
+      <div class="custom-row">
+        <span class="custom-row-label">Accesorio de campo</span>
+        <div class="custom-chips">
+          ${renderChips("custom-accessory", AVATAR_CUSTOM_OPTIONS.accessories, custom.accessory, (it) =>
+            isAccessoryUnlocked(it.id, collectedCount, earnedBadgesTotal)
+          )}
+        </div>
+      </div>
+      <div class="custom-row">
+        <span class="custom-row-label">Banda de insignias 3D</span>
+        <div class="custom-chips">
+          <button type="button" class="custom-chip ${custom.showSash ? "active" : ""}" data-custom-sash="on">🏅 Visible</button>
+          <button type="button" class="custom-chip ${!custom.showSash ? "active" : ""}" data-custom-sash="off">Ocultar</button>
+        </div>
       </div>
     `;
-  }).join("");
 
-  // Sync Settings Tab summary & Demo Mode availability
+    const applyAvatarEdit = (updater, toastMsg) => {
+      updater();
+      saveSession();
+      rebuildLocalPlayerAvatar();
+      syncSelfToServer(true, false);
+      renderAllUI();
+      playClickPop();
+      if (toastMsg) showMapToast(toastMsg, 2200);
+    };
+
+    avatarCustomBodyEl.querySelectorAll("[data-custom-patrol]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextP = normalizePatrolId(btn.dataset.customPatrol);
+        const pObj = getPatrolById(nextP);
+        applyAvatarEdit(() => {
+          session.patrol = nextP;
+        }, `${pObj.icon} Ahora representas a ${pObj.name}`);
+      });
+    });
+    avatarCustomBodyEl.querySelectorAll("[data-custom-uniform]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyAvatarEdit(() => {
+          session.avatarCustom = { ...custom, uniformStyle: btn.dataset.customUniform };
+        }, "👕 Estilo de uniforme actualizado");
+      });
+    });
+    avatarCustomBodyEl.querySelectorAll("[data-custom-headgear]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyAvatarEdit(() => {
+          session.avatarCustom = { ...custom, headgear: btn.dataset.customHeadgear };
+        }, "👒 Sombrero actualizado en tu avatar 3D");
+      });
+    });
+    avatarCustomBodyEl.querySelectorAll("[data-custom-pack]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyAvatarEdit(() => {
+          session.avatarCustom = { ...custom, packColor: btn.dataset.customPack };
+        }, "🎒 Color de mochila actualizado");
+      });
+    });
+    avatarCustomBodyEl.querySelectorAll("[data-custom-accessory]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyAvatarEdit(() => {
+          session.avatarCustom = { ...custom, accessory: btn.dataset.customAccessory };
+        }, "⚜️ Accesorio equipado en tu avatar 3D");
+      });
+    });
+    avatarCustomBodyEl.querySelectorAll("[data-custom-sash]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyAvatarEdit(() => {
+          session.avatarCustom = { ...custom, showSash: btn.dataset.customSash === "on" };
+        }, "🏅 Banda de insignias actualizada");
+      });
+    });
+  }
+
   if (settingsProfileSummaryEl) {
     const avText = session.avatarType === "guia" ? "⚜️ Guía" : "🏕️ Scout";
     const rlText = session.role === "dirigente" ? "🧭 Dirigente" : "🎒 Joven";
     const ts = state.treeState || { stage: 0, treesBloomed: 0 };
-    settingsProfileSummaryEl.textContent = `${session.playerName} • ${avText} • ${rlText} • Grupo ${session.groupNumber} • 🌿 Roble: Etapa ${ts.stage}/4 (${ts.treesBloomed || 0} florecidos)`;
+    settingsProfileSummaryEl.textContent = `${session.playerName} • ${avText} • ${rlText} • ${myPatrol.icon} ${myPatrol.name} • Grupo ${session.groupNumber} • 🌿 Roble: Etapa ${ts.stage}/4`;
   }
   if (settingsSoundBtn) {
     settingsSoundBtn.textContent = isAudioMuted() ? "🔇 Sonido: Silenciado" : "🔊 Sonido: Activado";
@@ -504,6 +779,31 @@ export function initHudControls() {
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
+
+  // Grouped bottom bar popover ("🧰 Más ▾")
+  if (hudMoreBtn && hudMoreMenu) {
+    const setMoreOpen = (open) => {
+      hudMoreMenu.classList.toggle("hidden", !open);
+      hudMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    hudMoreBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const willOpen = hudMoreMenu.classList.contains("hidden");
+      setMoreOpen(willOpen);
+      playClickPop();
+    });
+    hudMoreMenu.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+    });
+    document.addEventListener("click", () => {
+      if (!hudMoreMenu.classList.contains("hidden")) setMoreOpen(false);
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !hudMoreMenu.classList.contains("hidden")) {
+        setMoreOpen(false);
+      }
+    });
+  }
 
   if (copyImpactBtn) {
     copyImpactBtn.addEventListener("click", () => {

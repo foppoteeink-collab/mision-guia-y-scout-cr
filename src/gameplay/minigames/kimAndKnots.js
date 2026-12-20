@@ -1,7 +1,7 @@
 // =========================================================================
 // MINIJUEGO 3 (FASE 4): JUEGO DE KIM & TABLERO INTERACTIVO DE NUDOS SCOUT
 // =========================================================================
-const KIM_ITEMS = [
+export const KIM_ITEMS = [
   { id: "brujula", icon: "🧭", name: "Brújula" },
   { id: "cuerda", icon: "🪢", name: "Cuerda" },
   { id: "linterna", icon: "🔦", name: "Linterna" },
@@ -15,9 +15,9 @@ const KIM_ITEMS = [
 ];
 
 const KIM_ITEM_MAP = new Map(KIM_ITEMS.map((item) => [item.id, item]));
-const KIM_SLOT_COUNT = 5;
+export const KIM_SLOT_COUNT = 5;
 
-const KNOT_CHALLENGES = [
+export const KNOT_CHALLENGES = [
   {
     id: "llano",
     name: "Nudo Llano / Rizo",
@@ -244,30 +244,52 @@ function escapeHtml(str) {
 }
 
 function clientToSvgPoint(svgEl, clientX, clientY) {
+  if (typeof svgEl.getScreenCTM === "function" && typeof svgEl.createSVGPoint === "function") {
+    const ctm = svgEl.getScreenCTM();
+    if (ctm) {
+      const pt = svgEl.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      return { x: svgPt.x, y: svgPt.y };
+    }
+  }
   const rect = svgEl.getBoundingClientRect();
   const vb = svgEl.viewBox.baseVal;
   const w = rect.width || 1;
   const h = rect.height || 1;
+  const scale = Math.min(w / vb.width, h / vb.height);
+  const offsetX = (w - vb.width * scale) / 2;
+  const offsetY = (h - vb.height * scale) / 2;
   return {
-    x: vb.x + ((clientX - rect.left) / w) * vb.width,
-    y: vb.y + ((clientY - rect.top) / h) * vb.height,
+    x: vb.x + (clientX - rect.left - offsetX) / scale,
+    y: vb.y + (clientY - rect.top - offsetY) / scale,
   };
 }
 
-function getFullGuidePath(knot) {
+export function scoreKimSlots(slots, targetIds) {
+  const uniquePlaced = new Set(slots.filter(Boolean));
+  let hits = 0;
+  uniquePlaced.forEach((id) => {
+    if (targetIds.has(id)) hits++;
+  });
+  return hits;
+}
+
+export function getFullGuidePath(knot) {
   return (
     `M ${knot.startPoint.x} ${knot.startPoint.y} ` +
     knot.waypoints.map((wp) => wp.segmentCmd).join(" ")
   );
 }
 
-function buildActiveGuideSegment(knot, stepIdx) {
+export function buildActiveGuideSegment(knot, stepIdx) {
   if (stepIdx < 0 || stepIdx >= knot.waypoints.length) return "";
   const anchor = stepIdx === 0 ? knot.startPoint : knot.waypoints[stepIdx - 1];
   return `M ${anchor.x} ${anchor.y} ${knot.waypoints[stepIdx].segmentCmd}`;
 }
 
-function buildUserRopePath(knot, stepIdx, phase, handlePos) {
+export function buildUserRopePath(knot, stepIdx, phase, handlePos) {
   let d = `M ${knot.startPoint.x.toFixed(1)} ${knot.startPoint.y.toFixed(1)}`;
   for (let i = 0; i < stepIdx; i++) {
     d += ` ${knot.waypoints[i].segmentCmd}`;
@@ -847,11 +869,7 @@ export function createKimAndKnots({
 
     addTrackedListener(checkBtn, "click", () => {
       if (mySession !== sessionId) return;
-      const placedUnique = new Set(slots.filter(Boolean));
-      let kimHits = 0;
-      placedUnique.forEach((id) => {
-        if (targetIds.has(id)) kimHits++;
-      });
+      const kimHits = scoreKimSlots(slots, targetIds);
       showMapToast(
         `👁️ Memoria Kim: ${kimHits}/${KIM_SLOT_COUNT} aciertos (${getFilledCount()} ranuras usadas). ¡Vamos al taller de nudos!`,
         1900
@@ -879,7 +897,7 @@ export function createKimAndKnots({
     let isDragging = false;
     let activePointerId = null;
     let handlePos = { ...knot.startPoint };
-    let showPreview = true;
+    let showPreview = false;
 
     chIconEl.textContent = "🪢";
     chTitleEl.textContent = `Taller de Nudos (${knotIdx + 1}/${KNOT_CHALLENGES.length})`;
@@ -906,11 +924,11 @@ export function createKimAndKnots({
               <button
                 type="button"
                 id="knot-preview-toggle-btn"
-                class="btn-mini knot-preview-toggle-btn is-open"
-                aria-expanded="true"
+                class="btn-mini knot-preview-toggle-btn"
+                aria-expanded="false"
                 aria-controls="knot-preview-panel"
               >
-                👁️ Ocultar resultado
+                👁️ Ver resultado final
               </button>
               <button type="button" id="knot-reset-btn" class="btn-mini knot-reset-btn">
                 ↺ Reiniciar
@@ -920,7 +938,7 @@ export function createKimAndKnots({
           <p class="knot-mnemonic">${escapeHtml(knot.usage)} <em>(${escapeHtml(knot.mnemonic)})</em></p>
         </div>
 
-        <div id="knot-preview-panel" class="knot-preview-panel">
+        <div id="knot-preview-panel" class="knot-preview-panel hidden">
           <div class="knot-preview-media">
             ${buildFinishedPreviewSvg(knot)}
           </div>
@@ -1227,6 +1245,9 @@ export function createKimAndKnots({
       if (guidePathEl) guidePathEl.setAttribute("stroke", "rgba(34, 197, 94, 0.25)");
       tipsLayerEl.classList.remove("hidden");
       tightenBarEl.classList.remove("hidden");
+      try {
+        tightenBarEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch {}
       if (hintMiniEl) {
         hintMiniEl.innerHTML =
           "Toca las <strong>dos puntas iluminadas</strong> en el tablero o usa los botones de azocado.";
