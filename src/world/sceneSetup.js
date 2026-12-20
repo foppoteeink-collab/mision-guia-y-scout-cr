@@ -9,6 +9,14 @@ export const DEFAULT_AZIMUTH = Math.atan2(9.5, 11.0); // ~40.8 deg -> North = up
 export const ISO_HORIZ_DIST = Math.hypot(9.5, 11.0);
 export const ISO_HEIGHT = 11.5;
 
+export function isCoarsePointerDevice() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
 export function probeSoftwareWebGL() {
   try {
     const probeCanvas = document.createElement("canvas");
@@ -76,6 +84,7 @@ export function createSceneSetup({
     scoutPitch: -0.14,
   };
 
+  const isCoarsePointer = isCoarsePointerDevice();
   const probeSoft = probeSoftwareWebGL();
   let renderer;
   try {
@@ -98,8 +107,11 @@ export function createSceneSetup({
   }
   const isSoftwareGl = probeSoft || detectSoftwareRenderer(renderer);
   renderer.setSize(width, height);
-  renderer.setPixelRatio(isSoftwareGl ? 0.7 : Math.min(window.devicePixelRatio || 1, 2));
-  renderer.shadowMap.enabled = true;
+  const maxPixelRatio = isCoarsePointer ? 1.0 : 2;
+  renderer.setPixelRatio(
+    isSoftwareGl ? 0.7 : Math.min(window.devicePixelRatio || 1, maxPixelRatio)
+  );
+  renderer.shadowMap.enabled = !isCoarsePointer;
   renderer.shadowMap.type = isSoftwareGl ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = dayPreset.toneMappingExposure;
@@ -141,7 +153,7 @@ export function createSceneSetup({
 
   const sunLight = new THREE.DirectionalLight(dayPreset.sunHex, dayPreset.sunIntensity);
   sunLight.position.set(...dayPreset.sunPosition);
-  sunLight.castShadow = true;
+  sunLight.castShadow = !isCoarsePointer;
   const maxTex = renderer.capabilities?.maxTextureSize || 2048;
   const shadowRes = isSoftwareGl ? 1024 : Math.min(2048, maxTex);
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);

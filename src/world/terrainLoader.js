@@ -40,7 +40,12 @@ import {
   UNIFORM_RESIDENTIAL_ROAD_HALF_WIDTH,
 } from "./roadNormalizer.js";
 
-export const HI_MASK_RES = 1024;
+const isCoarsePointerDevice = () =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(pointer: coarse)").matches;
+
+export const HI_MASK_RES = isCoarsePointerDevice() ? 512 : 1024;
 export const SDF_ENCODE_SPAN = 24.0;
 
 // Auto-orient upright TerraPrinter OBJ/GLB onto horizontal X-Z ground plane, scale & center
@@ -1525,11 +1530,7 @@ function createFlatTerrainStack({
     vectorSidewalkMesh.position.set(0, avgRoadY + vectorResult.yOffsetFromRoad, 0);
     vectorSidewalkMesh.receiveShadow = true;
     // Curbs are only ~2.6 cm tall: their cast shadow is imperceptible, so skip it on touch/mobile GPUs
-    const isCoarsePointer =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(pointer: coarse)").matches;
-    vectorSidewalkMesh.castShadow = !isCoarsePointer;
+    vectorSidewalkMesh.castShadow = !isCoarsePointerDevice();
     vectorSidewalkMesh.raycast = noRaycast;
     stack.push(vectorSidewalkMesh);
     return {
@@ -1742,8 +1743,11 @@ export function applyTerrainSemanticColoring(
     geom.computeVertexNormals();
     const posAttr = geom.attributes.position;
     const normAttr = geom.attributes.normal;
-    const colors = new Float32Array(posAttr.count * 3);
-    const uvs = new Float32Array(posAttr.count * 2);
+    const maxVerts = posAttr.count;
+    const keptPositions = new Float32Array(maxVerts * 3);
+    const keptColors = new Float32Array(maxVerts * 3);
+    const keptUvs = new Float32Array(maxVerts * 2);
+    let keptVerts = 0;
     const worldV0 = new THREE.Vector3();
     const worldV1 = new THREE.Vector3();
     const worldV2 = new THREE.Vector3();
@@ -1767,13 +1771,6 @@ export function applyTerrainSemanticColoring(
       worldV0.fromBufferAttribute(posAttr, i).applyMatrix4(child.matrixWorld);
       worldV1.fromBufferAttribute(posAttr, i + 1).applyMatrix4(child.matrixWorld);
       worldV2.fromBufferAttribute(posAttr, i + 2).applyMatrix4(child.matrixWorld);
-
-      uvs[i * 2] = worldV0.x * 0.22;
-      uvs[i * 2 + 1] = worldV0.z * 0.22;
-      uvs[(i + 1) * 2] = worldV1.x * 0.22;
-      uvs[(i + 1) * 2 + 1] = worldV1.z * 0.22;
-      uvs[(i + 2) * 2] = worldV2.x * 0.22;
-      uvs[(i + 2) * 2 + 1] = worldV2.z * 0.22;
 
       const cx = (worldV0.x + worldV1.x + worldV2.x) / 3;
       const cy = (worldV0.y + worldV1.y + worldV2.y) / 3;
@@ -1912,28 +1909,28 @@ export function applyTerrainSemanticColoring(
         if (isOldBlockyTree) {
           recordExtractedTree(cx, cz, inPark, onBlvd);
         }
-        // Collapse stripped coarse ground/tree/shard triangle cleanly beneath the diorama base
-        localTmp.set(cx, 0.20, cz).applyMatrix4(invWorld);
-        for (let k = 0; k < 3; k++) {
-          posAttr.setXYZ(i + k, localTmp.x, localTmp.y, localTmp.z);
-          colors[(i + k) * 3] = cPlaque.r;
-          colors[(i + k) * 3 + 1] = cPlaque.g;
-          colors[(i + k) * 3 + 2] = cPlaque.b;
-        }
+        // Compact out stripped coarse ground/tree/shard triangle instead of keeping degenerate geometry
         geometryModified = true;
         continue;
       }
 
+      const verts = [worldV0, worldV1, worldV2];
       // Seat intact GLB buildings cleanly on flat raised sidewalkY = 1.148 & stamp into rebuilt obstacleGrid
       if (cy > OBSTACLE_HEIGHT_THRESHOLD) {
-        const verts = [worldV0, worldV1, worldV2];
         for (let k = 0; k < 3; k++) {
           const v = verts[k];
+          const outIdx = (keptVerts + k) * 3;
           if (v.y >= 0.80 && v.y < sidewalkY) {
             v.y = sidewalkY;
             localTmp.copy(v).applyMatrix4(invWorld);
-            posAttr.setXYZ(i + k, localTmp.x, localTmp.y, localTmp.z);
+            keptPositions[outIdx] = localTmp.x;
+            keptPositions[outIdx + 1] = localTmp.y;
+            keptPositions[outIdx + 2] = localTmp.z;
             geometryModified = true;
+          } else {
+            keptPositions[outIdx] = posAttr.getX(i + k);
+            keptPositions[outIdx + 1] = posAttr.getY(i + k);
+            keptPositions[outIdx + 2] = posAttr.getZ(i + k);
           }
         }
         if (obstacleGrid && triMaxY > OBSTACLE_HEIGHT_THRESHOLD) {
@@ -1960,6 +1957,13 @@ export function applyTerrainSemanticColoring(
             }
           }
         }
+      } else {
+        for (let k = 0; k < 3; k++) {
+          const outIdx = (keptVerts + k) * 3;
+          keptPositions[outIdx] = posAttr.getX(i + k);
+          keptPositions[outIdx + 1] = posAttr.getY(i + k);
+          keptPositions[outIdx + 2] = posAttr.getZ(i + k);
+        }
       }
 
       if (cy < 0.72) {
@@ -1980,20 +1984,40 @@ export function applyTerrainSemanticColoring(
       }
 
       for (let k = 0; k < 3; k++) {
-        colors[(i + k) * 3] = tmp.r;
-        colors[(i + k) * 3 + 1] = tmp.g;
-        colors[(i + k) * 3 + 2] = tmp.b;
+        const v = verts[k];
+        const uvIdx = (keptVerts + k) * 2;
+        keptUvs[uvIdx] = v.x * 0.22;
+        keptUvs[uvIdx + 1] = v.z * 0.22;
+        const colIdx = (keptVerts + k) * 3;
+        keptColors[colIdx] = tmp.r;
+        keptColors[colIdx + 1] = tmp.g;
+        keptColors[colIdx + 2] = tmp.b;
       }
+      keptVerts += 3;
     }
 
-    if (geometryModified) {
-      posAttr.needsUpdate = true;
+    const finalPositions = keptVerts < maxVerts ? keptPositions.slice(0, keptVerts * 3) : keptPositions;
+    const finalColors = keptVerts < maxVerts ? keptColors.slice(0, keptVerts * 3) : keptColors;
+    const finalUvs = keptVerts < maxVerts ? keptUvs.slice(0, keptVerts * 2) : keptUvs;
+
+    if (keptVerts < maxVerts) {
+      for (const attrName of Object.keys(geom.attributes)) {
+        if (attrName !== "position") {
+          geom.deleteAttribute(attrName);
+        }
+      }
+      geom.setAttribute("position", new THREE.BufferAttribute(finalPositions, 3));
+      geom.computeVertexNormals();
+      geom.computeBoundingBox();
+      geom.computeBoundingSphere();
+    } else if (geometryModified) {
+      geom.setAttribute("position", new THREE.BufferAttribute(finalPositions, 3));
       geom.computeVertexNormals();
       geom.computeBoundingBox();
       geom.computeBoundingSphere();
     }
-    geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    geom.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    geom.setAttribute("color", new THREE.BufferAttribute(finalColors, 3));
+    geom.setAttribute("uv", new THREE.BufferAttribute(finalUvs, 2));
 
     const prevMaterial = child.material;
     child.material = new THREE.MeshStandardMaterial({
