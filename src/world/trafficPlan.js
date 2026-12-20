@@ -61,8 +61,9 @@ const VEHICLE_COLORS = [
   0xef4444, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6,
   0xe2e8f0, 0x0f172a, 0x06b6d4, 0xf97316, 0x64748b,
 ];
-const BUS_COLORS = [0x1d4ed8, 0xdc2626, 0x059669, 0xd97706];
+const BUS_COLORS = [0x1d4ed8, 0x0284c7, 0x0369a1, 0x1e40af];
 const MOTO_BOX_COLORS = [0xf97316, 0x16a34a, 0xef4444, 0xeab308];
+export const LA_PERI_ROUTE_NAME = "LA PERI";
 
 /**
  * Shift a centerline polyline laterally to the RIGHT side of its travel direction.
@@ -774,14 +775,199 @@ export function pickNextEdge(graph, currentEdge, { isBus = false, rng = Math.ran
 }
 
 export function getVehicleHalfLength(kind) {
-  if (kind === "bus") return 0.24;
+  if (kind === "bus") return 0.242;
   if (kind === "truck") return 0.185;
   if (kind === "pickup") return 0.125;
   if (kind === "suv") return 0.118;
   if (kind === "taxi" || kind === "sedan") return 0.11;
   if (kind === "hatchback") return 0.095;
-  if (kind === "moto") return 0.062;
+  if (kind === "moto") return 0.064;
   return 0.11;
+}
+
+export function getVehicleHalfWidth(kind) {
+  if (kind === "bus") return 0.074;
+  if (kind === "truck") return 0.068;
+  if (kind === "pickup") return 0.058;
+  if (kind === "suv") return 0.057;
+  if (kind === "taxi" || kind === "sedan") return 0.053;
+  if (kind === "hatchback") return 0.051;
+  if (kind === "moto") return 0.028;
+  return 0.053;
+}
+
+export function getVehicleColliderDimensions(kind) {
+  return {
+    halfW: getVehicleHalfWidth(kind),
+    halfL: getVehicleHalfLength(kind),
+  };
+}
+
+function overlapsAnyVehicleOBB(px, pz, playerRadius, vehicles, ignoreIndex = -1) {
+  const rSq = playerRadius * playerRadius;
+  for (let i = 0; i < vehicles.length; i++) {
+    if (i === ignoreIndex) continue;
+    const v = vehicles[i];
+    if (!v) continue;
+    const vx = Number.isFinite(v.x) ? v.x : v.posX;
+    const vz = Number.isFinite(v.z) ? v.z : v.posZ;
+    if (!Number.isFinite(vx) || !Number.isFinite(vz)) continue;
+    const halfW = Number.isFinite(v.halfW) ? v.halfW : getVehicleHalfWidth(v.kind);
+    const halfL = Number.isFinite(v.halfL) ? v.halfL : getVehicleHalfLength(v.kind);
+    const dx = px - vx;
+    const dz = pz - vz;
+    const maxR = Math.hypot(halfW, halfL) + playerRadius;
+    if (dx * dx + dz * dz >= maxR * maxR) continue;
+
+    const yaw = Number.isFinite(v.yaw) ? v.yaw : (Number.isFinite(v.rotY) ? v.rotY : 0);
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    const cx = Math.max(-halfW, Math.min(halfW, lx));
+    const cz = Math.max(-halfL, Math.min(halfL, lz));
+    const ex = lx - cx;
+    const ez = lz - cz;
+    if (ex * ex + ez * ez < rSq - 1e-9) return true;
+  }
+  return false;
+}
+
+/**
+ * Pure 2D circle-vs-OBB collision resolver for player against moving and parked vehicles.
+ * Projects the player into each vehicle's local frame (local +Z = forward (sin yaw, cos yaw),
+ * local +X = right (cos yaw, -sin yaw)) and applies minimum push-out so diagonal impacts
+ * glide smoothly along the vehicle sides without snagging.
+ *
+ * Optional soft-lock protection via `options`:
+ *  - `isWalkable(x, z)`: if minimum push-out would push the player into a wall or non-walkable cell,
+ *    tries alternate free axes before falling back to `(prevX, prevZ)`.
+ */
+export function resolvePlayerVehicleCollision(px, pz, playerRadius, vehicles, options = {}) {
+  if (!Array.isArray(vehicles) || vehicles.length === 0 || !(playerRadius > 0)) {
+    return { x: px, z: pz, collided: false };
+  }
+
+  const isWalkableFn = typeof options?.isWalkable === "function" ? options.isWalkable : null;
+  const hasPrev = Number.isFinite(options?.prevX) && Number.isFinite(options?.prevZ);
+  const eps = 1e-4;
+  const rSq = playerRadius * playerRadius;
+
+  let curX = px;
+  let curZ = pz;
+  let collided = false;
+
+  for (let pass = 0; pass < 3; pass++) {
+    let passHit = false;
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      if (!v) continue;
+      const vx = Number.isFinite(v.x) ? v.x : v.posX;
+      const vz = Number.isFinite(v.z) ? v.z : v.posZ;
+      if (!Number.isFinite(vx) || !Number.isFinite(vz)) continue;
+
+      const halfW = Number.isFinite(v.halfW) ? v.halfW : getVehicleHalfWidth(v.kind);
+      const halfL = Number.isFinite(v.halfL) ? v.halfL : getVehicleHalfLength(v.kind);
+
+      const dx = curX - vx;
+      const dz = curZ - vz;
+      const maxR = Math.hypot(halfW, halfL) + playerRadius + eps;
+      if (dx * dx + dz * dz >= maxR * maxR) continue;
+
+      const yaw = Number.isFinite(v.yaw) ? v.yaw : (Number.isFinite(v.rotY) ? v.rotY : 0);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+
+      // Project world offset into vehicle local space
+      const lx = dx * rightX + dz * rightZ;
+      const lz = dx * fwdX + dz * fwdZ;
+
+      const cx = Math.max(-halfW, Math.min(halfW, lx));
+      const cz = Math.max(-halfL, Math.min(halfL, lz));
+      const ex = lx - cx;
+      const ez = lz - cz;
+      const distSq = ex * ex + ez * ez;
+
+      if (distSq >= rSq) continue;
+
+      let pushLX = 0;
+      let pushLZ = 0;
+      let altLX = 0;
+      let altLZ = 0;
+
+      if (distSq > 1e-10) {
+        const dist = Math.sqrt(distSq);
+        const pen = playerRadius - dist + eps;
+        pushLX = (ex / dist) * pen;
+        pushLZ = (ez / dist) * pen;
+        // Alternate tangent-aligned escape along vehicle's other axis if primary is blocked by a wall
+        const signX = lx >= 0 ? 1 : -1;
+        const signZ = lz >= 0 ? 1 : -1;
+        if (Math.abs(ex) >= Math.abs(ez)) {
+          altLZ = signZ * (halfL + playerRadius + eps - Math.abs(lz));
+        } else {
+          altLX = signX * (halfW + playerRadius + eps - Math.abs(lx));
+        }
+      } else {
+        // Player center is inside the OBB: push out along nearest face
+        const penX = halfW - Math.abs(lx) + playerRadius + eps;
+        const penZ = halfL - Math.abs(lz) + playerRadius + eps;
+        const signX = lx >= 0 ? 1 : -1;
+        const signZ = lz >= 0 ? 1 : -1;
+        if (penX <= penZ) {
+          pushLX = signX * penX;
+          altLZ = signZ * penZ;
+        } else {
+          pushLZ = signZ * penZ;
+          altLX = signX * penX;
+        }
+      }
+
+      const candX = curX + pushLX * rightX + pushLZ * fwdX;
+      const candZ = curZ + pushLX * rightZ + pushLZ * fwdZ;
+
+      if (!isWalkableFn || isWalkableFn(candX, candZ)) {
+        curX = candX;
+        curZ = candZ;
+      } else {
+        // Primary push-out hits a wall or non-walkable area: try alternate free axes to prevent soft-lock
+        const altCandidates = [
+          {
+            x: curX + altLX * rightX + altLZ * fwdX,
+            z: curZ + altLX * rightZ + altLZ * fwdZ,
+          },
+          {
+            x: curX - pushLX * rightX - pushLZ * fwdX,
+            z: curZ - pushLX * rightZ - pushLZ * fwdZ,
+          },
+          { x: candX, z: curZ },
+          { x: curX, z: candZ },
+        ];
+        let resolved = false;
+        for (let c = 0; c < altCandidates.length; c++) {
+          const ac = altCandidates[c];
+          if (isWalkableFn(ac.x, ac.z) && !overlapsAnyVehicleOBB(ac.x, ac.z, playerRadius, vehicles)) {
+            curX = ac.x;
+            curZ = ac.z;
+            resolved = true;
+            break;
+          }
+        }
+        if (!resolved && hasPrev && isWalkableFn(options.prevX, options.prevZ)) {
+          curX = options.prevX;
+          curZ = options.prevZ;
+        }
+      }
+
+      collided = true;
+      passHit = true;
+    }
+    if (!passHit) break;
+  }
+
+  return { x: curX, z: curZ, collided };
 }
 
 export const INTERSECTION_BOX_RADIUS = 0.36;
@@ -1138,6 +1324,7 @@ export function buildRoamingFleetPlan(graph, totalVehicles = DEFAULT_TOTAL_VEHIC
     fleet.push({
       edge: e,
       kind: "bus",
+      routeName: LA_PERI_ROUTE_NAME,
       color: BUS_COLORS[busesPlaced % BUS_COLORS.length],
       localSpeed: busSpeed,
       speed: computeEdgeCruiseSpeed(busSpeed, e.tier, true),

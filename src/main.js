@@ -1107,10 +1107,15 @@ function startTerrainLoad(retryCount = 0) {
     });
 
     // Phase 3: Parked cars, live moving traffic & street details
-    populateParkedVehicles({ scene, nav, neighborhoodBuildings: rt.neighborhoodBuildings });
+    const parked = populateParkedVehicles({ scene, nav, neighborhoodBuildings: rt.neighborhoodBuildings });
     const traffic = initTrafficVehicles({ scene, nav });
     rt.trafficLanes = traffic.trafficLanes;
     rt.trafficVehicles = traffic.trafficVehicles;
+    rt.parkedVehicleColliders = parked.parkedVehicleColliders || [];
+    rt.vehicleColliders = [
+      ...rt.parkedVehicleColliders,
+      ...(traffic.trafficVehicleColliders || []),
+    ];
     const street = populateStreetDetails({
       scene,
       nav,

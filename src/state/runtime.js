@@ -55,6 +55,8 @@ export const rt = {
   selectedEntryAvatar: "scout",
   trafficLanes: [],
   trafficVehicles: [],
+  parkedVehicleColliders: [],
+  vehicleColliders: [],
   inMinigameArena: false,
   arenaBounds: null,
   arenaSavedPlayer: null,

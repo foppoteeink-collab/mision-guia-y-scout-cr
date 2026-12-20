@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
+  LA_PERI_ROUTE_NAME,
   LANE_OFFSET_RESIDENTIAL,
   LANE_OFFSET_RUTA_207,
   LANE_OFFSET_BOULEVARD,
@@ -18,7 +19,13 @@ import {
   compareVehiclePriority,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
+  getVehicleColliderDimensions,
+  resolvePlayerVehicleCollision,
 } from "../src/world/trafficPlan.js";
+import {
+  createTrafficVehicleMesh,
+  sharedVehicleGeometries,
+} from "../src/world/traffic.js";
 import { BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/config/constants.js";
 import { BOULEVARD_END_Z, createSeededRng } from "../src/world/geometry.js";
 
@@ -358,5 +365,78 @@ describe("Deadlock-free vehicle spacing & intersection right-of-way", () => {
     assert.ok(simVehicles[1].posZ < -1.2, `Car 1 failed to clear intersection: z=${simVehicles[1].posZ.toFixed(2)}`);
     assert.ok(simVehicles[2].posX > 1.2, `Car 2 failed to clear intersection: x=${simVehicles[2].posX.toFixed(2)}`);
     assert.ok(simVehicles[3].posX < -1.2, `Car 3 failed to clear intersection: x=${simVehicles[3].posX.toFixed(2)}`);
+  });
+});
+
+describe("2D OBB player-vehicle collision & stylized shared-geometry fleet", () => {
+  it("blocks penetrating a rotated vehicle OBB, pushes out to the nearest exterior, and allows smooth diagonal sliding", () => {
+    const yaw = Math.PI / 4; // 45° rotated bus
+    const dims = getVehicleColliderDimensions("bus");
+    const bus = { x: 2.0, z: -1.0, yaw, halfW: dims.halfW, halfL: dims.halfL, kind: "bus" };
+    const playerR = 0.06;
+
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+
+    // Place player slightly inside the right-hand (+localX) flank of the rotated bus
+    const insideX = bus.x + rightX * (dims.halfW + playerR * 0.4) + fwdX * 0.05;
+    const insideZ = bus.z + rightZ * (dims.halfW + playerR * 0.4) + fwdZ * 0.05;
+    const res = resolvePlayerVehicleCollision(insideX, insideZ, playerR, [bus]);
+
+    assert.equal(res.collided, true);
+    // Project resolved point back to bus local space: must be outside halfW + playerR
+    const lx = (res.x - bus.x) * rightX + (res.z - bus.z) * rightZ;
+    const lz = (res.x - bus.x) * fwdX + (res.z - bus.z) * fwdZ;
+    assert.ok(lx >= dims.halfW + playerR - 1e-4, `Expected pushed outside right flank, got lx=${lx.toFixed(4)}`);
+    // Longitudinal coordinate along the bus side is preserved -> smooth diagonal sliding!
+    assert.ok(Math.abs(lz - 0.05) < 1e-3, `Expected tangential slide preserved (lz≈0.05), got ${lz.toFixed(4)}`);
+
+    // Anti-soft-lock: if a wall blocks the +X push-out side, fallback keeps player walkable and un-trapped
+    const wallCar = { x: 0, z: 0, yaw: 0, halfW: 0.053, halfL: 0.11, kind: "sedan" };
+    const isWalkable = (x) => x < 0.08; // Wall at x >= 0.08
+    const safePrev = { x: -0.15, z: 0.02 };
+    const blocked = resolvePlayerVehicleCollision(0.06, 0.02, playerR, [wallCar], {
+      isWalkable,
+      prevX: safePrev.x,
+      prevZ: safePrev.z,
+    });
+    assert.equal(blocked.collided, true);
+    assert.equal(isWalkable(blocked.x, blocked.z), true, "Must never push player into a non-walkable wall");
+  });
+
+  it("builds all stylized vehicle kinds including 'LA PERI' bus with shared BufferGeometries and cylindrical wheels", () => {
+    const kinds = ["sedan", "hatchback", "suv", "taxi", "pickup", "truck", "moto", "bus"];
+    const validGeos = new Set(Object.values(sharedVehicleGeometries));
+
+    const meshesA = kinds.map((k) => createTrafficVehicleMesh(k, 0x2563eb));
+    const meshesB = kinds.map((k) => createTrafficVehicleMesh(k, 0xdc2626));
+
+    for (let i = 0; i < kinds.length; i++) {
+      const kind = kinds[i];
+      const groupA = meshesA[i];
+      const groupB = meshesB[i];
+      assert.ok(groupA.children.length >= 6, `Expected stylized multi-part mesh for ${kind}`);
+      assert.equal(groupA.children.length, groupB.children.length);
+
+      let hasCylWheel = false;
+      for (let c = 0; c < groupA.children.length; c++) {
+        const meshA = groupA.children[c];
+        const meshB = groupB.children[c];
+        assert.ok(validGeos.has(meshA.geometry), `${kind} part ${c} must reuse sharedVehicleGeometries`);
+        assert.equal(meshA.geometry, meshB.geometry, `${kind} part ${c} must share exact BufferGeometry instance`);
+        if (meshA.geometry === sharedVehicleGeometries.wheelCyl) {
+          hasCylWheel = true;
+        }
+      }
+      assert.equal(hasCylWheel, true, `${kind} must use real cylindrical wheels`);
+    }
+
+    // Verify "LA PERI" bus identity & front sign mesh
+    const busMesh = meshesA[kinds.indexOf("bus")];
+    assert.equal(busMesh.userData.routeName, LA_PERI_ROUTE_NAME);
+    const sign = busMesh.getObjectByName("la_peri_sign");
+    assert.ok(sign, "La Peri bus must include a front 'la_peri_sign' mesh");
   });
 });

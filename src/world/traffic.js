@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
+  LA_PERI_ROUTE_NAME,
   STUCK_RELEASE_THRESHOLD,
   STUCK_RELEASE_WINDOW,
   buildConnectedRoadGraph,
@@ -36,6 +37,7 @@ import {
   clampPointInsideAsphalt,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
+  getVehicleColliderDimensions,
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
@@ -43,6 +45,168 @@ import { isCoarsePointerDevice } from "./sceneSetup.js";
 // =========================================================================
 // PHASE 3: PARKED CARS (PARK PERIMETER + HOUSE COCHERAS) & LIVE TRAFFIC
 // =========================================================================
+// =========================================================================
+// SHARED VEHICLE GEOMETRIES, MATERIALS & "LA PERI" BUS SIGN TEXTURE CACHE
+// =========================================================================
+function createSlopedProfileGeometry(frontSlope = 0.24, rearSlope = 0.18) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, -0.5);
+  shape.lineTo(0.5, -0.5);
+  shape.lineTo(0.5 - frontSlope, 0.5);
+  shape.lineTo(-0.5 + rearSlope, 0.5);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+  geo.translate(0, 0, -0.5);
+  // Map 2D X -> +Z (vehicle forward), 2D Y -> +Y (up), extrusion depth -> X (width)
+  geo.rotateY(-Math.PI * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createSideTriangleGeometry() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, -0.5);
+  shape.lineTo(0.5, -0.5);
+  shape.lineTo(0, 0.5);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+  geo.translate(0, 0, -0.5);
+  geo.rotateY(-Math.PI * 0.5);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildSharedVehicleGeometries() {
+  const wheelCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+  wheelCyl.rotateZ(Math.PI * 0.5);
+
+  const rimCyl = new THREE.CylinderGeometry(0.28, 0.28, 1.04, 10);
+  rimCyl.rotateZ(Math.PI * 0.5);
+
+  const spareWheelCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+  spareWheelCyl.rotateX(Math.PI * 0.5);
+
+  return {
+    unitBox: new THREE.BoxGeometry(1, 1, 1),
+    wheelCyl,
+    rimCyl,
+    spareWheelCyl,
+    cabinSedan: createSlopedProfileGeometry(0.24, 0.18),
+    cabinHatch: createSlopedProfileGeometry(0.22, 0.10),
+    hoodWedge: createSlopedProfileGeometry(0.28, 0.0),
+    taxiTriangle: createSideTriangleGeometry(),
+    tubeCyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
+    helmetSphere: new THREE.SphereGeometry(0.5, 10, 8),
+    signPlane: new THREE.PlaneGeometry(1, 1),
+  };
+}
+
+export const sharedVehicleGeometries = buildSharedVehicleGeometries();
+
+let _sharedVehicleMaterials = null;
+const _paintMaterialCache = new Map();
+
+function createLaPeriSignTexture() {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  // Dark LED destination board background
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(0, 0, 256, 64);
+
+  // Subtle amber frame
+  ctx.strokeStyle = "#f59e0b";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 56);
+
+  // Crisp glowing "LA PERI" route title
+  ctx.fillStyle = "#fde047";
+  ctx.font = "900 38px system-ui, -apple-system, 'Segoe UI', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(LA_PERI_ROUTE_NAME, 128, 34);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getSharedVehicleMaterials() {
+  if (_sharedVehicleMaterials) return _sharedVehicleMaterials;
+
+  const laPeriTex = createLaPeriSignTexture();
+  const laPeriSignMat = laPeriTex
+    ? new THREE.MeshStandardMaterial({
+        map: laPeriTex,
+        emissive: 0xfde047,
+        emissiveMap: laPeriTex,
+        emissiveIntensity: 0.75,
+        roughness: 0.25,
+        metalness: 0.1,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.65,
+        roughness: 0.28,
+        metalness: 0.1,
+      });
+
+  _sharedVehicleMaterials = {
+    glass: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.58 }),
+    tire: new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88, metalness: 0.06 }),
+    rim: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.30, metalness: 0.68 }),
+    bumper: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.68, metalness: 0.16 }),
+    bedLiner: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.90, metalness: 0.05 }),
+    headlight: new THREE.MeshStandardMaterial({
+      color: 0xfef9c3,
+      emissive: 0xfef08a,
+      emissiveIntensity: 0.72,
+      roughness: 0.2,
+    }),
+    taillight: new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: 0.62,
+      roughness: 0.25,
+    }),
+    taxiRed: new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.30, metalness: 0.34 }),
+    taxiYellow: new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xeab308,
+      emissiveIntensity: 0.45,
+      roughness: 0.28,
+    }),
+    taxiDoorYellow: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.34, metalness: 0.12 }),
+    busWhite: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.34, metalness: 0.16 }),
+    busGold: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.32, metalness: 0.22 }),
+    busDoor: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.28, metalness: 0.35 }),
+    laPeriSign: laPeriSignMat,
+    cargoWhite: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.48, metalness: 0.12 }),
+    riderJacket: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.08 }),
+    riderHelmet: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, metalness: 0.18 }),
+    chrome: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.78 }),
+  };
+  return _sharedVehicleMaterials;
+}
+
+function getCachedPaintMaterial(colorHex) {
+  const key = Number(colorHex) || 0x3b82f6;
+  let mat = _paintMaterialCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.32, metalness: 0.34 });
+    _paintMaterialCache.set(key, mat);
+  }
+  return mat;
+}
+
 export const VEHICLE_COLORS = [
   0xdc2626, // red
   0x2563eb, // royal blue
@@ -183,14 +347,20 @@ export function populateParkedVehicles({
   }
 
   if (parked.length === 0) {
-    return { parkedVehiclesGroup: null, parkedCount: 0 };
+    return { parkedVehiclesGroup: null, parkedCount: 0, parkedVehicleColliders: [] };
   }
 
   const bodies = [];
-  const cabins = [];
-  const windows = [];
+  const sedanCabins = [];
+  const hatchCabins = [];
+  const sedanWindows = [];
+  const hatchWindows = [];
   const wheels = [];
+  const rims = [];
+  const bumpers = [];
   const accents = [];
+  const taxiTriangles = [];
+  const parkedVehicleColliders = [];
 
   parked.forEach((car) => {
     const isSUV = car.style === "suv";
@@ -198,56 +368,87 @@ export function populateParkedVehicles({
     const isHatch = car.style === "hatchback";
     const isTaxi = car.style === "taxi";
 
-    const len = isPickup ? 0.23 : isSUV ? 0.215 : isHatch ? 0.175 : 0.20;
-    const wid = isPickup || isSUV ? 0.104 : 0.095;
-    const bodyH = isPickup || isSUV ? 0.048 : 0.042;
-    const cabH = isSUV ? 0.044 : isPickup ? 0.042 : 0.036;
-    const cabLen = isSUV ? len * 0.68 : isPickup ? len * 0.38 : isHatch ? len * 0.62 : len * 0.50;
-    const cabOffZ = isPickup ? len * 0.08 : isHatch ? -len * 0.08 : isSUV ? -len * 0.06 : -len * 0.03;
+    const len = isPickup ? 0.235 : isSUV ? 0.22 : isHatch ? 0.18 : 0.208;
+    const wid = isPickup || isSUV ? 0.106 : 0.098;
+    const bodyH = isPickup || isSUV ? 0.044 : 0.038;
+    const cabH = isSUV ? 0.044 : isPickup ? 0.040 : 0.036;
+    const cabLen = isSUV ? len * 0.66 : isPickup ? len * 0.38 : isHatch ? len * 0.60 : len * 0.50;
+    const cabOffZ = isPickup ? len * 0.09 : isHatch ? -len * 0.08 : isSUV ? -len * 0.07 : -len * 0.04;
     const cR = Math.cos(car.rotY);
     const sR = Math.sin(car.rotY);
     const toW = (lx, lz) => ({ x: car.x + lx * cR + lz * sR, z: car.z - lx * sR + lz * cR });
 
-    // Lower chassis
-    bodies.push({ x: car.x, y: car.y + 0.018 + bodyH * 0.5, z: car.z, sx: wid, sy: bodyH, sz: len, rotY: car.rotY, color: car.color });
-    // Upper cabin
-    const cp = toW(0, cabOffZ);
-    cabins.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH * 0.5, z: cp.z, sx: wid * 0.88, sy: cabH, sz: cabLen, rotY: car.rotY, color: car.color });
-    // Dark tinted glass band around cabin
-    windows.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH * 0.46, z: cp.z, sx: wid * 0.90, sy: cabH * 0.62, sz: cabLen * 1.03, rotY: car.rotY, color: 0x1e293b });
+    const { halfW, halfL } = getVehicleColliderDimensions(car.style);
+    parkedVehicleColliders.push({
+      x: car.x,
+      z: car.z,
+      yaw: car.rotY,
+      halfW,
+      halfL,
+      kind: car.style,
+      isParked: true,
+    });
 
-    // Style-specific details: pickup bed, SUV roof rack, Costa Rican red taxi yellow roof sign
+    const baseY = car.y + 0.018;
+    // Lower chassis
+    bodies.push({ x: car.x, y: baseY + bodyH * 0.5, z: car.z, sx: wid, sy: bodyH, sz: len, rotY: car.rotY, color: car.color });
+
+    // Front & rear bumpers
+    const fb = toW(0, len * 0.505);
+    const rb = toW(0, -len * 0.505);
+    bumpers.push({ x: fb.x, y: baseY + 0.011, z: fb.z, sx: wid * 0.96, sy: 0.014, sz: 0.014, rotY: car.rotY, color: 0x334155 });
+    bumpers.push({ x: rb.x, y: baseY + 0.011, z: rb.z, sx: wid * 0.96, sy: 0.014, sz: 0.014, rotY: car.rotY, color: 0x334155 });
+
+    // Sloped upper cabin & tinted window band
+    const cp = toW(0, cabOffZ);
+    const cabList = isHatch || isSUV ? hatchCabins : sedanCabins;
+    const winList = isHatch || isSUV ? hatchWindows : sedanWindows;
+    cabList.push({ x: cp.x, y: baseY + bodyH + cabH * 0.48, z: cp.z, sx: wid * 0.88, sy: cabH, sz: cabLen, rotY: car.rotY, color: car.color });
+    winList.push({ x: cp.x, y: baseY + bodyH + cabH * 0.44, z: cp.z, sx: wid * 0.905, sy: cabH * 0.62, sz: cabLen * 1.02, rotY: car.rotY, color: 0x1e293b });
+
+    // Style-specific details
     if (isPickup) {
-      const bedP = toW(0, -len * 0.26);
-      accents.push({ x: bedP.x, y: car.y + 0.018 + bodyH + 0.004, z: bedP.z, sx: wid * 0.84, sy: 0.012, sz: len * 0.38, rotY: car.rotY, color: 0x334155 });
+      const bedP = toW(0, -len * 0.27);
+      bumpers.push({ x: bedP.x, y: baseY + bodyH - 0.002, z: bedP.z, sx: wid * 0.80, sy: 0.010, sz: len * 0.36, rotY: car.rotY, color: 0x1e293b });
+      const rollP = toW(0, -len * 0.11);
+      bumpers.push({ x: rollP.x, y: baseY + bodyH + 0.022, z: rollP.z, sx: wid * 0.82, sy: 0.036, sz: 0.010, rotY: car.rotY, color: 0x334155 });
     } else if (isSUV) {
-      accents.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH + 0.008, z: cp.z, sx: wid * 0.72, sy: 0.010, sz: cabLen * 0.82, rotY: car.rotY, color: 0x334155 });
+      bumpers.push({ x: cp.x, y: baseY + bodyH + cabH + 0.004, z: cp.z, sx: wid * 0.72, sy: 0.008, sz: cabLen * 0.78, rotY: car.rotY, color: 0x334155 });
     } else if (isTaxi) {
-      accents.push({ x: cp.x, y: car.y + 0.018 + bodyH + cabH + 0.012, z: cp.z, sx: 0.044, sy: 0.018, sz: 0.022, rotY: car.rotY, color: 0xfacc15 });
+      accents.push({ x: cp.x, y: baseY + bodyH + cabH + 0.010, z: cp.z, sx: 0.042, sy: 0.016, sz: 0.020, rotY: car.rotY, color: 0xfacc15 });
+      const triL = toW(-wid * 0.508, 0.006);
+      const triR = toW(wid * 0.508, 0.006);
+      taxiTriangles.push({ x: triL.x, y: baseY + bodyH * 0.52, z: triL.z, sx: 0.004, sy: 0.020, sz: 0.024, rotY: car.rotY, color: 0xfacc15 });
+      taxiTriangles.push({ x: triR.x, y: baseY + bodyH * 0.52, z: triR.z, sx: 0.004, sy: 0.020, sz: 0.024, rotY: car.rotY, color: 0xfacc15 });
     }
 
-    // 4 dark wheels
-    const wxOff = wid * 0.48;
+    // 4 real cylindrical wheels with metallic rims
+    const wxOff = wid * 0.47;
     const wzOff = len * 0.30;
+    const wheelD = isPickup || isSUV ? 0.038 : 0.034;
     [[-wxOff, wzOff], [wxOff, wzOff], [-wxOff, -wzOff], [wxOff, -wzOff]].forEach(([lx, lz]) => {
       const wp = toW(lx, lz);
-      wheels.push({ x: wp.x, y: car.y + 0.018, z: wp.z, sx: 0.022, sy: 0.036, sz: 0.044, rotY: car.rotY, color: 0x1e293b });
+      wheels.push({ x: wp.x, y: car.y + wheelD * 0.5, z: wp.z, sx: 0.020, sy: wheelD, sz: wheelD, rotY: car.rotY, color: 0x18181b });
+      rims.push({ x: wp.x, y: car.y + wheelD * 0.5, z: wp.z, sx: 0.021, sy: wheelD, sz: wheelD, rotY: car.rotY, color: 0xcbd5e1 });
     });
 
     // Front headlights (warm white) & rear taillights (red)
-    const hl = toW(0, len * 0.502);
-    const tl = toW(0, -len * 0.502);
-    accents.push({ x: hl.x, y: car.y + 0.036, z: hl.z, sx: wid * 0.78, sy: 0.014, sz: 0.008, rotY: car.rotY, color: 0xfef9c3 });
-    accents.push({ x: tl.x, y: car.y + 0.036, z: tl.z, sx: wid * 0.78, sy: 0.014, sz: 0.008, rotY: car.rotY, color: 0xef4444 });
+    const hlL = toW(-wid * 0.32, len * 0.504);
+    const hlR = toW(wid * 0.32, len * 0.504);
+    const tlL = toW(-wid * 0.32, -len * 0.504);
+    const tlR = toW(wid * 0.32, -len * 0.504);
+    accents.push({ x: hlL.x, y: baseY + bodyH * 0.58, z: hlL.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xfef9c3 });
+    accents.push({ x: hlR.x, y: baseY + bodyH * 0.58, z: hlR.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xfef9c3 });
+    accents.push({ x: tlL.x, y: baseY + bodyH * 0.58, z: tlL.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xef4444 });
+    accents.push({ x: tlR.x, y: baseY + bodyH * 0.58, z: tlR.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xef4444 });
   });
 
   const mDummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
-  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 
-  function makeInst(list, mat, castShadow = true) {
+  function makeInst(geo, list, mat, castShadow = true) {
     if (list.length === 0) return null;
-    const mesh = new THREE.InstancedMesh(boxGeo, mat, list.length);
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     for (let i = 0; i < list.length; i++) {
@@ -268,15 +469,22 @@ export function populateParkedVehicles({
   const carPaintMat = new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.32 });
   const glassMat = new THREE.MeshStandardMaterial({ roughness: 0.15, metalness: 0.55 });
   const wheelMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.05 });
-  const accentMat = new THREE.MeshStandardMaterial({ roughness: 0.30, metalness: 0.15 });
+  const rimMat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.65 });
+  const bumperMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.16 });
+  const accentMat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.15 });
 
   const parkedVehiclesGroup = new THREE.Group();
   [
-    makeInst(bodies, carPaintMat, true),
-    makeInst(cabins, carPaintMat, true),
-    makeInst(windows, glassMat, false),
-    makeInst(wheels, wheelMat, false),
-    makeInst(accents, accentMat, false),
+    makeInst(sharedVehicleGeometries.unitBox, bodies, carPaintMat, true),
+    makeInst(sharedVehicleGeometries.cabinSedan, sedanCabins, carPaintMat, true),
+    makeInst(sharedVehicleGeometries.cabinHatch, hatchCabins, carPaintMat, true),
+    makeInst(sharedVehicleGeometries.cabinSedan, sedanWindows, glassMat, false),
+    makeInst(sharedVehicleGeometries.cabinHatch, hatchWindows, glassMat, false),
+    makeInst(sharedVehicleGeometries.wheelCyl, wheels, wheelMat, false),
+    makeInst(sharedVehicleGeometries.rimCyl, rims, rimMat, false),
+    makeInst(sharedVehicleGeometries.unitBox, bumpers, bumperMat, false),
+    makeInst(sharedVehicleGeometries.unitBox, accents, accentMat, false),
+    makeInst(sharedVehicleGeometries.taxiTriangle, taxiTriangles, accentMat, false),
   ].forEach((m) => {
     if (m) parkedVehiclesGroup.add(m);
   });
@@ -284,136 +492,191 @@ export function populateParkedVehicles({
     scene.add(parkedVehiclesGroup);
   }
 
-  return { parkedVehiclesGroup, parkedCount: parked.length };
+  return { parkedVehiclesGroup, parkedCount: parked.length, parkedVehicleColliders };
 }
 
 export function createTrafficVehicleMesh(kind, colorHex) {
   const g = new THREE.Group();
-  const paintMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.32, metalness: 0.34 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.58 });
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
-  const headMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 0.65 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.55 });
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  g.userData.kind = kind;
+  const geo = sharedVehicleGeometries;
+  const mats = getSharedVehicleMaterials();
+  const paintMat = getCachedPaintMaterial(colorHex);
 
-  const addBox = (sx, sy, sz, x, y, z, mat, cast = true) => {
-    const m = new THREE.Mesh(unitBox, mat);
+  const addPart = (geometry, sx, sy, sz, x, y, z, mat, cast = true, rotX = 0, rotY = 0, rotZ = 0) => {
+    const m = new THREE.Mesh(geometry, mat);
     m.scale.set(sx, sy, sz);
     m.position.set(x, y, z);
+    if (rotX || rotY || rotZ) m.rotation.set(rotX, rotY, rotZ);
     m.castShadow = cast;
     m.receiveShadow = true;
     g.add(m);
     return m;
   };
 
+  const addWheelWithRim = (x, y, z, width, diameter) => {
+    addPart(geo.wheelCyl, width, diameter, diameter, x, y, z, mats.tire, false);
+    addPart(geo.rimCyl, width, diameter, diameter, x, y, z, mats.rim, false);
+  };
+
+  const addHeadAndTailLights = (halfW, y, frontZ, rearZ, lightW = 0.022, lightH = 0.012) => {
+    const lx = halfW * 0.64;
+    addPart(geo.unitBox, lightW, lightH, 0.008, -lx, y, frontZ, mats.headlight, false);
+    addPart(geo.unitBox, lightW, lightH, 0.008, lx, y, frontZ, mats.headlight, false);
+    addPart(geo.unitBox, lightW, lightH, 0.008, -lx, y, rearZ, mats.taillight, false);
+    addPart(geo.unitBox, lightW, lightH, 0.008, lx, y, rearZ, mats.taillight, false);
+  };
+
+  const addBumpers = (w, y, frontZ, rearZ, h = 0.014, depth = 0.014) => {
+    addPart(geo.unitBox, w, h, depth, 0, y, frontZ, mats.bumper, false);
+    addPart(geo.unitBox, w, h, depth, 0, y, rearZ, mats.bumper, false);
+  };
+
   if (kind === "bus") {
-    // Costa Rican urban bus (San José style: long body, stripe, panoramic glass, roof AC units)
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.38, metalness: 0.18 });
-    const stripeMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.36, metalness: 0.24 });
-    addBox(0.14, 0.075, 0.48, 0, 0.06, 0, stripeMat);
-    addBox(0.138, 0.085, 0.476, 0, 0.138, 0, whiteMat);
-    addBox(0.143, 0.056, 0.44, 0, 0.135, 0.01, glassMat, false);
-    addBox(0.115, 0.058, 0.015, 0, 0.135, 0.238, glassMat, false);
-    // Roof AC pods
-    addBox(0.08, 0.02, 0.11, 0, 0.188, 0.06, whiteMat, false);
-    addBox(0.08, 0.02, 0.09, 0, 0.188, -0.10, whiteMat, false);
-    // Wheels
-    [[-0.068, 0.14], [0.068, 0.14], [-0.068, -0.14], [0.068, -0.14]].forEach(([wx, wz]) => {
-      addBox(0.024, 0.044, 0.056, wx, 0.022, wz, wheelMat, false);
+    // Official "LA PERI" Costa Rican urban bus (San José / El Bosque Tier 1-2 arterials)
+    g.userData.routeName = LA_PERI_ROUTE_NAME;
+    const stripeMat = paintMat;
+    // Lower skirt & signature blue/gold lateral stripe
+    addPart(geo.unitBox, 0.140, 0.068, 0.476, 0, 0.056, 0, stripeMat);
+    addPart(geo.unitBox, 0.143, 0.012, 0.478, 0, 0.092, 0, mats.busGold, false);
+    // Crisp white upper body
+    addPart(geo.unitBox, 0.138, 0.088, 0.474, 0, 0.140, 0, mats.busWhite);
+    // Continuous panoramic tinted side windows & front/rear panoramic windshields
+    addPart(geo.unitBox, 0.142, 0.050, 0.425, 0, 0.132, -0.006, mats.glass, false);
+    addPart(geo.unitBox, 0.118, 0.058, 0.012, 0, 0.126, 0.236, mats.glass, false);
+    addPart(geo.unitBox, 0.114, 0.042, 0.010, 0, 0.136, -0.236, mats.glass, false);
+    // Side passenger doors (right-hand curb side +X)
+    addPart(geo.unitBox, 0.006, 0.098, 0.044, 0.071, 0.094, 0.175, mats.busDoor, false);
+    addPart(geo.unitBox, 0.006, 0.098, 0.044, 0.071, 0.094, -0.040, mats.busDoor, false);
+    // Illuminated front "LA PERI" route sign box above windshield
+    addPart(geo.unitBox, 0.118, 0.024, 0.014, 0, 0.168, 0.235, mats.bumper, false);
+    const signMesh = addPart(geo.signPlane, 0.110, 0.020, 1, 0, 0.168, 0.243, mats.laPeriSign, false);
+    signMesh.name = "la_peri_sign";
+    // Roof A/C units
+    addPart(geo.unitBox, 0.082, 0.018, 0.105, 0, 0.192, 0.075, mats.busWhite, false);
+    addPart(geo.unitBox, 0.076, 0.016, 0.088, 0, 0.191, -0.095, mats.busWhite, false);
+    // Discreet side mirrors on front pillars
+    addPart(geo.unitBox, 0.014, 0.022, 0.008, -0.074, 0.130, 0.228, mats.bumper, false);
+    addPart(geo.unitBox, 0.014, 0.022, 0.008, 0.074, 0.130, 0.228, mats.bumper, false);
+    // Front & rear bumpers + headlights & taillights
+    addBumpers(0.142, 0.028, 0.240, -0.240, 0.016, 0.014);
+    addHeadAndTailLights(0.068, 0.050, 0.242, -0.242, 0.026, 0.014);
+    // 4 real cylindrical wheels with metallic rims
+    [[-0.064, 0.142], [0.064, 0.142], [-0.064, -0.142], [0.064, -0.142]].forEach(([wx, wz]) => {
+      addWheelWithRim(wx, 0.024, wz, 0.024, 0.048);
     });
-    addBox(0.11, 0.018, 0.01, 0, 0.055, 0.242, headMat, false);
-    addBox(0.11, 0.018, 0.01, 0, 0.055, -0.242, tailMat, false);
   } else if (kind === "truck") {
-    // Delivery truck (colored cab + tall white cargo box)
-    const cargoMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.52, metalness: 0.12 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45 });
-    // Cab (front +Z)
-    addBox(0.12, 0.105, 0.11, 0, 0.075, 0.125, paintMat);
-    addBox(0.123, 0.042, 0.06, 0, 0.098, 0.148, glassMat, false);
-    // Cargo box (rear -Z)
-    addBox(0.132, 0.135, 0.245, 0, 0.095, -0.058, cargoMat);
-    addBox(0.134, 0.02, 0.247, 0, 0.115, -0.058, trimMat, false);
-    // Wheels
-    [[-0.064, 0.12], [0.064, 0.12], [-0.064, -0.11], [0.064, -0.11]].forEach(([wx, wz]) => {
-      addBox(0.024, 0.042, 0.052, wx, 0.021, wz, wheelMat, false);
+    // Stylized delivery truck: profiled cab with sloped windshield + cargo box
+    // Lower chassis frame
+    addPart(geo.unitBox, 0.118, 0.024, 0.352, 0, 0.032, 0.002, mats.bumper);
+    // Profiled front cab (+Z)
+    addPart(geo.unitBox, 0.120, 0.050, 0.106, 0, 0.066, 0.126, paintMat);
+    addPart(geo.cabinHatch, 0.114, 0.046, 0.096, 0, 0.112, 0.120, paintMat);
+    addPart(geo.cabinHatch, 0.117, 0.030, 0.098, 0, 0.110, 0.122, mats.glass, false);
+    // Front grille
+    addPart(geo.unitBox, 0.074, 0.022, 0.008, 0, 0.056, 0.180, mats.bumper, false);
+    // Tall cargo box (rear -Z) with color trim band
+    addPart(geo.unitBox, 0.132, 0.130, 0.238, 0, 0.102, -0.058, mats.cargoWhite);
+    addPart(geo.unitBox, 0.135, 0.020, 0.240, 0, 0.116, -0.058, paintMat, false);
+    addBumpers(0.126, 0.026, 0.182, -0.180, 0.015, 0.014);
+    addHeadAndTailLights(0.058, 0.050, 0.182, -0.180, 0.022, 0.013);
+    [[-0.060, 0.122], [0.060, 0.122], [-0.060, -0.112], [0.060, -0.112]].forEach(([wx, wz]) => {
+      addWheelWithRim(wx, 0.023, wz, 0.024, 0.046);
     });
-    addBox(0.10, 0.016, 0.01, 0, 0.048, 0.182, headMat, false);
-    addBox(0.11, 0.016, 0.01, 0, 0.042, -0.182, tailMat, false);
   } else if (kind === "pickup") {
-    // Pickup / 4x4 truck with dark bed & rollbar
-    const bedMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
-    addBox(0.112, 0.048, 0.245, 0, 0.046, 0, paintMat);
-    addBox(0.102, 0.046, 0.095, 0, 0.092, 0.025, paintMat);
-    addBox(0.105, 0.032, 0.098, 0, 0.090, 0.025, glassMat, false);
-    addBox(0.096, 0.014, 0.095, 0, 0.068, -0.068, bedMat, false);
-    // Rollbar behind cab
-    addBox(0.096, 0.038, 0.012, 0, 0.092, -0.028, bedMat, false);
-    [[-0.056, 0.074], [0.056, 0.074], [-0.056, -0.074], [0.056, -0.074]].forEach(([wx, wz]) => {
-      addBox(0.022, 0.04, 0.048, wx, 0.02, wz, wheelMat, false);
+    // Stylized 4x4 pickup: sloped hood & cab, recessed dark bed with side walls + rollbar
+    // Front & underbody chassis
+    addPart(geo.unitBox, 0.110, 0.026, 0.242, 0, 0.036, 0, paintMat);
+    // Sloped front hood (+Z)
+    addPart(geo.hoodWedge, 0.106, 0.020, 0.072, 0, 0.058, 0.082, paintMat);
+    // Cab with angled windshield
+    addPart(geo.cabinSedan, 0.102, 0.046, 0.092, 0, 0.088, 0.018, paintMat);
+    addPart(geo.cabinSedan, 0.105, 0.030, 0.094, 0, 0.086, 0.018, mats.glass, false);
+    // Sunken/recessed cargo bed (left wall, right wall, tailgate + dark bed liner)
+    addPart(geo.unitBox, 0.014, 0.024, 0.102, -0.048, 0.060, -0.069, paintMat);
+    addPart(geo.unitBox, 0.014, 0.024, 0.102, 0.048, 0.060, -0.069, paintMat);
+    addPart(geo.unitBox, 0.110, 0.024, 0.014, 0, 0.060, -0.114, paintMat);
+    addPart(geo.unitBox, 0.086, 0.008, 0.090, 0, 0.051, -0.068, mats.bedLiner, false);
+    // Tubular rollbar behind cab (2 uprights + top bar)
+    addPart(geo.tubeCyl, 0.008, 0.038, 0.008, -0.042, 0.086, -0.026, mats.bumper, false);
+    addPart(geo.tubeCyl, 0.008, 0.038, 0.008, 0.042, 0.086, -0.026, mats.bumper, false);
+    addPart(geo.tubeCyl, 0.008, 0.086, 0.008, 0, 0.104, -0.026, mats.bumper, false, 0, 0, Math.PI * 0.5);
+    addBumpers(0.112, 0.026, 0.123, -0.123, 0.014, 0.014);
+    addHeadAndTailLights(0.053, 0.048, 0.124, -0.124, 0.022, 0.012);
+    [[-0.053, 0.074], [0.053, 0.074], [-0.053, -0.074], [0.053, -0.074]].forEach(([wx, wz]) => {
+      addWheelWithRim(wx, 0.021, wz, 0.022, 0.042);
     });
-    addBox(0.092, 0.015, 0.008, 0, 0.048, 0.124, headMat, false);
-    addBox(0.092, 0.015, 0.008, 0, 0.048, -0.124, tailMat, false);
   } else if (kind === "suv") {
-    // Family 4x4 SUV with roof rack & rear spare tire
-    const rackMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
-    addBox(0.11, 0.050, 0.23, 0, 0.046, 0, paintMat);
-    addBox(0.10, 0.046, 0.155, 0, 0.092, -0.018, paintMat);
-    addBox(0.103, 0.032, 0.158, 0, 0.090, -0.018, glassMat, false);
-    addBox(0.082, 0.010, 0.12, 0, 0.120, -0.018, rackMat, false);
-    addBox(0.044, 0.044, 0.018, 0, 0.062, -0.120, wheelMat, false);
-    [[-0.055, 0.07], [0.055, 0.07], [-0.055, -0.07], [0.055, -0.07]].forEach(([wx, wz]) => {
-      addBox(0.022, 0.04, 0.048, wx, 0.02, wz, wheelMat, false);
+    // Stylized 4x4 SUV: sloped hood, spacious cabin, roof rails & cylindrical rear spare tire
+    addPart(geo.unitBox, 0.108, 0.040, 0.226, 0, 0.042, 0, paintMat);
+    addPart(geo.hoodWedge, 0.104, 0.016, 0.064, 0, 0.068, 0.078, paintMat);
+    addPart(geo.cabinHatch, 0.100, 0.048, 0.148, 0, 0.086, -0.022, paintMat);
+    addPart(geo.cabinHatch, 0.103, 0.031, 0.150, 0, 0.084, -0.022, mats.glass, false);
+    // Roof rack side rails
+    addPart(geo.unitBox, 0.008, 0.009, 0.112, -0.036, 0.114, -0.022, mats.bumper, false);
+    addPart(geo.unitBox, 0.008, 0.009, 0.112, 0.036, 0.114, -0.022, mats.bumper, false);
+    // Cylindrical rear spare tire
+    addPart(geo.spareWheelCyl, 0.040, 0.040, 0.018, 0, 0.062, -0.120, mats.tire, false);
+    addBumpers(0.110, 0.026, 0.115, -0.115, 0.014, 0.014);
+    addHeadAndTailLights(0.052, 0.048, 0.116, -0.116, 0.022, 0.012);
+    [[-0.052, 0.070], [0.052, 0.070], [-0.052, -0.070], [0.052, -0.070]].forEach(([wx, wz]) => {
+      addWheelWithRim(wx, 0.021, wz, 0.022, 0.042);
     });
-    addBox(0.090, 0.015, 0.008, 0, 0.048, 0.116, headMat, false);
-    addBox(0.090, 0.015, 0.008, 0, 0.048, -0.116, tailMat, false);
   } else if (kind === "taxi") {
-    // Iconic Costa Rican Red Taxi with yellow door triangle & glowing yellow TAXI roof sign
-    const taxiRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.30, metalness: 0.34 });
-    const taxiYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.45 });
-    addBox(0.102, 0.044, 0.215, 0, 0.042, 0, taxiRedMat);
-    addBox(0.09, 0.038, 0.112, 0, 0.082, -0.008, taxiRedMat);
-    addBox(0.093, 0.026, 0.116, 0, 0.080, -0.008, glassMat, false);
-    // Yellow TAXI roof sign + yellow side door emblem
-    addBox(0.046, 0.020, 0.024, 0, 0.110, -0.004, taxiYellowMat, false);
-    addBox(0.105, 0.018, 0.032, 0, 0.046, 0.01, taxiYellowMat, false);
-    [[-0.051, 0.064], [0.051, 0.064], [-0.051, -0.064], [0.051, -0.064]].forEach(([wx, wz]) => {
-      addBox(0.020, 0.036, 0.044, wx, 0.018, wz, wheelMat, false);
+    // Iconic Costa Rican Red Taxi: sloped hood/cabin, yellow door triangles & glowing roof sign
+    addPart(geo.unitBox, 0.102, 0.036, 0.212, 0, 0.038, 0, mats.taxiRed);
+    addPart(geo.hoodWedge, 0.098, 0.015, 0.062, 0, 0.062, 0.072, mats.taxiRed);
+    addPart(geo.cabinSedan, 0.090, 0.040, 0.112, 0, 0.076, -0.010, mats.taxiRed);
+    addPart(geo.cabinSedan, 0.093, 0.026, 0.114, 0, 0.074, -0.010, mats.glass, false);
+    // Luminous yellow TAXI roof sign
+    addPart(geo.unitBox, 0.044, 0.016, 0.022, 0, 0.104, -0.008, mats.taxiYellow, false);
+    // Iconic Costa Rican yellow triangles on left & right doors
+    addPart(geo.taxiTriangle, 0.004, 0.020, 0.024, -0.052, 0.042, 0.006, mats.taxiDoorYellow, false);
+    addPart(geo.taxiTriangle, 0.004, 0.020, 0.024, 0.052, 0.042, 0.006, mats.taxiDoorYellow, false);
+    addBumpers(0.104, 0.024, 0.108, -0.108, 0.013, 0.013);
+    addHeadAndTailLights(0.049, 0.042, 0.109, -0.109, 0.020, 0.011);
+    [[-0.049, 0.064], [0.049, 0.064], [-0.049, -0.064], [0.049, -0.064]].forEach(([wx, wz]) => {
+      addWheelWithRim(wx, 0.019, wz, 0.020, 0.038);
     });
-    addBox(0.084, 0.014, 0.008, 0, 0.042, 0.109, headMat, false);
-    addBox(0.084, 0.014, 0.008, 0, 0.042, -0.109, tailMat, false);
   } else if (kind === "moto") {
-    // Costa Rican delivery motorcycle with rider & colorful thermal delivery box
-    const riderMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
-    const helmetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
-    const boxMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45 });
-    addBox(0.030, 0.036, 0.115, 0, 0.036, 0, paintMat);
-    addBox(0.018, 0.034, 0.034, 0, 0.017, 0.044, wheelMat, false);
-    addBox(0.018, 0.034, 0.034, 0, 0.017, -0.044, wheelMat, false);
-    addBox(0.036, 0.046, 0.034, 0, 0.074, 0.008, riderMat);
-    addBox(0.028, 0.028, 0.028, 0, 0.108, 0.012, helmetMat, false);
+    // Costa Rican delivery motorcycle: real cylindrical wheels, fork, handlebars, rider & thermal box
+    // Real cylindrical front & rear wheels with metallic rims
+    addWheelWithRim(0, 0.019, 0.044, 0.014, 0.038);
+    addWheelWithRim(0, 0.019, -0.044, 0.014, 0.038);
+    // Sculpted frame & tank
+    addPart(geo.unitBox, 0.026, 0.028, 0.096, 0, 0.036, 0, paintMat);
+    // Front fork + chrome handlebars (manubrio)
+    addPart(geo.tubeCyl, 0.007, 0.050, 0.007, 0, 0.044, 0.038, mats.chrome, false, -0.26, 0, 0);
+    addPart(geo.tubeCyl, 0.006, 0.054, 0.006, 0, 0.066, 0.032, mats.bumper, false, 0, 0, Math.PI * 0.5);
+    // Rider torso & rounded helmet
+    addPart(geo.unitBox, 0.034, 0.042, 0.030, 0, 0.072, 0.006, mats.riderJacket);
+    addPart(geo.helmetSphere, 0.030, 0.030, 0.030, 0, 0.106, 0.010, mats.riderHelmet, false);
     // Thermal delivery box on rear rack
-    addBox(0.046, 0.044, 0.046, 0, 0.072, -0.042, boxMat);
-    addBox(0.022, 0.012, 0.008, 0, 0.048, 0.060, headMat, false);
+    addPart(geo.unitBox, 0.046, 0.044, 0.046, 0, 0.070, -0.042, paintMat);
+    // Headlight & rear taillight
+    addPart(geo.unitBox, 0.018, 0.012, 0.008, 0, 0.052, 0.058, mats.headlight, false);
+    addPart(geo.unitBox, 0.018, 0.010, 0.008, 0, 0.044, -0.062, mats.taillight, false);
   } else if (kind === "hatchback") {
-    // Compact urban hatchback
-    addBox(0.098, 0.042, 0.182, 0, 0.040, 0, paintMat);
-    addBox(0.088, 0.038, 0.114, 0, 0.078, -0.016, paintMat);
-    addBox(0.091, 0.026, 0.118, 0, 0.076, -0.016, glassMat, false);
-    [[-0.049, 0.056], [0.049, 0.056], [-0.049, -0.056], [0.049, -0.056]].forEach(([wx, wz]) => {
-      addBox(0.019, 0.034, 0.042, wx, 0.017, wz, wheelMat, false);
+    // Stylized compact urban hatchback: sloped hood, steeper rear hatch, bumpers, cylindrical wheels
+    addPart(geo.unitBox, 0.098, 0.036, 0.180, 0, 0.036, 0, paintMat);
+    addPart(geo.hoodWedge, 0.094, 0.014, 0.050, 0, 0.059, 0.062, paintMat);
+    addPart(geo.cabinHatch, 0.088, 0.040, 0.112, 0, 0.074, -0.018, paintMat);
+    addPart(geo.cabinHatch, 0.091, 0.026, 0.114, 0, 0.072, -0.018, mats.glass, false);
+    addBumpers(0.100, 0.023, 0.092, -0.092, 0.013, 0.012);
+    addHeadAndTailLights(0.047, 0.040, 0.093, -0.093, 0.019, 0.011);
+    [[-0.047, 0.056], [0.047, 0.056], [-0.047, -0.056], [0.047, -0.056]].forEach(([wx, wz]) => {
+      addWheelWithRim(wx, 0.018, wz, 0.019, 0.036);
     });
-    addBox(0.080, 0.014, 0.008, 0, 0.040, 0.093, headMat, false);
-    addBox(0.080, 0.014, 0.008, 0, 0.040, -0.093, tailMat, false);
   } else {
-    // Sedan car
-    addBox(0.102, 0.044, 0.215, 0, 0.042, 0, paintMat);
-    addBox(0.09, 0.038, 0.112, 0, 0.082, -0.008, paintMat);
-    addBox(0.093, 0.026, 0.116, 0, 0.080, -0.008, glassMat, false);
-    [[-0.051, 0.064], [0.051, 0.064], [-0.051, -0.064], [0.051, -0.064]].forEach(([wx, wz]) => {
-      addBox(0.020, 0.036, 0.044, wx, 0.018, wz, wheelMat, false);
+    // Stylized urban sedan: sloped hood & windshield, tapered trunk, bumpers, cylindrical wheels
+    addPart(geo.unitBox, 0.102, 0.036, 0.212, 0, 0.038, 0, paintMat);
+    addPart(geo.hoodWedge, 0.098, 0.015, 0.062, 0, 0.062, 0.072, paintMat);
+    addPart(geo.cabinSedan, 0.090, 0.040, 0.112, 0, 0.076, -0.010, paintMat);
+    addPart(geo.cabinSedan, 0.093, 0.026, 0.114, 0, 0.074, -0.010, mats.glass, false);
+    addBumpers(0.104, 0.024, 0.108, -0.108, 0.013, 0.013);
+    addHeadAndTailLights(0.049, 0.042, 0.109, -0.109, 0.020, 0.011);
+    [[-0.049, 0.064], [0.049, 0.064], [-0.049, -0.064], [0.049, -0.064]].forEach(([wx, wz]) => {
+      addWheelWithRim(wx, 0.019, wz, 0.020, 0.038);
     });
-    addBox(0.084, 0.014, 0.008, 0, 0.042, 0.109, headMat, false);
-    addBox(0.084, 0.014, 0.008, 0, 0.042, -0.109, tailMat, false);
   }
 
   return g;
@@ -676,6 +939,16 @@ export function initTrafficVehicles({
     trafficGroup.add(mesh);
 
     const initPose = sampleLanePoint(entry.edge, entry.startDist);
+    const { halfW, halfL } = getVehicleColliderDimensions(entry.kind);
+    const collider = {
+      x: initPose.x,
+      z: initPose.z,
+      yaw: initPose.rotY,
+      halfW,
+      halfL,
+      kind: entry.kind,
+      isParked: false,
+    };
     trafficVehicles.push({
       id: i,
       graph: roadGraph,
@@ -688,8 +961,10 @@ export function initTrafficVehicles({
       turnTargetEdge: null,
       inTurn: false,
       isBus: entry.isBus,
+      routeName: entry.routeName || null,
       kind: entry.kind,
       mesh,
+      collider,
       dist: entry.startDist,
       localSpeed: entry.localSpeed ?? entry.speed,
       baseSpeed: entry.speed,
@@ -709,7 +984,8 @@ export function initTrafficVehicles({
     scene.add(trafficGroup);
   }
 
-  return { trafficGroup, trafficLanes, trafficVehicles, roadGraph };
+  const trafficVehicleColliders = trafficVehicles.map((v) => v.collider);
+  return { trafficGroup, trafficLanes, trafficVehicles, trafficVehicleColliders, roadGraph };
 }
 
 export function sampleLanePoint(lane, dist) {
@@ -946,6 +1222,11 @@ export function updateTrafficVehicles(
     v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * Math.min(1, dt * 12.0);
     v.posX = drawX;
     v.posZ = drawZ;
+    if (v.collider) {
+      v.collider.x = drawX;
+      v.collider.z = drawZ;
+      v.collider.yaw = v.rotY;
+    }
 
     // Full size ALWAYS — never shrink or vanish mid-neighborhood!
     v.mesh.visible = true;

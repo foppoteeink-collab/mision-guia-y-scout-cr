@@ -3,6 +3,7 @@ import { WALK_SPEED, SPRINT_SPEED, BIKE_SPEED, NAV_RES } from "../config/constan
 import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup.js";
 import { createStrategyCameraController } from "../world/cameraController.js";
 import { applyTimeOfDay } from "../world/livingWorld.js";
+import { resolvePlayerVehicleCollision } from "../world/trafficPlan.js";
 import { createPathGuide } from "./pathGuide.js";
 import {
   resolveBikeStateTransition,
@@ -732,6 +733,28 @@ export function initInputControls() {
   initToolbarControls();
 }
 
+function getPlayerVehicleRadius() {
+  return rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike() ? 0.068 : 0.056;
+}
+
+function applyVehicleCollision(prevX, prevZ) {
+  if (rt.inMinigameArena) return false;
+  const colliders = rt.vehicleColliders;
+  if (!Array.isArray(colliders) || colliders.length === 0) return false;
+  const res = resolvePlayerVehicleCollision(
+    playerPos.x,
+    playerPos.z,
+    getPlayerVehicleRadius(),
+    colliders,
+    { isWalkable, prevX, prevZ }
+  );
+  if (res.collided) {
+    playerPos.x = res.x;
+    playerPos.z = res.z;
+  }
+  return res.collided;
+}
+
 export function tryMovePlayer(dx, dz) {
   const stepLen = Math.hypot(dx, dz);
   if (stepLen < 1e-6) return false;
@@ -743,22 +766,30 @@ export function tryMovePlayer(dx, dz) {
     playerPos.z = THREE.MathUtils.lerp(playerPos.z, safe.z, 0.45);
   }
 
+  const prevX = playerPos.x;
+  const prevZ = playerPos.z;
+  const commitMove = () => {
+    const hitVehicle = applyVehicleCollision(prevX, prevZ);
+    if (!hitVehicle) return true;
+    return Math.hypot(playerPos.x - prevX, playerPos.z - prevZ) > 1e-5;
+  };
+
   const nextX = playerPos.x + dx;
   const nextZ = playerPos.z + dz;
   if (isWalkable(nextX, nextZ)) {
     playerPos.x = nextX;
     playerPos.z = nextZ;
-    return true;
+    return commitMove();
   }
 
   // Axis-decomposed wall-sliding: try moving strictly along dx first, then strictly along dz
   if (Math.abs(dx) > 1e-6 && isWalkable(nextX, playerPos.z)) {
     playerPos.x = nextX;
-    return true;
+    return commitMove();
   }
   if (Math.abs(dz) > 1e-6 && isWalkable(playerPos.x, nextZ)) {
     playerPos.z = nextZ;
-    return true;
+    return commitMove();
   }
 
   // Smooth 360° angular tangent wall-sliding (handles El Bosque's 13.2° tilted building walls & corners!)
@@ -772,18 +803,18 @@ export function tryMovePlayer(dx, dz) {
     if (isWalkable(playerPos.x + sx, playerPos.z + sz)) {
       playerPos.x += sx;
       playerPos.z += sz;
-      return true;
+      return commitMove();
     }
   }
 
   // Fallback axis slide with zero clearance for tight curb corners
   if (Math.abs(dx) > 1e-5 && isWalkable(nextX, playerPos.z, 0)) {
     playerPos.x = nextX;
-    return true;
+    return commitMove();
   }
   if (Math.abs(dz) > 1e-5 && isWalkable(playerPos.x, nextZ, 0)) {
     playerPos.z = nextZ;
-    return true;
+    return commitMove();
   }
 
   // Friendly diegetic toast when trying to cross the outer patrol perimeter
@@ -1120,6 +1151,10 @@ export function updatePlayerMovement(dt) {
       playerVelocity.z *= 0.35;
       currSpeed = Math.hypot(playerVelocity.x, playerVelocity.z);
     }
+  } else if (applyVehicleCollision(playerPos.x, playerPos.z)) {
+    // Stationary player gently pushed aside if a turning vehicle brushes past
+    playerPos.y = getWalkableGroundY(playerPos.x, playerPos.z);
+    playerGroup.position.copy(playerPos);
   }
 
   // Smooth shortest-angle avatar yaw interpolation:
