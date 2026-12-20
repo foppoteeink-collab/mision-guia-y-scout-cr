@@ -116,7 +116,7 @@ export function bindDestRing(sceneRef) {
 }
 
 // --- Navigation passthroughs (keep original call signatures) ---
-export const isWalkable = (wx, wz, clearance = 0) => {
+export const isWalkable = (wx, wz, clearance) => {
   if (rt.inMinigameArena && rt.arenaBounds) {
     const pad = Math.max(0.18, clearance || 0);
     return (
@@ -147,14 +147,20 @@ export const findNearestWalkable = (wx, wz, maxRadius) => {
   }
   return nav.findNearestWalkable(wx, wz, maxRadius);
 };
-export const findWalkablePath = (sx, sz, tx, tz) => {
+export const findWalkablePath = (sx, sz, tx, tz, options = undefined) => {
   if (rt.inMinigameArena && rt.arenaBounds) {
     const pad = 0.24;
     const cx = THREE.MathUtils.clamp(tx, rt.arenaBounds.minX + pad, rt.arenaBounds.maxX - pad);
     const cz = THREE.MathUtils.clamp(tz, rt.arenaBounds.minZ + pad, rt.arenaBounds.maxZ - pad);
     return [new THREE.Vector3(cx, rt.arenaBounds.groundY ?? 0, cz)];
   }
-  return nav.findWalkablePath(sx, sz, tx, tz);
+  return nav.findWalkablePath(sx, sz, tx, tz, options);
+};
+export const getPathSurfaceCost = (wx, wz, mode = "walk") => {
+  if (rt.inMinigameArena) return 1.0;
+  return nav && typeof nav.getPathSurfaceCost === "function"
+    ? nav.getPathSurfaceCost(wx, wz, mode)
+    : 1.0;
 };
 export const worldToNavGrid = (wx, wz) => nav.worldToNavGrid(wx, wz);
 export const isInAnyPark = (wx, wz) => (rt.inMinigameArena ? false : nav.isInAnyPark(wx, wz));

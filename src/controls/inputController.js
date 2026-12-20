@@ -9,9 +9,15 @@ import {
   resolveLocomotionProfile,
 } from "./bikeState.js";
 import {
+  computeCornerSpeedScale,
+  getRoutingSteeringParams,
+  hasSafeLineOfSight,
+  smoothSmartPath,
+} from "./pathSteering.js";
+import {
   scene, camera, renderer, camTarget, cameraState, rt, destRing, playerPos, playerGroup,
   playerMoveTarget, mapCenter, mapSize,
-  isWalkable, getWalkableGroundY, findNearestWalkable, findWalkablePath,
+  isWalkable, getWalkableGroundY, findNearestWalkable, findWalkablePath, getPathSurfaceCost,
 } from "../state/runtime.js";
 import {
   showMapToast, markersLayer, compassDialEl, sidePanel, sidePanelCloseBtn, togglePanelBtn,
@@ -27,6 +33,20 @@ const rayHitTemp = new THREE.Vector3();
 // Velocity state (foot & Scout Bike taus come from bikeState.js)
 const playerVelocity = { x: 0, z: 0 };
 let latestPlayerMoving = false;
+let pathStuckTime = 0;
+let pathRerouteCount = 0;
+let holdGuidePath = [];
+let holdLastReplanMs = 0;
+
+function getActiveRoutingMode(sprintOverride = false) {
+  if (rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike()) {
+    return "bike";
+  }
+  if (sprintOverride || rt.isClickSprinting || keysDown.has("shift") || rt.isMobileSprintOn) {
+    return "sprint";
+  }
+  return "walk";
+}
 
 function lerpAngleShortest(current, target, alpha) {
   let diff = (target - current + Math.PI) % (Math.PI * 2);
@@ -35,39 +55,20 @@ function lerpAngleShortest(current, target, alpha) {
   return current + diff * alpha;
 }
 
-function hasWalkableLineOfSight(ax, az, bx, bz) {
-  const dist = Math.hypot(bx - ax, bz - az);
-  if (dist < 1e-4) return true;
-  const stepSize = Math.min(0.18, (NAV_RES || 0.4) * 0.45);
-  const steps = Math.max(1, Math.ceil(dist / stepSize));
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const px = ax + (bx - ax) * t;
-    const pz = az + (bz - az) * t;
-    if (!isWalkable(px, pz)) return false;
-  }
-  return true;
+function hasWalkableLineOfSight(ax, az, bx, bz, mode = "walk") {
+  return hasSafeLineOfSight(ax, az, bx, bz, {
+    isWalkable,
+    mode,
+  });
 }
 
-// Lightweight string-pulling to strip redundant A* staircase nodes for clean diagonal paths
-function smoothWalkablePath(startPos, rawPath) {
-  if (!Array.isArray(rawPath) || rawPath.length <= 1) return rawPath || [];
-  const pts = [startPos, ...rawPath];
-  const smoothed = [];
-  let anchorIdx = 0;
-
-  while (anchorIdx < pts.length - 1) {
-    let nextIdx = anchorIdx + 1;
-    for (let probe = pts.length - 1; probe > anchorIdx + 1; probe--) {
-      if (hasWalkableLineOfSight(pts[anchorIdx].x, pts[anchorIdx].z, pts[probe].x, pts[probe].z)) {
-        nextIdx = probe;
-        break;
-      }
-    }
-    smoothed.push(pts[nextIdx]);
-    anchorIdx = nextIdx;
-  }
-  return smoothed;
+// Cost- & clearance-aware string-pulling to strip A* staircase jitter without hugging walls or cutting yards
+function smoothWalkablePath(startPos, rawPath, mode = "walk") {
+  return smoothSmartPath(startPos, rawPath, {
+    isWalkable,
+    getCost: getPathSurfaceCost,
+    mode,
+  });
 }
 
 function raycastScreenToGround(clientX, clientY, allowPlaneFallback = false) {
@@ -100,29 +101,42 @@ export function clearActivePath() {
   rt.activePath = [];
   rt.isMovingToTarget = false;
   rt.isClickSprinting = false;
+  pathStuckTime = 0;
+  pathRerouteCount = 0;
+  holdGuidePath = [];
   if (destRing) destRing.visible = false;
   pathGuide.clear();
 }
 
-export function walkPlayerTo(x, z, sprint = false) {
+export function walkPlayerTo(x, z, sprint = false, { silentSnap = false, resetReroutes = true } = {}) {
+  const mode = getActiveRoutingMode(sprint);
+  const steerParams = getRoutingSteeringParams(mode);
   let targetX = x;
   let targetZ = z;
 
-  if (!isWalkable(targetX, targetZ)) {
+  if (!isWalkable(targetX, targetZ, steerParams.snapClearance)) {
     const snapped = findNearestWalkable(targetX, targetZ, 4.5);
     targetX = snapped.x;
     targetZ = snapped.z;
-    showMapToast("🧱 Edificio bloqueado — rodeando hacia la calle/acera cercana");
+    if (!silentSnap) {
+      showMapToast(
+        mode === "bike"
+          ? "🚲 Edificio bloqueado — buscando ruta por calle cercana"
+          : "🧱 Edificio bloqueado — rodeando hacia la calle/acera cercana"
+      );
+    }
   }
 
-  const rawPath = findWalkablePath(playerPos.x, playerPos.z, targetX, targetZ);
-  rt.activePath = smoothWalkablePath(playerPos, rawPath);
+  const rawPath = findWalkablePath(playerPos.x, playerPos.z, targetX, targetZ, { mode });
+  rt.activePath = smoothWalkablePath(playerPos, rawPath, mode);
   const finalPt =
     rt.activePath[rt.activePath.length - 1] ||
     new THREE.Vector3(targetX, getWalkableGroundY(targetX, targetZ), targetZ);
   playerMoveTarget.copy(finalPt);
   rt.isMovingToTarget = true;
   rt.isClickSprinting = sprint;
+  pathStuckTime = 0;
+  if (resetReroutes) pathRerouteCount = 0;
   if (destRing) {
     destRing.position.set(finalPt.x, finalPt.y + 0.04, finalPt.z);
     destRing.visible = true;
@@ -184,6 +198,13 @@ export function setBikeActive(desiredActive, { silent = false } = {}) {
   rt.isMobileSprintOn = transition.isMobileSprintOn;
   syncAvatarBikeVisual();
   syncMovementToggleButtons();
+
+  // Re-plan any active route so mounting switches to streets and dismounting switches to sidewalks
+  if (transition.changed && rt.isMovingToTarget && rt.activePath.length > 0) {
+    walkPlayerTo(playerMoveTarget.x, playerMoveTarget.z, rt.isClickSprinting && !rt.bikeActive, {
+      silentSnap: true,
+    });
+  }
 
   if (!silent) {
     if (!transition.allowed && transition.reason === "minigame_active") {
@@ -909,7 +930,7 @@ export function updatePlayerMovement(dt) {
     desiredYawDirZ = dirZ;
     hasMoveIntent = true;
   } else if (isHoldWalking) {
-    // 2) Continuous Hold-to-Walk towards live cursor on ground
+    // 2) Continuous Hold-to-Walk towards live cursor (routes via street/sidewalk A* if buildings block LOS)
     if (rt.isMovingToTarget) clearActivePath();
     const ptr = rt.strategyCamera.getHoldPointer();
     const groundPt = raycastScreenToGround(ptr.x, ptr.y, true);
@@ -919,25 +940,70 @@ export function updatePlayerMovement(dt) {
       const dist = Math.hypot(dx, dz);
       if (dist > 0.16) {
         playerSprinting = isShiftDown;
+        const holdMode = isBikeMode ? "bike" : playerSprinting ? "sprint" : "walk";
+        const holdParams = getRoutingSteeringParams(holdMode);
         const maxSpeed = playerSprinting ? effSprintSpeed : effWalkSpeed;
         const arrivalScale = THREE.MathUtils.clamp((dist - 0.14) / 0.42, 0, 1);
-        const dirX = dx / dist;
-        const dirZ = dz / dist;
-        targetVx = dirX * maxSpeed * arrivalScale;
-        targetVz = dirZ * maxSpeed * arrivalScale;
-        desiredYawDirX = dirX;
-        desiredYawDirZ = dirZ;
-        hasMoveIntent = arrivalScale > 0.02;
+
+        let steerX = groundPt.x;
+        let steerZ = groundPt.z;
+        const directClear =
+          dist <= 0.42 || hasWalkableLineOfSight(playerPos.x, playerPos.z, groundPt.x, groundPt.z, holdMode);
+
+        if (directClear) {
+          holdGuidePath = [];
+        } else {
+          const nowMs = performance.now();
+          if (holdGuidePath.length === 0 || nowMs - holdLastReplanMs > 240) {
+            holdLastReplanMs = nowMs;
+            const snappedGoal = isWalkable(groundPt.x, groundPt.z, holdParams.snapClearance)
+              ? groundPt
+              : findNearestWalkable(groundPt.x, groundPt.z, 3.5);
+            const rawHold = findWalkablePath(playerPos.x, playerPos.z, snappedGoal.x, snappedGoal.z, {
+              mode: holdMode,
+            });
+            holdGuidePath = smoothWalkablePath(playerPos, rawHold, holdMode);
+          }
+          while (
+            holdGuidePath.length > 1 &&
+            Math.hypot(holdGuidePath[0].x - playerPos.x, holdGuidePath[0].z - playerPos.z) <
+              holdParams.reachRadius
+          ) {
+            holdGuidePath.shift();
+          }
+          if (holdGuidePath.length > 0) {
+            steerX = holdGuidePath[0].x;
+            steerZ = holdGuidePath[0].z;
+          }
+        }
+
+        const sdx = steerX - playerPos.x;
+        const sdz = steerZ - playerPos.z;
+        const sDist = Math.hypot(sdx, sdz);
+        if (sDist > 1e-4) {
+          const dirX = sdx / sDist;
+          const dirZ = sdz / sDist;
+          targetVx = dirX * maxSpeed * arrivalScale;
+          targetVz = dirZ * maxSpeed * arrivalScale;
+          desiredYawDirX = dirX;
+          desiredYawDirZ = dirZ;
+          hasMoveIntent = arrivalScale > 0.02;
+        }
       }
     }
   } else if (rt.isMovingToTarget && rt.activePath.length > 0) {
-    // 3) String-pulled A* Tap-to-Walk path following
+    // 3) Street/Sidewalk-Aware A* Tap-to-Walk path following with corner speed control
+    holdGuidePath = [];
+    const activeRouteMode = isBikeMode ? "bike" : rt.isClickSprinting || isShiftDown ? "sprint" : "walk";
+    const steerParams = getRoutingSteeringParams(activeRouteMode);
+
     while (rt.activePath.length > 0) {
       const wp = rt.activePath[0];
       const isFinal = rt.activePath.length === 1;
-      const reachRadius = isFinal ? 0.11 : 0.22;
+      const reachRadius = isFinal ? steerParams.finalReachRadius : steerParams.reachRadius;
       if (Math.hypot(wp.x - playerPos.x, wp.z - playerPos.z) < reachRadius) {
         rt.activePath.shift();
+        pathStuckTime = 0;
         if (rt.activePath.length === 0) {
           clearActivePath();
         } else {
@@ -951,6 +1017,7 @@ export function updatePlayerMovement(dt) {
     if (rt.isMovingToTarget && rt.activePath.length > 0) {
       activePathMode = true;
       const nextWp = rt.activePath[0];
+      const afterWp = rt.activePath.length > 1 ? rt.activePath[1] : null;
       const isFinal = rt.activePath.length === 1;
       const dx = nextWp.x - playerPos.x;
       const dz = nextWp.z - playerPos.z;
@@ -959,10 +1026,13 @@ export function updatePlayerMovement(dt) {
         playerSprinting = rt.isClickSprinting || isShiftDown;
         const maxSpeed = playerSprinting ? effSprintSpeed : effWalkSpeed;
         const approachScale = isFinal ? THREE.MathUtils.clamp(dist / 0.34, 0.22, 1) : 1;
+        const cornerScale = afterWp
+          ? computeCornerSpeedScale(playerPos, nextWp, afterWp, activeRouteMode)
+          : 1;
         const dirX = dx / dist;
         const dirZ = dz / dist;
-        targetVx = dirX * maxSpeed * approachScale;
-        targetVz = dirZ * maxSpeed * approachScale;
+        targetVx = dirX * maxSpeed * approachScale * cornerScale;
+        targetVz = dirZ * maxSpeed * approachScale * cornerScale;
         desiredYawDirX = dirX;
         desiredYawDirZ = dirZ;
         if (isFinal) pathArrivalClampDist = dist;
@@ -1002,6 +1072,8 @@ export function updatePlayerMovement(dt) {
       stepZ *= s;
     }
 
+    const prevPosX = playerPos.x;
+    const prevPosZ = playerPos.z;
     let moved = tryMovePlayer(stepX, stepZ);
     if (!moved && activePathMode) {
       const baseAng = Math.atan2(stepZ, stepX);
@@ -1013,13 +1085,26 @@ export function updatePlayerMovement(dt) {
           break;
         }
       }
-      if (!moved) {
-        if (rt.activePath.length > 1) {
-          rt.activePath.shift();
-          updatePathVisual();
-        } else {
-          clearActivePath();
+    }
+
+    if (activePathMode) {
+      const actualDisp = Math.hypot(playerPos.x - prevPosX, playerPos.z - prevPosZ);
+      if (!moved || actualDisp < stepLen * 0.18) {
+        pathStuckTime += safeDt;
+        if (pathStuckTime >= 0.35) {
+          pathStuckTime = 0;
+          if (pathRerouteCount < 3) {
+            pathRerouteCount += 1;
+            walkPlayerTo(playerMoveTarget.x, playerMoveTarget.z, rt.isClickSprinting, {
+              silentSnap: true,
+              resetReroutes: false,
+            });
+          } else {
+            clearActivePath();
+          }
         }
+      } else {
+        pathStuckTime = Math.max(0, pathStuckTime - safeDt * 2.5);
       }
     }
 

@@ -315,6 +315,116 @@ export function findLargestEastParkCenter(
   return best;
 }
 
+// --- ROUTING SURFACE & WALL-CLEARANCE HELPERS (Pure & Unit-Testable) ---
+export const ROUTING_SURFACE = Object.freeze({
+  LOT: 0,
+  ROAD: 1,
+  SIDEWALK: 2,
+  PARK: 3,
+});
+
+export function normalizeRoutingMode(mode) {
+  if (mode === "bike") return "bike";
+  if (mode === "sprint" || mode === "jog") return "sprint";
+  return "walk";
+}
+
+/**
+ * Computes per-cell Manhattan distance (0..15) to the nearest blocked cell on an A* grid.
+ * 0 = blocked obstacle/perimeter, 1 = immediately hugging a wall/building, >=2 = safe margin.
+ */
+export function computeWallDistanceGrid(blockedGrid, res) {
+  const total = res * res;
+  const dist = new Uint8Array(total);
+  dist.fill(15);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  for (let i = 0; i < total; i++) {
+    if (blockedGrid[i] === 1) {
+      dist[i] = 0;
+      queue[tail++] = i;
+    }
+  }
+
+  while (head < tail) {
+    const cur = queue[head++];
+    const nextDist = dist[cur] + 1;
+    if (nextDist >= 15) continue;
+    const cx = cur % res;
+    const cz = (cur - cx) / res;
+
+    if (cx > 0) {
+      const ni = cur - 1;
+      if (dist[ni] > nextDist) {
+        dist[ni] = nextDist;
+        queue[tail++] = ni;
+      }
+    }
+    if (cx < res - 1) {
+      const ni = cur + 1;
+      if (dist[ni] > nextDist) {
+        dist[ni] = nextDist;
+        queue[tail++] = ni;
+      }
+    }
+    if (cz > 0) {
+      const ni = cur - res;
+      if (dist[ni] > nextDist) {
+        dist[ni] = nextDist;
+        queue[tail++] = ni;
+      }
+    }
+    if (cz < res - 1) {
+      const ni = cur + res;
+      if (dist[ni] > nextDist) {
+        dist[ni] = nextDist;
+        queue[tail++] = ni;
+      }
+    }
+  }
+
+  return dist;
+}
+
+/**
+ * Returns the movement cost multiplier (>= 1.0, admissible for octile A* heuristic)
+ * for traversing a cell of the given surface type and wall distance in walk/sprint/bike mode.
+ */
+export function getRoutingCellCost(surface, wallDist, mode = "walk") {
+  const m = normalizeRoutingMode(mode);
+  let baseCost = 1.0;
+
+  if (m === "bike") {
+    if (surface === ROUTING_SURFACE.ROAD) baseCost = 1.0;
+    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.55;
+    else if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 2.2;
+    else baseCost = 6.5;
+
+    if (wallDist <= 1) baseCost += 3.2;
+    else if (wallDist === 2) baseCost += 0.45;
+  } else if (m === "sprint") {
+    if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 1.0;
+    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.05;
+    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 1.2;
+    else baseCost = 4.8;
+
+    if (wallDist <= 1) baseCost += 2.2;
+    else if (wallDist === 2) baseCost += 0.25;
+  } else {
+    if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 1.0;
+    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.05;
+    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 1.35;
+    else baseCost = 5.0;
+
+    if (wallDist <= 1) baseCost += 2.0;
+    else if (wallDist === 2) baseCost += 0.2;
+  }
+
+  return baseCost;
+}
+
 export function createNavigationSystem(options = {}) {
   let mapCenter = options.mapCenter || new THREE.Vector3();
   let mapSize = options.mapSize || new THREE.Vector3();
@@ -333,10 +443,22 @@ export function createNavigationSystem(options = {}) {
   let exactRoadY = 1.122;
   let exactSidewalkY = 1.148;
 
+  // Cached 128x128 street-aware A* routing layers (rebuilt lazily after world stamping)
+  const ASTAR_RES = 128;
+  const blocked128 = new Uint8Array(ASTAR_RES * ASTAR_RES);
+  const surface128 = new Uint8Array(ASTAR_RES * ASTAR_RES);
+  let wallDist128 = new Uint8Array(ASTAR_RES * ASTAR_RES);
+  let routingCacheDirty = true;
+
+  function invalidateRoutingCache() {
+    routingCacheDirty = true;
+  }
+
   function setExactSurfaceSampler(sampleFn, roadY = 1.122, sidewalkY = 1.148) {
     exactCurbSampler = typeof sampleFn === "function" ? sampleFn : null;
     if (Number.isFinite(roadY)) exactRoadY = roadY;
     if (Number.isFinite(sidewalkY)) exactSidewalkY = sidewalkY;
+    routingCacheDirty = true;
   }
 
   function resolveMapRadius() {
@@ -547,6 +669,7 @@ export function createNavigationSystem(options = {}) {
     okayamaCenter = { ...OKAYAMA_PARK_CENTER };
 
     navGridReady = true;
+    routingCacheDirty = true;
   }
 
   function isInAnyPark(wx, wz) {
@@ -653,6 +776,107 @@ export function createNavigationSystem(options = {}) {
         obstacleGrid[gz * NAV_RES + gx] = 1;
       }
     }
+    routingCacheDirty = true;
+  }
+
+  function ensureRoutingCache() {
+    if (!routingCacheDirty || !navGridReady || !(mapSize.x > 0) || !(mapSize.z > 0)) return;
+    const minX = mapCenter.x - mapSize.x * 0.5;
+    const minZ = mapCenter.z - mapSize.z * 0.5;
+    const maxR = resolveMapRadius() * 0.92;
+    const maxR2 = maxR * maxR;
+
+    for (let gz = 0; gz < ASTAR_RES; gz++) {
+      const wz = minZ + (gz / (ASTAR_RES - 1)) * mapSize.z;
+      const oz = gz * 2;
+      const oz1 = Math.min(NAV_RES - 1, oz + 1);
+      for (let gx = 0; gx < ASTAR_RES; gx++) {
+        const idx = gz * ASTAR_RES + gx;
+        const wx = minX + (gx / (ASTAR_RES - 1)) * mapSize.x;
+        const dxC = wx - mapCenter.x;
+        const dzC = wz - mapCenter.z;
+        const ox = gx * 2;
+        const ox1 = Math.min(NAV_RES - 1, ox + 1);
+
+        const i00 = oz * NAV_RES + ox;
+        const i10 = oz * NAV_RES + ox1;
+        const i01 = oz1 * NAV_RES + ox;
+        const i11 = oz1 * NAV_RES + ox1;
+
+        const outOfBounds =
+          gx === 0 ||
+          gx === ASTAR_RES - 1 ||
+          gz === 0 ||
+          gz === ASTAR_RES - 1 ||
+          dxC * dxC + dzC * dzC > maxR2;
+
+        const hasObstacle =
+          obstacleGrid[i00] === 1 ||
+          obstacleGrid[i10] === 1 ||
+          obstacleGrid[i01] === 1 ||
+          obstacleGrid[i11] === 1;
+
+        blocked128[idx] = outOfBounds || hasObstacle ? 1 : 0;
+
+        if (blocked128[idx] === 1) {
+          surface128[idx] = ROUTING_SURFACE.LOT;
+          continue;
+        }
+
+        const parkHits = parkGrid[i00] + parkGrid[i10] + parkGrid[i01] + parkGrid[i11];
+        const roadHits = roadGrid[i00] + roadGrid[i10] + roadGrid[i01] + roadGrid[i11];
+
+        if (parkHits >= 2) {
+          surface128[idx] = ROUTING_SURFACE.PARK;
+        } else if (exactCurbSampler) {
+          const sd = exactCurbSampler(wx, wz);
+          if (sd < -0.02) {
+            surface128[idx] = ROUTING_SURFACE.ROAD;
+          } else if (sd <= 0.30) {
+            surface128[idx] = ROUTING_SURFACE.SIDEWALK;
+          } else if (roadHits >= 2) {
+            surface128[idx] = ROUTING_SURFACE.ROAD;
+          } else {
+            surface128[idx] = ROUTING_SURFACE.LOT;
+          }
+        } else if (roadHits >= 2) {
+          surface128[idx] = ROUTING_SURFACE.ROAD;
+        } else {
+          // Without exactCurbSampler, check if adjacent to roadGrid (sidewalk strip)
+          const rN = roadGrid[Math.max(0, oz - 1) * NAV_RES + ox];
+          const rS = roadGrid[Math.min(NAV_RES - 1, oz + 2) * NAV_RES + ox];
+          const rW = roadGrid[oz * NAV_RES + Math.max(0, ox - 1)];
+          const rE = roadGrid[oz * NAV_RES + Math.min(NAV_RES - 1, ox + 2)];
+          surface128[idx] =
+            roadHits > 0 || rN || rS || rW || rE
+              ? ROUTING_SURFACE.SIDEWALK
+              : ROUTING_SURFACE.LOT;
+        }
+      }
+    }
+
+    wallDist128 = computeWallDistanceGrid(blocked128, ASTAR_RES);
+    routingCacheDirty = false;
+  }
+
+  function getPathSurfaceCost(wx, wz, mode = "walk") {
+    if (!navGridReady || !(mapSize.x > 0) || !(mapSize.z > 0)) return 1.0;
+    ensureRoutingCache();
+    const minX = mapCenter.x - mapSize.x * 0.5;
+    const minZ = mapCenter.z - mapSize.z * 0.5;
+    const gx = THREE.MathUtils.clamp(
+      Math.round(((wx - minX) / mapSize.x) * (ASTAR_RES - 1)),
+      0,
+      ASTAR_RES - 1
+    );
+    const gz = THREE.MathUtils.clamp(
+      Math.round(((wz - minZ) / mapSize.z) * (ASTAR_RES - 1)),
+      0,
+      ASTAR_RES - 1
+    );
+    const idx = gz * ASTAR_RES + gx;
+    if (blocked128[idx] === 1) return Infinity;
+    return getRoutingCellCost(surface128[idx], wallDist128[idx], mode);
   }
 
   function findNearestWalkable(wx, wz, maxRadius = 6.0) {
@@ -672,45 +896,48 @@ export function createNavigationSystem(options = {}) {
     return new THREE.Vector3(wx, DEFAULT_GROUND_Y, wz);
   }
 
-  // Fast 128x128 A* Pathfinding around buildings, houses & trees
-  function findWalkablePath(sx, sz, tx, tz) {
+  // Street- & sidewalk-aware 128x128 A* Pathfinding around buildings, houses & trees
+  function findWalkablePath(sx, sz, tx, tz, options = {}) {
     if (!navGridReady) return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
+    ensureRoutingCache();
 
-    const RES = 128;
+    const mode = normalizeRoutingMode(options && options.mode);
+    const RES = ASTAR_RES;
     const minX = mapCenter.x - mapSize.x * 0.5;
     const minZ = mapCenter.z - mapSize.z * 0.5;
     const toCell = (wx, wz) => ({
-      gx: THREE.MathUtils.clamp(Math.floor(((wx - minX) / mapSize.x) * (RES - 1)), 1, RES - 2),
-      gz: THREE.MathUtils.clamp(Math.floor(((wz - minZ) / mapSize.z) * (RES - 1)), 1, RES - 2),
+      gx: THREE.MathUtils.clamp(Math.round(((wx - minX) / mapSize.x) * (RES - 1)), 1, RES - 2),
+      gz: THREE.MathUtils.clamp(Math.round(((wz - minZ) / mapSize.z) * (RES - 1)), 1, RES - 2),
     });
     const toWorld = (gx, gz) => {
       const wx = minX + (gx / (RES - 1)) * mapSize.x;
       const wz = minZ + (gz / (RES - 1)) * mapSize.z;
       return new THREE.Vector3(wx, getWalkableGroundY(wx, wz), wz);
     };
-    const cellFree = (gx, gz) => {
-      const ox = gx * 2;
-      const oz = gz * 2;
-      // Strict: ALL 4 subcells must be free (zero house-corner clipping!)
-      return (
-        obstacleGrid[oz * NAV_RES + ox] === 0 &&
-        obstacleGrid[oz * NAV_RES + Math.min(NAV_RES - 1, ox + 1)] === 0 &&
-        obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + ox] === 0 &&
-        obstacleGrid[Math.min(NAV_RES - 1, oz + 1) * NAV_RES + Math.min(NAV_RES - 1, ox + 1)] === 0
-      );
-    };
+    const cellFree = (gx, gz) => blocked128[gz * RES + gx] === 0;
 
-    // Snap start & goal to nearest strictly-free 128x128 cell if standing right against a curb/wall
+    // Snap start & goal to nearest strictly-free 128x128 cell, preferring low-cost / higher wall clearance
     function snapCellToFree(c) {
       if (cellFree(c.gx, c.gz)) return c;
-      for (let r = 1; r <= 6; r++) {
+      let best = null;
+      let bestScore = Infinity;
+      for (let r = 1; r <= 10; r++) {
         for (let dz = -r; dz <= r; dz++) {
           for (let dx = -r; dx <= r; dx++) {
+            if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
             const nx = THREE.MathUtils.clamp(c.gx + dx, 1, RES - 2);
             const nz = THREE.MathUtils.clamp(c.gz + dz, 1, RES - 2);
-            if (cellFree(nx, nz)) return { gx: nx, gz: nz };
+            if (!cellFree(nx, nz)) continue;
+            const nIdx = nz * RES + nx;
+            const cost = getRoutingCellCost(surface128[nIdx], wallDist128[nIdx], mode);
+            const score = Math.hypot(dx, dz) * 1.4 + cost * 0.25;
+            if (score < bestScore) {
+              bestScore = score;
+              best = { gx: nx, gz: nz };
+            }
           }
         }
+        if (best) return best;
       }
       return c;
     }
@@ -784,8 +1011,9 @@ export function createNavigationSystem(options = {}) {
     let bestIdx = startIdx;
     let bestH = heuristic(s.gx, s.gz);
     let expansions = 0;
+    const maxExpansions = RES * RES;
 
-    while (heapIdx.length > 0 && expansions < 9500) {
+    while (heapIdx.length > 0 && expansions < maxExpansions) {
       const cur = popHeap();
       if (closed[cur]) continue;
       closed[cur] = 1;
@@ -819,7 +1047,11 @@ export function createNavigationSystem(options = {}) {
           if (!cellFree(cx + dx, cz) || !cellFree(cx, cz + dz)) continue;
         }
 
-        const tentativeG = gScore[cur] + dirs[d][2];
+        const cellCost =
+          nIdx === goalIdx
+            ? 1.0
+            : getRoutingCellCost(surface128[nIdx], wallDist128[nIdx], mode);
+        const tentativeG = gScore[cur] + dirs[d][2] * cellCost;
         if (tentativeG < gScore[nIdx]) {
           cameFrom[nIdx] = cur;
           gScore[nIdx] = tentativeG;
@@ -846,7 +1078,11 @@ export function createNavigationSystem(options = {}) {
     const waypoints = [];
     for (let i = 0; i < rawCells.length; i++) {
       if (i === rawCells.length - 1) {
-        waypoints.push(new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz));
+        if (found) {
+          waypoints.push(new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz));
+        } else {
+          waypoints.push(toWorld(rawCells[i].gx, rawCells[i].gz));
+        }
       } else if (i === 0) {
         waypoints.push(toWorld(rawCells[i].gx, rawCells[i].gz));
       } else {
@@ -866,6 +1102,7 @@ export function createNavigationSystem(options = {}) {
     setMapBounds,
     setExactSurfaceSampler,
     buildNavigationGrid,
+    invalidateRoutingCache,
     getNavData,
     worldToNavGrid,
     pointInTri2D,
@@ -875,6 +1112,7 @@ export function createNavigationSystem(options = {}) {
     isWalkable,
     getCurbSignedDist,
     getWalkableGroundY,
+    getPathSurfaceCost,
     isLotClearForBuilding,
     stampBuildingObstacle,
     findNearestWalkable,

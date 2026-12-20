@@ -1065,6 +1065,9 @@ function startTerrainLoad(retryCount = 0) {
     // Keep every street & park 100% open for walking, and seal narrow enclosed dead-end gaps between houses
     clearRoadAndParkObstacles(navData.roadGrid, navData.parkGrid, navData.obstacleGrid);
     sealEnclosedMicroGaps(navData.obstacleGrid, navData.roadGrid, navData.parkGrid);
+    if (typeof nav.invalidateRoutingCache === "function") {
+      nav.invalidateRoutingCache();
+    }
 
     // Authentic 3D Parque del Grafitti (full-length north graffiti mural, concrete picnic tables with red benches,
     // painted sunflower & Costa Rica flag poles, Seguridad Comunitaria sign & airy high-canopy shade trees)
