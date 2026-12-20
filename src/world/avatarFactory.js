@@ -40,6 +40,18 @@ export function applyGroupScarfColorsToAllAvatars({
   }
 }
 
+// --- MODULE-LEVEL SHARED GEOMETRY CACHE (ZERO DUPLICATION ACROSS AVATARS/BOTS) ---
+const sharedGeometries = new Map();
+
+function getSharedGeometry(key, factory) {
+  let geo = sharedGeometries.get(key);
+  if (!geo) {
+    geo = factory();
+    sharedGeometries.set(key, geo);
+  }
+  return geo;
+}
+
 // Shared soft radial contact shadow geometry & material (anchors avatar feet to ground)
 let sharedContactShadowGeo = null;
 let sharedContactShadowMat = null;
@@ -82,9 +94,10 @@ function getContactShadowResources() {
   return { geo: sharedContactShadowGeo, mat: sharedContactShadowMat };
 }
 
-// --- ARTICULATED SCOUT & GUÍA AVATAR ---
+// --- ARTICULATED STYLIZED SCOUT & GUÍA AVATAR (+Z FORWARD) ---
 export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   const avatarType = options.avatarType === "guia" ? "guia" : "scout";
+  const isGuia = avatarType === "guia";
   const isDirigente = options.role === "dirigente";
   const scarfPrimaryColor = options.scarfPrimary || colorHex || 0x16a34a;
   const scarfBorderColor = options.scarfBorder || 0xfacc15;
@@ -94,116 +107,331 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     uniformStyle: "rama",
     headgear: "default",
     accessory: "ninguno",
-    packColor: avatarType === "guia" ? "azul" : "oliva",
+    packColor: isGuia ? "azul" : "oliva",
     showSash: true,
   };
 
+  // Root -> riderRig (unified bike+rider roll) -> body (pelvis/legs) -> upperBody (waist pivot)
   const g = new THREE.Group();
   const riderRig = new THREE.Group();
   const body = new THREE.Group();
   const upperBody = new THREE.Group();
-  upperBody.position.y = 0.52; // Waist pivot for velocity-proportional forward torso lean
+  upperBody.position.y = 0.56; // Waist pivot for athletic forward lean & torso twist
   body.add(upperBody);
   riderRig.add(body);
   g.add(riderRig);
 
-  // Official Guías y Scouts de Costa Rica institutional blue (#0033A0)
+  // Palette (Official Guías y Scouts de Costa Rica institutional blue #0033A0)
   const officialBlue = 0x0033a0;
   const guideLightGray = 0xd1d5db;
   const navyPants = 0x1e293b;
+  const skinColor = 0xf1c27d;
+  const hairColor = 0x3b2314;
 
-  // Legs (pivoted at hip for walking stride)
+  const uniformMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.72 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.68 });
   const legMat = new THREE.MeshStandardMaterial({
-    color: avatarType === "guia" ? 0x334155 : navyPants,
-    roughness: 0.85,
+    color: isGuia ? 0x334155 : navyPants,
+    roughness: 0.84,
   });
-  const legGeo = new THREE.BoxGeometry(0.19, 0.48, 0.19);
-  legGeo.translate(0, -0.24, 0);
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x2b1d14, roughness: 0.78 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.92 });
+  const sockMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 });
 
-  const legL = new THREE.Mesh(legGeo, legMat);
-  legL.position.set(-0.13, 0.5, 0);
-  legL.castShadow = true;
-
-  const legR = new THREE.Mesh(legGeo, legMat);
-  legR.position.set(0.13, 0.5, 0);
-  legR.castShadow = true;
-  body.add(legL, legR);
-
-  // Guía official culotte / skirt detail
-  if (avatarType === "guia") {
-    const skirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.34, 0.28, 12),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 })
+  // --- PELVIS / SHORTS / CULOTTE ---
+  const pelvisGeo = getSharedGeometry(isGuia ? "pelvis_guia" : "pelvis_scout", () => {
+    const geo = new THREE.CylinderGeometry(
+      isGuia ? 0.165 : 0.185,
+      isGuia ? 0.195 : 0.175,
+      0.14,
+      14
     );
-    skirt.position.y = 0.48;
+    geo.scale(1, 1, 0.72);
+    return geo;
+  });
+  const pelvis = new THREE.Mesh(pelvisGeo, legMat);
+  pelvis.position.y = 0.55;
+  pelvis.castShadow = true;
+  body.add(pelvis);
+
+  if (isGuia) {
+    // Stylized flared Guía culotte / skirt
+    const skirtGeo = getSharedGeometry("skirt_guia", () => {
+      const geo = new THREE.CylinderGeometry(0.175, 0.275, 0.25, 16);
+      geo.scale(1, 1, 0.82);
+      return geo;
+    });
+    const skirt = new THREE.Mesh(skirtGeo, legMat);
+    skirt.position.y = 0.47;
     skirt.castShadow = true;
     body.add(skirt);
   }
 
-  // Official Uniform Shirt / Blouse (Azul Institucional CR #0033A0)
-  const torso = new THREE.Mesh(
-    new THREE.BoxGeometry(avatarType === "guia" ? 0.48 : 0.52, 0.6, 0.3),
-    new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.72 })
-  );
-  torso.position.y = 0.3;
-  torso.castShadow = true;
-  upperBody.add(torso);
+  // --- 2-SEGMENT ARTICULATED LEGS (hipPivot -> thigh -> kneePivot -> shin + boot) ---
+  const thighGeo = getSharedGeometry("limb_thigh", () => {
+    const geo = new THREE.CapsuleGeometry(0.064, 0.13, 6, 10);
+    geo.translate(0, -0.13, 0);
+    return geo;
+  });
+  const shortCuffGeo = getSharedGeometry("scout_short_cuff", () => {
+    const geo = new THREE.CylinderGeometry(0.082, 0.074, 0.15, 10);
+    geo.translate(0, -0.075, 0);
+    return geo;
+  });
+  const shinGeo = getSharedGeometry("limb_shin", () => {
+    const geo = new THREE.CapsuleGeometry(0.052, 0.13, 6, 10);
+    geo.translate(0, -0.125, 0);
+    return geo;
+  });
+  const sockCuffGeo = getSharedGeometry("boot_sock_cuff", () => {
+    return new THREE.CylinderGeometry(0.057, 0.059, 0.045, 10);
+  });
+  const bootAnkleGeo = getSharedGeometry("boot_ankle", () => {
+    return new THREE.CylinderGeometry(0.06, 0.066, 0.068, 10);
+  });
+  const bootVampGeo = getSharedGeometry("boot_vamp", () => {
+    const geo = new THREE.CapsuleGeometry(0.05, 0.09, 6, 10);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  });
+  const bootSoleGeo = getSharedGeometry("boot_sole", () => {
+    const geo = new THREE.CapsuleGeometry(0.054, 0.102, 4, 10);
+    geo.rotateX(Math.PI / 2);
+    geo.scale(1, 0.42, 1);
+    return geo;
+  });
+  const bootToeGeo = getSharedGeometry("boot_toe", () => {
+    const geo = new THREE.SphereGeometry(0.046, 8, 8);
+    geo.scale(1, 0.68, 0.85);
+    return geo;
+  });
 
-  // Collar / Chest pocket detail (light gray trim for Guía, brass/blue pockets for Scout)
-  if (avatarType === "guia") {
+  function buildArticulatedLeg(sideSign) {
+    const hipPivot = new THREE.Group();
+    const hipX = (isGuia ? 0.108 : 0.118) * sideSign;
+    hipPivot.position.set(hipX, 0.58, 0);
+
+    const thighMesh = new THREE.Mesh(thighGeo, legMat);
+    thighMesh.castShadow = true;
+    hipPivot.add(thighMesh);
+
+    if (!isGuia) {
+      const shortCuff = new THREE.Mesh(shortCuffGeo, legMat);
+      shortCuff.castShadow = true;
+      hipPivot.add(shortCuff);
+    }
+
+    const kneePivot = new THREE.Group();
+    kneePivot.position.set(0, -0.26, 0);
+    hipPivot.add(kneePivot);
+
+    const shinMesh = new THREE.Mesh(shinGeo, legMat);
+    shinMesh.castShadow = true;
+    kneePivot.add(shinMesh);
+
+    // Boot / hiking shoe with sole and forward +Z toe cap
+    const footGroup = new THREE.Group();
+    footGroup.position.set(0, -0.245, 0);
+    kneePivot.add(footGroup);
+
+    const sockCuff = new THREE.Mesh(sockCuffGeo, sockMat);
+    sockCuff.position.y = 0.05;
+    footGroup.add(sockCuff);
+
+    const ankle = new THREE.Mesh(bootAnkleGeo, bootMat);
+    ankle.position.y = 0.012;
+    ankle.castShadow = true;
+    footGroup.add(ankle);
+
+    const vamp = new THREE.Mesh(bootVampGeo, bootMat);
+    vamp.position.set(0, -0.025, 0.044);
+    vamp.castShadow = true;
+    footGroup.add(vamp);
+
+    const sole = new THREE.Mesh(bootSoleGeo, soleMat);
+    sole.position.set(0, -0.053, 0.042);
+    footGroup.add(sole);
+
+    const toeCap = new THREE.Mesh(bootToeGeo, soleMat);
+    toeCap.position.set(0, -0.032, 0.095);
+    footGroup.add(toeCap);
+
+    return { hipPivot, kneePivot, footGroup, thighMesh, shinMesh };
+  }
+
+  const leftLeg = buildArticulatedLeg(-1);
+  const rightLeg = buildArticulatedLeg(1);
+  const legL = leftLeg.hipPivot;
+  const legR = rightLeg.hipPivot;
+  const kneeL = leftLeg.kneePivot;
+  const kneeR = rightLeg.kneePivot;
+  body.add(legL, legR);
+
+  // --- SCULPTED TORSO & WAIST (DISTINGUISHING GUÍA / SCOUT) ---
+  const torsoGroup = new THREE.Group();
+  const waistGeo = getSharedGeometry(isGuia ? "torso_waist_guia" : "torso_waist_scout", () => {
+    const geo = new THREE.CylinderGeometry(
+      isGuia ? 0.185 : 0.21,
+      isGuia ? 0.155 : 0.175,
+      0.20,
+      14
+    );
+    geo.scale(1, 1, 0.66);
+    return geo;
+  });
+  const chestGeo = getSharedGeometry(isGuia ? "torso_chest_guia" : "torso_chest_scout", () => {
+    const geo = new THREE.CylinderGeometry(
+      isGuia ? 0.215 : 0.245,
+      isGuia ? 0.185 : 0.21,
+      0.30,
+      14
+    );
+    geo.scale(1, 1, 0.66);
+    return geo;
+  });
+  const yokeGeo = getSharedGeometry(isGuia ? "torso_yoke_guia" : "torso_yoke_scout", () => {
+    const geo = new THREE.CapsuleGeometry(isGuia ? 0.128 : 0.142, isGuia ? 0.17 : 0.20, 6, 12);
+    geo.rotateZ(Math.PI / 2);
+    geo.scale(1, 0.62, 0.90);
+    return geo;
+  });
+
+  const waistMesh = new THREE.Mesh(waistGeo, uniformMat);
+  waistMesh.position.y = 0.10;
+  waistMesh.castShadow = true;
+
+  const chestMesh = new THREE.Mesh(chestGeo, uniformMat);
+  chestMesh.position.y = 0.35;
+  chestMesh.castShadow = true;
+
+  const yokeMesh = new THREE.Mesh(yokeGeo, uniformMat);
+  yokeMesh.position.y = 0.49;
+  yokeMesh.castShadow = true;
+
+  torsoGroup.add(waistMesh, chestMesh, yokeMesh);
+  upperBody.add(torsoGroup);
+  const torso = chestMesh;
+
+  // Visible neck & collar ring
+  const neckGeo = getSharedGeometry("avatar_neck", () => {
+    return new THREE.CylinderGeometry(0.062, 0.072, 0.12, 12);
+  });
+  const neck = new THREE.Mesh(neckGeo, skinMat);
+  neck.position.y = 0.59;
+  neck.castShadow = true;
+  upperBody.add(neck);
+
+  // Uniform collar / pockets
+  if (isGuia) {
+    const collarTrimGeo = getSharedGeometry("guia_collar_trim", () => {
+      const geo = new THREE.TorusGeometry(0.125, 0.032, 8, 16);
+      geo.rotateX(Math.PI / 2);
+      geo.scale(1.18, 1, 0.92);
+      return geo;
+    });
     const collarTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.1, 0.32),
+      collarTrimGeo,
       new THREE.MeshStandardMaterial({ color: guideLightGray, roughness: 0.7 })
     );
-    collarTrim.position.set(0, 0.55, 0.01);
+    collarTrim.position.set(0, 0.54, 0.01);
     upperBody.add(collarTrim);
   } else {
     const pocketMat = new THREE.MeshStandardMaterial({ color: 0x00267a, roughness: 0.75 });
-    const pL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.04), pocketMat);
-    pL.position.set(-0.13, 0.32, 0.16);
-    const pR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.04), pocketMat);
-    pR.position.set(0.13, 0.32, 0.16);
+    const pocketGeo = getSharedGeometry("scout_pocket", () => {
+      return new THREE.CapsuleGeometry(0.045, 0.036, 4, 8);
+    });
+    const pL = new THREE.Mesh(pocketGeo, pocketMat);
+    pL.position.set(-0.105, 0.34, 0.132);
+    pL.scale.set(1.1, 1, 0.42);
+    const pR = new THREE.Mesh(pocketGeo, pocketMat);
+    pR.position.set(0.105, 0.34, 0.132);
+    pR.scale.set(1.1, 1, 0.42);
     upperBody.add(pL, pR);
   }
 
-  // Belt
+  // Sculpted Belt + brass buckle (+Z)
+  const beltGeo = getSharedGeometry(isGuia ? "belt_guia" : "belt_scout", () => {
+    const r = isGuia ? 0.172 : 0.192;
+    const geo = new THREE.CylinderGeometry(r, r, 0.062, 16);
+    geo.scale(1, 1, 0.69);
+    return geo;
+  });
   const belt = new THREE.Mesh(
-    new THREE.BoxGeometry(0.53, 0.07, 0.33),
-    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6 })
+    beltGeo,
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.58 })
   );
-  belt.position.y = 0.04;
+  belt.position.y = 0.032;
   upperBody.add(belt);
+
+  const buckleGeo = getSharedGeometry("belt_buckle", () => {
+    return new THREE.CylinderGeometry(0.034, 0.034, 0.022, 8);
+  });
+  const buckle = new THREE.Mesh(
+    buckleGeo,
+    new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.65, roughness: 0.32 })
+  );
+  buckle.rotation.x = Math.PI / 2;
+  buckle.position.set(0, 0.032, (isGuia ? 0.172 : 0.192) * 0.69 + 0.008);
+  upperBody.add(buckle);
 
   // Branch uniform accents (epaulets / field vest / merit badge sash)
   if (custom.uniformStyle === "rama" || custom.uniformStyle === "expedicion") {
     const epMat = new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.45 });
-    const epL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.14), epMat);
-    epL.position.set(-0.22, 0.61, 0);
-    const epR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.14), epMat);
-    epR.position.set(0.22, 0.61, 0);
+    const epGeo = getSharedGeometry("uniform_epaulet", () => {
+      const geo = new THREE.CapsuleGeometry(0.032, 0.075, 4, 8);
+      geo.rotateZ(Math.PI / 2);
+      geo.scale(1, 0.48, 1.15);
+      return geo;
+    });
+    const epX = isGuia ? 0.175 : 0.195;
+    const epL = new THREE.Mesh(epGeo, epMat);
+    epL.position.set(-epX, 0.555, 0);
+    epL.rotation.z = 0.18;
+    const epR = new THREE.Mesh(epGeo, epMat);
+    epR.position.set(epX, 0.555, 0);
+    epR.rotation.z = -0.18;
     upperBody.add(epL, epR);
   }
+
   if (custom.uniformStyle === "expedicion") {
     const vestMat = new THREE.MeshStandardMaterial({ color: 0x6b705c, roughness: 0.85 });
-    const vestL = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.48, 0.33), vestMat);
-    vestL.position.set(-0.15, 0.31, 0.005);
-    const vestR = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.48, 0.33), vestMat);
-    vestR.position.set(0.15, 0.31, 0.005);
+    const vestPanelGeo = getSharedGeometry(isGuia ? "vest_panel_guia" : "vest_panel_scout", () => {
+      const geo = new THREE.CapsuleGeometry(isGuia ? 0.078 : 0.088, 0.28, 6, 10);
+      geo.scale(1, 1, 1.38);
+      return geo;
+    });
+    const vx = isGuia ? 0.115 : 0.132;
+    const vestL = new THREE.Mesh(vestPanelGeo, vestMat);
+    vestL.position.set(-vx, 0.30, 0.008);
+    vestL.castShadow = true;
+    const vestR = new THREE.Mesh(vestPanelGeo, vestMat);
+    vestR.position.set(vx, 0.30, 0.008);
+    vestR.castShadow = true;
     upperBody.add(vestL, vestR);
   }
+
   if (custom.showSash && badgeCount > 0) {
     const sashGroup = new THREE.Group();
     const sashMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.65 });
-    const sashBand = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.62, 0.33), sashMat);
-    sashBand.position.set(0, 0.31, 0.006);
-    sashBand.rotation.z = -0.46;
+    const sashGeo = getSharedGeometry("sash_band", () => {
+      const geo = new THREE.CylinderGeometry(0.056, 0.056, 0.58, 10);
+      geo.scale(1, 1, 2.75);
+      return geo;
+    });
+    const sashBand = new THREE.Mesh(sashGeo, sashMat);
+    sashBand.position.set(0, 0.30, 0.006);
+    sashBand.rotation.z = -0.44;
     sashGroup.add(sashBand);
+
+    const pinGeo = getSharedGeometry("sash_badge_pin", () => {
+      return new THREE.CylinderGeometry(0.03, 0.03, 0.022, 10);
+    });
     const badgePalette = [0xfacc15, 0x38bdf8, 0xf97316, 0x22c55e, 0xec4899, 0xa855f7];
     const shownBadges = Math.min(6, badgeCount);
     for (let bi = 0; bi < shownBadges; bi++) {
-      const t = (bi - (shownBadges - 1) * 0.5) * 0.085;
+      const t = (bi - (shownBadges - 1) * 0.5) * 0.082;
       const pin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.032, 0.032, 0.025, 10),
+        pinGeo,
         new THREE.MeshStandardMaterial({
           color: badgePalette[bi % badgePalette.length],
           emissive: badgePalette[bi % badgePalette.length],
@@ -213,68 +441,148 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
         })
       );
       pin.rotation.x = Math.PI / 2;
-      pin.position.set(-t * 0.45, 0.31 + t * 0.9, 0.175);
+      pin.position.set(-t * 0.42, 0.30 + t * 0.88, 0.165);
       sashGroup.add(pin);
     }
     upperBody.add(sashGroup);
   }
 
-  // Arms (pivoted at shoulder)
-  const armMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.74 });
-  const armGeo = new THREE.BoxGeometry(0.15, 0.45, 0.15);
-  armGeo.translate(0, -0.2, 0);
+  // --- 2-SEGMENT ARTICULATED ARMS (shoulderPivot -> upperArm -> elbowPivot -> forearm + hand) ---
+  const upperArmGeo = getSharedGeometry("limb_upper_arm", () => {
+    const geo = new THREE.CapsuleGeometry(0.054, 0.115, 6, 10);
+    geo.translate(0, -0.105, 0);
+    return geo;
+  });
+  const sleeveCuffGeo = getSharedGeometry("limb_sleeve_cuff", () => {
+    return new THREE.CylinderGeometry(0.059, 0.058, 0.035, 10);
+  });
+  const forearmGeo = getSharedGeometry("limb_forearm", () => {
+    const geo = new THREE.CapsuleGeometry(0.043, 0.108, 6, 10);
+    geo.translate(0, -0.095, 0);
+    return geo;
+  });
+  const handGeo = getSharedGeometry("limb_hand", () => {
+    const geo = new THREE.SphereGeometry(0.047, 10, 10);
+    geo.scale(0.92, 1.12, 0.96);
+    return geo;
+  });
 
-  const armL = new THREE.Mesh(armGeo, armMat);
-  armL.position.set(avatarType === "guia" ? -0.32 : -0.34, 0.52, 0);
-  armL.castShadow = true;
+  function buildArticulatedArm(sideSign) {
+    const shoulderPivot = new THREE.Group();
+    const shoulderX = (isGuia ? 0.242 : 0.268) * sideSign;
+    shoulderPivot.position.set(shoulderX, 0.495, 0);
 
-  const armR = new THREE.Mesh(armGeo, armMat);
-  armR.position.set(avatarType === "guia" ? 0.32 : 0.34, 0.52, 0);
-  armR.castShadow = true;
+    const upperArmMesh = new THREE.Mesh(upperArmGeo, uniformMat);
+    upperArmMesh.castShadow = true;
+    shoulderPivot.add(upperArmMesh);
+
+    const sleeveCuff = new THREE.Mesh(sleeveCuffGeo, uniformMat);
+    sleeveCuff.position.y = -0.165;
+    shoulderPivot.add(sleeveCuff);
+
+    const elbowPivot = new THREE.Group();
+    elbowPivot.position.set(0, -0.21, 0);
+    shoulderPivot.add(elbowPivot);
+
+    const forearmMesh = new THREE.Mesh(forearmGeo, skinMat);
+    forearmMesh.castShadow = true;
+    elbowPivot.add(forearmMesh);
+
+    const handPivot = new THREE.Group();
+    handPivot.position.set(0, -0.195, 0);
+    elbowPivot.add(handPivot);
+
+    const handMesh = new THREE.Mesh(handGeo, skinMat);
+    handMesh.castShadow = true;
+    handPivot.add(handMesh);
+
+    return { shoulderPivot, elbowPivot, handPivot, upperArmMesh, forearmMesh, handMesh };
+  }
+
+  const leftArm = buildArticulatedArm(-1);
+  const rightArm = buildArticulatedArm(1);
+  const armL = leftArm.shoulderPivot;
+  const armR = rightArm.shoulderPivot;
+  const elbowL = leftArm.elbowPivot;
+  const elbowR = rightArm.elbowPivot;
+  const handL = leftArm.handPivot;
+  const handR = rightArm.handPivot;
   upperBody.add(armL, armR);
 
-  // Scout Accessories (Bordón, Cantimplora, Linterna, Brújula Dorada)
+  // --- SCOUT ACCESSORIES (hand props attached to forearm/hand!) ---
   if (custom.accessory === "bordon") {
+    const staffGeo = getSharedGeometry("acc_bordon_staff", () => {
+      return new THREE.CylinderGeometry(0.024, 0.028, 1.38, 8);
+    });
+    const gripGeo = getSharedGeometry("acc_bordon_grip", () => {
+      return new THREE.CylinderGeometry(0.033, 0.033, 0.16, 8);
+    });
     const staff = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.032, 1.38, 8),
+      staffGeo,
       new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.82 })
     );
-    staff.position.set(0.04, -0.15, 0.12);
-    staff.rotation.x = 0.12;
+    staff.position.set(0.025, 0.08, 0.07);
+    staff.rotation.x = 0.14;
+    staff.castShadow = true;
     const grip = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.036, 0.036, 0.16, 8),
+      gripGeo,
       new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.5 })
     );
-    grip.position.set(0.04, -0.18, 0.12);
-    grip.rotation.x = 0.12;
-    armR.add(staff, grip);
-  } else if (custom.accessory === "cantimplora") {
-    const canteen = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.095, 0.095, 0.07, 12),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.32 })
-    );
-    canteen.rotation.z = Math.PI / 2;
-    canteen.position.set(-0.29, 0.06, 0.04);
-    upperBody.add(canteen);
+    grip.position.set(0.025, 0.03, 0.07);
+    grip.rotation.x = 0.14;
+    handR.add(staff, grip);
   } else if (custom.accessory === "linterna") {
+    const lanternBodyGeo = getSharedGeometry("acc_lantern_body", () => {
+      const geo = new THREE.CylinderGeometry(0.044, 0.052, 0.14, 8);
+      geo.rotateX(Math.PI / 2);
+      return geo;
+    });
+    const lanternGlowGeo = getSharedGeometry("acc_lantern_glow", () => {
+      return new THREE.SphereGeometry(0.042, 8, 8);
+    });
     const lanternBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.065, 0.16, 8),
+      lanternBodyGeo,
       new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 })
     );
-    lanternBody.position.set(0.28, 0.05, 0.07);
+    lanternBody.position.set(0, -0.01, 0.065);
     const lanternGlow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.05, 8, 8),
+      lanternGlowGeo,
       new THREE.MeshStandardMaterial({
         color: 0xfef08a,
         emissive: 0xfacc15,
         emissiveIntensity: 0.9,
       })
     );
-    lanternGlow.position.set(0.28, 0.02, 0.07);
-    upperBody.add(lanternBody, lanternGlow);
+    lanternGlow.position.set(0, -0.01, 0.135);
+    handR.add(lanternBody, lanternGlow);
+  } else if (custom.accessory === "cantimplora") {
+    const canteenGeo = getSharedGeometry("acc_canteen", () => {
+      const geo = new THREE.CylinderGeometry(0.085, 0.085, 0.062, 12);
+      geo.rotateZ(Math.PI / 2);
+      return geo;
+    });
+    const capGeo = getSharedGeometry("acc_canteen_cap", () => {
+      return new THREE.CylinderGeometry(0.022, 0.022, 0.035, 8);
+    });
+    const canteen = new THREE.Mesh(
+      canteenGeo,
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.32 })
+    );
+    canteen.position.set(isGuia ? -0.22 : -0.24, 0.045, 0.03);
+    const canteenCap = new THREE.Mesh(
+      capGeo,
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 })
+    );
+    canteenCap.position.set(isGuia ? -0.22 : -0.24, 0.135, 0.03);
+    upperBody.add(canteen, canteenCap);
   } else if (custom.accessory === "brujula") {
+    const compassGeo = getSharedGeometry("acc_compass", () => {
+      const geo = new THREE.CylinderGeometry(0.075, 0.075, 0.03, 14);
+      geo.rotateX(Math.PI / 2);
+      return geo;
+    });
     const compass = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.085, 0.085, 0.035, 14),
+      compassGeo,
       new THREE.MeshStandardMaterial({
         color: 0xfacc15,
         emissive: 0xb45309,
@@ -283,137 +591,332 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
         roughness: 0.22,
       })
     );
-    compass.rotation.x = Math.PI / 2;
-    compass.position.set(0.16, 0.12, 0.18);
+    compass.position.set(0.145, 0.14, 0.16);
     upperBody.add(compass);
   }
 
-  // Scout backpack (mochila) with customizable color
-  const pack = new THREE.Mesh(
-    new THREE.BoxGeometry(0.38, 0.46, 0.22),
-    new THREE.MeshStandardMaterial({
-      color: getPackHexColor(custom.packColor, avatarType),
-      roughness: 0.86,
-    })
-  );
-  pack.position.set(0, 0.34, -0.24);
-  pack.castShadow = true;
-  upperBody.add(pack);
+  // --- STYLIZED SCOUT BACKPACK (MOCHILA) WITH SHOULDER STRAPS ---
+  const packColorHex = getPackHexColor(custom.packColor, avatarType);
+  const packMat = new THREE.MeshStandardMaterial({ color: packColorHex, roughness: 0.84 });
+  const strapMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.85 });
 
-  // Official Group Neckerchief (Pañoleta bicapa: borde + color principal)
-  const scarfBorder = new THREE.Mesh(
-    new THREE.ConeGeometry(0.35, 0.39, 4),
-    new THREE.MeshStandardMaterial({ color: scarfBorderColor, roughness: 0.55 })
-  );
-  scarfBorder.position.set(0, 0.49, 0.115);
-  scarfBorder.rotation.x = Math.PI;
+  const packBodyGeo = getSharedGeometry("pack_body", () => {
+    const geo = new THREE.CapsuleGeometry(0.15, 0.18, 6, 12);
+    geo.scale(1.18, 1.0, 0.66);
+    return geo;
+  });
+  const packFlapGeo = getSharedGeometry("pack_flap", () => {
+    const geo = new THREE.CapsuleGeometry(0.145, 0.05, 4, 10);
+    geo.scale(1.15, 0.65, 0.7);
+    return geo;
+  });
+  const packPocketGeo = getSharedGeometry("pack_pocket", () => {
+    const geo = new THREE.CapsuleGeometry(0.082, 0.06, 4, 10);
+    geo.scale(1.35, 0.85, 0.55);
+    return geo;
+  });
+  const strapGeo = getSharedGeometry("pack_strap", () => {
+    const geo = new THREE.TorusGeometry(0.17, 0.02, 6, 14, Math.PI * 1.15);
+    geo.rotateY(Math.PI / 2);
+    geo.scale(1, 1.32, 0.82);
+    return geo;
+  });
+
+  const packGroup = new THREE.Group();
+  packGroup.position.set(0, 0.31, -0.215);
+
+  const packMain = new THREE.Mesh(packBodyGeo, packMat);
+  packMain.castShadow = true;
+  packGroup.add(packMain);
+
+  const packFlap = new THREE.Mesh(packFlapGeo, packMat);
+  packFlap.position.set(0, 0.165, -0.01);
+  packGroup.add(packFlap);
+
+  const packPocket = new THREE.Mesh(packPocketGeo, packMat);
+  packPocket.position.set(0, -0.055, -0.09);
+  packGroup.add(packPocket);
+  upperBody.add(packGroup);
+
+  const strapX = isGuia ? 0.132 : 0.148;
+  const strapL = new THREE.Mesh(strapGeo, strapMat);
+  strapL.position.set(-strapX, 0.32, -0.02);
+  strapL.rotation.x = -0.25;
+  const strapR = new THREE.Mesh(strapGeo, strapMat);
+  strapR.position.set(strapX, 0.32, -0.02);
+  strapR.rotation.x = -0.25;
+  upperBody.add(strapL, strapR);
+
+  // --- OFFICIAL GROUP NECKERCHIEF (PAÑOLETA TRIANGULAR + BORDE DINÁMICO + WOGGLE) ---
+  const scarfPrimaryMat = new THREE.MeshStandardMaterial({ color: scarfPrimaryColor, roughness: 0.55 });
+  const scarfBorderMat = new THREE.MeshStandardMaterial({ color: scarfBorderColor, roughness: 0.55 });
+
+  const scarfBorderGeo = getSharedGeometry("scarf_border", () => {
+    const geo = new THREE.ConeGeometry(0.31, 0.35, 4);
+    geo.rotateX(Math.PI);
+    geo.scale(1.05, 1, 0.56);
+    return geo;
+  });
+  const scarfPrimaryGeo = getSharedGeometry("scarf_primary", () => {
+    const geo = new THREE.ConeGeometry(0.245, 0.295, 4);
+    geo.rotateX(Math.PI);
+    geo.scale(1.05, 1, 0.56);
+    return geo;
+  });
+  const scarfRollGeo = getSharedGeometry("scarf_roll", () => {
+    const geo = new THREE.TorusGeometry(0.115, 0.026, 8, 16);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  });
+  const woggleGeo = getSharedGeometry("scarf_woggle", () => {
+    const geo = new THREE.TorusGeometry(0.048, 0.018, 8, 12);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  });
+
+  const scarfBorder = new THREE.Mesh(scarfBorderGeo, scarfBorderMat);
+  scarfBorder.position.set(0, 0.455, 0.125);
   upperBody.add(scarfBorder);
 
-  const scarf = new THREE.Mesh(
-    new THREE.ConeGeometry(0.28, 0.33, 4),
-    new THREE.MeshStandardMaterial({ color: scarfPrimaryColor, roughness: 0.55 })
-  );
-  scarf.position.set(0, 0.51, 0.135);
-  scarf.rotation.x = Math.PI;
+  const scarf = new THREE.Mesh(scarfPrimaryGeo, scarfPrimaryMat);
+  scarf.position.set(0, 0.475, 0.145);
   upperBody.add(scarf);
+
+  // Collar roll shares scarfPrimaryMat so updateAvatarScarf updates both automatically
+  const scarfRoll = new THREE.Mesh(scarfRollGeo, scarfPrimaryMat);
+  scarfRoll.position.set(0, 0.555, 0.01);
+  upperBody.add(scarfRoll);
 
   // Woggle / Turco (golden ring for Dirigente, brown leather for youth)
   const woggle = new THREE.Mesh(
-    new THREE.TorusGeometry(0.06, 0.022, 8, 12),
+    woggleGeo,
     new THREE.MeshStandardMaterial({
       color: isDirigente ? 0xfbbf24 : 0x78350f,
       metalness: isDirigente ? 0.65 : 0.1,
       roughness: 0.4,
     })
   );
-  woggle.position.set(0, 0.52, 0.2);
-  woggle.rotation.x = Math.PI / 2;
+  woggle.position.set(0, 0.495, 0.185);
   upperBody.add(woggle);
 
-  // Head
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.24, 14, 14),
-    new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.7 })
-  );
-  head.position.y = 0.84;
+  // --- HEAD & EXPRESSIVE STYLIZED FACE (PROPORTIONED, NOT CHIBI) ---
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.635, 0);
+  upperBody.add(headGroup);
+
+  const headGeo = getSharedGeometry("avatar_head", () => {
+    const geo = new THREE.SphereGeometry(0.195, 16, 14);
+    geo.scale(0.95, 1.06, 0.98);
+    return geo;
+  });
+  const head = new THREE.Mesh(headGeo, skinMat);
+  head.position.y = 0.16;
   head.castShadow = true;
-  upperBody.add(head);
+  headGroup.add(head);
 
-  if (avatarType === "guia") {
-    // Guía hairstyle (ponytail)
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.85 });
-    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), hairMat);
-    hairBack.position.set(0, 0.85, -0.07);
-    upperBody.add(hairBack);
+  // Discreet ears
+  const earGeo = getSharedGeometry("avatar_ear", () => {
+    const geo = new THREE.SphereGeometry(0.04, 8, 8);
+    geo.scale(0.55, 1.0, 0.78);
+    return geo;
+  });
+  const earL = new THREE.Mesh(earGeo, skinMat);
+  earL.position.set(-0.182, 0.15, -0.008);
+  const earR = new THREE.Mesh(earGeo, skinMat);
+  earR.position.set(0.182, 0.15, -0.008);
+  headGroup.add(earL, earR);
 
-    const ponytail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 10), hairMat);
-    ponytail.position.set(0, 0.72, -0.24);
-    ponytail.rotation.x = -0.35;
-    ponytail.castShadow = true;
-    upperBody.add(ponytail);
+  // Subtle nose (+Z)
+  const noseGeo = getSharedGeometry("avatar_nose", () => {
+    const geo = new THREE.SphereGeometry(0.024, 8, 8);
+    geo.scale(0.9, 0.78, 1.1);
+    return geo;
+  });
+  const nose = new THREE.Mesh(noseGeo, skinMat);
+  nose.position.set(0, 0.138, 0.188);
+  headGroup.add(nose);
+
+  // Expressive eyes with subtle specular sparkle (+Z)
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22 });
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eyeGeo = getSharedGeometry("avatar_eye", () => {
+    const geo = new THREE.SphereGeometry(0.026, 10, 8);
+    geo.scale(0.84, 1.18, 0.52);
+    return geo;
+  });
+  const glintGeo = getSharedGeometry("avatar_eye_glint", () => {
+    return new THREE.SphereGeometry(0.009, 6, 6);
+  });
+
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(eyeGeo, eyeMat);
+    eye.position.set(0.066 * side, 0.172, 0.168);
+    headGroup.add(eye);
+
+    const glint = new THREE.Mesh(glintGeo, glintMat);
+    glint.position.set(0.066 * side + 0.009, 0.184, 0.182);
+    headGroup.add(glint);
   }
 
+  // Light expressive eyebrows (+Z)
+  const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.84 });
+  const browGeo = getSharedGeometry("avatar_brow", () => {
+    const geo = new THREE.CapsuleGeometry(0.009, 0.036, 4, 6);
+    geo.rotateZ(Math.PI / 2);
+    return geo;
+  });
+  const browL = new THREE.Mesh(browGeo, hairMat);
+  browL.position.set(-0.068, 0.222, 0.168);
+  browL.rotation.z = 0.08;
+  const browR = new THREE.Mesh(browGeo, hairMat);
+  browR.position.set(0.068, 0.222, 0.168);
+  browR.rotation.z = -0.08;
+  headGroup.add(browL, browR);
+
+  // Hair volume (back cap + side tufts + Guía ponytail)
+  const hairCapGeo = getSharedGeometry("avatar_hair_cap", () => {
+    const geo = new THREE.SphereGeometry(0.202, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    geo.scale(0.97, 1.06, 1.0);
+    return geo;
+  });
+  const hairCap = new THREE.Mesh(hairCapGeo, hairMat);
+  hairCap.position.set(0, 0.175, -0.015);
+  hairCap.rotation.x = -0.28;
+  hairCap.castShadow = true;
+  headGroup.add(hairCap);
+
+  const hairFringeGeo = getSharedGeometry("avatar_hair_fringe", () => {
+    const geo = new THREE.CapsuleGeometry(0.034, 0.13, 4, 8);
+    geo.rotateZ(Math.PI / 2);
+    geo.scale(1, 0.72, 0.78);
+    return geo;
+  });
+  const hairFringe = new THREE.Mesh(hairFringeGeo, hairMat);
+  hairFringe.position.set(0, 0.275, 0.125);
+  hairFringe.rotation.x = 0.2;
+  headGroup.add(hairFringe);
+
+  if (isGuia) {
+    // Stylized sculpted Guía ponytail with branch-colored hair tie
+    const ponytailGeo = getSharedGeometry("guia_ponytail", () => {
+      const geo = new THREE.CapsuleGeometry(0.068, 0.19, 6, 10);
+      return geo;
+    });
+    const hairTieGeo = getSharedGeometry("guia_hair_tie", () => {
+      return new THREE.TorusGeometry(0.048, 0.016, 6, 12);
+    });
+    const hairTie = new THREE.Mesh(
+      hairTieGeo,
+      new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.45 })
+    );
+    hairTie.position.set(0, 0.18, -0.20);
+    headGroup.add(hairTie);
+
+    const ponytail = new THREE.Mesh(ponytailGeo, hairMat);
+    ponytail.position.set(0, 0.075, -0.245);
+    ponytail.rotation.x = -0.32;
+    ponytail.castShadow = true;
+    headGroup.add(ponytail);
+  }
+
+  // --- HEADGEAR (GORRA / SAFARI / BOINA GUÍA / SOMBRERO SCOUT) ---
   if (custom.headgear === "gorra") {
-    const capMat = new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.65 });
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), capMat);
-    dome.position.set(0, 0.90, 0);
+    const capMat = new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.62 });
+    const domeGeo = getSharedGeometry("hat_cap_dome", () => {
+      return new THREE.SphereGeometry(0.208, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    });
+    const visorGeo = getSharedGeometry("hat_cap_visor", () => {
+      const geo = new THREE.CylinderGeometry(0.185, 0.20, 0.026, 14, 1, false, -Math.PI * 0.42, Math.PI * 0.84);
+      geo.scale(1.0, 1, 1.38);
+      return geo;
+    });
+    const pinGeo = getSharedGeometry("hat_pin", () => {
+      return new THREE.SphereGeometry(0.036, 8, 8);
+    });
+    const dome = new THREE.Mesh(domeGeo, capMat);
+    dome.position.set(0, 0.235, 0);
     dome.castShadow = true;
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.24), capMat);
-    visor.position.set(0, 0.96, 0.21);
+    const visor = new THREE.Mesh(visorGeo, capMat);
+    visor.position.set(0, 0.265, 0.055);
+    visor.rotation.x = 0.08;
     const pin = new THREE.Mesh(
-      new THREE.SphereGeometry(0.042, 8, 8),
+      pinGeo,
       new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.6, roughness: 0.3 })
     );
-    pin.position.set(0, 1.02, 0.22);
-    upperBody.add(dome, visor, pin);
+    pin.position.set(0, 0.335, 0.185);
+    headGroup.add(dome, visor, pin);
   } else if (custom.headgear === "safari") {
     const safMat = new THREE.MeshStandardMaterial({ color: 0xb79b6b, roughness: 0.82 });
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.43, 0.045, 16), safMat);
-    brim.position.y = 1.02;
+    const brimGeo = getSharedGeometry("hat_safari_brim", () => {
+      return new THREE.CylinderGeometry(0.36, 0.38, 0.038, 16);
+    });
+    const crownGeo = getSharedGeometry("hat_safari_crown", () => {
+      return new THREE.CylinderGeometry(0.165, 0.21, 0.17, 16);
+    });
+    const bandGeo = getSharedGeometry("hat_band", () => {
+      return new THREE.CylinderGeometry(0.214, 0.214, 0.04, 16);
+    });
+    const brim = new THREE.Mesh(brimGeo, safMat);
+    brim.position.y = 0.325;
     brim.castShadow = true;
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.24, 0.19, 16), safMat);
-    crown.position.y = 1.12;
+    const crown = new THREE.Mesh(crownGeo, safMat);
+    crown.position.y = 0.415;
+    crown.castShadow = true;
     const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.245, 0.245, 0.045, 16),
+      bandGeo,
       new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.5 })
     );
-    band.position.y = 1.055;
-    upperBody.add(brim, crown, band);
-  } else if (avatarType === "guia") {
+    band.position.y = 0.355;
+    headGroup.add(brim, crown, band);
+  } else if (isGuia) {
     // Official Guía Beret (Boina azul + emblema dorado)
-    const beret = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.23, 0.12, 16),
-      new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.7 })
-    );
-    beret.position.set(0.03, 1.04, -0.01);
-    beret.rotation.z = -0.14;
+    const beretGeo = getSharedGeometry("hat_guia_beret", () => {
+      const geo = new THREE.CylinderGeometry(0.245, 0.195, 0.105, 16);
+      geo.scale(1.04, 1, 1.0);
+      return geo;
+    });
+    const emblemGeo = getSharedGeometry("hat_guia_emblem", () => {
+      return new THREE.SphereGeometry(0.042, 8, 8);
+    });
+    const beret = new THREE.Mesh(beretGeo, uniformMat);
+    beret.position.set(0.025, 0.34, -0.01);
+    beret.rotation.z = -0.15;
     beret.castShadow = true;
-    upperBody.add(beret);
+    headGroup.add(beret);
 
     const emblem = new THREE.Mesh(
-      new THREE.SphereGeometry(0.05, 8, 8),
+      emblemGeo,
       new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.5, roughness: 0.3 })
     );
-    emblem.position.set(0.02, 1.04, 0.22);
-    upperBody.add(emblem);
+    emblem.position.set(0.02, 0.34, 0.19);
+    headGroup.add(emblem);
   } else {
     // Scout classic wide-brim campaign hat (Sombrero Scout)
     const hatMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.85 });
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.05, 16), hatMat);
-    brim.position.y = 1.02;
+    const brimGeo = getSharedGeometry("hat_scout_brim", () => {
+      return new THREE.CylinderGeometry(0.34, 0.34, 0.042, 16);
+    });
+    const crownGeo = getSharedGeometry("hat_scout_crown", () => {
+      return new THREE.CylinderGeometry(0.17, 0.21, 0.19, 16);
+    });
+    const bandGeo = getSharedGeometry("hat_band", () => {
+      return new THREE.CylinderGeometry(0.214, 0.214, 0.04, 16);
+    });
+    const brim = new THREE.Mesh(brimGeo, hatMat);
+    brim.position.y = 0.325;
     brim.castShadow = true;
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.21, 16), hatMat);
-    crown.position.y = 1.14;
+    const crown = new THREE.Mesh(crownGeo, hatMat);
+    crown.position.y = 0.425;
     crown.castShadow = true;
     const hatBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.245, 0.245, 0.045, 16),
+      bandGeo,
       new THREE.MeshStandardMaterial({
-        color: isDirigente ? 0xfbbf24 : 0x0033a0,
+        color: isDirigente ? 0xfbbf24 : officialBlue,
         roughness: 0.5,
       })
     );
-    hatBand.position.y = 1.06;
-    upperBody.add(brim, crown, hatBand);
+    hatBand.position.y = 0.355;
+    headGroup.add(brim, crown, hatBand);
   }
 
   // Semitransparent circular contact shadow pinned right above the ground (y = 0.015, depthWrite: false)
@@ -425,8 +928,11 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   g.add(contactShadow);
 
   // Selection ring underneath (Age of Empires style — gold for Dirigente/Self, sky blue for peers)
+  const ringGeo = getSharedGeometry("avatar_selection_ring", () => {
+    return new THREE.RingGeometry(0.46, 0.62, 24);
+  });
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.46, 0.62, 24),
+    ringGeo,
     new THREE.MeshBasicMaterial({
       color: isDirigente ? 0xfbbf24 : isSelf ? 0xf59e0b : 0x38bdf8,
       side: THREE.DoubleSide,
@@ -454,10 +960,23 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     body,
     upperBody,
     torso,
+    headGroup,
     legL,
     legR,
+    hipL: legL,
+    hipR: legR,
+    kneeL,
+    kneeR,
+    footL: leftLeg.footGroup,
+    footR: rightLeg.footGroup,
     armL,
     armR,
+    shoulderL: armL,
+    shoulderR: armR,
+    elbowL,
+    elbowR,
+    handL,
+    handR,
     ring,
     contactShadow,
     bikeGroup,
@@ -493,26 +1012,44 @@ export function createScoutBikeMesh() {
     metalness: 0.4,
   });
 
+  const tireGeo = getSharedGeometry("bike_tire", () => {
+    const geo = new THREE.TorusGeometry(wheelRadius, 0.052, 7, 16);
+    geo.rotateY(Math.PI / 2);
+    return geo;
+  });
+  const rimGeo = getSharedGeometry("bike_rim", () => {
+    const geo = new THREE.TorusGeometry(wheelRadius - 0.055, 0.018, 6, 12);
+    geo.rotateY(Math.PI / 2);
+    return geo;
+  });
+  const spokeGeo = getSharedGeometry("bike_spoke", () => {
+    return new THREE.BoxGeometry(0.018, (wheelRadius - 0.05) * 2, 0.022);
+  });
+  const hubGeo = getSharedGeometry("bike_hub", () => {
+    const geo = new THREE.CylinderGeometry(0.04, 0.04, 0.12, 8);
+    geo.rotateZ(Math.PI / 2);
+    return geo;
+  });
+  const unitTubeGeo = getSharedGeometry("bike_unit_tube", () => {
+    return new THREE.CylinderGeometry(1, 1, 1, 7);
+  });
+
   function createWheel() {
     const wheel = new THREE.Group();
-    const tire = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.052, 7, 16), tireMat);
-    tire.rotation.y = Math.PI / 2;
+    const tire = new THREE.Mesh(tireGeo, tireMat);
     tire.castShadow = true;
     wheel.add(tire);
 
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius - 0.055, 0.018, 6, 12), rimMat);
-    rim.rotation.y = Math.PI / 2;
+    const rim = new THREE.Mesh(rimGeo, rimMat);
     wheel.add(rim);
 
-    const spokeGeo = new THREE.BoxGeometry(0.018, (wheelRadius - 0.05) * 2, 0.022);
     for (let i = 0; i < 3; i++) {
       const spoke = new THREE.Mesh(spokeGeo, rimMat);
       spoke.rotation.x = (i * Math.PI) / 3;
       wheel.add(spoke);
     }
 
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.12, 8), darkMat);
-    hub.rotation.z = Math.PI / 2;
+    const hub = new THREE.Mesh(hubGeo, darkMat);
     wheel.add(hub);
     return wheel;
   }
@@ -525,13 +1062,14 @@ export function createScoutBikeMesh() {
   wheelFront.position.set(0, wheelRadius, 0.44);
   bike.add(wheelFront);
 
-  // Helper to place a frame tube between two 3D points
+  // Helper to place a frame tube between two 3D points using shared unit cylinder
   function addTube(a, b, radius, mat) {
     const start = new THREE.Vector3(a[0], a[1], a[2]);
     const end = new THREE.Vector3(b[0], b[1], b[2]);
     const dir = new THREE.Vector3().subVectors(end, start);
     const len = dir.length();
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 7), mat);
+    const mesh = new THREE.Mesh(unitTubeGeo, mat);
+    mesh.scale.set(radius, len, radius);
     mesh.position.copy(start).addScaledVector(dir, 0.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
     mesh.castShadow = true;
@@ -562,13 +1100,20 @@ export function createScoutBikeMesh() {
 
   // Stem & Handlebars
   addTube(headTop, [0, 0.80, 0.25], 0.024, rimMat);
-  const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8), rimMat);
-  handlebar.rotation.z = Math.PI / 2;
+  const handlebarGeo = getSharedGeometry("bike_handlebar", () => {
+    const geo = new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8);
+    geo.rotateZ(Math.PI / 2);
+    return geo;
+  });
+  const handlebar = new THREE.Mesh(handlebarGeo, rimMat);
   handlebar.position.set(0, 0.80, 0.25);
   bike.add(handlebar);
 
-  const gripGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8);
-  gripGeo.rotateZ(Math.PI / 2);
+  const gripGeo = getSharedGeometry("bike_grip", () => {
+    const geo = new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8);
+    geo.rotateZ(Math.PI / 2);
+    return geo;
+  });
   const gripL = new THREE.Mesh(gripGeo, darkMat);
   gripL.position.set(-0.24, 0.80, 0.25);
   const gripR = new THREE.Mesh(gripGeo, darkMat);
@@ -576,20 +1121,33 @@ export function createScoutBikeMesh() {
   bike.add(gripL, gripR);
 
   // Small golden scout headlamp
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), accentMat);
+  const lampGeo = getSharedGeometry("bike_lamp", () => {
+    return new THREE.SphereGeometry(0.042, 8, 8);
+  });
+  const lamp = new THREE.Mesh(lampGeo, accentMat);
   lamp.position.set(0, 0.74, 0.32);
   bike.add(lamp);
 
   // Saddle & post
   addTube(seatTop, [0, 0.70, -0.16], 0.022, rimMat);
-  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.25), darkMat);
+  const saddleGeo = getSharedGeometry("bike_saddle", () => {
+    const geo = new THREE.CapsuleGeometry(0.055, 0.13, 4, 8);
+    geo.rotateX(Math.PI / 2);
+    geo.scale(1.35, 0.52, 1.0);
+    return geo;
+  });
+  const saddle = new THREE.Mesh(saddleGeo, darkMat);
   saddle.position.set(0, 0.72, -0.17);
   saddle.castShadow = true;
   bike.add(saddle);
 
   // Crankset / chainring accent
-  const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 10), darkMat);
-  crank.rotation.z = Math.PI / 2;
+  const crankGeo = getSharedGeometry("bike_crank", () => {
+    const geo = new THREE.CylinderGeometry(0.075, 0.075, 0.04, 10);
+    geo.rotateZ(Math.PI / 2);
+    return geo;
+  });
+  const crank = new THREE.Mesh(crankGeo, darkMat);
   crank.position.set(0.04, 0.28, -0.05);
   bike.add(crank);
 
@@ -644,7 +1202,23 @@ export function rebuildPlayerAvatar({
 
 export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
   if (!avatar || !avatar.userData) return;
-  const { riderRig, body, upperBody, legL, legR, armL, armR, ring, contactShadow, bikeGroup } = avatar.userData;
+  const {
+    riderRig,
+    body,
+    upperBody,
+    headGroup,
+    legL,
+    legR,
+    kneeL,
+    kneeR,
+    armL,
+    armR,
+    elbowL,
+    elbowR,
+    ring,
+    contactShadow,
+    bikeGroup,
+  } = avatar.userData;
   const safeDt = Math.min(Math.max(dt || 0.016, 0.001), 0.08);
   const isBiking = Boolean(avatar.userData.bikeActive && bikeGroup);
   const MAX_BIKE_BANK = 0.2;
@@ -669,6 +1243,7 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
     leanAlpha
   );
 
+  const settleAlpha = 1 - Math.exp(-14.0 * safeDt);
   let targetBikeBank = 0;
 
   if (isBiking) {
@@ -678,8 +1253,12 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
         : isMoving
           ? 1.2
           : 0;
-    const settleAlpha = 1 - Math.exp(-14.0 * safeDt);
     const { wheelFront, wheelRear, wheelRadius = 0.28 } = bikeGroup.userData || {};
+
+    // Seat rider cleanly over saddle (-Z) and splay thighs slightly to clear frame
+    body.position.z = THREE.MathUtils.lerp(body.position.z, -0.14, settleAlpha);
+    legL.rotation.z = THREE.MathUtils.lerp(legL.rotation.z, -0.075, settleAlpha);
+    legR.rotation.z = THREE.MathUtils.lerp(legR.rotation.z, 0.075, settleAlpha);
 
     if (bikeSpeed > 0.015) {
       const wheelSpin = (bikeSpeed / AVATAR_SCALE / wheelRadius) * safeDt;
@@ -687,9 +1266,19 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
       if (wheelRear) wheelRear.rotation.x += wheelSpin;
       avatar.userData.pedalPhase = (avatar.userData.pedalPhase || 0) + safeDt * (5.2 + bikeSpeed * 4.2);
       const pp = avatar.userData.pedalPhase;
-      legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.58 + Math.sin(pp) * 0.36, settleAlpha);
-      legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -0.58 - Math.sin(pp) * 0.36, settleAlpha);
-      body.position.y = 0.24 + Math.abs(Math.sin(pp)) * 0.022;
+      const liftL = Math.sin(pp);
+      const liftR = -liftL;
+
+      // Synchronized hip + knee pedaling kinematics (no frame clipping)
+      legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.62 - liftL * 0.40, settleAlpha);
+      legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -0.62 - liftR * 0.40, settleAlpha);
+      if (kneeL) {
+        kneeL.rotation.x = THREE.MathUtils.lerp(kneeL.rotation.x, 0.78 + liftL * 0.44, settleAlpha);
+      }
+      if (kneeR) {
+        kneeR.rotation.x = THREE.MathUtils.lerp(kneeR.rotation.x, 0.78 + liftR * 0.44, settleAlpha);
+      }
+      body.position.y = 0.24 + Math.abs(liftL) * 0.022;
 
       const rawTurnRate =
         typeof avatar.userData.bikeTurnRate === "number" ? avatar.userData.bikeTurnRate : 0;
@@ -697,44 +1286,115 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
       // Roll cyclist + bike together around the longitudinal +Z axis (+turnRate = left turn -> negative Z roll)
       targetBikeBank = THREE.MathUtils.clamp(-rawTurnRate * 0.11 * speedFactor, -MAX_BIKE_BANK, MAX_BIKE_BANK);
     } else {
-      legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.44, settleAlpha);
+      legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.52, settleAlpha);
       legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -0.22, settleAlpha);
+      if (kneeL) kneeL.rotation.x = THREE.MathUtils.lerp(kneeL.rotation.x, 0.62, settleAlpha);
+      if (kneeR) kneeR.rotation.x = THREE.MathUtils.lerp(kneeR.rotation.x, 0.26, settleAlpha);
       body.position.y = 0.24 + Math.sin(elapsed * 2.0) * 0.008;
     }
 
-    // Hands gripping the handlebars & slight athletic forward lean
-    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, -0.82, settleAlpha);
-    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, -0.82, settleAlpha);
+    // Extended arms + flexed elbows gripping the handlebars (+Z)
+    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, -0.92, settleAlpha);
+    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, -0.92, settleAlpha);
+    armL.rotation.z = THREE.MathUtils.lerp(armL.rotation.z, -0.05, settleAlpha);
+    armR.rotation.z = THREE.MathUtils.lerp(armR.rotation.z, 0.05, settleAlpha);
+    if (elbowL) elbowL.rotation.x = THREE.MathUtils.lerp(elbowL.rotation.x, -0.34, settleAlpha);
+    if (elbowR) elbowR.rotation.x = THREE.MathUtils.lerp(elbowR.rotation.x, -0.34, settleAlpha);
+
     if (upperBody) {
       upperBody.rotation.x = THREE.MathUtils.lerp(
         upperBody.rotation.x,
-        0.24 + avatar.userData.leanSpeed * 0.12,
+        0.30 + avatar.userData.leanSpeed * 0.12,
         settleAlpha
       );
+      upperBody.rotation.y = THREE.MathUtils.lerp(upperBody.rotation.y, 0, settleAlpha);
+      upperBody.scale.y = THREE.MathUtils.lerp(upperBody.scale.y, 1, settleAlpha);
+    }
+    if (headGroup) {
+      headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, -0.20, settleAlpha);
+      headGroup.rotation.y = THREE.MathUtils.lerp(headGroup.rotation.y, 0, settleAlpha);
     }
   } else if (isMoving) {
-    const strideFreq = isSprinting ? 9.5 : 5.4;
-    const strideAmp = isSprinting ? 0.65 : 0.45;
+    const strideFreq = isSprinting ? 9.6 : 5.6;
+    const strideAmp = isSprinting ? 0.68 : 0.46;
     avatar.userData.walkPhase += safeDt * strideFreq;
     const p = avatar.userData.walkPhase;
-    legL.rotation.x = Math.sin(p) * strideAmp;
-    legR.rotation.x = -Math.sin(p) * strideAmp;
-    armL.rotation.x = -Math.sin(p) * strideAmp * 0.75;
-    armR.rotation.x = Math.sin(p) * strideAmp * 0.75;
-    body.position.y = Math.abs(Math.sin(p)) * 0.038;
+    const sinL = Math.sin(p);
+    const sinR = -sinL;
+    const swingL = Math.max(0, -Math.cos(p));
+    const swingR = Math.max(0, Math.cos(p));
+
+    body.position.z = THREE.MathUtils.lerp(body.position.z, 0, settleAlpha);
+    legL.rotation.z = THREE.MathUtils.lerp(legL.rotation.z, 0, settleAlpha);
+    legR.rotation.z = THREE.MathUtils.lerp(legR.rotation.z, 0, settleAlpha);
+
+    // Fluid stride with real knee flexion during swing phase
+    legL.rotation.x = sinL * strideAmp;
+    legR.rotation.x = sinR * strideAmp;
+    const kneeBase = isSprinting ? 0.14 : 0.06;
+    const kneeAmp = isSprinting ? 1.02 : 0.58;
+    if (kneeL) kneeL.rotation.x = kneeBase + swingL * kneeAmp;
+    if (kneeR) kneeR.rotation.x = kneeBase + swingR * kneeAmp;
+
+    // Athletic arm swing with natural elbow bend (bends deeper on forward swing & sprint)
+    armL.rotation.x = -sinL * strideAmp * 0.78;
+    armR.rotation.x = -sinR * strideAmp * 0.78;
+    armL.rotation.z = THREE.MathUtils.lerp(armL.rotation.z, -0.06, settleAlpha);
+    armR.rotation.z = THREE.MathUtils.lerp(armR.rotation.z, 0.06, settleAlpha);
+    const elbowBase = isSprinting ? -0.66 : -0.24;
+    const elbowSwing = isSprinting ? 0.40 : 0.22;
+    if (elbowL) elbowL.rotation.x = elbowBase - Math.max(0, sinL) * elbowSwing;
+    if (elbowR) elbowR.rotation.x = elbowBase - Math.max(0, sinR) * elbowSwing;
+
+    body.position.y = Math.abs(sinL) * (isSprinting ? 0.046 : 0.032);
     if (upperBody) {
       // Subtle forward lean proportional to velocity when trotting/running (+X tilts +Y forward along +Z)
-      upperBody.rotation.x = avatar.userData.leanSpeed * 0.16;
+      upperBody.rotation.x = avatar.userData.leanSpeed * (isSprinting ? 0.20 : 0.16);
+      upperBody.rotation.y = sinL * (isSprinting ? 0.095 : 0.052);
+      upperBody.scale.y = THREE.MathUtils.lerp(upperBody.scale.y, 1, settleAlpha);
+    }
+    if (headGroup) {
+      headGroup.rotation.x = THREE.MathUtils.lerp(
+        headGroup.rotation.x,
+        -avatar.userData.leanSpeed * 0.08,
+        settleAlpha
+      );
+      headGroup.rotation.y = THREE.MathUtils.lerp(headGroup.rotation.y, 0, settleAlpha);
     }
   } else {
-    const settleAlpha = 1 - Math.exp(-13.0 * safeDt);
-    legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, 0, settleAlpha);
-    legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, 0, settleAlpha);
-    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, 0, settleAlpha);
-    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, 0, settleAlpha);
-    body.position.y = Math.sin(elapsed * 2.4) * 0.025;
+    // Alive Idle: subtle breathing in torso, shoulders, elbows, and relaxed knees
+    const idleAlpha = 1 - Math.exp(-13.0 * safeDt);
+    const breath = Math.sin(elapsed * 2.2);
+
+    body.position.z = THREE.MathUtils.lerp(body.position.z, 0, idleAlpha);
+    body.position.y = THREE.MathUtils.lerp(body.position.y, breath * 0.015, idleAlpha);
+
+    legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, 0, idleAlpha);
+    legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, 0, idleAlpha);
+    legL.rotation.z = THREE.MathUtils.lerp(legL.rotation.z, 0, idleAlpha);
+    legR.rotation.z = THREE.MathUtils.lerp(legR.rotation.z, 0, idleAlpha);
+    if (kneeL) kneeL.rotation.x = THREE.MathUtils.lerp(kneeL.rotation.x, 0.04, idleAlpha);
+    if (kneeR) kneeR.rotation.x = THREE.MathUtils.lerp(kneeR.rotation.x, 0.04, idleAlpha);
+
+    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, 0, idleAlpha);
+    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, 0, idleAlpha);
+    armL.rotation.z = THREE.MathUtils.lerp(armL.rotation.z, -0.075 - breath * 0.022, idleAlpha);
+    armR.rotation.z = THREE.MathUtils.lerp(armR.rotation.z, 0.075 + breath * 0.022, idleAlpha);
+    if (elbowL) elbowL.rotation.x = THREE.MathUtils.lerp(elbowL.rotation.x, -0.14 - breath * 0.03, idleAlpha);
+    if (elbowR) elbowR.rotation.x = THREE.MathUtils.lerp(elbowR.rotation.x, -0.14 - breath * 0.03, idleAlpha);
+
     if (upperBody) {
-      upperBody.rotation.x = avatar.userData.leanSpeed * 0.16;
+      upperBody.rotation.x = avatar.userData.leanSpeed * 0.16 + breath * 0.014;
+      upperBody.rotation.y = THREE.MathUtils.lerp(upperBody.rotation.y, 0, idleAlpha);
+      upperBody.scale.y = 1 + breath * 0.014;
+    }
+    if (headGroup) {
+      headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, -breath * 0.012, idleAlpha);
+      headGroup.rotation.y = THREE.MathUtils.lerp(
+        headGroup.rotation.y,
+        Math.sin(elapsed * 0.85) * 0.045,
+        idleAlpha
+      );
     }
   }
 
@@ -762,8 +1422,11 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
 
 // Click-to-move destination indicator
 export function createDestRing(scene = null) {
+  const destRingGeo = getSharedGeometry("dest_ring", () => {
+    return new THREE.RingGeometry(0.055, 0.105, 24);
+  });
   const destRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.055, 0.105, 24),
+    destRingGeo,
     new THREE.MeshBasicMaterial({
       color: 0x34d399,
       side: THREE.DoubleSide,

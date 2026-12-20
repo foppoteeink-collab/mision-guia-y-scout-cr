@@ -18,7 +18,9 @@ import {
 } from "../src/controls/pathGuide.js";
 import {
   animateScoutAvatar,
+  applyGroupScarfColorsToAllAvatars,
   createScoutAvatar,
+  updateAvatarScarf,
 } from "../src/world/avatarFactory.js";
 
 test("Player speed hierarchy (walk 0.38 < sprint 0.65 < bike 0.98) and Scout Bike physics use progressive acceleration, braking and turning", () => {
@@ -205,4 +207,136 @@ test("createPathGuide uses a reusable InstancedMesh pool, hides passed chevrons,
   guide.dispose();
   assert.equal(scene.children.includes(guide.chevronMesh), false);
   assert.equal(scene.children.includes(guide.pulseRing), false);
+});
+
+test("Articulated stylized avatar exposes 2-segment knee/elbow joints, keeps +Z front, shares geometries, and preserves scarf updates", () => {
+  const scoutA = createScoutAvatar(0x22c55e, true, {
+    avatarType: "scout",
+    avatarCustom: {
+      uniformStyle: "expedicion",
+      headgear: "gorra",
+      accessory: "bordon",
+      packColor: "oliva",
+      showSash: true,
+    },
+    badgeCount: 4,
+  });
+  const scoutB = createScoutAvatar(0x38bdf8, false, {
+    avatarType: "scout",
+    avatarCustom: {
+      uniformStyle: "rama",
+      headgear: "default",
+      accessory: "linterna",
+      packColor: "azul",
+      showSash: false,
+    },
+  });
+  const guia = createScoutAvatar(0xf97316, false, {
+    avatarType: "guia",
+    role: "dirigente",
+    avatarCustom: {
+      uniformStyle: "rama",
+      headgear: "default",
+      accessory: "cantimplora",
+      packColor: "azul",
+      showSash: true,
+    },
+    badgeCount: 2,
+  });
+
+  const ud = scoutA.userData;
+  // 2-segment hierarchy: hip -> knee -> foot & shoulder -> elbow -> hand
+  assert.equal(ud.kneeL.parent, ud.legL);
+  assert.equal(ud.kneeR.parent, ud.legR);
+  assert.equal(ud.footL.parent, ud.kneeL);
+  assert.equal(ud.footR.parent, ud.kneeR);
+  assert.equal(ud.elbowL.parent, ud.armL);
+  assert.equal(ud.elbowR.parent, ud.armR);
+  assert.equal(ud.handL.parent, ud.elbowL);
+  assert.equal(ud.handR.parent, ud.elbowR);
+  assert.equal(ud.headGroup.parent, ud.upperBody);
+
+  // Hand-held accessories attach to handR (forearm/hand pivot)
+  assert.ok(ud.handR.children.length > 1, "bordon staff should attach to handR");
+  assert.ok(scoutB.userData.handR.children.length > 1, "linterna should attach to handR");
+
+  // Front axis strictly +Z
+  assert.ok(ud.scarf.position.z > 0, "scarf must face +Z");
+  assert.ok(ud.scarfBorder.position.z > 0, "scarf border must face +Z");
+  assert.ok(guia.userData.scarf.position.z > 0, "guia scarf must face +Z");
+
+  // Shared module-level geometry cache: two scout avatars reuse exact BufferGeometry references
+  assert.equal(scoutA.userData.torso.geometry, scoutB.userData.torso.geometry, "torso geometry must be shared");
+  assert.equal(
+    scoutA.userData.legL.children[0].geometry,
+    scoutB.userData.legL.children[0].geometry,
+    "thigh geometry must be shared"
+  );
+  assert.equal(
+    scoutA.userData.kneeL.children[0].geometry,
+    guia.userData.kneeL.children[0].geometry,
+    "shin geometry must be shared across scout and guia"
+  );
+  assert.equal(
+    scoutA.userData.elbowL.children[0].geometry,
+    guia.userData.elbowL.children[0].geometry,
+    "forearm geometry must be shared across scout and guia"
+  );
+
+  // Dynamic group neckerchief updates remain 100% compatible
+  updateAvatarScarf(scoutA, "#dc2626", "#facc15");
+  assert.equal(scoutA.userData.scarf.material.color.getHexString(), "dc2626");
+  assert.equal(scoutA.userData.scarfBorder.material.color.getHexString(), "facc15");
+
+  applyGroupScarfColorsToAllAvatars({
+    state: { groupConfig: { scarfPrimary: "#2563eb", scarfBorder: "#ffffff" } },
+    playerAvatarMesh: scoutA,
+    peerActors: [{ mesh: scoutB }],
+    remotePlayers: [{ mesh: guia }],
+  });
+  assert.equal(scoutA.userData.scarf.material.color.getHexString(), "2563eb");
+  assert.equal(scoutB.userData.scarfBorder.material.color.getHexString(), "ffffff");
+  assert.equal(guia.userData.scarf.material.color.getHexString(), "2563eb");
+});
+
+test("Articulated avatar bends knees/elbows while running, breathes in idle, and grips handlebars with synchronized pedaling in bike mode", () => {
+  const avatar = createScoutAvatar(0x22c55e, true, { avatarType: "scout" });
+  const { riderRig, body, upperBody, legL, legR, kneeL, kneeR, armL, armR, elbowL, elbowR } =
+    avatar.userData;
+
+  // Running stride activates knee flexion (>0) and elbow flexion (<0)
+  for (let i = 0; i < 6; i++) {
+    animateScoutAvatar(avatar, true, true, 0.04, 0.5 + i * 0.04);
+  }
+  assert.ok(kneeL.rotation.x > 0.1 || kneeR.rotation.x > 0.1, "running must flex knees");
+  assert.ok(elbowL.rotation.x < -0.3 && elbowR.rotation.x < -0.3, "running must flex elbows");
+  assert.ok(upperBody.rotation.x > 0.05, "running must lean torso forward");
+
+  // Idle breathing keeps torso/arms alive without freezing
+  animateScoutAvatar(avatar, false, false, 0.04, 0.2);
+  const breathScaleA = upperBody.scale.y;
+  animateScoutAvatar(avatar, false, false, 0.04, 1.4);
+  const breathScaleB = upperBody.scale.y;
+  assert.notEqual(breathScaleA, breathScaleB, "idle breathing should subtly modulate torso scale");
+
+  // Bike mode: forward torso lean, arms reaching handlebars with bent elbows, knees synchronized to pedaling
+  avatar.userData.bikeActive = true;
+  avatar.userData.bikeSpeed = BIKE_SPEED;
+  for (let i = 0; i < 10; i++) {
+    animateScoutAvatar(avatar, true, false, 0.05, 2.0 + i * 0.05);
+  }
+  const kneeLPhaseA = kneeL.rotation.x;
+  const legLPhaseA = legL.rotation.x;
+  assert.ok(upperBody.rotation.x > 0.2, "cyclist torso must lean forward toward handlebars");
+  assert.ok(armL.rotation.x < -0.6 && armR.rotation.x < -0.6, "arms must extend forward to handlebars");
+  assert.ok(elbowL.rotation.x < -0.15 && elbowR.rotation.x < -0.15, "elbows must flex on handlebars");
+  assert.ok(kneeL.rotation.x > 0.2 && kneeR.rotation.x > 0.2, "knees must flex during pedaling");
+  assert.equal(body.parent, riderRig, "riderRig hierarchy must remain intact");
+
+  // Advance pedal phase and confirm synchronized knee/hip cycle changes
+  for (let i = 0; i < 6; i++) {
+    animateScoutAvatar(avatar, true, false, 0.05, 2.5 + i * 0.05);
+  }
+  assert.notEqual(kneeL.rotation.x, kneeLPhaseA, "knee flexion must animate with pedal phase");
+  assert.notEqual(legL.rotation.x, legLPhaseA, "hip angle must animate with pedal phase");
 });
