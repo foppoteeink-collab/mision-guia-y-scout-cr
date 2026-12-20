@@ -107,7 +107,7 @@ export function createSceneSetup({
   }
   const isSoftwareGl = probeSoft || detectSoftwareRenderer(renderer);
   renderer.setSize(width, height);
-  const maxPixelRatio = isCoarsePointer ? 0.8 : 2;
+  const maxPixelRatio = isCoarsePointer ? 1.0 : 2;
   renderer.setPixelRatio(
     isSoftwareGl ? 0.7 : Math.min(window.devicePixelRatio || 1, maxPixelRatio)
   );
@@ -147,9 +147,16 @@ export function createSceneSetup({
   const hemiLight = new THREE.HemisphereLight(
     dayPreset.hemiSkyHex,
     dayPreset.hemiGroundHex,
-    dayPreset.hemiIntensity
+    isCoarsePointer ? dayPreset.hemiIntensity * 2.0 : dayPreset.hemiIntensity
   );
   scene.add(hemiLight);
+
+  // Compensate for disabled RoomEnvironment IBL on mobile without affecting desktop lighting
+  let ambientLight = null;
+  if (isCoarsePointer) {
+    ambientLight = new THREE.AmbientLight(0xeef6ff, 0.22);
+    scene.add(ambientLight);
+  }
 
   const sunLight = new THREE.DirectionalLight(dayPreset.sunHex, dayPreset.sunIntensity);
   sunLight.position.set(...dayPreset.sunPosition);
@@ -178,6 +185,7 @@ export function createSceneSetup({
     camera,
     renderer,
     hemiLight,
+    ambientLight,
     sunLight,
     cameraState,
     camTarget: cameraState.target,

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
 import { createSeededRng } from "./geometry.js";
+import { isCoarsePointerDevice } from "./sceneSetup.js";
 
 // =========================================================================
 // HORIZONTE DEL VALLE CENTRAL + COLCHÓN DE NUBES 3D + FRONTERA DE PATRULLA
@@ -1091,12 +1092,15 @@ export function createValleCentralHorizon({
   // 5) CLEAN DISTANT HORIZON MIST + HIGH BARVA SUMMIT CLOUDS
   //    (ZERO translucent white blobs over perimeter houses!)
   // =========================================================================
+  const isCoarsePointer = isCoarsePointerDevice();
   const mistMaterials = [];
   const mistSize = mapRadius * 13.8;
-  const mistConfigs = [
-    { y: 2.55, opacity: 0.24, scale: 8.6, drift: new THREE.Vector2(0.011, 0.006) },
-    { y: 3.55, opacity: 0.18, scale: 5.8, drift: new THREE.Vector2(-0.008, 0.010) },
-  ];
+  const mistConfigs = isCoarsePointer
+    ? [{ y: 2.85, opacity: 0.28, scale: 7.4, drift: new THREE.Vector2(0.010, 0.007) }]
+    : [
+        { y: 2.55, opacity: 0.24, scale: 8.6, drift: new THREE.Vector2(0.011, 0.006) },
+        { y: 3.55, opacity: 0.18, scale: 5.8, drift: new THREE.Vector2(-0.008, 0.010) },
+      ];
 
   mistConfigs.forEach((cfg, idx) => {
     const mat = new THREE.ShaderMaterial({
@@ -1443,12 +1447,16 @@ export function createValleCentralHorizon({
   // =========================================================================
   function setTimeOfDay(mode) {
     if (mode === "dusk") {
-      mistMaterials[0].uniforms.uColorLight.value.setHex(0xe89b74);
-      mistMaterials[0].uniforms.uColorShade.value.setHex(0x9b5a63);
-      mistMaterials[0].uniforms.uOpacity.value = 0.24;
-      mistMaterials[1].uniforms.uColorLight.value.setHex(0xde8c6a);
-      mistMaterials[1].uniforms.uColorShade.value.setHex(0x7d4c5c);
-      mistMaterials[1].uniforms.uOpacity.value = 0.18;
+      if (mistMaterials[0]) {
+        mistMaterials[0].uniforms.uColorLight.value.setHex(0xe89b74);
+        mistMaterials[0].uniforms.uColorShade.value.setHex(0x9b5a63);
+        mistMaterials[0].uniforms.uOpacity.value = isCoarsePointer ? 0.28 : 0.24;
+      }
+      if (mistMaterials[1]) {
+        mistMaterials[1].uniforms.uColorLight.value.setHex(0xde8c6a);
+        mistMaterials[1].uniforms.uColorShade.value.setHex(0x7d4c5c);
+        mistMaterials[1].uniforms.uOpacity.value = 0.18;
+      }
 
       vCloudMat.color.setHex(0xeba985);
       vCloudMat.emissive.setHex(0x8d4743);
@@ -1477,12 +1485,16 @@ export function createValleCentralHorizon({
       cruzHalo.visible = true;
       cruzHaloMat.opacity = 0.45;
     } else if (mode === "night") {
-      mistMaterials[0].uniforms.uColorLight.value.setHex(0x162645);
-      mistMaterials[0].uniforms.uColorShade.value.setHex(0x0a1326);
-      mistMaterials[0].uniforms.uOpacity.value = 0.22;
-      mistMaterials[1].uniforms.uColorLight.value.setHex(0x111f38);
-      mistMaterials[1].uniforms.uColorShade.value.setHex(0x070e1f);
-      mistMaterials[1].uniforms.uOpacity.value = 0.16;
+      if (mistMaterials[0]) {
+        mistMaterials[0].uniforms.uColorLight.value.setHex(0x162645);
+        mistMaterials[0].uniforms.uColorShade.value.setHex(0x0a1326);
+        mistMaterials[0].uniforms.uOpacity.value = isCoarsePointer ? 0.26 : 0.22;
+      }
+      if (mistMaterials[1]) {
+        mistMaterials[1].uniforms.uColorLight.value.setHex(0x111f38);
+        mistMaterials[1].uniforms.uColorShade.value.setHex(0x070e1f);
+        mistMaterials[1].uniforms.uOpacity.value = 0.16;
+      }
 
       vCloudMat.color.setHex(0x263a5c);
       vCloudMat.emissive.setHex(0x101c36);
@@ -1511,12 +1523,16 @@ export function createValleCentralHorizon({
       cruzHalo.visible = true;
       cruzHaloMat.opacity = 0.72;
     } else {
-      mistMaterials[0].uniforms.uColorLight.value.setHex(0xe9f3fa);
-      mistMaterials[0].uniforms.uColorShade.value.setHex(0xb8d4e8);
-      mistMaterials[0].uniforms.uOpacity.value = 0.22;
-      mistMaterials[1].uniforms.uColorLight.value.setHex(0xe2eff8);
-      mistMaterials[1].uniforms.uColorShade.value.setHex(0xaccce0);
-      mistMaterials[1].uniforms.uOpacity.value = 0.16;
+      if (mistMaterials[0]) {
+        mistMaterials[0].uniforms.uColorLight.value.setHex(0xe9f3fa);
+        mistMaterials[0].uniforms.uColorShade.value.setHex(0xb8d4e8);
+        mistMaterials[0].uniforms.uOpacity.value = isCoarsePointer ? 0.26 : 0.22;
+      }
+      if (mistMaterials[1]) {
+        mistMaterials[1].uniforms.uColorLight.value.setHex(0xe2eff8);
+        mistMaterials[1].uniforms.uColorShade.value.setHex(0xaccce0);
+        mistMaterials[1].uniforms.uOpacity.value = 0.16;
+      }
 
       vCloudMat.color.setHex(0xf4f8fc);
       vCloudMat.emissive.setHex(0xc2daea);

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isCoarsePointerDevice } from "./sceneSetup.js";
 
 // --- 3D VOLUMETRIC MOUNTAIN-CLOUD FOG OF WAR (PUFFLESS & SMOOTH DISSIPATION) ---
 export const FOG_RES = 256;
@@ -75,6 +76,78 @@ export const volumetricFogFragmentShader = `
     float billow = smoothstep(0.16, 0.86, cloudDensity);
 
     // Soft wispy dissipation along clearing borders instead of a sharp geometric ring
+    float wispEdge = (cloudDensity - 0.5) * 0.28 * (1.0 - smoothstep(0.55, 0.95, maskAlpha));
+    float softMask = smoothstep(0.02, 0.92, clamp(maskAlpha + wispEdge, 0.0, 1.0));
+
+    // Sunlit mountain cloud tops over cool atmospheric mist depth
+    vec3 shadowMist = vec3(0.82, 0.89, 0.95);
+    vec3 sunlitWhite = vec3(0.99, 0.996, 1.0);
+    vec3 col = mix(shadowMist, sunlitWhite, billow);
+
+    float finalAlpha = softMask * circleFade * uOpacity * (0.74 + 0.26 * billow);
+    gl_FragColor = vec4(col, clamp(finalAlpha, 0.0, 0.94));
+  }
+`;
+
+export const volumetricFogFragmentShaderMobile = `
+  uniform sampler2D uFogMask;
+  uniform float uTime;
+  uniform vec2 uDrift;
+  uniform float uOpacity;
+  uniform float uNoiseScale;
+  uniform float uEdgeExpand;
+  varying vec2 vUv;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.64;
+    for (int i = 0; i < 2; i++) {
+      v += a * noise(p);
+      p = p * 2.04 + vec2(1.7, 9.2);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    // 5-tap soft spatial filter for mobile GPUs
+    float r = 0.011 + uEdgeExpand;
+    float mCenter = texture2D(uFogMask, vUv).a;
+    float mRing =
+      texture2D(uFogMask, vUv + vec2(r, 0.0)).a +
+      texture2D(uFogMask, vUv + vec2(-r, 0.0)).a +
+      texture2D(uFogMask, vUv + vec2(0.0, r)).a +
+      texture2D(uFogMask, vUv + vec2(0.0, -r)).a;
+    float maskAlpha = mCenter * 0.36 + (mRing / 4.0) * 0.64;
+    if (maskAlpha < 0.012) discard;
+
+    // Circular soft edge around map perimeter
+    float edgeDist = length(vUv - 0.5) * 2.0;
+    float circleFade = 1.0 - smoothstep(0.84, 1.02, edgeDist);
+
+    // Lightweight 2-octave mountain cloud billows without double domain warp
+    vec2 cloudUv = vUv * uNoiseScale + uDrift * uTime;
+    float n1 = fbm(cloudUv);
+    float n2 = fbm(cloudUv * 1.85 - uDrift * uTime * 0.65);
+    float cloudDensity = n1 * 0.64 + n2 * 0.36;
+    float billow = smoothstep(0.16, 0.86, cloudDensity);
+
+    // Soft wispy dissipation along clearing borders
     float wispEdge = (cloudDensity - 0.5) * 0.28 * (1.0 - smoothstep(0.55, 0.95, maskAlpha));
     float softMask = smoothstep(0.02, 0.92, clamp(maskAlpha + wispEdge, 0.0, 1.0));
 
@@ -421,16 +494,25 @@ export function createFogOfWarSystem({
     fogTexture.magFilter = THREE.LinearFilter;
     resetFogCanvas();
 
-    // Five dense parallax mountain-cloud mist layers with staggered wide edge feathering (NO sphere puffs)
+    // Five dense parallax mountain-cloud mist layers on desktop; reduced to 2 lightweight layers on touch devices
+    const isCoarsePointer = isCoarsePointerDevice();
     const planeW = mapSize.x * 1.15;
     const planeD = mapSize.z * 1.15;
-    const layerConfigs = [
-      { y: 1.28, opacity: 0.78, scale: 9.8, drift: new THREE.Vector2(0.010, 0.006), edgeExpand: 0.0 },
-      { y: 1.46, opacity: 0.72, scale: 7.2, drift: new THREE.Vector2(-0.009, 0.009), edgeExpand: 0.004 },
-      { y: 1.64, opacity: 0.66, scale: 5.2, drift: new THREE.Vector2(0.007, -0.008), edgeExpand: 0.008 },
-      { y: 1.84, opacity: 0.56, scale: 3.8, drift: new THREE.Vector2(-0.006, -0.007), edgeExpand: 0.012 },
-      { y: 2.04, opacity: 0.42, scale: 2.7, drift: new THREE.Vector2(0.005, 0.005), edgeExpand: 0.016 },
-    ];
+    const layerConfigs = isCoarsePointer
+      ? [
+          { y: 1.36, opacity: 0.88, scale: 8.2, drift: new THREE.Vector2(0.010, 0.006), edgeExpand: 0.0 },
+          { y: 1.84, opacity: 0.72, scale: 4.4, drift: new THREE.Vector2(-0.007, -0.008), edgeExpand: 0.010 },
+        ]
+      : [
+          { y: 1.28, opacity: 0.78, scale: 9.8, drift: new THREE.Vector2(0.010, 0.006), edgeExpand: 0.0 },
+          { y: 1.46, opacity: 0.72, scale: 7.2, drift: new THREE.Vector2(-0.009, 0.009), edgeExpand: 0.004 },
+          { y: 1.64, opacity: 0.66, scale: 5.2, drift: new THREE.Vector2(0.007, -0.008), edgeExpand: 0.008 },
+          { y: 1.84, opacity: 0.56, scale: 3.8, drift: new THREE.Vector2(-0.006, -0.007), edgeExpand: 0.012 },
+          { y: 2.04, opacity: 0.42, scale: 2.7, drift: new THREE.Vector2(0.005, 0.005), edgeExpand: 0.016 },
+        ];
+    const fragmentShader = isCoarsePointer
+      ? volumetricFogFragmentShaderMobile
+      : volumetricFogFragmentShader;
 
     layerConfigs.forEach((cfg, idx) => {
       const mat = new THREE.ShaderMaterial({
@@ -443,7 +525,7 @@ export function createFogOfWarSystem({
           uEdgeExpand: { value: cfg.edgeExpand },
         },
         vertexShader: volumetricFogVertexShader,
-        fragmentShader: volumetricFogFragmentShader,
+        fragmentShader,
         transparent: true,
         depthWrite: false,
       });
