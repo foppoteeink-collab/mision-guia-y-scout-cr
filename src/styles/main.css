@@ -3967,7 +3967,7 @@ body.in-minigame-arena .virtual-joystick {
 .radar-orbital-stage {
   position: relative;
   width: 228px;
-  height: 234px;
+  height: 248px;
   pointer-events: none;
 }
 .minimap-widget.collapsed {
@@ -4194,19 +4194,19 @@ body.in-minigame-arena .virtual-joystick {
   top: 177px;
 }
 
-/* Bottom-Center Docked Bezel Plaque (Distance • Current Sector) */
+/* Bottom-Center Plaque cleanly below the orbital arcs (Distance • Current Sector) */
 .minimap-sector-pill {
   position: absolute;
   left: 50%;
-  top: 184px;
+  top: 220px;
   transform: translateX(-50%);
-  max-width: 176px;
+  max-width: 222px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   padding: 4px 12px;
-  border-radius: 6px 6px 14px 14px;
+  border-radius: 999px;
   background: linear-gradient(180deg, rgba(16, 22, 30, 0.94), rgba(10, 15, 22, 0.96));
   border: 1px solid rgba(148, 163, 184, 0.34);
   box-shadow:
@@ -4834,7 +4834,7 @@ body.in-minigame-arena .virtual-joystick {
   }
   .radar-orbital-stage {
     width: 184px;
-    height: 194px;
+    height: 208px;
   }
   .radar-bezel-shell {
     left: 30px;
@@ -4911,10 +4911,10 @@ body.in-minigame-arena .virtual-joystick {
     top: 146px;
   }
   .minimap-sector-pill {
-    max-width: 156px;
+    max-width: 180px;
     font-size: 8.5px;
     padding: 3px 9px;
-    top: 146px;
+    top: 184px;
     bottom: auto;
   }
   .minimap-distance-badge {
