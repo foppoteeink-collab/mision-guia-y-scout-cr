@@ -785,38 +785,65 @@
 
       <!-- Upper Arc: Day / Dusk / Night Ambiance Controls -->
       <div class="radar-arc radar-arc-top" role="group" aria-label="Hora del día">
-        <button type="button" class="radar-orb-btn radar-time-btn is-active" data-time-mode="day" aria-pressed="true" title="Ambiente: Día">☀️</button>
-        <button type="button" class="radar-orb-btn radar-time-btn" data-time-mode="dusk" aria-pressed="false" title="Ambiente: Tarde">🌅</button>
-        <button type="button" class="radar-orb-btn radar-time-btn" data-time-mode="night" aria-pressed="false" title="Ambiente: Noche">🌙</button>
+        <button type="button" class="radar-orb-btn radar-time-btn is-active" data-time-mode="day" aria-pressed="true" title="Ambiente: Día">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" class="radar-orb-btn radar-time-btn" data-time-mode="dusk" aria-pressed="false" title="Ambiente: Tarde">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17.5h16M6.5 14.5a5.5 5.5 0 0 1 11 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M12 5v2.5M6.2 8.2l1.6 1.6M17.8 8.2l-1.6 1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" class="radar-orb-btn radar-time-btn" data-time-mode="night" aria-pressed="false" title="Ambiente: Noche">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 14.2A6.8 6.8 0 0 1 9.8 5.5a6.9 6.9 0 1 0 8.7 8.7Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>
+        </button>
       </div>
 
       <!-- Circular Tactical Radar Bezel & Canvas -->
       <div class="radar-bezel-shell">
-        <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para abrir el mapa completo de El Bosque"></canvas>
+        <canvas id="minimap-canvas" class="minimap-canvas" title="Clic corto: mapa completo • Arrastra en PC: explorar cámara libre"></canvas>
       </div>
 
       <!-- Lower-Left Arc: Map Rotation & North Align -->
       <div class="radar-arc radar-arc-bl minimap-rot-controls" role="group" aria-label="Orientación del mapa">
-        <button type="button" id="rot-left-btn" class="radar-orb-btn" title="Girar mapa a la izquierda (Q)">⟲</button>
-        <button type="button" id="rot-north-btn" class="radar-orb-btn radar-orb-north" title="Alinear Norte arriba">N</button>
-        <button type="button" id="rot-right-btn" class="radar-orb-btn" title="Girar mapa a la derecha (E)">⟳</button>
+        <button type="button" id="rot-left-btn" class="radar-orb-btn" title="Girar mapa a la izquierda (Q)" aria-label="Girar mapa a la izquierda">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H5V3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 7.5A7.5 7.5 0 1 1 5 14.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <button type="button" id="rot-north-btn" class="radar-orb-btn radar-orb-north" title="Alinear Norte arriba" aria-label="Alinear Norte arriba">
+          <span class="orb-north-letter">N</span>
+          <svg class="orb-north-arrow" viewBox="0 0 12 10" aria-hidden="true"><path d="M6 1L10.5 9L6 7.2L1.5 9Z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" id="rot-right-btn" class="radar-orb-btn" title="Girar mapa a la derecha (E)" aria-label="Girar mapa a la derecha">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7h4V3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 7.5A7.5 7.5 0 1 0 19 14.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
       </div>
 
-      <!-- Lower-Right Arc: Camera View Modes (Scout / Sat / Vert) -->
+      <!-- Lower-Right Arc: Camera View Modes (Vert / Sat / Scout) -->
       <div class="radar-arc radar-arc-br" role="group" aria-label="Modos de vista">
-        <button type="button" class="radar-orb-btn radar-view-btn" data-view-mode="scout_cam" aria-pressed="false" title="Vista Scout 3ª persona (V)">Scout</button>
-        <button type="button" class="radar-orb-btn radar-view-btn" data-view-mode="satellite" aria-pressed="false" title="Vista Satelital 90° (M)">Sat</button>
-        <button type="button" class="radar-orb-btn radar-view-btn is-active" data-view-mode="strategy" aria-pressed="true" title="Vista Vertical / Estratégica 3D">Vert</button>
+        <button type="button" class="radar-orb-btn radar-view-btn is-active" data-view-mode="strategy" aria-pressed="true" title="Vista Vertical / Estratégica 3D">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="6" width="10" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 7v10M20 7v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Vert</span>
+        </button>
+        <button type="button" class="radar-orb-btn radar-view-btn" data-view-mode="satellite" aria-pressed="false" title="Vista Satelital 90° (M)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 7l4 4-3 3-4-4 3-3ZM7 13l-2.5 2.5 4 4L11 17M16.5 4.5l3 3-2 2-3-3 2-2ZM5 19l-1 1M12 17a5 5 0 0 0 5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Sat</span>
+        </button>
+        <button type="button" class="radar-orb-btn radar-view-btn" data-view-mode="scout_cam" aria-pressed="false" title="Vista Scout 3ª persona (V)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.7" fill="currentColor"/></svg>
+          <span>Scout</span>
+        </button>
       </div>
 
-      <!-- Bottom-Center Capsule: Distance + Current Sector -->
+      <!-- Bottom-Center Docked Plaque: Distance + Current Sector -->
       <div id="minimap-sector-pill" class="minimap-sector-pill" aria-live="polite" title="Distancia al objetivo y sector actual">
         <span id="minimap-distance-badge" class="minimap-distance-badge hidden" title="Distancia horizontal al objetivo"></span>
-        <span class="minimap-sector-dot" aria-hidden="true"></span>
+        <span class="minimap-sector-sep" aria-hidden="true">•</span>
         <span id="minimap-sector-name">Parque El Bosque</span>
       </div>
     </div>
   </div>
+
+  <!-- Floating Return-to-Player Pill (visible only while free camera is decoupled from avatar) -->
+  <button type="button" id="free-cam-return-btn" class="free-cam-return-btn hidden" title="Volver la cámara a tu avatar (Esc o Espacio)">
+    📍 Volver a mí
+  </button>
 
   <!-- Full Map Modal (Opened by Clicking/Tapping the Circular Radar) -->
   <div id="fullmap-modal" class="modal-backdrop fullmap-modal hidden" role="dialog" aria-modal="true" aria-labelledby="fullmap-modal-title">
@@ -824,7 +851,7 @@
       <div class="fullmap-head">
         <div>
           <h3 id="fullmap-modal-title">🗺️ Mapa completo de El Bosque</h3>
-          <small>Toca o haz clic en cualquier punto para caminar hasta allí</small>
+          <small id="fullmap-mode-hint">Toca o haz clic para caminar • Arrastra en PC para mover cámara</small>
         </div>
         <div class="fullmap-head-actions">
           <div class="fullmap-theme-toggle" role="group" aria-label="Tema del mapa">
@@ -834,6 +861,13 @@
           <span id="fullmap-distance-badge" class="fullmap-distance-badge hidden" title="Distancia horizontal al objetivo"></span>
           <button type="button" id="fullmap-close-btn" class="btn-mini fullmap-close-btn" title="Cerrar mapa completo (Esc)" aria-label="Cerrar mapa completo">✕</button>
         </div>
+      </div>
+      <div class="fullmap-toolbar">
+        <div class="fullmap-mode-toggle" role="group" aria-label="Modo de interacción del mapa">
+          <button type="button" class="fullmap-mode-btn active" data-map-interaction="walk" aria-pressed="true" title="Clic/toque para caminar hasta el punto">🚶 Ir aquí</button>
+          <button type="button" class="fullmap-mode-btn" data-map-interaction="camera" aria-pressed="false" title="Toca o arrastra para explorar el mapa con la cámara libre sin mover tu avatar">🎥 Mover cámara</button>
+        </div>
+        <button type="button" id="fullmap-return-btn" class="fullmap-return-btn hidden" title="Regresar la cámara a tu avatar">📍 Volver a mí</button>
       </div>
       <div class="fullmap-canvas-wrap">
         <canvas id="fullmap-canvas" class="fullmap-canvas" title="Haz clic o toca para caminar hasta ese punto"></canvas>

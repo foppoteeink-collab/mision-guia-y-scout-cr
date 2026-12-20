@@ -21,6 +21,7 @@ import {
   BASE_MAP_PALETTES,
   resolveMapTheme,
   computeStreetGpsRoute,
+  radarDragDeltaToWorldDelta,
   worldToMinimapPixel,
   minimapPixelToWorld,
   resolveMinimapRenderConfig,
@@ -314,4 +315,24 @@ test("computeStreetGpsRoute prefers real road cells around obstacles and connect
   // Midpoint should detour north (z < -4) along the road rather than cutting through z = 0 obstacle
   const minZ = Math.min(...route.map((p) => p.z));
   assert.ok(minZ < -4, `Expected street detour north (z < -4), got minZ=${minZ}`);
+});
+
+test("radarDragDeltaToWorldDelta converts screen drag deltas to yaw-aligned world camera pan deltas", () => {
+  // North-up (radarYaw = 0): dragging right (+76px = half radar) pans camera West (-12 world units)
+  const d0 = radarDragDeltaToWorldDelta(76, 0, {
+    radarYaw: 0,
+    radarRadius: 12,
+    size: 152,
+  });
+  assert.ok(Math.abs(d0.dx - -12) < 1e-6);
+  assert.ok(Math.abs(d0.dz - 0) < 1e-6);
+
+  // Rotated 90° CW (radarYaw = PI/2): dragging right (+76px) pans camera North/South along rotated axis
+  const d90 = radarDragDeltaToWorldDelta(76, 0, {
+    radarYaw: Math.PI / 2,
+    radarRadius: 12,
+    size: 152,
+  });
+  assert.ok(Math.abs(d90.dx - 0) < 1e-6);
+  assert.ok(Math.abs(d90.dz - 12) < 1e-6);
 });

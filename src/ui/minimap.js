@@ -382,6 +382,26 @@ export function minimapPixelToWorld(px, py, { mapCenter, mapRadius, size }) {
 }
 
 /**
+ * Pure helper converting a radar canvas pointer drag delta (dxPx, dyPx) into world-space
+ * free-camera pan delta (dx, dz), aligned with radarYaw for natural grab-and-drag panning.
+ */
+export function radarDragDeltaToWorldDelta(
+  dxPx,
+  dyPx,
+  { radarYaw = 0, radarRadius = RADAR_LOCAL_RADIUS, size = 152 } = {}
+) {
+  const scale = (Math.max(1, size) * 0.5) / Math.max(1, radarRadius);
+  const drx = -dxPx / scale;
+  const dry = -dyPx / scale;
+  const cosA = Math.cos(radarYaw);
+  const sinA = Math.sin(radarYaw);
+  return {
+    dx: drx * cosA + dry * sinA,
+    dz: -drx * sinA + dry * cosA,
+  };
+}
+
+/**
  * Pure coordinate transform from world (wx, wz) to player-centered, camera-aligned
  * local radar canvas pixels with optional circular magnetic edge clamping.
  *
@@ -725,15 +745,19 @@ function drawGpsPolyline(
 
   // Outer high-contrast dark casing
   targetCtx.strokeStyle = casingColor;
-  targetCtx.lineWidth = width * 2.0;
+  targetCtx.lineWidth = width * 2.05;
   tracePath();
   targetCtx.stroke();
 
-  // Vibrant GPS core (double orange/gold glow)
+  // Vibrant GPS core with soft warm bloom
+  targetCtx.save();
+  targetCtx.shadowColor = coreColor;
+  targetCtx.shadowBlur = Math.max(4, width * 2.2);
   targetCtx.strokeStyle = coreColor;
   targetCtx.lineWidth = width;
   tracePath();
   targetCtx.stroke();
+  targetCtx.restore();
 
   // Animated directional flow pulses moving toward target
   targetCtx.strokeStyle = flowColor;
@@ -1105,24 +1129,32 @@ function drawMissionBlip(targetCtx, pt, { scale, elapsed }) {
   targetCtx.restore();
 }
 
-function drawPlayerBlip(targetCtx, pt, { rotation, scale }) {
+function drawPlayerBlip(targetCtx, pt, { rotation, scale, theme = DEFAULT_MAP_THEME }) {
   targetCtx.save();
   targetCtx.translate(pt.x, pt.y);
   targetCtx.rotate(rotation);
   targetCtx.scale(scale, scale);
 
-  targetCtx.shadowColor = "rgba(0, 0, 0, 0.65)";
-  targetCtx.shadowBlur = 4.5;
-  targetCtx.shadowOffsetY = 1.2;
+  const isTactical = theme !== "classic";
+
+  targetCtx.shadowColor = isTactical ? "rgba(56, 189, 248, 0.52)" : "rgba(0, 0, 0, 0.65)";
+  targetCtx.shadowBlur = isTactical ? 6 : 4.5;
+  targetCtx.shadowOffsetY = 1.0;
 
   const grad = targetCtx.createLinearGradient(0, -5, 0, 7);
-  grad.addColorStop(0, "#ca8a04");
-  grad.addColorStop(0.5, "#facc15");
-  grad.addColorStop(1, "#fef9c3");
+  if (isTactical) {
+    grad.addColorStop(0, "#0284c7");
+    grad.addColorStop(0.55, "#38bdf8");
+    grad.addColorStop(1, "#e0f2fe");
+  } else {
+    grad.addColorStop(0, "#ca8a04");
+    grad.addColorStop(0.5, "#facc15");
+    grad.addColorStop(1, "#fef9c3");
+  }
 
   targetCtx.fillStyle = grad;
-  targetCtx.strokeStyle = "#1c1917";
-  targetCtx.lineWidth = 1.35;
+  targetCtx.strokeStyle = isTactical ? "#082f49" : "#1c1917";
+  targetCtx.lineWidth = 1.25;
   targetCtx.beginPath();
   targetCtx.moveTo(0, 6.8);
   targetCtx.lineTo(-4.7, -4.6);
@@ -1135,12 +1167,45 @@ function drawPlayerBlip(targetCtx, pt, { rotation, scale }) {
   targetCtx.stroke();
 
   // Crisp specular ridge along center spine
-  targetCtx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+  targetCtx.strokeStyle = "rgba(255, 255, 255, 0.78)";
   targetCtx.lineWidth = 0.9;
   targetCtx.lineCap = "round";
   targetCtx.beginPath();
   targetCtx.moveTo(0, 4.4);
   targetCtx.lineTo(0, -0.6);
+  targetCtx.stroke();
+
+  targetCtx.restore();
+}
+
+function drawCameraFocusReticle(targetCtx, pt, { elapsed }) {
+  const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.5);
+  const r = 8.5 + pulse * 1.4;
+  targetCtx.save();
+  targetCtx.translate(pt.x, pt.y);
+
+  // Subtle cyan camera viewfinder frame
+  targetCtx.strokeStyle = "rgba(56, 189, 248, 0.92)";
+  targetCtx.lineWidth = 1.6;
+  targetCtx.shadowColor = "rgba(56, 189, 248, 0.65)";
+  targetCtx.shadowBlur = 6;
+  targetCtx.beginPath();
+  targetCtx.arc(0, 0, r, 0, Math.PI * 2);
+  targetCtx.stroke();
+
+  targetCtx.shadowColor = "transparent";
+  targetCtx.strokeStyle = "#e0f2fe";
+  targetCtx.lineWidth = 1.1;
+  const arm = 4.2;
+  targetCtx.beginPath();
+  targetCtx.moveTo(-r - arm, 0);
+  targetCtx.lineTo(-r + 2.5, 0);
+  targetCtx.moveTo(r - 2.5, 0);
+  targetCtx.lineTo(r + arm, 0);
+  targetCtx.moveTo(0, -r - arm);
+  targetCtx.lineTo(0, -r + 2.5);
+  targetCtx.moveTo(0, r - 2.5);
+  targetCtx.lineTo(0, r + arm);
   targetCtx.stroke();
 
   targetCtx.restore();
@@ -1173,6 +1238,11 @@ export function createTactileMinimapController({
   getActivePings,
   getActiveMission,
   onTapWorld,
+  onPanCameraToWorld,
+  onPanCameraByDelta,
+  getCameraFocusPos,
+  isCameraFollowingPlayer,
+  onReturnToPlayer,
   radarRadius = RADAR_LOCAL_RADIUS,
   rotateWithCamera = true,
 }) {
@@ -1233,6 +1303,12 @@ export function createTactileMinimapController({
   const resolvedFullDistanceBadgeEl =
     fullMapDistanceBadgeEl ||
     (fullMapModalEl ? fullMapModalEl.querySelector("#fullmap-distance-badge") : null);
+  const fullMapModeHintEl = fullMapModalEl
+    ? fullMapModalEl.querySelector("#fullmap-mode-hint")
+    : null;
+  const fullMapReturnBtnEl = fullMapModalEl
+    ? fullMapModalEl.querySelector("#fullmap-return-btn")
+    : null;
 
   let baseCanvas = null;
   let collapsed = false;
@@ -1244,6 +1320,7 @@ export function createTactileMinimapController({
   let sprintGlow = 0;
   let layerFilters = { ...DEFAULT_LAYER_FILTERS };
   let mapTheme = DEFAULT_MAP_THEME;
+  let interactionMode = "walk"; // "walk" ("Ir aquí") | "camera" ("Mover cámara")
   let lastSectorText = "";
   let lastDistanceKey = "";
 
@@ -1323,6 +1400,31 @@ export function createTactileMinimapController({
     }
   }
 
+  function syncInteractionModeUI() {
+    if (fullMapCanvasEl) {
+      fullMapCanvasEl.classList.toggle("mode-camera", interactionMode === "camera");
+    }
+    if (fullMapModeHintEl) {
+      fullMapModeHintEl.textContent =
+        interactionMode === "camera"
+          ? "Toca o arrastra en el mapa para mover la cámara libre sin mover tu avatar"
+          : "Toca o haz clic para caminar • Arrastra en PC para mover cámara";
+    }
+    if (fullMapModalEl) {
+      fullMapModalEl.querySelectorAll("[data-map-interaction]").forEach((btn) => {
+        const active = btn.getAttribute("data-map-interaction") === interactionMode;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+    }
+  }
+
+  function syncReturnButtonUI() {
+    if (!fullMapReturnBtnEl || typeof isCameraFollowingPlayer !== "function") return;
+    const isFree = !isCameraFollowingPlayer();
+    fullMapReturnBtnEl.classList.toggle("hidden", !isFree);
+  }
+
   if (fullMapModalEl) {
     const filterBtns = fullMapModalEl.querySelectorAll("[data-map-layer]");
     filterBtns.forEach((btn) => {
@@ -1343,8 +1445,29 @@ export function createTactileMinimapController({
         setMapTheme(next);
       });
     });
+    const modeBtns = fullMapModalEl.querySelectorAll("[data-map-interaction]");
+    modeBtns.forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const next = btn.getAttribute("data-map-interaction");
+        interactionMode = next === "camera" ? "camera" : "walk";
+        syncInteractionModeUI();
+      });
+    });
+    if (fullMapReturnBtnEl) {
+      fullMapReturnBtnEl.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (typeof onReturnToPlayer === "function") {
+          onReturnToPlayer();
+        }
+        syncReturnButtonUI();
+        redrawNow();
+      });
+    }
     syncLayerFilterUI();
     syncThemeUI();
+    syncInteractionModeUI();
+    syncReturnButtonUI();
   }
 
   function bakeBaseMap() {
@@ -1600,7 +1723,7 @@ export function createTactileMinimapController({
         resolvedDistanceBadgeEl.classList.remove("hidden");
         resolvedDistanceBadgeEl.classList.toggle("is-walk", mode === "walk");
         resolvedDistanceBadgeEl.classList.toggle("is-arrived", isArrived);
-        resolvedDistanceBadgeEl.textContent = `${icon} ${formatted}`;
+        resolvedDistanceBadgeEl.textContent = formatted;
       }
     }
 
@@ -1815,32 +1938,62 @@ export function createTactileMinimapController({
       drawMissionBlip(targetCtx, pt, { scale: s, elapsed });
     }
 
-    // 6. Local player directional arrow (golden chevron with depth & specular ridge)
+    // 6. Local player directional arrow (cyan in Tactical Dark, gold in Classic Scout)
     if (playerPt) {
       drawPlayerBlip(targetCtx, playerPt, {
         rotation: (isRadar ? radarYaw : 0) - playerYaw,
-        scale: isRadar ? 1.05 : 1.24,
+        scale: isRadar ? 1.08 : 1.24,
+        theme: mapTheme,
       });
+    }
+
+    // 7. Free-camera focus reticle on Full Map modal when camera is decoupled from avatar
+    if (
+      !isRadar &&
+      typeof isCameraFollowingPlayer === "function" &&
+      !isCameraFollowingPlayer() &&
+      typeof getCameraFocusPos === "function"
+    ) {
+      const camPos = getCameraFocusPos();
+      if (camPos && Number.isFinite(camPos.x) && Number.isFinite(camPos.z)) {
+        const camPt = projectPoint(camPos.x, camPos.z);
+        drawCameraFocusReticle(targetCtx, camPt, { elapsed });
+      }
     }
   }
 
   function drawCardinalBadge(targetCtx, { key, x, y, primary, isRadar }) {
-    const r = primary ? (isRadar ? 7.2 : 9.5) : isRadar ? 5.7 : 7.8;
     targetCtx.save();
-    targetCtx.fillStyle = primary ? "rgba(10, 26, 18, 0.94)" : "rgba(10, 26, 18, 0.8)";
+    if (isRadar) {
+      // Clean floating cardinal typography inside the precision compass ruler (no opaque pill)
+      targetCtx.font = primary
+        ? '800 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+        : '700 8.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      targetCtx.textAlign = "center";
+      targetCtx.textBaseline = "middle";
+      targetCtx.lineJoin = "round";
+      targetCtx.lineWidth = 2.6;
+      targetCtx.strokeStyle = "rgba(7, 11, 17, 0.92)";
+      targetCtx.strokeText(key, x, y + 0.3);
+      targetCtx.fillStyle = primary ? "#f5c76b" : "rgba(218, 228, 240, 0.92)";
+      targetCtx.fillText(key, x, y + 0.3);
+      targetCtx.restore();
+      return;
+    }
+
+    const r = primary ? 9.5 : 7.8;
+    targetCtx.fillStyle = primary ? "rgba(10, 18, 28, 0.94)" : "rgba(10, 18, 28, 0.82)";
     targetCtx.strokeStyle = primary
-      ? "rgba(250, 204, 21, 0.88)"
+      ? "rgba(245, 199, 107, 0.88)"
       : "rgba(148, 163, 184, 0.52)";
-    targetCtx.lineWidth = primary ? (isRadar ? 1.2 : 1.3) : 0.95;
+    targetCtx.lineWidth = primary ? 1.3 : 0.95;
     targetCtx.beginPath();
     targetCtx.arc(x, y, r, 0, Math.PI * 2);
     targetCtx.fill();
     targetCtx.stroke();
 
-    targetCtx.fillStyle = primary ? "#fef08a" : "rgba(226, 232, 240, 0.92)";
-    targetCtx.font = primary
-      ? `bold ${isRadar ? 9 : 11}px sans-serif`
-      : `600 ${isRadar ? 7.6 : 9.2}px sans-serif`;
+    targetCtx.fillStyle = primary ? "#f5c76b" : "rgba(226, 232, 240, 0.92)";
+    targetCtx.font = primary ? "bold 11px sans-serif" : "600 9.2px sans-serif";
     targetCtx.textAlign = "center";
     targetCtx.textBaseline = "middle";
     targetCtx.fillText(key, x, y + 0.4);
@@ -1936,37 +2089,40 @@ export function createTactileMinimapController({
   }
 
   function drawCompassBezel(targetCtx, { cx, cy, size, radarYaw = 0 }) {
-    const outerR = size * 0.5 - 1.5;
+    const outerR = size * 0.5 - 1.2;
     targetCtx.save();
 
     // Subtle metallic inner bezel hairline
-    targetCtx.strokeStyle = "rgba(148, 163, 184, 0.28)";
-    targetCtx.lineWidth = 1;
+    targetCtx.strokeStyle = "rgba(186, 200, 218, 0.26)";
+    targetCtx.lineWidth = 0.9;
     targetCtx.beginPath();
     targetCtx.arc(cx, cy, outerR, 0, Math.PI * 2);
     targetCtx.stroke();
 
-    // Graduated ticks every 15° (longer every 45°, highlighted at N/S/E/O)
-    for (let deg = 0; deg < 360; deg += 15) {
+    // Fine precision graduated compass ruler: micro ticks every 5°, medium every 15°, long every 45°/90°
+    for (let deg = 0; deg < 360; deg += 5) {
       const rad = -Math.PI / 2 + (deg * Math.PI) / 180 + radarYaw;
       const isCardinal = deg % 90 === 0;
       const isNorth = deg === 0;
       const isIntercardinal = !isCardinal && deg % 45 === 0;
+      const isMajor15 = !isCardinal && !isIntercardinal && deg % 15 === 0;
 
-      const tickLen = isCardinal ? 6.2 : isIntercardinal ? 4.8 : 2.8;
+      const tickLen = isCardinal ? 6.2 : isIntercardinal ? 4.8 : isMajor15 ? 3.8 : 2.1;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
       const r1 = outerR - 0.5;
       const r0 = r1 - tickLen;
 
       targetCtx.strokeStyle = isNorth
-        ? "rgba(250, 204, 21, 0.95)"
+        ? "rgba(245, 199, 107, 0.96)"
         : isCardinal
-        ? "rgba(226, 232, 240, 0.85)"
+        ? "rgba(226, 232, 240, 0.88)"
         : isIntercardinal
-        ? "rgba(203, 213, 225, 0.58)"
-        : "rgba(148, 163, 184, 0.34)";
-      targetCtx.lineWidth = isNorth ? 1.7 : isCardinal ? 1.4 : isIntercardinal ? 1.15 : 0.85;
+        ? "rgba(203, 213, 225, 0.65)"
+        : isMajor15
+        ? "rgba(148, 163, 184, 0.48)"
+        : "rgba(148, 163, 184, 0.28)";
+      targetCtx.lineWidth = isNorth ? 1.55 : isCardinal ? 1.3 : isIntercardinal ? 1.05 : isMajor15 ? 0.85 : 0.65;
       targetCtx.lineCap = "round";
 
       targetCtx.beginPath();
@@ -1985,6 +2141,7 @@ export function createTactileMinimapController({
     const pPos = snapshot.pPos || bounds.mapCenter || { x: 0, z: 0 };
     const radarYaw = rotateSync ? snapshot.cameraYaw : 0;
     const palette = BASE_MAP_PALETTES[mapTheme] || BASE_MAP_PALETTES.tactical;
+    const isTactical = mapTheme !== "classic";
 
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -2022,22 +2179,42 @@ export function createTactileMinimapController({
       ctx.restore();
     }
 
-    // Subtle concentric tactical range ring
-    ctx.strokeStyle = palette.rangeRing;
-    ctx.lineWidth = 1;
+    // Subtle tactical crosshair axes & twin concentric range rings (reference style)
+    ctx.save();
+    ctx.strokeStyle = isTactical ? "rgba(148, 163, 184, 0.14)" : "rgba(250, 204, 21, 0.1)";
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.arc(cx, cy, SIZE * 0.26, 0, Math.PI * 2);
+    ctx.moveTo(cx, 12);
+    ctx.lineTo(cx, SIZE - 12);
+    ctx.moveTo(12, cy);
+    ctx.lineTo(SIZE - 12, cy);
     ctx.stroke();
+
+    ctx.strokeStyle = isTactical ? "rgba(56, 189, 248, 0.18)" : palette.rangeRing;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(cx, cy, SIZE * 0.22, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, SIZE * 0.39, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
 
     // Subtle camera vision cone always centered on player
     // Points straight UP (-PI/2) when synced with camera; rotates with camera when north-up.
     const coneCenterAngle = -Math.PI / 2 + (radarYaw - snapshot.cameraYaw);
-    const coneHalfAngle = 0.46; // ~26 deg half-FOV
-    const coneRadius = SIZE * 0.42;
+    const coneHalfAngle = 0.44; // ~25 deg half-FOV
+    const coneRadius = SIZE * 0.36;
     const coneGrad = ctx.createRadialGradient(cx, cy, 3, cx, cy, coneRadius);
-    coneGrad.addColorStop(0, "rgba(250, 204, 21, 0.22)");
-    coneGrad.addColorStop(0.65, "rgba(250, 204, 21, 0.07)");
-    coneGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
+    if (isTactical) {
+      coneGrad.addColorStop(0, "rgba(56, 189, 248, 0.34)");
+      coneGrad.addColorStop(0.62, "rgba(56, 189, 248, 0.10)");
+      coneGrad.addColorStop(1, "rgba(56, 189, 248, 0)");
+    } else {
+      coneGrad.addColorStop(0, "rgba(250, 204, 21, 0.24)");
+      coneGrad.addColorStop(0.65, "rgba(250, 204, 21, 0.08)");
+      coneGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
+    }
     ctx.fillStyle = coneGrad;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
@@ -2045,8 +2222,27 @@ export function createTactileMinimapController({
     ctx.closePath();
     ctx.fill();
 
+    if (isTactical) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.28)";
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(
+        cx + Math.cos(coneCenterAngle - coneHalfAngle) * coneRadius,
+        cy + Math.sin(coneCenterAngle - coneHalfAngle) * coneRadius
+      );
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(
+        cx + Math.cos(coneCenterAngle + coneHalfAngle) * coneRadius,
+        cy + Math.sin(coneCenterAngle + coneHalfAngle) * coneRadius
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Shared map overlays with magnetic edge clamping on the circular rim
-    const clampRadius = SIZE * 0.5 - 10;
+    const clampRadius = SIZE * 0.5 - 10.5;
     renderMapOverlays(ctx, {
       size: SIZE,
       elapsed,
@@ -2074,14 +2270,14 @@ export function createTactileMinimapController({
     });
 
     // Subtle radial vignette around circular rim for polish & icon legibility
-    const rimGrad = ctx.createRadialGradient(cx, cy, SIZE * 0.31, cx, cy, SIZE * 0.5);
+    const rimGrad = ctx.createRadialGradient(cx, cy, SIZE * 0.30, cx, cy, SIZE * 0.5);
     rimGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
-    rimGrad.addColorStop(0.76, "rgba(6, 12, 20, 0.16)");
+    rimGrad.addColorStop(0.75, "rgba(6, 12, 20, 0.22)");
     rimGrad.addColorStop(1, palette.vignetteEdge);
     ctx.fillStyle = rimGrad;
     ctx.fillRect(0, 0, SIZE, SIZE);
 
-    // Inner graduated tactical compass bezel (15° / 45° / cardinal ticks)
+    // Precision 5°/15°/45°/90° graduated compass bezel
     drawCompassBezel(ctx, { cx, cy, size: SIZE, radarYaw });
 
     // Dynamic sprint radial gradient ring & speed arcs around radar rim
@@ -2093,11 +2289,11 @@ export function createTactileMinimapController({
       intensity: sprintGlow,
     });
 
-    // Rotating cardinal badges (N, S, E, O) orbiting inside the graduated compass bezel
+    // Clean floating cardinal letters (N, S, E, O) orbiting neatly inside the graduated compass ruler
     const cardinals = computeCardinalBadgePositions({
       cx,
       cy,
-      orbit: SIZE * 0.5 - 12.5,
+      orbit: SIZE * 0.5 - 13.5,
       radarYaw,
     });
     for (let i = 0; i < cardinals.length; i++) {
@@ -2167,6 +2363,8 @@ export function createTactileMinimapController({
     fullMapOpen = true;
     fullMapModalEl.classList.remove("hidden");
     syncLayerFilterUI();
+    syncInteractionModeUI();
+    syncReturnButtonUI();
     const bounds = getMapBounds ? getMapBounds() : null;
     if (bounds && bounds.mapRadius) {
       const snapshot = collectSnapshot();
@@ -2181,32 +2379,124 @@ export function createTactileMinimapController({
     fullMapModalEl.classList.add("hidden");
   }
 
-  function handleFullMapTap(clientX, clientY) {
-    if (!fullMapCanvasEl || typeof onTapWorld !== "function") return;
+  function clientToFullMapWorld(clientX, clientY) {
+    if (!fullMapCanvasEl) return null;
     const rect = fullMapCanvasEl.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+    if (!rect.width || !rect.height) return null;
     const px = ((clientX - rect.left) / rect.width) * FULL_MAP_SIZE;
     const py = ((clientY - rect.top) / rect.height) * FULL_MAP_SIZE;
     const bounds = getMapBounds();
-    const world = minimapPixelToWorld(px, py, {
+    return minimapPixelToWorld(px, py, {
       mapCenter: bounds.mapCenter,
       mapRadius: bounds.mapRadius,
       size: FULL_MAP_SIZE,
     });
+  }
+
+  function handleFullMapTap(clientX, clientY) {
+    if (!fullMapCanvasEl || typeof onTapWorld !== "function") return;
+    const world = clientToFullMapWorld(clientX, clientY);
+    if (!world) return;
     onTapWorld(world.x, world.z);
+    syncReturnButtonUI();
+    const bounds = getMapBounds();
     const snapshot = collectSnapshot();
     updateHudBadges(snapshot);
     drawFullMap(lastElapsed, bounds, snapshot);
   }
 
-  // Clicking or tapping the circular radar opens the Full Map modal
+  function handleFullMapCameraPan(clientX, clientY) {
+    if (typeof onPanCameraToWorld !== "function") return;
+    const world = clientToFullMapWorld(clientX, clientY);
+    if (!world) return;
+    onPanCameraToWorld(world.x, world.z);
+    syncReturnButtonUI();
+    const bounds = getMapBounds();
+    const snapshot = collectSnapshot();
+    drawFullMap(lastElapsed, bounds, snapshot);
+  }
+
+  function isDesktopFinePointer(ev) {
+    if (ev && ev.pointerType === "touch") return false;
+    if (ev && ev.pointerType === "mouse") return true;
+    return (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: fine)").matches
+    );
+  }
+
+  // Small Circular Radar: short tap/click opens Full Map; PC left-drag (> 6 px) pans free camera
+  const radarDrag = {
+    active: false,
+    dragging: false,
+    pointerId: null,
+    canDrag: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+  };
+
   canvasEl.addEventListener("pointerdown", (ev) => {
     ev.stopPropagation();
     if (collapsed) return;
+    radarDrag.active = true;
+    radarDrag.dragging = false;
+    radarDrag.pointerId = ev.pointerId;
+    radarDrag.canDrag =
+      typeof onPanCameraByDelta === "function" && ev.button === 0 && isDesktopFinePointer(ev);
+    radarDrag.startX = ev.clientX;
+    radarDrag.startY = ev.clientY;
+    radarDrag.lastX = ev.clientX;
+    radarDrag.lastY = ev.clientY;
+  });
+
+  canvasEl.addEventListener("pointermove", (ev) => {
+    if (!radarDrag.active || ev.pointerId !== radarDrag.pointerId || !radarDrag.canDrag) return;
+    ev.stopPropagation();
+    const totalMove = Math.hypot(ev.clientX - radarDrag.startX, ev.clientY - radarDrag.startY);
+    if (!radarDrag.dragging && totalMove > 6) {
+      radarDrag.dragging = true;
+      canvasEl.classList.add("is-dragging");
+      try {
+        canvasEl.setPointerCapture(ev.pointerId);
+      } catch {
+        // Ignore capture errors in synthetic test environments
+      }
+    }
+    if (radarDrag.dragging) {
+      const dxPx = ev.clientX - radarDrag.lastX;
+      const dyPx = ev.clientY - radarDrag.lastY;
+      radarDrag.lastX = ev.clientX;
+      radarDrag.lastY = ev.clientY;
+      const rect = canvasEl.getBoundingClientRect();
+      const cssSize = rect.width || SIZE;
+      const radarYaw = rotateSync && getCameraYaw ? getCameraYaw() : 0;
+      const delta = radarDragDeltaToWorldDelta(dxPx, dyPx, {
+        radarYaw,
+        radarRadius: currentRadarRadius,
+        size: cssSize,
+      });
+      onPanCameraByDelta(delta.dx, delta.dz);
+      syncReturnButtonUI();
+    }
+  });
+
+  function finishRadarPointer(ev, cancelled = false) {
+    if (!radarDrag.active || ev.pointerId !== radarDrag.pointerId) return;
+    ev.stopPropagation();
+    const wasDragging = radarDrag.dragging;
+    radarDrag.active = false;
+    radarDrag.dragging = false;
+    radarDrag.pointerId = null;
+    canvasEl.classList.remove("is-dragging");
+
+    if (cancelled || wasDragging) return;
+
     if (fullMapModalEl) {
       openFullMap();
     } else if (typeof onTapWorld === "function") {
-      // Fallback if modal element is absent
       const rect = canvasEl.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       const px = ((ev.clientX - rect.left) / rect.width) * SIZE;
@@ -2215,13 +2505,81 @@ export function createTactileMinimapController({
       const world = minimapPixelToWorld(px, py, { mapCenter, mapRadius, size: SIZE });
       onTapWorld(world.x, world.z);
     }
-  });
+  }
 
+  canvasEl.addEventListener("pointerup", (ev) => finishRadarPointer(ev, false));
+  canvasEl.addEventListener("pointercancel", (ev) => finishRadarPointer(ev, true));
+
+  // Full Map Modal Canvas: "Ir aquí" (tap walks, PC drag > 6px pans free camera) | "Mover cámara" (tap/drag pans free camera)
   if (fullMapCanvasEl) {
+    const fullDrag = {
+      active: false,
+      dragging: false,
+      pointerId: null,
+      canDrag: false,
+      startX: 0,
+      startY: 0,
+    };
+
     fullMapCanvasEl.addEventListener("pointerdown", (ev) => {
       ev.stopPropagation();
-      handleFullMapTap(ev.clientX, ev.clientY);
+      fullDrag.active = true;
+      fullDrag.dragging = false;
+      fullDrag.pointerId = ev.pointerId;
+      fullDrag.startX = ev.clientX;
+      fullDrag.startY = ev.clientY;
+      fullDrag.canDrag =
+        typeof onPanCameraToWorld === "function" &&
+        (interactionMode === "camera" || (ev.button === 0 && isDesktopFinePointer(ev)));
+
+      if (interactionMode === "camera") {
+        fullDrag.dragging = true;
+        try {
+          fullMapCanvasEl.setPointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+        handleFullMapCameraPan(ev.clientX, ev.clientY);
+      }
     });
+
+    fullMapCanvasEl.addEventListener("pointermove", (ev) => {
+      if (!fullDrag.active || ev.pointerId !== fullDrag.pointerId || !fullDrag.canDrag) return;
+      ev.stopPropagation();
+      if (interactionMode === "camera") {
+        handleFullMapCameraPan(ev.clientX, ev.clientY);
+        return;
+      }
+      const totalMove = Math.hypot(ev.clientX - fullDrag.startX, ev.clientY - fullDrag.startY);
+      if (!fullDrag.dragging && totalMove > 6) {
+        fullDrag.dragging = true;
+        try {
+          fullMapCanvasEl.setPointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+      if (fullDrag.dragging) {
+        handleFullMapCameraPan(ev.clientX, ev.clientY);
+      }
+    });
+
+    function finishFullMapPointer(ev, cancelled = false) {
+      if (!fullDrag.active || ev.pointerId !== fullDrag.pointerId) return;
+      ev.stopPropagation();
+      const wasDragging = fullDrag.dragging;
+      fullDrag.active = false;
+      fullDrag.dragging = false;
+      fullDrag.pointerId = null;
+
+      if (cancelled) return;
+      if (interactionMode === "walk" && !wasDragging) {
+        handleFullMapTap(ev.clientX, ev.clientY);
+      }
+    }
+
+    fullMapCanvasEl.addEventListener("pointerup", (ev) => finishFullMapPointer(ev, false));
+    fullMapCanvasEl.addEventListener("pointercancel", (ev) => finishFullMapPointer(ev, true));
   }
 
   if (fullMapCloseBtnEl) {

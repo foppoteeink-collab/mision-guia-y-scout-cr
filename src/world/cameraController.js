@@ -115,6 +115,7 @@ export function createStrategyCameraController({
   isPlayerMoving,
   isUiBlocked,
   onViewModeChanged = null,
+  onFollowChanged = null,
   centerBtnEl = null,
   settingsEdgeBtnEl = null,
   scoutCamBtnEl = null,
@@ -211,11 +212,15 @@ export function createStrategyCameraController({
   }
 
   function syncCenterButtonUI() {
-    if (!centerBtnEl) return;
-    centerBtnEl.classList.toggle("free-cam-active", !followPlayer);
-    centerBtnEl.title = followPlayer
-      ? "Centrar en mí (Espacio)"
-      : "Cámara libre activa — Clic o Espacio para volver a tu Scout";
+    if (centerBtnEl) {
+      centerBtnEl.classList.toggle("free-cam-active", !followPlayer);
+      centerBtnEl.title = followPlayer
+        ? "Centrar en mí (Espacio)"
+        : "Cámara libre activa — Clic o Espacio para volver a tu Scout";
+    }
+    if (typeof onFollowChanged === "function") {
+      onFollowChanged(followPlayer);
+    }
   }
 
   function syncSettingsButtonUI() {
@@ -367,6 +372,51 @@ export function createStrategyCameraController({
       followPlayer = false;
       freeTarget.copy(camTarget);
       clampTargetBounds(freeTarget);
+      syncCenterButtonUI();
+    }
+  }
+
+  function panCameraToWorld(wx, wz) {
+    if (isPanLocked()) return;
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return;
+    if (viewMode === "scout_cam") {
+      setViewMode("strategy");
+    }
+    const wasFollowing = followPlayer;
+    followPlayer = false;
+    velX = 0;
+    velZ = 0;
+    edgeDwellSec = 0;
+    edgeRamp = 0;
+    clearEdgeGlowUI();
+    freeTarget.x = wx;
+    freeTarget.z = wz;
+    clampTargetBounds(freeTarget);
+    if (wasFollowing) {
+      syncCenterButtonUI();
+    }
+  }
+
+  function panCameraByWorldDelta(dx, dz) {
+    if (isPanLocked()) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return;
+    if (viewMode === "scout_cam") {
+      setViewMode("strategy");
+    }
+    const wasFollowing = followPlayer;
+    if (followPlayer) {
+      followPlayer = false;
+      freeTarget.copy(camTarget);
+    }
+    velX = 0;
+    velZ = 0;
+    edgeDwellSec = 0;
+    edgeRamp = 0;
+    clearEdgeGlowUI();
+    freeTarget.x += dx;
+    freeTarget.z += dz;
+    clampTargetBounds(freeTarget);
+    if (wasFollowing) {
       syncCenterButtonUI();
     }
   }
@@ -979,6 +1029,9 @@ export function createStrategyCameraController({
     update,
     focusOnPlayer,
     enterFreeCamera,
+    panCameraToWorld,
+    panCameraByWorldDelta,
+    getFocusTarget: () => (followPlayer ? camTarget : freeTarget),
     setCameraMode,
     getCameraMode: () => cameraMode,
     isRotationLocked,

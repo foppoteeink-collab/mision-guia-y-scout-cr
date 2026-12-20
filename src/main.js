@@ -1254,6 +1254,30 @@ function startTerrainLoad(retryCount = 0) {
         walkPlayerTo(wx, wz, false);
         playClickPop();
       },
+      onPanCameraToWorld: (wx, wz) => {
+        if (rt.strategyCamera && typeof rt.strategyCamera.panCameraToWorld === "function") {
+          rt.strategyCamera.panCameraToWorld(wx, wz);
+        }
+      },
+      onPanCameraByDelta: (dx, dz) => {
+        if (rt.strategyCamera && typeof rt.strategyCamera.panCameraByWorldDelta === "function") {
+          rt.strategyCamera.panCameraByWorldDelta(dx, dz);
+        }
+      },
+      getCameraFocusPos: () =>
+        rt.strategyCamera && typeof rt.strategyCamera.getFocusTarget === "function"
+          ? rt.strategyCamera.getFocusTarget()
+          : camTarget,
+      isCameraFollowingPlayer: () =>
+        rt.strategyCamera && typeof rt.strategyCamera.isFollowingPlayer === "function"
+          ? rt.strategyCamera.isFollowingPlayer()
+          : true,
+      onReturnToPlayer: () => {
+        if (rt.strategyCamera && typeof rt.strategyCamera.focusOnPlayer === "function") {
+          rt.strategyCamera.focusOnPlayer({ snap: false });
+          playClickPop();
+        }
+      },
     });
     rt.minimap.bakeBaseMap();
 
