@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import * as THREE from "three";
 import {
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
@@ -9,6 +10,7 @@ import {
   LANE_OFFSET_BOULEVARD,
   STUCK_RELEASE_THRESHOLD,
   STUCK_RELEASE_WINDOW,
+  VEHICLE_SCALE_BY_KIND,
   buildOffsetLanePoints,
   buildTwoWayStreetCatalog,
   buildConnectedRoadGraph,
@@ -20,13 +22,14 @@ import {
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
   getVehicleColliderDimensions,
+  getVehicleScale,
   resolvePlayerVehicleCollision,
 } from "../src/world/trafficPlan.js";
 import {
   createTrafficVehicleMesh,
   sharedVehicleGeometries,
 } from "../src/world/traffic.js";
-import { BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/config/constants.js";
+import { AVATAR_SCALE, BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/config/constants.js";
 import { BOULEVARD_END_Z, createSeededRng } from "../src/world/geometry.js";
 
 describe("Right-hand lane geometry & sidewalk/curb asphalt clamping", () => {
@@ -43,11 +46,21 @@ describe("Right-hand lane geometry & sidewalk/curb asphalt clamping", () => {
   });
 
   it("keeps opposing lanes cleanly separated inside asphalt (no curb clipping)", () => {
-    assert.ok(LANE_OFFSET_RESIDENTIAL * 2 >= 0.112 + 0.12);
-    assert.ok(LANE_OFFSET_RESIDENTIAL + 0.056 < 0.245);
-    assert.ok(LANE_OFFSET_RUTA_207 * 2 >= 0.14 + 0.20);
-    assert.ok(LANE_OFFSET_RUTA_207 + 0.07 < 0.375);
-    assert.ok(LANE_OFFSET_BOULEVARD > 0.28 && LANE_OFFSET_BOULEVARD + 0.07 < 0.64);
+    const sedan = getVehicleColliderDimensions("sedan");
+    const pickup = getVehicleColliderDimensions("pickup");
+    const truck = getVehicleColliderDimensions("truck");
+    const bus = getVehicleColliderDimensions("bus");
+
+    // Residential lanes (±0.125 inside ±0.245 asphalt) keep cars, pickups & delivery trucks off curbs and opposing lanes
+    assert.ok(LANE_OFFSET_RESIDENTIAL * 2 > sedan.halfW * 2 + 0.10);
+    assert.ok(LANE_OFFSET_RESIDENTIAL + pickup.halfW < 0.245);
+    assert.ok(LANE_OFFSET_RESIDENTIAL * 2 > truck.halfW * 2 + 0.05);
+    assert.ok(LANE_OFFSET_RESIDENTIAL + truck.halfW < 0.245);
+
+    // Arterial Ruta 207 (±0.19 inside ±0.375) & Bulevar C. 39 (±0.36 inside ±0.64) comfortably fit scaled "La Peri" buses
+    assert.ok(LANE_OFFSET_RUTA_207 * 2 > bus.halfW * 2 + 0.14);
+    assert.ok(LANE_OFFSET_RUTA_207 + bus.halfW < 0.375);
+    assert.ok(LANE_OFFSET_BOULEVARD > 0.28 && LANE_OFFSET_BOULEVARD + bus.halfW < 0.64);
   });
 
   it("pulls any off-curb lane or turn point safely back onto black asphalt", () => {
@@ -438,5 +451,72 @@ describe("2D OBB player-vehicle collision & stylized shared-geometry fleet", () 
     assert.equal(busMesh.userData.routeName, LA_PERI_ROUTE_NAME);
     const sign = busMesh.getObjectByName("la_peri_sign");
     assert.ok(sign, "La Peri bus must include a front 'la_peri_sign' mesh");
+  });
+
+  it("enforces realistic vehicle size hierarchy (moto < sedan/taxi < truck < bus 'La Peri') and coherent OBB colliders", () => {
+    const kinds = ["moto", "hatchback", "sedan", "taxi", "suv", "pickup", "truck", "bus"];
+    const measured = {};
+
+    for (const kind of kinds) {
+      const mesh = createTrafficVehicleMesh(kind, 0x2563eb);
+      mesh.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(mesh);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const collider = getVehicleColliderDimensions(kind);
+
+      assert.equal(mesh.scale.x, getVehicleScale(kind), `${kind} mesh scale must match getVehicleScale`);
+      assert.equal(mesh.userData.vehicleScale, VEHICLE_SCALE_BY_KIND[kind]);
+
+      // Collider halfW/halfL must stay tightly coherent with the scaled visual mesh footprint
+      const halfVisW = size.x * 0.5;
+      const halfVisL = size.z * 0.5;
+      assert.ok(
+        Math.abs(collider.halfW - halfVisW) <= 0.015,
+        `${kind} collider halfW (${collider.halfW}) diverged from visual halfW (${halfVisW.toFixed(4)})`
+      );
+      assert.ok(
+        Math.abs(collider.halfL - halfVisL) <= 0.02,
+        `${kind} collider halfL (${collider.halfL}) diverged from visual halfL (${halfVisL.toFixed(4)})`
+      );
+
+      measured[kind] = { size, collider };
+    }
+
+    // Strict size hierarchy across vehicle classes: moto < sedan/taxi < truck < bus ("La Peri")
+    assert.ok(measured.moto.collider.halfL < measured.sedan.collider.halfL);
+    assert.ok(measured.moto.collider.halfW < measured.sedan.collider.halfW);
+    assert.equal(measured.sedan.collider.halfL, measured.taxi.collider.halfL);
+    assert.equal(measured.sedan.collider.halfW, measured.taxi.collider.halfW);
+    assert.ok(measured.sedan.collider.halfL < measured.truck.collider.halfL);
+    assert.ok(measured.sedan.collider.halfW < measured.truck.collider.halfW);
+    assert.ok(measured.truck.collider.halfL < measured.bus.collider.halfL);
+    assert.ok(measured.truck.collider.halfW < measured.bus.collider.halfW);
+
+    // Visual presence vs pedestrian avatar (~1.72 * AVATAR_SCALE height with hat)
+    const avatarApproxH = 1.72 * AVATAR_SCALE;
+    assert.ok(
+      measured.sedan.size.y > avatarApproxH * 1.08,
+      `Sedan height (${measured.sedan.size.y.toFixed(3)}) should stand above youth avatar (${avatarApproxH.toFixed(3)})`
+    );
+    assert.ok(
+      measured.truck.size.y > avatarApproxH * 2.0,
+      `Truck height (${measured.truck.size.y.toFixed(3)}) should clearly tower over avatar (${avatarApproxH.toFixed(3)})`
+    );
+    assert.ok(
+      measured.bus.size.y > avatarApproxH * 2.5,
+      `La Peri bus height (${measured.bus.size.y.toFixed(3)}) should have strong presence over avatar (${avatarApproxH.toFixed(3)})`
+    );
+
+    // Scaled "La Peri" bus yields early enough in front of a pedestrian ahead of its longer nose
+    const busYield = computeVehicleTargetSpeed(
+      0,
+      [{ posX: 0, posZ: 0, rotY: 0, curSpeed: 1.35, kind: "bus", stuckTimer: 0 }],
+      { x: 0, z: 0, rotY: 0 },
+      1.35,
+      { kind: "bus", playerPos: { x: 0, z: measured.bus.collider.halfL + 0.6 } }
+    );
+    assert.equal(busYield.targetSpeed, 0);
+    assert.equal(busYield.blockedByPlayer, true);
   });
 });

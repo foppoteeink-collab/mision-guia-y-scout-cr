@@ -620,8 +620,8 @@ export function buildConnectedRoadGraph({
     const rawLanePts = buildOffsetLanePoints(rawCenterPts, street.offset);
     if (rawLanePts.length < 2) return;
 
-    // Guarantee every single lane point stays strictly inside black asphalt (including tire half-width margin!)
-    const minDepth = street.allowBus ? 0.076 : (street.allowTruck ? 0.070 : 0.062);
+    // Guarantee every single lane point stays strictly inside black asphalt (including scaled tire half-width margin!)
+    const minDepth = street.allowBus ? 0.112 : (street.allowTruck ? 0.094 : 0.076);
     const lanePts = [];
     for (let idx = 0; idx < rawLanePts.length; idx++) {
       const lp = rawLanePts[idx];
@@ -699,7 +699,10 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
   const p0 = fromEdge.pts[fromEdge.pts.length - 1];
   const p2 = toEdge.pts[0];
   const isUturn = fromEdge.streetId === toEdge.streetId && fromEdge.from === toEdge.to;
-  const minDepth = fromEdge.allowBus || toEdge.allowBus ? 0.082 : 0.068;
+  const minDepth =
+    fromEdge.allowBus || toEdge.allowBus
+      ? 0.114
+      : (fromEdge.allowTruck || toEdge.allowTruck ? 0.096 : 0.078);
 
   if (isUturn) {
     // Compact smooth U-turn curving inside road/cul-de-sac asphalt (never climbs sidewalk curbs!)
@@ -774,26 +777,43 @@ export function pickNextEdge(graph, currentEdge, { isBus = false, rng = Math.ran
   return pool[0];
 }
 
+export const VEHICLE_SCALE_BY_KIND = Object.freeze({
+  bus: 1.48,
+  truck: 1.36,
+  pickup: 1.26,
+  suv: 1.26,
+  sedan: 1.24,
+  taxi: 1.24,
+  hatchback: 1.24,
+  moto: 1.10,
+});
+
+export function getVehicleScale(kind) {
+  return VEHICLE_SCALE_BY_KIND[kind] ?? VEHICLE_SCALE_BY_KIND.sedan;
+}
+
 export function getVehicleHalfLength(kind) {
-  if (kind === "bus") return 0.242;
-  if (kind === "truck") return 0.185;
-  if (kind === "pickup") return 0.125;
-  if (kind === "suv") return 0.118;
-  if (kind === "taxi" || kind === "sedan") return 0.11;
-  if (kind === "hatchback") return 0.095;
-  if (kind === "moto") return 0.064;
-  return 0.11;
+  const s = getVehicleScale(kind);
+  if (kind === "bus") return Number((0.242 * s).toFixed(4));
+  if (kind === "truck") return Number((0.185 * s).toFixed(4));
+  if (kind === "pickup") return Number((0.125 * s).toFixed(4));
+  if (kind === "suv") return Number((0.118 * s).toFixed(4));
+  if (kind === "taxi" || kind === "sedan") return Number((0.11 * s).toFixed(4));
+  if (kind === "hatchback") return Number((0.095 * s).toFixed(4));
+  if (kind === "moto") return Number((0.064 * s).toFixed(4));
+  return Number((0.11 * s).toFixed(4));
 }
 
 export function getVehicleHalfWidth(kind) {
-  if (kind === "bus") return 0.074;
-  if (kind === "truck") return 0.068;
-  if (kind === "pickup") return 0.058;
-  if (kind === "suv") return 0.057;
-  if (kind === "taxi" || kind === "sedan") return 0.053;
-  if (kind === "hatchback") return 0.051;
-  if (kind === "moto") return 0.028;
-  return 0.053;
+  const s = getVehicleScale(kind);
+  if (kind === "bus") return Number((0.074 * s).toFixed(4));
+  if (kind === "truck") return Number((0.068 * s).toFixed(4));
+  if (kind === "pickup") return Number((0.058 * s).toFixed(4));
+  if (kind === "suv") return Number((0.057 * s).toFixed(4));
+  if (kind === "taxi" || kind === "sedan") return Number((0.053 * s).toFixed(4));
+  if (kind === "hatchback") return Number((0.051 * s).toFixed(4));
+  if (kind === "moto") return Number((0.028 * s).toFixed(4));
+  return Number((0.053 * s).toFixed(4));
 }
 
 export function getVehicleColliderDimensions(kind) {
@@ -1053,7 +1073,7 @@ export function computeVehicleTargetSpeed(
     const toPlayerX = playerPos.x - pose.x;
     const toPlayerZ = playerPos.z - pose.z;
     const pDist = Math.hypot(toPlayerX, toPlayerZ);
-    const playerStopDist = Math.max(0.78, 0.72 + baseSpeed * 0.24);
+    const playerStopDist = Math.max(myHalfLen + 0.68, myHalfLen + 0.62 + baseSpeed * 0.24);
     if (pDist < playerStopDist) {
       const forwardDot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / Math.max(0.001, pDist);
       if (forwardDot > 0.45) {
@@ -1097,9 +1117,9 @@ export function computeVehicleTargetSpeed(
 
   // 2) Heading-aware, corridor-scoped vehicle spacing & acyclic multi-vehicle tie-breaking
   const isLarge = kind === "bus" || kind === "truck";
-  const sameLaneWidth = isLarge ? 0.20 : 0.165;
-  const crossLaneWidth = isLarge ? 0.34 : 0.30;
-  const maxScanGap = Math.max(0.94, 0.70 + baseSpeed * 0.50);
+  const sameLaneWidth = isLarge ? 0.22 : 0.18;
+  const crossLaneWidth = isLarge ? 0.38 : 0.32;
+  const maxScanGap = Math.max(0.94 + myHalfLen, 0.70 + myHalfLen + baseSpeed * 0.50);
   const followZone = 0.48 * speedScale;
   const crossBuffer = 0.14 + speedExcess * 0.18;
 
@@ -1261,7 +1281,7 @@ export function buildRoamingFleetPlan(graph, totalVehicles = DEFAULT_TOTAL_VEHIC
   const roster = ["sedan", "suv", "taxi", "moto", "hatchback", "pickup", "sedan", "moto", "taxi", "suv", "truck"];
   const fleet = [];
   const spawnCoords = [];
-  const MIN_SPAWN_SEP = 0.85;
+  const MIN_SPAWN_SEP = 1.05;
 
   const isSpawnClear = (edge, startDist) => {
     const p = sampleEdgePointSimple(edge, startDist);

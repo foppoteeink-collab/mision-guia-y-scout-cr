@@ -38,6 +38,7 @@ import {
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
   getVehicleColliderDimensions,
+  getVehicleScale,
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
@@ -368,10 +369,11 @@ export function populateParkedVehicles({
     const isHatch = car.style === "hatchback";
     const isTaxi = car.style === "taxi";
 
-    const len = isPickup ? 0.235 : isSUV ? 0.22 : isHatch ? 0.18 : 0.208;
-    const wid = isPickup || isSUV ? 0.106 : 0.098;
-    const bodyH = isPickup || isSUV ? 0.044 : 0.038;
-    const cabH = isSUV ? 0.044 : isPickup ? 0.040 : 0.036;
+    const s = getVehicleScale(car.style);
+    const len = (isPickup ? 0.235 : isSUV ? 0.22 : isHatch ? 0.18 : 0.208) * s;
+    const wid = (isPickup || isSUV ? 0.106 : 0.098) * s;
+    const bodyH = (isPickup || isSUV ? 0.044 : 0.038) * s;
+    const cabH = (isSUV ? 0.044 : isPickup ? 0.040 : 0.036) * s;
     const cabLen = isSUV ? len * 0.66 : isPickup ? len * 0.38 : isHatch ? len * 0.60 : len * 0.50;
     const cabOffZ = isPickup ? len * 0.09 : isHatch ? -len * 0.08 : isSUV ? -len * 0.07 : -len * 0.04;
     const cR = Math.cos(car.rotY);
@@ -389,15 +391,15 @@ export function populateParkedVehicles({
       isParked: true,
     });
 
-    const baseY = car.y + 0.018;
+    const baseY = car.y + 0.018 * s;
     // Lower chassis
     bodies.push({ x: car.x, y: baseY + bodyH * 0.5, z: car.z, sx: wid, sy: bodyH, sz: len, rotY: car.rotY, color: car.color });
 
     // Front & rear bumpers
     const fb = toW(0, len * 0.505);
     const rb = toW(0, -len * 0.505);
-    bumpers.push({ x: fb.x, y: baseY + 0.011, z: fb.z, sx: wid * 0.96, sy: 0.014, sz: 0.014, rotY: car.rotY, color: 0x334155 });
-    bumpers.push({ x: rb.x, y: baseY + 0.011, z: rb.z, sx: wid * 0.96, sy: 0.014, sz: 0.014, rotY: car.rotY, color: 0x334155 });
+    bumpers.push({ x: fb.x, y: baseY + 0.011 * s, z: fb.z, sx: wid * 0.96, sy: 0.014 * s, sz: 0.014 * s, rotY: car.rotY, color: 0x334155 });
+    bumpers.push({ x: rb.x, y: baseY + 0.011 * s, z: rb.z, sx: wid * 0.96, sy: 0.014 * s, sz: 0.014 * s, rotY: car.rotY, color: 0x334155 });
 
     // Sloped upper cabin & tinted window band
     const cp = toW(0, cabOffZ);
@@ -409,27 +411,27 @@ export function populateParkedVehicles({
     // Style-specific details
     if (isPickup) {
       const bedP = toW(0, -len * 0.27);
-      bumpers.push({ x: bedP.x, y: baseY + bodyH - 0.002, z: bedP.z, sx: wid * 0.80, sy: 0.010, sz: len * 0.36, rotY: car.rotY, color: 0x1e293b });
+      bumpers.push({ x: bedP.x, y: baseY + bodyH - 0.002 * s, z: bedP.z, sx: wid * 0.80, sy: 0.010 * s, sz: len * 0.36, rotY: car.rotY, color: 0x1e293b });
       const rollP = toW(0, -len * 0.11);
-      bumpers.push({ x: rollP.x, y: baseY + bodyH + 0.022, z: rollP.z, sx: wid * 0.82, sy: 0.036, sz: 0.010, rotY: car.rotY, color: 0x334155 });
+      bumpers.push({ x: rollP.x, y: baseY + bodyH + 0.022 * s, z: rollP.z, sx: wid * 0.82, sy: 0.036 * s, sz: 0.010 * s, rotY: car.rotY, color: 0x334155 });
     } else if (isSUV) {
-      bumpers.push({ x: cp.x, y: baseY + bodyH + cabH + 0.004, z: cp.z, sx: wid * 0.72, sy: 0.008, sz: cabLen * 0.78, rotY: car.rotY, color: 0x334155 });
+      bumpers.push({ x: cp.x, y: baseY + bodyH + cabH + 0.004 * s, z: cp.z, sx: wid * 0.72, sy: 0.008 * s, sz: cabLen * 0.78, rotY: car.rotY, color: 0x334155 });
     } else if (isTaxi) {
-      accents.push({ x: cp.x, y: baseY + bodyH + cabH + 0.010, z: cp.z, sx: 0.042, sy: 0.016, sz: 0.020, rotY: car.rotY, color: 0xfacc15 });
-      const triL = toW(-wid * 0.508, 0.006);
-      const triR = toW(wid * 0.508, 0.006);
-      taxiTriangles.push({ x: triL.x, y: baseY + bodyH * 0.52, z: triL.z, sx: 0.004, sy: 0.020, sz: 0.024, rotY: car.rotY, color: 0xfacc15 });
-      taxiTriangles.push({ x: triR.x, y: baseY + bodyH * 0.52, z: triR.z, sx: 0.004, sy: 0.020, sz: 0.024, rotY: car.rotY, color: 0xfacc15 });
+      accents.push({ x: cp.x, y: baseY + bodyH + cabH + 0.010 * s, z: cp.z, sx: 0.042 * s, sy: 0.016 * s, sz: 0.020 * s, rotY: car.rotY, color: 0xfacc15 });
+      const triL = toW(-wid * 0.508, 0.006 * s);
+      const triR = toW(wid * 0.508, 0.006 * s);
+      taxiTriangles.push({ x: triL.x, y: baseY + bodyH * 0.52, z: triL.z, sx: 0.004 * s, sy: 0.020 * s, sz: 0.024 * s, rotY: car.rotY, color: 0xfacc15 });
+      taxiTriangles.push({ x: triR.x, y: baseY + bodyH * 0.52, z: triR.z, sx: 0.004 * s, sy: 0.020 * s, sz: 0.024 * s, rotY: car.rotY, color: 0xfacc15 });
     }
 
     // 4 real cylindrical wheels with metallic rims
     const wxOff = wid * 0.47;
     const wzOff = len * 0.30;
-    const wheelD = isPickup || isSUV ? 0.038 : 0.034;
+    const wheelD = (isPickup || isSUV ? 0.038 : 0.034) * s;
     [[-wxOff, wzOff], [wxOff, wzOff], [-wxOff, -wzOff], [wxOff, -wzOff]].forEach(([lx, lz]) => {
       const wp = toW(lx, lz);
-      wheels.push({ x: wp.x, y: car.y + wheelD * 0.5, z: wp.z, sx: 0.020, sy: wheelD, sz: wheelD, rotY: car.rotY, color: 0x18181b });
-      rims.push({ x: wp.x, y: car.y + wheelD * 0.5, z: wp.z, sx: 0.021, sy: wheelD, sz: wheelD, rotY: car.rotY, color: 0xcbd5e1 });
+      wheels.push({ x: wp.x, y: car.y + wheelD * 0.5, z: wp.z, sx: 0.020 * s, sy: wheelD, sz: wheelD, rotY: car.rotY, color: 0x18181b });
+      rims.push({ x: wp.x, y: car.y + wheelD * 0.5, z: wp.z, sx: 0.021 * s, sy: wheelD, sz: wheelD, rotY: car.rotY, color: 0xcbd5e1 });
     });
 
     // Front headlights (warm white) & rear taillights (red)
@@ -437,10 +439,10 @@ export function populateParkedVehicles({
     const hlR = toW(wid * 0.32, len * 0.504);
     const tlL = toW(-wid * 0.32, -len * 0.504);
     const tlR = toW(wid * 0.32, -len * 0.504);
-    accents.push({ x: hlL.x, y: baseY + bodyH * 0.58, z: hlL.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xfef9c3 });
-    accents.push({ x: hlR.x, y: baseY + bodyH * 0.58, z: hlR.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xfef9c3 });
-    accents.push({ x: tlL.x, y: baseY + bodyH * 0.58, z: tlL.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xef4444 });
-    accents.push({ x: tlR.x, y: baseY + bodyH * 0.58, z: tlR.z, sx: wid * 0.24, sy: 0.011, sz: 0.008, rotY: car.rotY, color: 0xef4444 });
+    accents.push({ x: hlL.x, y: baseY + bodyH * 0.58, z: hlL.z, sx: wid * 0.24, sy: 0.011 * s, sz: 0.008 * s, rotY: car.rotY, color: 0xfef9c3 });
+    accents.push({ x: hlR.x, y: baseY + bodyH * 0.58, z: hlR.z, sx: wid * 0.24, sy: 0.011 * s, sz: 0.008 * s, rotY: car.rotY, color: 0xfef9c3 });
+    accents.push({ x: tlL.x, y: baseY + bodyH * 0.58, z: tlL.z, sx: wid * 0.24, sy: 0.011 * s, sz: 0.008 * s, rotY: car.rotY, color: 0xef4444 });
+    accents.push({ x: tlR.x, y: baseY + bodyH * 0.58, z: tlR.z, sx: wid * 0.24, sy: 0.011 * s, sz: 0.008 * s, rotY: car.rotY, color: 0xef4444 });
   });
 
   const mDummy = new THREE.Object3D();
@@ -679,6 +681,9 @@ export function createTrafficVehicleMesh(kind, colorHex) {
     });
   }
 
+  const vehicleScale = getVehicleScale(kind);
+  g.scale.setScalar(vehicleScale);
+  g.userData.vehicleScale = vehicleScale;
   return g;
 }
 
@@ -934,8 +939,9 @@ export function initTrafficVehicles({
   for (let i = 0; i < fleetPlan.length; i++) {
     const entry = fleetPlan[i];
     const mesh = createTrafficVehicleMesh(entry.kind, entry.color);
+    const vehicleScale = getVehicleScale(entry.kind);
     mesh.visible = true;
-    mesh.scale.setScalar(1.0);
+    mesh.scale.setScalar(vehicleScale);
     trafficGroup.add(mesh);
 
     const initPose = sampleLanePoint(entry.edge, entry.startDist);
@@ -963,6 +969,7 @@ export function initTrafficVehicles({
       isBus: entry.isBus,
       routeName: entry.routeName || null,
       kind: entry.kind,
+      vehicleScale,
       mesh,
       collider,
       dist: entry.startDist,
@@ -1196,12 +1203,8 @@ export function updateTrafficVehicles(
     let drawZ = nextPose.z;
     const curbFn = sampleCurb || v.sampleCurbSignedDist;
     if (curbFn && (runHeavyChecks || v.inTurn)) {
-      const tireMargin =
-        v.kind === "bus" ? 0.080
-        : v.kind === "truck" ? 0.074
-        : (v.kind === "pickup" || v.kind === "suv") ? 0.062
-        : v.kind === "moto" ? 0.032
-        : 0.058;
+      const halfW = v.collider ? v.collider.halfW : getVehicleColliderDimensions(v.kind).halfW;
+      const tireMargin = halfW + 0.005;
       const d = curbFn(drawX, drawZ);
       if (Number.isFinite(d) && d > -tireMargin) {
         const cl = clampPointInsideAsphalt(drawX, drawZ, v.lastSafeX, v.lastSafeZ, curbFn, tireMargin);
@@ -1228,9 +1231,9 @@ export function updateTrafficVehicles(
       v.collider.yaw = v.rotY;
     }
 
-    // Full size ALWAYS — never shrink or vanish mid-neighborhood!
+    // Full scaled size ALWAYS — never shrink or vanish mid-neighborhood!
     v.mesh.visible = true;
-    v.mesh.scale.setScalar(1.0);
+    v.mesh.scale.setScalar(v.vehicleScale || getVehicleScale(v.kind));
     v.mesh.position.set(drawX, roadY + 0.002, drawZ);
     v.mesh.rotation.y = v.rotY;
   }
