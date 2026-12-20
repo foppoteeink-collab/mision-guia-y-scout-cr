@@ -113,8 +113,8 @@ const horizonMistFragmentShader = `
     float rNorm = dist / max(uMapRadius, 1.0);
 
     // Zero mist over playable neighborhood & adjacent barrios; soft valley haze only out across distant slopes
-    float innerRamp = smoothstep(2.05, 3.05, rNorm);
-    float outerFade = 1.0 - smoothstep(4.65, 6.65, rNorm);
+    float innerRamp = smoothstep(2.05, 2.85, rNorm);
+    float outerFade = 1.0 - smoothstep(3.45, 4.45, rNorm);
     float ringMask = innerRamp * outerFade;
     if (ringMask < 0.004) discard;
 
@@ -317,7 +317,7 @@ export function sampleValleCentralProfile(wx, wz, cx = 0, cz = 0, mapRadius = 21
     farChain * southWeight * 1.4;
 
   const terrainDetail = outsideT * (nDetail - 0.38) * (0.65 + 1.55 * foothillRamp);
-  const outerRollOff = smoothstep(mapRadius * 5.85, mapRadius * 6.80, r);
+  const outerRollOff = smoothstep(mapRadius * 4.05, mapRadius * 4.50, r);
 
   const rawY =
     collarY -
@@ -377,10 +377,10 @@ export function createValleCentralHorizon({
   // 1) CONTINUOUS VALLE CENTRAL TERRAIN SKIRT + LUSH GREEN CARDINAL MOUNTAINS
   //    (ALL green vegetation — ZERO exposed grey/rocky cliffs!)
   // =========================================================================
-  const radialSegs = isCoarsePointer ? 38 : 76;
-  const angularSegs = isCoarsePointer ? 78 : 156;
+  const radialSegs = isCoarsePointer ? 24 : 48;
+  const angularSegs = isCoarsePointer ? 64 : 120;
   const rInner = mapRadius * 0.945;
-  const rOuter = mapRadius * 6.85;
+  const rOuter = mapRadius * 4.5;
 
   const vertCount = (radialSegs + 1) * (angularSegs + 1);
   const positions = new Float32Array(vertCount * 3);
@@ -478,7 +478,7 @@ export function createValleCentralHorizon({
       tmpCol.lerp(cSummitHaze, highSummitT * 0.34);
 
       // Soft distant green aerial perspective near far horizon
-      const farDistT = smoothstep(mapRadius * 4.5, mapRadius * 6.75, r);
+      const farDistT = smoothstep(mapRadius * 3.1, mapRadius * 4.45, r);
       tmpCol.lerp(cFarGreenHorizon, farDistT * 0.44);
 
       colors[idx * 3] = tmpCol.r;
@@ -631,9 +631,11 @@ export function createValleCentralHorizon({
       const distFade = 1.0 - smoothstep(mapRadius * 1.25, maxHouseR, r);
       const blockCluster = fbm2D(wx * 0.08 + 2.5, wz * 0.08 - 1.7, 2);
       const isNearUrban = r < mapRadius * 1.65 && (riverArc < 0.65 || wy > 0.85);
-      const keepProb = isNearUrban
-        ? 0.85 + 0.14 * urbanWeight
-        : (0.48 + 0.42 * distFade) * (blockCluster > 0.36 ? 1.0 : 0.42);
+      const keepProb =
+        (isNearUrban
+          ? 0.85 + 0.14 * urbanWeight
+          : (0.48 + 0.42 * distFade) * (blockCluster > 0.36 ? 1.0 : 0.42)) *
+        (isCoarsePointer ? 0.5 : 1.0);
 
       if (rng() > keepProb) continue;
 
@@ -652,6 +654,7 @@ export function createValleCentralHorizon({
   }
 
   let distantWindowMat = null;
+  let distantWindowMesh = null;
   if (distantHouses.length > 0) {
     const wallGeo = new THREE.BoxGeometry(1, 1, 1);
     const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02, envMapIntensity: 0.14 });
@@ -670,6 +673,8 @@ export function createValleCentralHorizon({
       roughness: 0.35,
     });
     const winMesh = new THREE.InstancedMesh(winGeo, distantWindowMat, distantHouses.length);
+    winMesh.visible = false;
+    distantWindowMesh = winMesh;
 
     const wallPalette = [0xd6cfc4, 0xcbd5db, 0xd9cbb8, 0xcad5c5, 0xd8d3ca, 0xdccfc6];
     const roofPalette = [0x9c3f28, 0x2b5c43, 0x52616e, 0x863a28, 0x385e49, 0x6b4a38];
@@ -763,10 +768,10 @@ export function createValleCentralHorizon({
   }
 
   // Ring B: Dense lush Costa Rican mountain rainforests blanketing ALL 4 quadrants (Barva, Chompipe, Escazú, Pico Blanco, Alajuelita, Cartago, Desamparados)
-  const hillTreeAttempts = isCoarsePointer ? 800 : 2800;
+  const hillTreeAttempts = isCoarsePointer ? 480 : 1500;
   for (let i = 0; i < hillTreeAttempts; i++) {
     const ang = rng() * Math.PI * 2;
-    const rFactor = 1.28 + Math.pow(rng(), 0.88) * 3.55; // 1.28*R out to 4.83*R
+    const rFactor = 1.28 + Math.pow(rng(), 0.88) * 2.22; // 1.28*R out to 3.50*R (<= 73.5 u)
     const profSampleR = mapRadius * rFactor;
     const wx = cx + Math.cos(ang) * profSampleR;
     const wz = cz + Math.sin(ang) * profSampleR;
@@ -806,7 +811,7 @@ export function createValleCentralHorizon({
   }
 
   if (rimShrubs.length > 0) {
-    const shrubGeo = new THREE.DodecahedronGeometry(0.42, 1);
+    const shrubGeo = new THREE.DodecahedronGeometry(0.42, 0);
     const shrubMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
     const shrubMesh = new THREE.InstancedMesh(shrubGeo, shrubMat, rimShrubs.length);
     const sDummy = new THREE.Object3D();
@@ -837,7 +842,7 @@ export function createValleCentralHorizon({
       (t) => t.species === "roble_sabana" || t.species === "poro"
     );
 
-    const canopyGeo = new THREE.DodecahedronGeometry(0.22, 1);
+    const canopyGeo = new THREE.DodecahedronGeometry(0.22, 0);
     const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02 });
     const canopyMesh =
       broadTrees.length > 0
@@ -927,7 +932,7 @@ export function createValleCentralHorizon({
   //    (ZERO translucent white blobs over perimeter houses!)
   // =========================================================================
   const mistMaterials = [];
-  const mistSize = mapRadius * 13.8;
+  const mistSize = mapRadius * 9.2;
   const mistConfigs = isCoarsePointer
     ? [{ y: 2.85, opacity: 0.28, scale: 7.4, drift: new THREE.Vector2(0.010, 0.007) }]
     : [
@@ -969,8 +974,8 @@ export function createValleCentralHorizon({
       ? -Math.PI * 0.5 + (rng() - 0.5) * 1.25
       : (i / cloudCount) * Math.PI * 2 + (rng() - 0.5) * 0.25;
     const dist = isBarvaMist
-      ? mapRadius * (3.15 + rng() * 1.55)
-      : mapRadius * (2.85 + rng() * 1.95);
+      ? mapRadius * (2.65 + rng() * 1.45)
+      : mapRadius * (2.55 + rng() * 1.75);
     valleyClouds.push({
       ang,
       dist,
@@ -1159,9 +1164,11 @@ export function createValleCentralHorizon({
 
   // =========================================================================
   // 7) FRONTERA DE PATRULLA: DIEGETIC SCOUT PIONEER POSTS AT PERIMETER EXITS
+  //    (Consolidated with InstancedMesh: 6 draw calls instead of 54)
   // =========================================================================
   const frontierPennants = [];
-  const frontierLanternMats = [];
+  let frontierPennantMesh = null;
+  let frontierLanternMat = null;
 
   if (roadGrid && typeof worldToNavGrid === "function") {
     const exitSpots = [];
@@ -1198,81 +1205,119 @@ export function createValleCentralHorizon({
       if (exitSpots.length >= 9) break;
     }
 
-    const branchPennantColors = [0xfacc15, 0x22c55e, 0x3b82f6, 0xef4444];
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6f4726, roughness: 0.92 });
-    const lashingMat = new THREE.MeshStandardMaterial({ color: 0xd6c39c, roughness: 0.95 });
-    const plaqueMat = new THREE.MeshStandardMaterial({ color: 0xdeb887, roughness: 0.88 });
-
-    const poleGeo = new THREE.CylinderGeometry(0.022, 0.028, 0.56, 6);
-    const braceGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.34, 5);
-    const knotGeo = new THREE.TorusGeometry(0.026, 0.009, 5, 10);
-    const signGeo = new THREE.BoxGeometry(0.24, 0.09, 0.024);
-    const lanternGeo = new THREE.SphereGeometry(0.036, 7, 6);
-
-    const flagShape = new THREE.Shape();
-    flagShape.moveTo(0, 0.075);
-    flagShape.lineTo(0.24, 0.0);
-    flagShape.lineTo(0, -0.075);
-    flagShape.closePath();
-    const flagGeo = new THREE.ShapeGeometry(flagShape);
-
-    const scarf = typeof getGroupScarfColors === "function" ? getGroupScarfColors() : null;
-
-    exitSpots.forEach((spot, idx) => {
-      const postGroup = new THREE.Group();
-      const gy =
-        typeof getWalkableGroundY === "function"
-          ? getWalkableGroundY(spot.x, spot.z)
-          : 1.08;
-      postGroup.position.set(spot.x, gy, spot.z);
-      postGroup.rotation.y = Math.atan2(cx - spot.x, cz - spot.z);
-
-      const pole = new THREE.Mesh(poleGeo, woodMat);
-      pole.position.y = 0.28;
-      pole.castShadow = true;
-      postGroup.add(pole);
-
-      const brace = new THREE.Mesh(braceGeo, woodMat);
-      brace.position.set(0.09, 0.14, 0);
-      brace.rotation.z = 0.52;
-      postGroup.add(brace);
-
-      const lashing = new THREE.Mesh(knotGeo, lashingMat);
-      lashing.position.set(0, 0.38, 0);
-      lashing.rotation.x = Math.PI * 0.5;
-      postGroup.add(lashing);
-
-      const sign = new THREE.Mesh(signGeo, plaqueMat);
-      sign.position.set(0.08, 0.34, 0.02);
-      postGroup.add(sign);
-
-      const flagColor =
-        idx % 2 === 0 && scarf && scarf.primary
-          ? new THREE.Color(scarf.primary)
-          : new THREE.Color(branchPennantColors[idx % branchPennantColors.length]);
+    if (exitSpots.length > 0) {
+      const count = exitSpots.length;
+      const branchPennantColors = [0xfacc15, 0x22c55e, 0x3b82f6, 0xef4444];
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x6f4726, roughness: 0.92 });
+      const lashingMat = new THREE.MeshStandardMaterial({ color: 0xd6c39c, roughness: 0.95 });
+      const plaqueMat = new THREE.MeshStandardMaterial({ color: 0xdeb887, roughness: 0.88 });
       const flagMat = new THREE.MeshStandardMaterial({
-        color: flagColor,
+        color: 0xffffff,
         roughness: 0.72,
         side: THREE.DoubleSide,
       });
-      const pennant = new THREE.Mesh(flagGeo, flagMat);
-      pennant.position.set(0.018, 0.48, 0);
-      postGroup.add(pennant);
-      frontierPennants.push({ mesh: pennant, phase: idx * 1.15 });
-
-      const lanternMat = new THREE.MeshStandardMaterial({
+      frontierLanternMat = new THREE.MeshStandardMaterial({
         color: 0xffe4a8,
         emissive: new THREE.Color(0xffb347),
         emissiveIntensity: 0.15,
         roughness: 0.4,
       });
-      const lantern = new THREE.Mesh(lanternGeo, lanternMat);
-      lantern.position.set(0, 0.58, 0);
-      postGroup.add(lantern);
-      frontierLanternMats.push(lanternMat);
 
-      group.add(postGroup);
-    });
+      const poleGeo = new THREE.CylinderGeometry(0.022, 0.028, 0.56, 6);
+      const braceGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.34, 5);
+      const knotGeo = new THREE.TorusGeometry(0.026, 0.009, 5, 10);
+      const signGeo = new THREE.BoxGeometry(0.24, 0.09, 0.024);
+      const lanternGeo = new THREE.SphereGeometry(0.036, 7, 6);
+
+      const flagShape = new THREE.Shape();
+      flagShape.moveTo(0, 0.075);
+      flagShape.lineTo(0.24, 0.0);
+      flagShape.lineTo(0, -0.075);
+      flagShape.closePath();
+      const flagGeo = new THREE.ShapeGeometry(flagShape);
+
+      const poleInst = new THREE.InstancedMesh(poleGeo, woodMat, count);
+      poleInst.castShadow = true;
+      const braceInst = new THREE.InstancedMesh(braceGeo, woodMat, count);
+      const lashingInst = new THREE.InstancedMesh(knotGeo, lashingMat, count);
+      const signInst = new THREE.InstancedMesh(signGeo, plaqueMat, count);
+      frontierPennantMesh = new THREE.InstancedMesh(flagGeo, flagMat, count);
+      const lanternInst = new THREE.InstancedMesh(lanternGeo, frontierLanternMat, count);
+
+      const scarf = typeof getGroupScarfColors === "function" ? getGroupScarfColors() : null;
+      const postDummy = new THREE.Object3D();
+      const partDummy = new THREE.Object3D();
+      const partWorldMat = new THREE.Matrix4();
+
+      exitSpots.forEach((spot, idx) => {
+        const gy =
+          typeof getWalkableGroundY === "function"
+            ? getWalkableGroundY(spot.x, spot.z)
+            : 1.08;
+        postDummy.position.set(spot.x, gy, spot.z);
+        postDummy.rotation.set(0, Math.atan2(cx - spot.x, cz - spot.z), 0);
+        postDummy.scale.set(1, 1, 1);
+        postDummy.updateMatrix();
+
+        // Pole
+        partDummy.position.set(0, 0.28, 0);
+        partDummy.rotation.set(0, 0, 0);
+        partDummy.updateMatrix();
+        partWorldMat.multiplyMatrices(postDummy.matrix, partDummy.matrix);
+        poleInst.setMatrixAt(idx, partWorldMat);
+
+        // Brace
+        partDummy.position.set(0.09, 0.14, 0);
+        partDummy.rotation.set(0, 0, 0.52);
+        partDummy.updateMatrix();
+        partWorldMat.multiplyMatrices(postDummy.matrix, partDummy.matrix);
+        braceInst.setMatrixAt(idx, partWorldMat);
+
+        // Lashing
+        partDummy.position.set(0, 0.38, 0);
+        partDummy.rotation.set(Math.PI * 0.5, 0, 0);
+        partDummy.updateMatrix();
+        partWorldMat.multiplyMatrices(postDummy.matrix, partDummy.matrix);
+        lashingInst.setMatrixAt(idx, partWorldMat);
+
+        // Sign
+        partDummy.position.set(0.08, 0.34, 0.02);
+        partDummy.rotation.set(0, 0, 0);
+        partDummy.updateMatrix();
+        partWorldMat.multiplyMatrices(postDummy.matrix, partDummy.matrix);
+        signInst.setMatrixAt(idx, partWorldMat);
+
+        // Pennant (color per instance; animated in update())
+        const flagColor =
+          idx % 2 === 0 && scarf && scarf.primary
+            ? new THREE.Color(scarf.primary)
+            : new THREE.Color(branchPennantColors[idx % branchPennantColors.length]);
+        frontierPennantMesh.setColorAt(idx, flagColor);
+        partDummy.position.set(0.018, 0.48, 0);
+        partDummy.rotation.set(0, 0, 0);
+        partDummy.updateMatrix();
+        partWorldMat.multiplyMatrices(postDummy.matrix, partDummy.matrix);
+        frontierPennantMesh.setMatrixAt(idx, partWorldMat);
+        frontierPennants.push({ baseMatrix: postDummy.matrix.clone(), phase: idx * 1.15 });
+
+        // Lantern
+        partDummy.position.set(0, 0.58, 0);
+        partDummy.rotation.set(0, 0, 0);
+        partDummy.updateMatrix();
+        partWorldMat.multiplyMatrices(postDummy.matrix, partDummy.matrix);
+        lanternInst.setMatrixAt(idx, partWorldMat);
+      });
+
+      poleInst.instanceMatrix.needsUpdate = true;
+      braceInst.instanceMatrix.needsUpdate = true;
+      lashingInst.instanceMatrix.needsUpdate = true;
+      signInst.instanceMatrix.needsUpdate = true;
+      frontierPennantMesh.instanceMatrix.needsUpdate = true;
+      if (frontierPennantMesh.instanceColor) frontierPennantMesh.instanceColor.needsUpdate = true;
+      lanternInst.instanceMatrix.needsUpdate = true;
+
+      group.add(poleInst, braceInst, lashingInst, signInst, frontierPennantMesh, lanternInst);
+    }
   }
 
   // =========================================================================
@@ -1301,11 +1346,10 @@ export function createValleCentralHorizon({
         distantWindowMat.emissive.setHex(0xffa73b);
         distantWindowMat.emissiveIntensity = 0.98;
       }
+      if (distantWindowMesh) distantWindowMesh.visible = true;
       cityLightsPoints.visible = true;
       cityLightsMat.uniforms.uOpacity.value = 0.85;
-      frontierLanternMats.forEach((m) => {
-        m.emissiveIntensity = 2.0;
-      });
+      if (frontierLanternMat) frontierLanternMat.emissiveIntensity = 2.0;
       cruzMat.emissiveIntensity = 2.4;
       cruzHalo.visible = true;
       cruzHaloMat.opacity = 0.45;
@@ -1331,11 +1375,10 @@ export function createValleCentralHorizon({
         distantWindowMat.emissive.setHex(0xffc259);
         distantWindowMat.emissiveIntensity = 1.65;
       }
+      if (distantWindowMesh) distantWindowMesh.visible = true;
       cityLightsPoints.visible = true;
       cityLightsMat.uniforms.uOpacity.value = 1.0;
-      frontierLanternMats.forEach((m) => {
-        m.emissiveIntensity = 3.1;
-      });
+      if (frontierLanternMat) frontierLanternMat.emissiveIntensity = 3.1;
       cruzMat.emissiveIntensity = 3.8;
       cruzHalo.visible = true;
       cruzHaloMat.opacity = 0.72;
@@ -1361,11 +1404,10 @@ export function createValleCentralHorizon({
         distantWindowMat.emissive.setHex(0x000000);
         distantWindowMat.emissiveIntensity = 0;
       }
+      if (distantWindowMesh) distantWindowMesh.visible = false;
       cityLightsPoints.visible = false;
       cityLightsMat.uniforms.uOpacity.value = 0.0;
-      frontierLanternMats.forEach((m) => {
-        m.emissiveIntensity = 0.15;
-      });
+      if (frontierLanternMat) frontierLanternMat.emissiveIntensity = 0.15;
       cruzMat.emissiveIntensity = 0.0;
       cruzHalo.visible = false;
       cruzHaloMat.opacity = 0.0;
@@ -1376,6 +1418,8 @@ export function createValleCentralHorizon({
   // PER-FRAME ANIMATION
   // =========================================================================
   const cloudDummy = new THREE.Object3D();
+  const pennantDummy = new THREE.Object3D();
+  const pennantWorldMat = new THREE.Matrix4();
 
   function update(dt, elapsed) {
     for (let i = 0; i < mistMaterials.length; i++) {
@@ -1405,9 +1449,17 @@ export function createValleCentralHorizon({
     }
     valleyCloudMesh.instanceMatrix.needsUpdate = true;
 
-    for (let i = 0; i < frontierPennants.length; i++) {
-      const p = frontierPennants[i];
-      p.mesh.rotation.y = Math.sin(elapsed * 3.1 + p.phase) * 0.22;
+    if (frontierPennantMesh && frontierPennants.length > 0) {
+      for (let i = 0; i < frontierPennants.length; i++) {
+        const p = frontierPennants[i];
+        pennantDummy.position.set(0.018, 0.48, 0);
+        pennantDummy.rotation.set(0, Math.sin(elapsed * 3.1 + p.phase) * 0.22, 0);
+        pennantDummy.scale.set(1, 1, 1);
+        pennantDummy.updateMatrix();
+        pennantWorldMat.multiplyMatrices(p.baseMatrix, pennantDummy.matrix);
+        frontierPennantMesh.setMatrixAt(i, pennantWorldMat);
+      }
+      frontierPennantMesh.instanceMatrix.needsUpdate = true;
     }
   }
 

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 const EDGE_SCROLL_STORAGE_KEY = "escultismocraft_edge_scroll_v1";
+export const SATELLITE_MAX_ZOOM = 1.35;
 
 function isCoarsePointerDevice() {
   return (
@@ -67,7 +68,8 @@ export function computeCameraPose({
     // 90° Top-Down vertical overhead view (cenital Google Maps view)
     const sinAz = Math.sin(currentAzimuth);
     const cosAz = Math.cos(currentAzimuth);
-    const altitude = (isoHeight + isoHorizDist * 0.5) * (zoom / 0.25) * 1.25;
+    const satZoom = Math.min(zoom, SATELLITE_MAX_ZOOM);
+    const altitude = (isoHeight + isoHorizDist * 0.5) * (satZoom / 0.25) * 1.25;
     return {
       camX: focus.x + sinAz * 0.005,
       camY: focus.y + altitude,
@@ -251,6 +253,15 @@ export function createStrategyCameraController({
     viewMode = targetMode;
     if (viewMode === "scout_cam") {
       focusOnPlayer({ snap: false });
+    } else if (
+      viewMode === "satellite" &&
+      typeof getCameraZoom === "function" &&
+      typeof setCameraZoom === "function"
+    ) {
+      const currZ = getCameraZoom();
+      if (currZ > SATELLITE_MAX_ZOOM) {
+        setCameraZoom(SATELLITE_MAX_ZOOM);
+      }
     }
     syncScoutCamButtonUI();
     syncSatelliteButtonUI();
@@ -274,7 +285,7 @@ export function createStrategyCameraController({
     const center = typeof getMapCenter === "function" ? getMapCenter() : null;
     const radius = typeof getMapRadius === "function" ? getMapRadius() : 21;
     if (!center) return;
-    const maxPanR = radius * 1.18;
+    const maxPanR = radius * 1.0;
     const dx = vec.x - center.x;
     const dz = vec.z - center.z;
     const dist = Math.hypot(dx, dz);
@@ -348,7 +359,9 @@ export function createStrategyCameraController({
   }
 
   function clampZoomForMode(nextZoom) {
-    let z = THREE.MathUtils.clamp(nextZoom, 0.12, 2.2);
+    const modeMaxZoom =
+      viewMode === "satellite" && cameraMode !== "minigame" ? SATELLITE_MAX_ZOOM : 2.2;
+    let z = THREE.MathUtils.clamp(nextZoom, 0.12, modeMaxZoom);
     if (cameraMode === "minigame" && minigameBounds) {
       if (minigameBounds.lockZoom === true && typeof minigameBounds.zoom === "number") {
         return THREE.MathUtils.clamp(minigameBounds.zoom, 0.12, 2.2);
@@ -912,7 +925,7 @@ export function createStrategyCameraController({
           setCameraZoom(targetZ);
           if (cameraMode === "exploration") desiredZoomOverride = null;
         }
-      } else if (cameraMode === "minigame") {
+      } else if (cameraMode === "minigame" || viewMode === "satellite") {
         const currZ = getCameraZoom();
         const clampedZ = clampZoomForMode(currZ);
         if (Math.abs(clampedZ - currZ) > 0.0005) {
