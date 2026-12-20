@@ -40,6 +40,16 @@ export const LANE_OFFSET_BOULEVARD = 0.36;    // half road 0.64  -> divided one-
 // Calm, realistic neighborhood total fleet size (reduced from ~100+ down to 28!)
 export const DEFAULT_TOTAL_VEHICLES = 28;
 
+// Arterial (tier 1-2: Ruta 207, Bulevar C. 39, Av. 60, Av. 66) vs local/secondary (tier 3-4) speed scaling
+export const ARTERIAL_SPEED_MULTIPLIER = 1.24;
+
+export function computeEdgeCruiseSpeed(localSpeed, edgeTier, isBus = false) {
+  if (isBus) {
+    return edgeTier && edgeTier > 2 ? localSpeed * 0.85 : localSpeed;
+  }
+  return edgeTier && edgeTier <= 2 ? localSpeed * ARTERIAL_SPEED_MULTIPLIER : localSpeed;
+}
+
 export const TRAFFIC_TIER_SPECS = {
   1: { name: "arterial_principal", allowBus: true, allowTruck: true, weight: 6.0 },
   2: { name: "secundaria_alta", allowBus: false, allowTruck: true, weight: 3.4 },
@@ -802,12 +812,17 @@ export function computeVehicleTargetSpeed(
   let blockedByPlayer = false;
   let blockedByVehicle = false;
 
+  // Scale lookahead and braking buffers proportionally with cruise speed so faster traffic never overlaps
+  const speedScale = Math.max(1, baseSpeed / 0.85);
+  const speedExcess = Math.max(0, baseSpeed - 0.85);
+
   // 1) Courtesy stop if the player is crossing directly ahead
   if (playerPos) {
     const toPlayerX = playerPos.x - pose.x;
     const toPlayerZ = playerPos.z - pose.z;
     const pDist = Math.hypot(toPlayerX, toPlayerZ);
-    if (pDist < 0.78) {
+    const playerStopDist = Math.max(0.78, 0.72 + baseSpeed * 0.24);
+    if (pDist < playerStopDist) {
       const forwardDot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / Math.max(0.001, pDist);
       if (forwardDot > 0.45) {
         return { targetSpeed: 0, blockedByPlayer: true, blockedByVehicle: false };
@@ -819,6 +834,9 @@ export function computeVehicleTargetSpeed(
   const isLarge = kind === "bus" || kind === "truck";
   const sameLaneWidth = isLarge ? 0.20 : 0.165;
   const crossLaneWidth = isLarge ? 0.34 : 0.30;
+  const maxScanGap = Math.max(0.94, 0.70 + baseSpeed * 0.50);
+  const followZone = 0.48 * speedScale;
+  const crossBuffer = 0.14 + speedExcess * 0.18;
 
   for (let j = 0; j < vehicles.length; j++) {
     if (j === vIndex) continue;
@@ -826,7 +844,7 @@ export function computeVehicleTargetSpeed(
     const ox = other.posX - pose.x;
     const oz = other.posZ - pose.z;
     const gap = Math.hypot(ox, oz);
-    if (gap <= 0.001 || gap >= 0.94) continue;
+    if (gap <= 0.001 || gap >= maxScanGap) continue;
 
     const along = ox * fwdX + oz * fwdZ;
     if (along <= 0.04) continue; // Behind or strictly alongside us
@@ -836,7 +854,7 @@ export function computeVehicleTargetSpeed(
     const otherFwdZ = Math.cos(other.rotY);
     const headingDot = fwdX * otherFwdX + fwdZ * otherFwdZ;
     const otherHalfLen = getVehicleHalfLength(other.kind);
-    const stopGap = myHalfLen + otherHalfLen + 0.17;
+    const stopGap = myHalfLen + otherHalfLen + 0.17 + speedExcess * 0.08;
     const otherSpeed = Number.isFinite(other.curSpeed) ? other.curSpeed : 0;
 
     if (headingDot > 0.35) {
@@ -851,14 +869,14 @@ export function computeVehicleTargetSpeed(
           targetSpeed = 0;
           blockedByVehicle = true;
         }
-      } else if (along < stopGap + 0.48) {
-        const blend = (along - stopGap) / 0.48;
+      } else if (along < stopGap + followZone) {
+        const blend = (along - stopGap) / followZone;
         const followCap = otherSpeed * 0.9 + (baseSpeed - otherSpeed * 0.9) * blend;
         targetSpeed = Math.min(targetSpeed, Math.max(0.08, followCap));
       }
     } else if (headingDot >= -0.35) {
       // Case B: Crossing / merging vehicle at an intersection or T-junction
-      if (lat > crossLaneWidth || along > stopGap + 0.14) continue;
+      if (lat > crossLaneWidth || along > stopGap + crossBuffer) continue;
       // Only one car yields: let fast-moving cars clear first, otherwise lower index has right-of-way
       const otherClearlyMoving = otherSpeed > 0.18 && (vehicles[vIndex]?.curSpeed ?? 0) <= otherSpeed + 0.05;
       if (otherClearlyMoving || vIndex > j) {
@@ -972,11 +990,13 @@ export function buildRoamingFleetPlan(graph, totalVehicles = DEFAULT_TOTAL_VEHIC
     const startDist = (0.25 + rng() * 0.5) * e.totalLen;
     usedEdges.add(e.id);
     recordSpawn(e, startDist);
+    const busSpeed = 1.30 + rng() * 0.08; // Arterial bus cruise: 1.30–1.38 u/s
     fleet.push({
       edge: e,
       kind: "bus",
       color: BUS_COLORS[busesPlaced % BUS_COLORS.length],
-      speed: 0.56 + rng() * 0.08,
+      localSpeed: busSpeed,
+      speed: computeEdgeCruiseSpeed(busSpeed, e.tier, true),
       startDist,
       isBus: true,
     });
@@ -1015,18 +1035,21 @@ export function buildRoamingFleetPlan(graph, totalVehicles = DEFAULT_TOTAL_VEHIC
       if (kind === "truck" && !chosenEdge.allowTruck) kind = "pickup";
 
       let color = VEHICLE_COLORS[Math.floor(rng() * VEHICLE_COLORS.length)];
-      let speed = 0.72 + rng() * 0.18;
+      // Local/secondary street cruise speeds (1.05–1.20 u/s); scales to 1.30–1.49 u/s on main avenues (tier 1–2)
+      let localSpeed = 1.08 + rng() * 0.10;
       if (kind === "moto") {
         color = MOTO_BOX_COLORS[Math.floor(rng() * MOTO_BOX_COLORS.length)];
-        speed = 0.92 + rng() * 0.16;
+        localSpeed = 1.14 + rng() * 0.06;
       } else if (kind === "truck") {
-        speed = 0.56 + rng() * 0.10;
+        localSpeed = 1.05 + rng() * 0.05;
       }
+      const speed = computeEdgeCruiseSpeed(localSpeed, chosenEdge.tier, false);
 
       fleet.push({
         edge: chosenEdge,
         kind,
         color,
+        localSpeed,
         speed,
         startDist: chosenDist,
         isBus: false,

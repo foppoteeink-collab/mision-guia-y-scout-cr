@@ -21,8 +21,10 @@ import {
   createScoutAvatar,
 } from "../src/world/avatarFactory.js";
 
-test("BIKE_SPEED is 1.40 and Scout Bike physics use progressive acceleration, braking and turning", () => {
-  assert.equal(BIKE_SPEED, 1.4);
+test("Player speed hierarchy (walk 0.38 < sprint 0.65 < bike 0.98) and Scout Bike physics use progressive acceleration, braking and turning", () => {
+  assert.equal(WALK_SPEED, 0.38);
+  assert.equal(SPRINT_SPEED, 0.65);
+  assert.equal(BIKE_SPEED, 0.98);
   assert.ok(BIKE_SPEED > SPRINT_SPEED && SPRINT_SPEED > WALK_SPEED);
 
   const bikeProfile = resolveLocomotionProfile({

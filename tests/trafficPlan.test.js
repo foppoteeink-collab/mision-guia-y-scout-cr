@@ -12,8 +12,10 @@ import {
   pickNextEdge,
   buildRoamingFleetPlan,
   clampPointInsideAsphalt,
+  computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
 } from "../src/world/trafficPlan.js";
+import { BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/config/constants.js";
 import { BOULEVARD_END_Z, createSeededRng } from "../src/world/geometry.js";
 
 describe("Right-hand lane geometry & sidewalk/curb asphalt clamping", () => {
@@ -136,6 +138,35 @@ describe("Connected road graph roaming & calm fleet", () => {
       visited.add(next.streetId);
     }
     assert.ok(visited.size >= 4, `Expected roaming car to visit >=4 streets, got ${visited.size}`);
+  });
+
+  it("maintains coherent speed hierarchy: walk < sprint < bike < local traffic (1.05–1.20) < arterial traffic (1.30–1.50)", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const fleet = buildRoamingFleetPlan(graph, DEFAULT_TOTAL_VEHICLES, 40812);
+    assert.ok(WALK_SPEED < SPRINT_SPEED && SPRINT_SPEED < BIKE_SPEED);
+
+    for (const v of fleet) {
+      if (v.edge.tier <= 2) {
+        assert.ok(
+          v.speed >= 1.30 && v.speed <= 1.50,
+          `Arterial ${v.kind} speed ${v.speed.toFixed(3)} out of [1.30, 1.50]`
+        );
+      } else {
+        assert.ok(
+          v.speed >= 1.05 && v.speed <= 1.20,
+          `Local ${v.kind} speed ${v.speed.toFixed(3)} out of [1.05, 1.20]`
+        );
+      }
+      assert.ok(v.speed > BIKE_SPEED, `Vehicle ${v.kind} (${v.speed}) must be faster than BIKE_SPEED (${BIKE_SPEED})`);
+
+      if (!v.isBus) {
+        const localCruise = computeEdgeCruiseSpeed(v.localSpeed, 4, false);
+        const arterialCruise = computeEdgeCruiseSpeed(v.localSpeed, 1, false);
+        assert.ok(localCruise >= 1.05 && localCruise <= 1.20);
+        assert.ok(arterialCruise >= 1.30 && arterialCruise <= 1.50);
+        assert.ok(arterialCruise > localCruise);
+      }
+    }
   });
 });
 

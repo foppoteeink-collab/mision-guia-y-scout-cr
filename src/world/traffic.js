@@ -31,6 +31,7 @@ import {
   buildRoamingFleetPlan,
   computeLaneArcLengths,
   clampPointInsideAsphalt,
+  computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
@@ -686,6 +687,7 @@ export function initTrafficVehicles({
       kind: entry.kind,
       mesh,
       dist: entry.startDist,
+      localSpeed: entry.localSpeed ?? entry.speed,
       baseSpeed: entry.speed,
       curSpeed: entry.speed,
       posX: initPose.x,
@@ -786,6 +788,12 @@ export function updateTrafficVehicles(
 
   for (let i = 0; i < trafficVehicles.length; i++) {
     const v = trafficVehicles[i];
+    const cruiseSpeed = computeEdgeCruiseSpeed(
+      v.localSpeed ?? v.baseSpeed,
+      v.edge?.tier,
+      v.isBus
+    );
+    v.baseSpeed = cruiseSpeed;
     let speedCheck = v._lastSpeedCheck;
     if (runHeavyChecks || !speedCheck) {
       const activePts = v.inTurn ? v.turnPts : v.edge.pts;
@@ -797,7 +805,7 @@ export function updateTrafficVehicles(
             i,
             vehicleSnapshot,
             pose,
-            v.baseSpeed,
+            cruiseSpeed,
             {
               playerPos,
               stuckTimer: v.stuckTimer || 0,
@@ -805,7 +813,7 @@ export function updateTrafficVehicles(
               inTurn: v.inTurn,
             }
           )
-        : { targetSpeed: v.baseSpeed, blockedByVehicle: false, blockedByPlayer: false };
+        : { targetSpeed: cruiseSpeed, blockedByVehicle: false, blockedByPlayer: false };
       v._lastSpeedCheck = speedCheck;
     }
     const targetSpeed = speedCheck.targetSpeed;
@@ -819,7 +827,8 @@ export function updateTrafficVehicles(
       v.stuckTimer = Math.max(0, (v.stuckTimer || 0) - dt * 2.5);
     }
 
-    v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, Math.min(1, dt * 6.0)));
+    const speedLerpRate = targetSpeed < v.curSpeed ? 8.5 : 5.5;
+    v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, Math.min(1, dt * speedLerpRate)));
     v.dist += v.curSpeed * dt;
 
     // Seamlessly transition edge -> smooth Bézier turn arc -> next connected street edge!
@@ -894,7 +903,7 @@ export function updateTrafficVehicles(
       roadY = Math.min(rawGy, 1.124);
       v._lastRoadY = roadY;
     }
-    v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * Math.min(1, dt * 10.0);
+    v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * Math.min(1, dt * 12.0);
     v.posX = drawX;
     v.posZ = drawZ;
 
