@@ -400,12 +400,65 @@ function mergeGroupState(groupNum, payload) {
   return current;
 }
 
+const VALID_PATROLS = ["aguilas", "jaguares", "quetzales", "tucanes"];
+const GROUP_ID_PATTERN = /^[a-zA-Z0-9_-]{1,16}$/;
+const DEFAULT_GROUP_ID = "10";
+const MAX_ROOMS = 200;
+const ROOM_IDLE_TTL_MS = 10 * 60 * 1000;
+
+function sanitizeFromId(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().slice(0, 64);
+  return trimmed || null;
+}
+
+function sanitizePatrol(raw) {
+  return VALID_PATROLS.includes(raw) ? raw : "aguilas";
+}
+
 function getRoom(groupNum) {
-  const key = normalizeGroupId(groupNum);
-  if (!rooms.has(key)) {
-    rooms.set(key, { clients: new Map(), players: new Map(), chatHistory: [] });
+  // Invalid group ids (or a full room table) never allocate a new room: they share the default room.
+  let key = String(groupNum === undefined || groupNum === null ? DEFAULT_GROUP_ID : groupNum);
+  if (!GROUP_ID_PATTERN.test(key)) key = DEFAULT_GROUP_ID;
+  if (!rooms.has(key) && key !== DEFAULT_GROUP_ID && rooms.size >= MAX_ROOMS) {
+    key = DEFAULT_GROUP_ID;
   }
-  return rooms.get(key);
+  if (!rooms.has(key)) {
+    rooms.set(key, {
+      clients: new Map(),
+      players: new Map(),
+      chatHistory: [],
+      lastActivity: Date.now(),
+    });
+  }
+  const room = rooms.get(key);
+  room.lastActivity = Date.now();
+  return room;
+}
+
+// Simple in-memory fixed-window rate limiter for POST /api/chat (per client IP)
+const CHAT_RATE_WINDOW_MS = 10 * 1000;
+const CHAT_RATE_MAX = 15;
+const chatRateBuckets = new Map();
+
+function getClientIp(req) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return fwd || (req.socket && req.socket.remoteAddress) || "unknown";
+}
+
+function checkChatRateLimit(req) {
+  const now = Date.now();
+  const ip = getClientIp(req);
+  let bucket = chatRateBuckets.get(ip);
+  if (!bucket || now - bucket.start >= CHAT_RATE_WINDOW_MS) {
+    bucket = { start: now, count: 0 };
+    chatRateBuckets.set(ip, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > CHAT_RATE_MAX) {
+    return Math.max(1, Math.ceil((bucket.start + CHAT_RATE_WINDOW_MS - now) / 1000));
+  }
+  return 0;
 }
 
 function appendRoomChat(groupNum, entry) {
@@ -433,6 +486,9 @@ function broadcast(groupNum, eventName, payload) {
 // Cleanup stale players every 5s
 setInterval(() => {
   const now = Date.now();
+  for (const [ip, bucket] of chatRateBuckets.entries()) {
+    if (now - bucket.start >= CHAT_RATE_WINDOW_MS) chatRateBuckets.delete(ip);
+  }
   for (const [groupNum, room] of rooms.entries()) {
     let removed = false;
     for (const [id, p] of room.players.entries()) {
@@ -443,6 +499,15 @@ setInterval(() => {
     }
     if (removed) {
       broadcast(groupNum, "roster", Array.from(room.players.values()));
+    }
+    // Purge empty & inactive rooms (never the default room) to keep the Map bounded
+    if (
+      groupNum !== DEFAULT_GROUP_ID &&
+      room.clients.size === 0 &&
+      room.players.size === 0 &&
+      now - (room.lastActivity || 0) > ROOM_IDLE_TTL_MS
+    ) {
+      rooms.delete(groupNum);
     }
   }
 }, 5000);
@@ -456,7 +521,14 @@ function readJsonBody(req, cb, maxBytes = 64 * 1024) {
     if (body.length > maxBytes) {
       aborted = true;
       cb(null, "Payload too large");
-      req.destroy();
+      // Let the 400 response flush before tearing down the socket
+      const res = req._res;
+      if (res && !res.writableFinished) {
+        res.once("finish", () => req.destroy());
+        setTimeout(() => req.destroy(), 1500).unref();
+      } else {
+        req.destroy();
+      }
     }
   });
   req.on("end", () => {
@@ -482,6 +554,7 @@ let viteServer = null;
 const server = http.createServer((req, res) => {
   const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   const pathname = urlObj.pathname;
+  req._res = res;
 
   // --- LIVE MULTIPLAYER SSE STREAM ---
   if (pathname === "/api/events" && req.method === "GET") {
@@ -712,7 +785,7 @@ const server = http.createServer((req, res) => {
         id: data.id,
         name: String(data.name || "Scout").slice(0, 24),
         branch: data.branch || "tropa",
-        patrol: ["aguilas", "jaguares", "quetzales", "tucanes"].includes(data.patrol) ? data.patrol : "aguilas",
+        patrol: sanitizePatrol(data.patrol),
         avatarType: data.avatarType === "guia" ? "guia" : "scout",
         role: data.role === "dirigente" ? "dirigente" : "joven",
         avatarCustom: data.avatarCustom && typeof data.avatarCustom === "object" ? {
@@ -747,9 +820,9 @@ const server = http.createServer((req, res) => {
       const groupNum = normalizeGroupId(data.group);
       const sigPayload = {
         id: `sig_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        fromId: data.id,
+        fromId: sanitizeFromId(data.id),
         name: String(data.name || "Scout").slice(0, 24),
-        patrol: String(data.patrol || "aguilas").slice(0, 16),
+        patrol: sanitizePatrol(data.patrol),
         kind: "alert",
         text: String(data.text).slice(0, 140),
         x: Number.isFinite(Number(data.x)) ? Number(data.x) : null,
@@ -766,6 +839,17 @@ const server = http.createServer((req, res) => {
 
   // --- LIVE GROUP QUICK-CHAT & MAP PING ---
   if (pathname === "/api/chat" && req.method === "POST") {
+    const retryAfter = checkChatRateLimit(req);
+    if (retryAfter > 0) {
+      res.writeHead(429, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": String(retryAfter),
+      });
+      res.end(JSON.stringify({ ok: false, error: "Too many messages, slow down" }));
+      req.resume();
+      return;
+    }
     readJsonBody(req, (data, err) => {
       if (err || !data || !data.text) {
         sendJson(res, 400, { ok: false, error: err || "Missing text" });
@@ -786,9 +870,9 @@ const server = http.createServer((req, res) => {
         Number.isFinite(Number(data.z));
       const msg = {
         id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        fromId: data.id || null,
+        fromId: sanitizeFromId(data.id),
         name: String(data.name || "Scout").slice(0, 24),
-        patrol: String(data.patrol || "aguilas").slice(0, 16),
+        patrol: sanitizePatrol(data.patrol),
         kind: ["chat", "alert", "discovery", "ping"].includes(data.kind) ? data.kind : "chat",
         text,
         x: hasCoords ? Number(data.x) : null,

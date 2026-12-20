@@ -1524,7 +1524,12 @@ function createFlatTerrainStack({
     vectorSidewalkMesh.name = "vectorExtrudedSidewalkBlocks";
     vectorSidewalkMesh.position.set(0, avgRoadY + vectorResult.yOffsetFromRoad, 0);
     vectorSidewalkMesh.receiveShadow = true;
-    vectorSidewalkMesh.castShadow = true;
+    // Curbs are only ~2.6 cm tall: their cast shadow is imperceptible, so skip it on touch/mobile GPUs
+    const isCoarsePointer =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse)").matches;
+    vectorSidewalkMesh.castShadow = !isCoarsePointer;
     vectorSidewalkMesh.raycast = noRaycast;
     stack.push(vectorSidewalkMesh);
     return {
@@ -1990,6 +1995,7 @@ export function applyTerrainSemanticColoring(
     geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geom.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
 
+    const prevMaterial = child.material;
     child.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
       bumpMap: stoneMaps.bumpMap || null,
@@ -1998,6 +2004,12 @@ export function applyTerrainSemanticColoring(
       metalness: 0.03,
       envMapIntensity: 0.16,
     });
+    // Release the original GLTF material(s); textures are left alone (shared/cached elsewhere)
+    if (Array.isArray(prevMaterial)) {
+      prevMaterial.forEach((m) => m && m.dispose && m.dispose());
+    } else if (prevMaterial && prevMaterial.dispose) {
+      prevMaterial.dispose();
+    }
   });
 
   const { flatDiscMeshes, sampleCurbSignedDist } = createFlatTerrainStack({
@@ -2148,7 +2160,11 @@ export function loadTerrainModel({
       }
       const obj = gltf.scene;
       obj.traverse((c) => {
-        if (c.isMesh && c.geometry?.index) c.geometry = c.geometry.toNonIndexed();
+        if (c.isMesh && c.geometry?.index) {
+          const indexedGeometry = c.geometry;
+          c.geometry = indexedGeometry.toNonIndexed();
+          indexedGeometry.dispose();
+        }
       });
       const terrainInfo = normalizeTerrainObject(obj, MAP_WORLD_SIZE);
 
