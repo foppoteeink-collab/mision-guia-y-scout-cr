@@ -1,4 +1,12 @@
 import * as THREE from "three";
+import { createBattleFog, DEFAULT_REVEAL_RADIUS } from "./battleFog.js";
+
+const BATTLE_FOG_BOUNDS = {
+  minX: -6.0,
+  maxX: 1.1,
+  minZ: -5.3,
+  maxZ: 2.4,
+};
 
 const RPS_RULES = {
   fuego: { beats: "madera", icon: "🔥", label: "Fuego" },
@@ -7,7 +15,8 @@ const RPS_RULES = {
 };
 
 export function createRobandoLaCaza(shared) {
-  const { createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame, getPlayerPos } = shared;
+  const { scene, createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame, getPlayerPos } = shared;
+  const battleFog = createBattleFog();
   let caza = null;
 
 
@@ -23,6 +32,12 @@ export function createRobandoLaCaza(shared) {
     const redBase = findNearestWalkable(-0.75, -3.75, 2.5);
 
     onPlayerTeleport(blueBase.x, blueBase.z);
+    battleFog.mount(scene, {
+      ...BATTLE_FOG_BOUNDS,
+      baseY: Math.max(1.28, Math.max(blueBase.y, redBase.y) + 0.16),
+    });
+    battleFog.revealAt(blueBase.x, blueBase.z, DEFAULT_REVEAL_RADIUS);
+
     lockOpenMapMinigameCamera({
       minX: -5.5,
       maxX: 0.6,
@@ -209,6 +224,8 @@ export function createRobandoLaCaza(shared) {
 
   function update(dt, elapsed, playerPos) {
     if (!caza) return;
+    battleFog.update(dt);
+    battleFog.revealAt(playerPos.x, playerPos.z, DEFAULT_REVEAL_RADIUS);
     caza.playerFootRing.position.set(playerPos.x, playerPos.y + 0.015, playerPos.z);
 
     if (caza.phase === "hide") {
@@ -295,6 +312,7 @@ export function createRobandoLaCaza(shared) {
   }
 
   function stop() {
+    battleFog.dispose();
     caza = null;
   }
 
