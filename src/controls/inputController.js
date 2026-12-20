@@ -1,8 +1,13 @@
 import * as THREE from "three";
-import { WALK_SPEED, SPRINT_SPEED, NAV_RES } from "../config/constants.js";
+import { WALK_SPEED, SPRINT_SPEED, BIKE_SPEED, NAV_RES } from "../config/constants.js";
 import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup.js";
 import { createStrategyCameraController } from "../world/cameraController.js";
 import { applyTimeOfDay } from "../world/livingWorld.js";
+import { createPathGuide } from "./pathGuide.js";
+import {
+  resolveBikeStateTransition,
+  resolveLocomotionProfile,
+} from "./bikeState.js";
 import {
   scene, camera, renderer, camTarget, cameraState, rt, destRing, playerPos, playerGroup,
   playerMoveTarget, mapCenter, mapSize,
@@ -10,7 +15,7 @@ import {
 } from "../state/runtime.js";
 import {
   showMapToast, markersLayer, compassDialEl, sidePanel, sidePanelCloseBtn, togglePanelBtn,
-  setTogglePanelBtnState, settingsEdgeScrollBtn,
+  setTogglePanelBtnState, settingsEdgeScrollBtn, toggleSprintBtn, toggleBikeBtn,
 } from "../ui/domRefs.js";
 
 // --- PRO HYBRID CONTROLS: ARCADE PHYSICS + STRING-PULLED A* + HOLD-TO-WALK + STRATEGY CAMERA BRIDGE ---
@@ -19,10 +24,7 @@ const pointerNDC = new THREE.Vector2();
 const groundFallbackPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const rayHitTemp = new THREE.Vector3();
 
-// Exponential arcade velocity state (~0.12s ramp-up, ~0.09s smooth brake)
-const ACCEL_TAU = 0.048;
-const DECEL_TAU = 0.036;
-const AVATAR_TURN_RATE = 16.5;
+// Velocity state (foot & Scout Bike taus come from bikeState.js)
 const playerVelocity = { x: 0, z: 0 };
 let latestPlayerMoving = false;
 
@@ -87,45 +89,19 @@ function raycastScreenToGround(clientX, clientY, allowPlaneFallback = false) {
   return null;
 }
 
-// Glowing 3D breadcrumb path guide line
-const pathLineGeom = new THREE.BufferGeometry();
-const pathLineMat = new THREE.LineBasicMaterial({
-  color: 0x34d399,
-  transparent: true,
-  opacity: 0.88,
-});
-const pathLine = new THREE.Line(pathLineGeom, pathLineMat);
-pathLine.visible = false;
-pathLine.renderOrder = 4;
+// Tactical InstancedMesh ground chevron path guide + brief destination pulse ring
+const pathGuide = createPathGuide();
 
 function updatePathVisual() {
-  if (!rt.isMovingToTarget || rt.activePath.length === 0) {
-    pathLine.visible = false;
-    return;
-  }
-  const count = rt.activePath.length + 1;
-  const positions = new Float32Array(count * 3);
-  positions[0] = playerPos.x;
-  positions[1] = playerPos.y + 0.06;
-  positions[2] = playerPos.z;
-  for (let i = 0; i < rt.activePath.length; i++) {
-    positions[(i + 1) * 3] = rt.activePath[i].x;
-    positions[(i + 1) * 3 + 1] = rt.activePath[i].y + 0.06;
-    positions[(i + 1) * 3 + 2] = rt.activePath[i].z;
-  }
-  pathLine.geometry.dispose();
-  const nextGeom = new THREE.BufferGeometry();
-  nextGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  pathLine.geometry = nextGeom;
-  pathLine.visible = true;
+  pathGuide.updatePath(playerPos, rt.activePath, rt.isMovingToTarget);
 }
 
 export function clearActivePath() {
   rt.activePath = [];
   rt.isMovingToTarget = false;
   rt.isClickSprinting = false;
-  destRing.visible = false;
-  pathLine.visible = false;
+  if (destRing) destRing.visible = false;
+  pathGuide.clear();
 }
 
 export function walkPlayerTo(x, z, sprint = false) {
@@ -147,12 +123,82 @@ export function walkPlayerTo(x, z, sprint = false) {
   playerMoveTarget.copy(finalPt);
   rt.isMovingToTarget = true;
   rt.isClickSprinting = sprint;
-  destRing.position.set(finalPt.x, finalPt.y + 0.04, finalPt.z);
-  destRing.visible = true;
+  if (destRing) {
+    destRing.position.set(finalPt.x, finalPt.y + 0.04, finalPt.z);
+    destRing.visible = true;
+  }
+  pathGuide.triggerDestinationPulse(finalPt.x, finalPt.y, finalPt.z);
   if (rt.strategyCamera && !rt.strategyCamera.isFollowingPlayer()) {
     rt.strategyCamera.focusOnPlayer({ snap: false });
   }
   updatePathVisual();
+}
+
+function isMinigameBlockingBike() {
+  return Boolean(
+    rt.inMinigameArena ||
+      (rt.minigames && typeof rt.minigames.isActive === "function" && rt.minigames.isActive())
+  );
+}
+
+function syncMovementToggleButtons() {
+  const sprintBtn = toggleSprintBtn || document.getElementById("toggle-sprint-btn");
+  if (sprintBtn) {
+    const sprintOn = Boolean(rt.isMobileSprintOn);
+    sprintBtn.classList.toggle("sprint-active", sprintOn);
+    sprintBtn.setAttribute("aria-pressed", String(sprintOn));
+    sprintBtn.textContent = sprintOn ? "🏃 Trotando" : "🏃 Trotar";
+  }
+  const bikeBtn = toggleBikeBtn || document.getElementById("toggle-bike-btn");
+  if (bikeBtn) {
+    const bikeOn = Boolean(rt.bikeActive);
+    bikeBtn.classList.toggle("bike-active", bikeOn);
+    bikeBtn.setAttribute("aria-pressed", String(bikeOn));
+    bikeBtn.textContent = bikeOn ? "🚲 En Bici" : "🚲 Bici";
+    bikeBtn.disabled = !rt.bikeUnlocked;
+  }
+}
+
+function syncAvatarBikeVisual() {
+  const avatar = rt.playerAvatarMesh;
+  if (!avatar || !avatar.userData) return;
+  const active = Boolean(rt.bikeActive);
+  avatar.userData.bikeActive = active;
+  if (avatar.userData.bikeGroup) {
+    avatar.userData.bikeGroup.visible = active;
+  }
+}
+
+export function setBikeActive(desiredActive, { silent = false } = {}) {
+  const transition = resolveBikeStateTransition(
+    {
+      bikeUnlocked: Boolean(rt.bikeUnlocked),
+      bikeActive: Boolean(rt.bikeActive),
+      isMobileSprintOn: Boolean(rt.isMobileSprintOn),
+      minigameActive: isMinigameBlockingBike(),
+    },
+    desiredActive
+  );
+
+  rt.bikeActive = transition.bikeActive;
+  rt.isMobileSprintOn = transition.isMobileSprintOn;
+  syncAvatarBikeVisual();
+  syncMovementToggleButtons();
+
+  if (!silent) {
+    if (!transition.allowed && transition.reason === "minigame_active") {
+      showMapToast("🚲 La Bici Scout no se puede usar durante un minijuego", 2000);
+    } else if (!transition.allowed && transition.reason === "locked") {
+      showMapToast("🔒 Desbloquea la Bici Scout explorando El Bosque", 2000);
+    } else if (transition.changed && transition.bikeActive) {
+      showMapToast("🚲 Bici Scout activa — pulsa B para desmontar", 1800);
+    }
+  }
+  return transition;
+}
+
+export function toggleBike(options = {}) {
+  return setBikeActive(!rt.bikeActive, options);
 }
 
 export function setCameraMode(mode, bounds = null) {
@@ -435,14 +481,25 @@ function initStrategyCamera() {
 }
 
 function initToolbarControls() {
-  const toggleSprintBtn = document.getElementById("toggle-sprint-btn");
-  if (toggleSprintBtn) {
-    toggleSprintBtn.addEventListener("click", () => {
-      rt.isMobileSprintOn = !rt.isMobileSprintOn;
-      toggleSprintBtn.classList.toggle("sprint-active", rt.isMobileSprintOn);
-      toggleSprintBtn.textContent = rt.isMobileSprintOn ? "🏃 Trotando" : "🏃 Trotar";
+  const sprintBtn = toggleSprintBtn || document.getElementById("toggle-sprint-btn");
+  if (sprintBtn) {
+    sprintBtn.addEventListener("click", () => {
+      const nextSprint = !rt.isMobileSprintOn;
+      if (nextSprint && rt.bikeActive) {
+        setBikeActive(false, { silent: true });
+      }
+      rt.isMobileSprintOn = nextSprint;
+      syncMovementToggleButtons();
     });
   }
+
+  const bikeBtn = toggleBikeBtn || document.getElementById("toggle-bike-btn");
+  if (bikeBtn) {
+    bikeBtn.addEventListener("click", () => {
+      toggleBike();
+    });
+  }
+  syncMovementToggleButtons();
 
   function setSidePanelOpen(open) {
     if (!sidePanel) return;
@@ -470,6 +527,8 @@ function initToolbarControls() {
     if (e.key === "Tab") {
       e.preventDefault();
       setSidePanelOpen(sidePanel.classList.contains("collapsed"));
+    } else if (!e.repeat && (e.key === "b" || e.key === "B")) {
+      toggleBike();
     } else if (e.key === "Escape") {
       const fullMapOpen = Boolean(rt.minimap && typeof rt.minimap.isFullMapOpen === "function" && rt.minimap.isFullMapOpen());
       if (!fullMapOpen && sidePanel && !sidePanel.classList.contains("collapsed")) {
@@ -641,7 +700,7 @@ function initToolbarControls() {
 
 // Wires joystick, keyboard, zoom, strategy camera (edge-scroll/drag/pinch live in cameraController.js) & toolbar
 export function initInputControls() {
-  scene.add(pathLine);
+  pathGuide.mount(scene);
   initJoystick();
   initKeyboardAndZoom();
   initStrategyCamera();
@@ -718,7 +777,14 @@ export function tryMovePlayer(dx, dz) {
 // Per-frame player locomotion: Q/E rotation, compass, camera-relative WASD/Joystick, Hold-to-Walk & String-Pulled A*
 export function updatePlayerMovement(dt) {
   const safeDt = Math.min(Math.max(dt, 0.001), 0.08);
+  pathGuide.updatePulse(safeDt);
   const rotLocked = Boolean(rt.strategyCamera && rt.strategyCamera.isRotationLocked());
+
+  // Safety guard: force dismount if a minigame became active
+  const minigameActive = isMinigameBlockingBike();
+  if (minigameActive && rt.bikeActive) {
+    setBikeActive(false, { silent: true });
+  }
 
   // Smooth Q/E keyboard map rotation
   if (!rotLocked) {
@@ -738,8 +804,26 @@ export function updatePlayerMovement(dt) {
 
   const isShiftDown = keysDown.has("shift") || rt.isMobileSprintOn;
   const activeMgMode = rt.minigames && typeof rt.minigames.getActiveMode === "function" ? rt.minigames.getActiveMode() : null;
-  const effWalkSpeed = activeMgMode === "panuelo" ? WALK_SPEED * 1.55 : WALK_SPEED;
-  const effSprintSpeed = activeMgMode === "panuelo" ? SPRINT_SPEED * 1.15 : SPRINT_SPEED;
+  const walkProfile = resolveLocomotionProfile({
+    bikeActive: rt.bikeActive,
+    bikeUnlocked: rt.bikeUnlocked,
+    minigameActive,
+    activeMgMode,
+    sprinting: false,
+  });
+  const sprintProfile = resolveLocomotionProfile({
+    bikeActive: rt.bikeActive,
+    bikeUnlocked: rt.bikeUnlocked,
+    minigameActive,
+    activeMgMode,
+    sprinting: true,
+  });
+  const isBikeMode = walkProfile.bikeActive;
+  const effWalkSpeed = walkProfile.maxSpeed;
+  const effSprintSpeed = sprintProfile.maxSpeed;
+  const activeAccelTau = walkProfile.accelTau;
+  const activeDecelTau = walkProfile.decelTau;
+  const activeTurnRate = walkProfile.turnRate;
   let playerSprinting = false;
   let hasMoveIntent = false;
   let targetVx = 0;
@@ -879,14 +963,14 @@ export function updatePlayerMovement(dt) {
     }
   }
 
-  // Exponential acceleration (~0.12s start) & exponential braking (~0.09s stop)
+  // Exponential acceleration & braking (snappy on foot, smoother momentum on Scout Bike)
   const currSpeedBefore = Math.hypot(playerVelocity.x, playerVelocity.z);
   const targetSpeed = Math.hypot(targetVx, targetVz);
   const reversing =
     currSpeedBefore > 0.15 &&
     targetSpeed > 0.15 &&
     playerVelocity.x * targetVx + playerVelocity.z * targetVz < 0;
-  const tau = !hasMoveIntent || targetSpeed < currSpeedBefore - 0.05 || reversing ? DECEL_TAU : ACCEL_TAU;
+  const tau = !hasMoveIntent || targetSpeed < currSpeedBefore - 0.05 || reversing ? activeDecelTau : activeAccelTau;
   const velAlpha = 1 - Math.exp(-safeDt / tau);
 
   playerVelocity.x = THREE.MathUtils.lerp(playerVelocity.x, targetVx, velAlpha);
@@ -950,23 +1034,33 @@ export function updatePlayerMovement(dt) {
     playerGroup.rotation.y = lerpAngleShortest(
       playerGroup.rotation.y,
       cameraState.currentAzimuth,
-      1 - Math.exp(-22.0 * safeDt)
+      1 - Math.exp(-(isBikeMode ? 12.0 : 22.0) * safeDt)
     );
   } else {
     const rotVecX = hasMoveIntent ? desiredYawDirX : playerVelocity.x;
     const rotVecZ = hasMoveIntent ? desiredYawDirZ : playerVelocity.z;
     if (Math.hypot(rotVecX, rotVecZ) > 0.06) {
       const targetYaw = Math.atan2(rotVecX, rotVecZ);
-      const turnAlpha = 1 - Math.exp(-AVATAR_TURN_RATE * safeDt);
+      const turnAlpha = 1 - Math.exp(-activeTurnRate * safeDt);
       playerGroup.rotation.y = lerpAngleShortest(playerGroup.rotation.y, targetYaw, turnAlpha);
     }
   }
 
-  // Feed normalized speed ratio to avatarFactory for velocity-proportional forward torso lean
+  // Feed normalized speed ratio & Scout Bike telemetry to avatarFactory
   if (rt.playerAvatarMesh && rt.playerAvatarMesh.userData) {
-    rt.playerAvatarMesh.userData.speedRatio = playerMoving ? currSpeed / SPRINT_SPEED : 0;
+    const speedNormBase = isBikeMode ? BIKE_SPEED : SPRINT_SPEED;
+    rt.playerAvatarMesh.userData.speedRatio = playerMoving ? currSpeed / speedNormBase : 0;
+    rt.playerAvatarMesh.userData.bikeActive = isBikeMode;
+    rt.playerAvatarMesh.userData.bikeSpeed = isBikeMode && playerMoving ? currSpeed : 0;
+    if (rt.playerAvatarMesh.userData.bikeGroup) {
+      rt.playerAvatarMesh.userData.bikeGroup.visible = isBikeMode;
+    }
   }
 
   latestPlayerMoving = playerMoving;
-  return { playerMoving, playerSprinting: playerMoving && (playerSprinting || currSpeed > WALK_SPEED * 1.12) };
+  return {
+    playerMoving,
+    playerSprinting: !isBikeMode && playerMoving && (playerSprinting || currSpeed > WALK_SPEED * 1.12),
+    bikeActive: isBikeMode,
+  };
 }

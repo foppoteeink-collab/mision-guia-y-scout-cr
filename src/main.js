@@ -126,7 +126,9 @@ import {
 } from "./ui/markers.js";
 import { createSatelliteLabelsController } from "./ui/satelliteLabels.js";
 import {
+  clearActivePath,
   initInputControls,
+  setBikeActive,
   updatePlayerMovement,
   walkPlayerTo,
 } from "./controls/inputController.js";
@@ -619,9 +621,8 @@ export function enterMinigameArena(bounds = {}, cameraPreset = {}) {
     rt.terrainMeshRoot = bounds.floorMesh;
   }
 
-  rt.isMovingToTarget = false;
-  rt.activePath = [];
-  if (destRing) destRing.visible = false;
+  clearActivePath();
+  setBikeActive(false, { silent: true });
 
   setMarkersLayerVisible(false);
   if (rt.exploration) rt.exploration.setVisible(false);
@@ -733,6 +734,9 @@ function initMinigames() {
     setMinigameSprinting: (flag) => {
       rt.minigameSprinting = Boolean(flag);
     },
+    onDismountBike: () => {
+      setBikeActive(false, { silent: true });
+    },
     enterMinigameArena,
     exitMinigameArena,
     setMarkersLayerVisible,
@@ -742,9 +746,7 @@ function initMinigames() {
       }
     },
     onPlayerTeleport: (wx, wz) => {
-      rt.isMovingToTarget = false;
-      rt.activePath = [];
-      destRing.visible = false;
+      clearActivePath();
       const py = getWalkableGroundY(wx, wz);
       playerPos.set(wx, py, wz);
       playerGroup.position.copy(playerPos);

@@ -33,6 +33,7 @@ export function createMinigamesController(ctx) {
     getDomElement,
     getTimeOfDay,
     setMinigameSprinting,
+    onDismountBike,
   } = ctx;
 
   // Root 3D group for active minigame objects (tagged so arena isolation keeps it visible)
@@ -320,12 +321,33 @@ export function createMinigamesController(ctx) {
     }
   }
 
+  function dismountBikeForMinigame() {
+    if (typeof onDismountBike === "function") {
+      onDismountBike();
+    }
+  }
+
   return {
-    startRobandoLaCaza: cazaMod.start,
-    startArgollaIndia: argollaMod.start,
-    startKimAndKnots,
-    startRallyDeClaves: rallyMod.start,
-    startRobarElPanuelo: panueloMod.start,
+    startRobandoLaCaza: (...args) => {
+      dismountBikeForMinigame();
+      return cazaMod.start(...args);
+    },
+    startArgollaIndia: (...args) => {
+      dismountBikeForMinigame();
+      return argollaMod.start(...args);
+    },
+    startKimAndKnots: (...args) => {
+      dismountBikeForMinigame();
+      return startKimAndKnots(...args);
+    },
+    startRallyDeClaves: (...args) => {
+      dismountBikeForMinigame();
+      return rallyMod.start(...args);
+    },
+    startRobarElPanuelo: (...args) => {
+      dismountBikeForMinigame();
+      return panueloMod.start(...args);
+    },
     stopMinigame,
     update,
     isActive: () => activeMode !== null,

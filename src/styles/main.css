@@ -1413,6 +1413,18 @@ body {
   box-shadow: 0 0 10px rgba(245, 158, 11, 0.34);
 }
 
+.hud-pill-btn.bike-active {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: rgba(52, 211, 153, 0.85);
+  color: #a7f3d0;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.34);
+}
+
+.hud-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .hud-pill-icon-btn svg {
   width: 15px;
   height: 15px;

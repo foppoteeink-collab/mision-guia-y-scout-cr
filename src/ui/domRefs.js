@@ -93,6 +93,8 @@ export const chatCloseBtn = document.getElementById("chat-close-btn");
 export const toggleChatBtn = document.getElementById("toggle-chat-btn");
 export const shareLocationBtn = document.getElementById("share-location-btn");
 export const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
+export const toggleSprintBtn = document.getElementById("toggle-sprint-btn");
+export const toggleBikeBtn = document.getElementById("toggle-bike-btn");
 
 export function setTogglePanelBtnState(open) {
   if (!togglePanelBtn) return;

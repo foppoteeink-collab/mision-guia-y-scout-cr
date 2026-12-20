@@ -7,6 +7,7 @@ export const MAP_WORLD_SIZE = 42;
 export const AVATAR_SCALE = 0.068; // Real human proportion (~1.55m real youth scout scale vs 6-10m houses & trees)
 export const WALK_SPEED = 0.38; // Relaxed natural neighborhood walk
 export const SPRINT_SPEED = 0.78; // Gentle trot/sprint
+export const BIKE_SPEED = 1.40; // Scout Bike exploration speed
 export const NAV_RES = 256;
 
 // TerraPrinter OBJ exact height bands:

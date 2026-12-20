@@ -29,6 +29,8 @@ export const rt = {
   liveEventSource: null,
   lastSyncTime: 0,
   isMobileSprintOn: false,
+  bikeUnlocked: true,
+  bikeActive: false,
   campFlameMesh: null,
   isMovingToTarget: false,
   isClickSprinting: false,
@@ -169,6 +171,12 @@ export function rebuildLocalPlayerAvatar() {
   rt.playerAvatarMesh = built.avatarMesh;
   rt.scarfMesh = built.scarfMesh;
   rt.scarfBorderMesh = built.scarfBorderMesh;
+  if (rt.playerAvatarMesh && rt.playerAvatarMesh.userData) {
+    rt.playerAvatarMesh.userData.bikeActive = Boolean(rt.bikeActive);
+    if (rt.playerAvatarMesh.userData.bikeGroup) {
+      rt.playerAvatarMesh.userData.bikeGroup.visible = Boolean(rt.bikeActive);
+    }
+  }
 }
 
 export function applyScarfColorsEverywhere() {

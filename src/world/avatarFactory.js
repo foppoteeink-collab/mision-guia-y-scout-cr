@@ -438,6 +438,14 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   ring.renderOrder = 2;
   g.add(ring);
 
+  // Optional procedural low-poly Scout Bike attached to player avatar (hidden until mounted)
+  let bikeGroup = null;
+  if (isSelf) {
+    bikeGroup = createScoutBikeMesh();
+    bikeGroup.visible = false;
+    g.add(bikeGroup);
+  }
+
   g.scale.setScalar(AVATAR_SCALE);
   g.userData = {
     body,
@@ -449,14 +457,143 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     armR,
     ring,
     contactShadow,
+    bikeGroup,
     scarf,
     scarfBorder,
     avatarType,
     role: isDirigente ? "dirigente" : "joven",
     walkPhase: 0,
+    pedalPhase: 0,
     leanSpeed: 0,
+    bikeActive: false,
+    bikeSpeed: 0,
   };
   return g;
+}
+
+// --- PROCEDURAL LOW-POLY SCOUT BIKE (NO EXTERNAL .GLB) ---
+export function createScoutBikeMesh() {
+  const bike = new THREE.Group();
+  const wheelRadius = 0.28;
+
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.55, roughness: 0.35 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.48, metalness: 0.22 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72 });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.22,
+    roughness: 0.35,
+    metalness: 0.4,
+  });
+
+  function createWheel() {
+    const wheel = new THREE.Group();
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.052, 7, 16), tireMat);
+    tire.rotation.y = Math.PI / 2;
+    tire.castShadow = true;
+    wheel.add(tire);
+
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius - 0.055, 0.018, 6, 12), rimMat);
+    rim.rotation.y = Math.PI / 2;
+    wheel.add(rim);
+
+    const spokeGeo = new THREE.BoxGeometry(0.018, (wheelRadius - 0.05) * 2, 0.022);
+    for (let i = 0; i < 3; i++) {
+      const spoke = new THREE.Mesh(spokeGeo, rimMat);
+      spoke.rotation.x = (i * Math.PI) / 3;
+      wheel.add(spoke);
+    }
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.12, 8), darkMat);
+    hub.rotation.z = Math.PI / 2;
+    wheel.add(hub);
+    return wheel;
+  }
+
+  const wheelRear = createWheel();
+  wheelRear.position.set(0, wheelRadius, -0.44);
+  bike.add(wheelRear);
+
+  const wheelFront = createWheel();
+  wheelFront.position.set(0, wheelRadius, 0.44);
+  bike.add(wheelFront);
+
+  // Helper to place a frame tube between two 3D points
+  function addTube(a, b, radius, mat) {
+    const start = new THREE.Vector3(a[0], a[1], a[2]);
+    const end = new THREE.Vector3(b[0], b[1], b[2]);
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = dir.length();
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 7), mat);
+    mesh.position.copy(start).addScaledVector(dir, 0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    mesh.castShadow = true;
+    bike.add(mesh);
+    return mesh;
+  }
+
+  // Main diamond frame
+  const bb = [0, 0.28, -0.05];      // bottom bracket
+  const seatTop = [0, 0.64, -0.15]; // seat post clamp
+  const headBot = [0, 0.58, 0.29];  // head tube bottom
+  const headTop = [0, 0.72, 0.27];  // head tube top
+
+  addTube(bb, seatTop, 0.032, frameMat);       // seat tube
+  addTube(seatTop, headTop, 0.03, frameMat);   // top tube
+  addTube(bb, headBot, 0.034, frameMat);       // down tube
+  addTube(headBot, headTop, 0.032, frameMat);  // head tube
+
+  // Rear stays (left & right)
+  addTube([-0.055, 0.28, -0.05], [-0.055, wheelRadius, -0.44], 0.02, frameMat);
+  addTube([0.055, 0.28, -0.05], [0.055, wheelRadius, -0.44], 0.02, frameMat);
+  addTube([-0.045, 0.60, -0.14], [-0.055, wheelRadius, -0.44], 0.02, frameMat);
+  addTube([0.045, 0.60, -0.14], [0.055, wheelRadius, -0.44], 0.02, frameMat);
+
+  // Front fork (left & right)
+  addTube([-0.045, 0.62, 0.29], [-0.055, wheelRadius, 0.44], 0.022, frameMat);
+  addTube([0.045, 0.62, 0.29], [0.055, wheelRadius, 0.44], 0.022, frameMat);
+
+  // Stem & Handlebars
+  addTube(headTop, [0, 0.80, 0.25], 0.024, rimMat);
+  const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8), rimMat);
+  handlebar.rotation.z = Math.PI / 2;
+  handlebar.position.set(0, 0.80, 0.25);
+  bike.add(handlebar);
+
+  const gripGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8);
+  gripGeo.rotateZ(Math.PI / 2);
+  const gripL = new THREE.Mesh(gripGeo, darkMat);
+  gripL.position.set(-0.24, 0.80, 0.25);
+  const gripR = new THREE.Mesh(gripGeo, darkMat);
+  gripR.position.set(0.24, 0.80, 0.25);
+  bike.add(gripL, gripR);
+
+  // Small golden scout headlamp
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), accentMat);
+  lamp.position.set(0, 0.74, 0.32);
+  bike.add(lamp);
+
+  // Saddle & post
+  addTube(seatTop, [0, 0.70, -0.16], 0.022, rimMat);
+  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.25), darkMat);
+  saddle.position.set(0, 0.72, -0.17);
+  saddle.castShadow = true;
+  bike.add(saddle);
+
+  // Crankset / chainring accent
+  const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 10), darkMat);
+  crank.rotation.z = Math.PI / 2;
+  crank.position.set(0.04, 0.28, -0.05);
+  bike.add(crank);
+
+  bike.userData = {
+    wheelFront,
+    wheelRear,
+    wheelRadius,
+  };
+  return bike;
 }
 
 export function rebuildPlayerAvatar({
@@ -499,10 +636,15 @@ export function rebuildPlayerAvatar({
 
 export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
   if (!avatar || !avatar.userData) return;
-  const { body, upperBody, legL, legR, armL, armR, ring, contactShadow } = avatar.userData;
+  const { body, upperBody, legL, legR, armL, armR, ring, contactShadow, bikeGroup } = avatar.userData;
   const safeDt = Math.min(Math.max(dt || 0.016, 0.001), 0.08);
+  const isBiking = Boolean(avatar.userData.bikeActive && bikeGroup);
 
-  // Smooth velocity ratio for subtle forward torso lean (proportional to jog/sprint speed)
+  if (bikeGroup) {
+    bikeGroup.visible = isBiking;
+  }
+
+  // Smooth velocity ratio for subtle forward torso lean (proportional to jog/sprint/bike speed)
   const rawSpeedRatio =
     typeof avatar.userData.speedRatio === "number"
       ? avatar.userData.speedRatio
@@ -518,7 +660,42 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
     leanAlpha
   );
 
-  if (isMoving) {
+  if (isBiking) {
+    const bikeSpeed =
+      typeof avatar.userData.bikeSpeed === "number"
+        ? avatar.userData.bikeSpeed
+        : isMoving
+          ? 1.2
+          : 0;
+    const settleAlpha = 1 - Math.exp(-14.0 * safeDt);
+    const { wheelFront, wheelRear, wheelRadius = 0.28 } = bikeGroup.userData || {};
+
+    if (bikeSpeed > 0.015) {
+      const wheelSpin = (bikeSpeed / AVATAR_SCALE / wheelRadius) * safeDt;
+      if (wheelFront) wheelFront.rotation.x += wheelSpin;
+      if (wheelRear) wheelRear.rotation.x += wheelSpin;
+      avatar.userData.pedalPhase = (avatar.userData.pedalPhase || 0) + safeDt * (5.2 + bikeSpeed * 4.2);
+      const pp = avatar.userData.pedalPhase;
+      legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.58 + Math.sin(pp) * 0.36, settleAlpha);
+      legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -0.58 - Math.sin(pp) * 0.36, settleAlpha);
+      body.position.y = 0.24 + Math.abs(Math.sin(pp)) * 0.022;
+    } else {
+      legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, -0.44, settleAlpha);
+      legR.rotation.x = THREE.MathUtils.lerp(legR.rotation.x, -0.22, settleAlpha);
+      body.position.y = 0.24 + Math.sin(elapsed * 2.0) * 0.008;
+    }
+
+    // Hands gripping the handlebars & slight athletic forward lean
+    armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, -0.82, settleAlpha);
+    armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, -0.82, settleAlpha);
+    if (upperBody) {
+      upperBody.rotation.x = THREE.MathUtils.lerp(
+        upperBody.rotation.x,
+        0.24 + avatar.userData.leanSpeed * 0.12,
+        settleAlpha
+      );
+    }
+  } else if (isMoving) {
     const strideFreq = isSprinting ? 9.5 : 5.4;
     const strideAmp = isSprinting ? 0.65 : 0.45;
     avatar.userData.walkPhase += safeDt * strideFreq;
@@ -528,6 +705,10 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
     armL.rotation.x = -Math.sin(p) * strideAmp * 0.75;
     armR.rotation.x = Math.sin(p) * strideAmp * 0.75;
     body.position.y = Math.abs(Math.sin(p)) * 0.038;
+    if (upperBody) {
+      // Subtle forward lean proportional to velocity when trotting/running (+X tilts +Y forward along +Z)
+      upperBody.rotation.x = avatar.userData.leanSpeed * 0.16;
+    }
   } else {
     const settleAlpha = 1 - Math.exp(-13.0 * safeDt);
     legL.rotation.x = THREE.MathUtils.lerp(legL.rotation.x, 0, settleAlpha);
@@ -535,15 +716,13 @@ export function animateScoutAvatar(avatar, isMoving, isSprinting, dt, elapsed) {
     armL.rotation.x = THREE.MathUtils.lerp(armL.rotation.x, 0, settleAlpha);
     armR.rotation.x = THREE.MathUtils.lerp(armR.rotation.x, 0, settleAlpha);
     body.position.y = Math.sin(elapsed * 2.4) * 0.025;
-  }
-
-  if (upperBody) {
-    // Subtle forward lean proportional to velocity when trotting/running (+X tilts +Y forward along +Z)
-    upperBody.rotation.x = avatar.userData.leanSpeed * 0.16;
+    if (upperBody) {
+      upperBody.rotation.x = avatar.userData.leanSpeed * 0.16;
+    }
   }
 
   if (contactShadow) {
-    const shadowScale = 1 - Math.min(0.11, Math.max(0, body.position.y) * 0.85);
+    const shadowScale = isBiking ? 1.18 : 1 - Math.min(0.11, Math.max(0, body.position.y) * 0.85);
     contactShadow.scale.set(shadowScale, shadowScale, 1);
   }
 
@@ -558,13 +737,15 @@ export function createDestRing(scene = null) {
   const destRing = new THREE.Mesh(
     new THREE.RingGeometry(0.055, 0.105, 24),
     new THREE.MeshBasicMaterial({
-      color: 0x22c55e,
+      color: 0x34d399,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.9,
+      depthWrite: false,
     })
   );
   destRing.rotation.x = -Math.PI / 2;
+  destRing.renderOrder = 4;
   destRing.visible = false;
   if (scene) {
     scene.add(destRing);
