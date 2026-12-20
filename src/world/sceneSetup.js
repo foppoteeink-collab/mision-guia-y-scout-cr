@@ -89,7 +89,7 @@ export function createSceneSetup({
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({
-      antialias: !probeSoft,
+      antialias: !probeSoft && !isCoarsePointer,
       powerPreference: probeSoft ? "default" : "high-performance",
     });
   } catch (primaryErr) {
@@ -107,7 +107,7 @@ export function createSceneSetup({
   }
   const isSoftwareGl = probeSoft || detectSoftwareRenderer(renderer);
   renderer.setSize(width, height);
-  const maxPixelRatio = isCoarsePointer ? 1.0 : 2;
+  const maxPixelRatio = isCoarsePointer ? 0.8 : 2;
   renderer.setPixelRatio(
     isSoftwareGl ? 0.7 : Math.min(window.devicePixelRatio || 1, maxPixelRatio)
   );
@@ -124,7 +124,7 @@ export function createSceneSetup({
   // Baked RoomEnvironment PMREM so water, glass, brass & car bodies reflect crisply without washing matte roofs
   let envTarget = null;
   const gl = renderer.getContext?.();
-  if (gl && !gl.isContextLost()) {
+  if (!isCoarsePointer && gl && !gl.isContextLost()) {
     try {
       const pmrem = new THREE.PMREMGenerator(renderer);
       pmrem.compileEquirectangularShader();

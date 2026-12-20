@@ -825,6 +825,15 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   }
 
   vec3 evalRealisticGrass(vec2 wxz) {
+#ifdef MOBILE_FAST_GRASS
+    float macroSwell = tNoise2D(wxz * 0.52);
+    float medClump = tNoise2D(wxz * 2.25 + vec2(7.3, 4.1));
+    float swellMix = smoothstep(0.16, 0.84, macroSwell * 0.58 + medClump * 0.42);
+    vec3 base = mix(uGrassColA, uGrassColB, swellMix);
+    float warmPatch = smoothstep(0.52, 0.88, medClump);
+    base = mix(base, uGrassDryCol, warmPatch * 0.38);
+    return base * (0.90 + medClump * 0.16);
+#else
     float macroSwell = tNoise2D(wxz * 0.52);
     float medClump = tNoise2D(wxz * 2.25 + vec2(7.3, 4.1));
     float tuftCluster = tNoise2D(wxz * 5.6 + vec2(-4.2, 6.8));
@@ -847,6 +856,7 @@ const FLAT_TERRAIN_GLSL_COMMON = `
 
     float tipHighlight = smoothstep(0.54, 0.90, blades) * 0.32 + (microSpeck - 0.5) * 0.22;
     return base * (0.88 + tipHighlight);
+#endif
   }
 
   vec3 evalTiledSidewalk(vec2 tGridUv, float tFineGrain, float curbFactor) {
@@ -1143,17 +1153,19 @@ function createFlatDiscMaterial({
   stoneMaps,
   useExactCurbSdf = false,
 }) {
+  const isCoarse = isCoarsePointerDevice();
   const pMinX = mapCenter.x - mapSize.x * 0.5;
   const pMinZ = mapCenter.z - mapSize.z * 0.5;
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    bumpMap: stoneMaps?.bumpMap || null,
+    bumpMap: isCoarse ? null : (stoneMaps?.bumpMap || null),
     bumpScale: layerRole === "base" ? 0.0025 : 0.0038,
     roughness: layerRole === "base" ? 0.78 : 0.86,
     metalness: 0.02,
     envMapIntensity: 0.14,
   });
-  mat.customProgramCacheKey = () => `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-v19`;
+  mat.customProgramCacheKey = () =>
+    `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-${isCoarse ? "coarse" : "desk"}-v19`;
 
   const curbCutoff = layerRole === "curbMid" ? -0.22 : layerRole === "curbTop" ? -0.09 : 0.0;
 
@@ -1431,8 +1443,16 @@ function createFlatDiscMaterial({
       `;
     }
 
+    if (isCoarse) {
+      roughChunk = `roughnessFactor = 0.88;`;
+    }
+
+    const commonGlsl = isCoarse
+      ? `#define MOBILE_FAST_GRASS\n${FLAT_TERRAIN_GLSL_COMMON}`
+      : FLAT_TERRAIN_GLSL_COMMON;
+
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${FLAT_TERRAIN_GLSL_COMMON}`)
+      .replace("#include <common>", `#include <common>\n${commonGlsl}`)
       .replace("#include <color_fragment>", `#include <color_fragment>\n${colorChunk}`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${roughChunk}`);
   };

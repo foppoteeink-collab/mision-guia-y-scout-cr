@@ -1158,20 +1158,39 @@ function buildPoiSvg(kind) {
   return "";
 }
 
+const isCoarsePointerDevice = () =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(pointer: coarse)").matches;
+
+const COARSE_UPDATE_INTERVAL_MS = 66; // ~15 Hz throttle during pan/zoom on touch devices
+const COARSE_TIER2_ZOOM_THRESHOLD = 0.65;
+
 /**
  * DOM controller for subtle Google-Maps-style street & landmark labels shown only in Satellite View.
  * Pre-allocates a single THREE.Vector3 to keep the per-frame animation loop 100% GC-free.
  */
 export function createSatelliteLabelsController({ containerEl, labels = SATELLITE_MAP_LABELS }) {
   const _projVec = new THREE.Vector3();
+  const _vpMatrix = new THREE.Matrix4();
+  const _lastVpElements = new Float32Array(16);
   let activeLabels = labels.map((l) => ({ ...l }));
   const nodeMap = new Map();
+  const styleCache = new Map();
   let layerVisible = false;
+  let hasLastVp = false;
+  let lastZoom = NaN;
+  let lastVw = 0;
+  let lastVh = 0;
+  let lastGroundY = NaN;
+  let lastCoarseUpdateMs = -Infinity;
+  let forceDirty = true;
 
   function buildDom() {
     if (!containerEl) return;
     containerEl.innerHTML = "";
     nodeMap.clear();
+    styleCache.clear();
     for (const item of activeLabels) {
       const el = document.createElement("div");
       el.className = `sat-map-label sat-kind-${item.kind} sat-tier-${item.tier}`;
@@ -1184,13 +1203,16 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
       }
       containerEl.appendChild(el);
       nodeMap.set(item.id, el);
+      styleCache.set(item.id, { display: "", opacity: "", transform: "" });
     }
+    forceDirty = true;
   }
 
   buildDom();
 
   function calibrateToRoadGrid(roadGrid, worldToNavGrid) {
     activeLabels = snapStreetLabelsToRoadGrid(labels, { roadGrid, worldToNavGrid });
+    forceDirty = true;
   }
 
   function update({
@@ -1206,17 +1228,69 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
       if (layerVisible) {
         containerEl.classList.remove("is-visible");
         layerVisible = false;
+        forceDirty = true;
       }
       return;
     }
     if (!layerVisible) {
       containerEl.classList.add("is-visible");
       layerVisible = true;
+      forceDirty = true;
     }
 
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
+    const isCoarse = isCoarsePointerDevice();
+
+    if (isCoarse) {
+      const hasMatrices = Boolean(
+        camera.projectionMatrix?.elements && camera.matrixWorldInverse?.elements
+      );
+      let isDirty =
+        forceDirty ||
+        !hasLastVp ||
+        !hasMatrices ||
+        Math.abs(zoom - lastZoom) > 1e-4 ||
+        vw !== lastVw ||
+        vh !== lastVh ||
+        Math.abs(groundY - lastGroundY) > 1e-4;
+
+      if (hasMatrices) {
+        _vpMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        if (!isDirty) {
+          const els = _vpMatrix.elements;
+          for (let k = 0; k < 16; k++) {
+            if (Math.abs(els[k] - _lastVpElements[k]) > 1e-5) {
+              isDirty = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!isDirty) return;
+
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (!forceDirty && now - lastCoarseUpdateMs < COARSE_UPDATE_INTERVAL_MS) {
+        return;
+      }
+
+      lastCoarseUpdateMs = now;
+      forceDirty = false;
+      lastZoom = zoom;
+      lastVw = vw;
+      lastVh = vh;
+      lastGroundY = groundY;
+      if (hasMatrices) {
+        _lastVpElements.set(_vpMatrix.elements);
+        hasLastVp = true;
+      } else {
+        hasLastVp = false;
+      }
+    }
+
     const yWorld = groundY + 0.08;
+    const maxVisibleTier = isCoarse ? (zoom <= COARSE_TIER2_ZOOM_THRESHOLD ? 2 : 1) : Infinity;
 
     const projectPoint = (wx, wz) => {
       _projVec.set(wx, yWorld, wz);
@@ -1233,6 +1307,15 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
       const item = activeLabels[i];
       const el = nodeMap.get(item.id);
       if (!el) continue;
+      const cache = isCoarse ? styleCache.get(item.id) : null;
+
+      if (isCoarse && (item.tier || 1) > maxVisibleTier) {
+        if (cache.display !== "none") {
+          el.style.display = "none";
+          cache.display = "none";
+        }
+        continue;
+      }
 
       const opacity = computeSatelliteLabelOpacity({
         zoom,
@@ -1240,7 +1323,14 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
         maxZoom: item.maxZoom,
       });
       if (opacity <= 0.02) {
-        if (el.style.display !== "none") el.style.display = "none";
+        if (isCoarse) {
+          if (cache.display !== "none") {
+            el.style.display = "none";
+            cache.display = "none";
+          }
+        } else if (el.style.display !== "none") {
+          el.style.display = "none";
+        }
         continue;
       }
 
@@ -1256,13 +1346,38 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
       });
 
       if (!tf.visible) {
-        if (el.style.display !== "none") el.style.display = "none";
+        if (isCoarse) {
+          if (cache.display !== "none") {
+            el.style.display = "none";
+            cache.display = "none";
+          }
+        } else if (el.style.display !== "none") {
+          el.style.display = "none";
+        }
         continue;
       }
 
-      if (el.style.display !== "inline-flex") el.style.display = "inline-flex";
-      el.style.opacity = opacity.toFixed(2);
-      el.style.transform = `translate3d(${tf.sx.toFixed(1)}px, ${tf.sy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${tf.angleDeg.toFixed(1)}deg)`;
+      const nextOpacity = opacity.toFixed(2);
+      const nextTransform = `translate3d(${tf.sx.toFixed(1)}px, ${tf.sy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${tf.angleDeg.toFixed(1)}deg)`;
+
+      if (isCoarse) {
+        if (cache.display !== "inline-flex") {
+          el.style.display = "inline-flex";
+          cache.display = "inline-flex";
+        }
+        if (cache.opacity !== nextOpacity) {
+          el.style.opacity = nextOpacity;
+          cache.opacity = nextOpacity;
+        }
+        if (cache.transform !== nextTransform) {
+          el.style.transform = nextTransform;
+          cache.transform = nextTransform;
+        }
+      } else {
+        if (el.style.display !== "inline-flex") el.style.display = "inline-flex";
+        el.style.opacity = nextOpacity;
+        el.style.transform = nextTransform;
+      }
     }
   }
 
