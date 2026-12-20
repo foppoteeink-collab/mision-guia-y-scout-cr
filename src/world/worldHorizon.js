@@ -129,68 +129,6 @@ const horizonMistFragmentShader = `
   }
 `;
 
-// Flowing RCT3-inspired reflective Río Tiribí water shader (Fresnel sky reflection + animated wave normals + specular sun/moon glints)
-const riverWaterVertexShader = `
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
-  void main() {
-    vUv = uv;
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-const riverWaterFragmentShader = `
-  uniform float uTime;
-  uniform vec3 uDeepColor;
-  uniform vec3 uShallowColor;
-  uniform vec3 uFoamColor;
-  uniform vec3 uSkyReflectColor;
-  uniform vec3 uSunGlintColor;
-  uniform vec3 uSunDir;
-  uniform float uShimmerStrength;
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
-
-  void main() {
-    float edgeFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
-    float endFade = smoothstep(0.0, 0.09, vUv.x) * smoothstep(1.0, 0.91, vUv.x);
-
-    // Multi-layered current ripples & perturbed water normal for real sky reflections
-    float flow1 = sin(vUv.x * 52.0 - uTime * 2.1 + sin(vUv.y * 9.0) * 1.4);
-    float flow2 = sin(vUv.x * 94.0 - uTime * 3.1 + vUv.y * 16.0);
-    float crossWave = cos(vUv.y * 28.0 + uTime * 1.6 + vUv.x * 18.0);
-    float ripple = (flow1 * 0.50 + flow2 * 0.35 + crossWave * 0.15) * 0.5 + 0.5;
-
-    vec3 waveNormal = normalize(vec3(
-      (flow1 * 0.12 + flow2 * 0.08),
-      1.0,
-      (crossWave * 0.14 + flow2 * 0.06)
-    ));
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-
-    // Fresnel grazing-angle sky reflection (RCT3 signature water mirror look)
-    float fresnel = pow(1.0 - clamp(dot(viewDir, waveNormal), 0.0, 1.0), 2.35);
-    float reflBlend = clamp(0.18 + fresnel * 0.72, 0.18, 0.88);
-
-    vec3 baseCol = mix(uDeepColor, uShallowColor, 0.35 + 0.45 * ripple);
-    vec3 skyRefl = mix(uSkyReflectColor, uFoamColor, 0.22 * crossWave + 0.22);
-    vec3 waterCol = mix(baseCol, skyRefl, reflBlend);
-
-    // Crisp sun/moon specular sparkle along current crests
-    vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
-    float spec = pow(max(dot(waveNormal, halfVec), 0.0), 48.0) * (0.65 + 0.35 * ripple);
-    float glint = smoothstep(0.82, 0.99, ripple) * uShimmerStrength;
-    float bankFoam = smoothstep(0.68, 0.94, abs(vUv.y - 0.5) * 2.0) * (0.48 + 0.52 * ripple);
-
-    vec3 finalCol = mix(waterCol, uFoamColor, clamp(bankFoam * 0.50 + glint * 0.42, 0.0, 0.85));
-    finalCol += uSunGlintColor * (spec * (0.7 + uShimmerStrength * 0.65));
-
-    gl_FragColor = vec4(finalCol, edgeFade * endFade * 0.96);
-  }
-`;
-
 // Vivid twinkling bokeh lights for Valle Central hillside pueblitos & winding lit mountain roads at dusk & night
 const cityLightsVertexShader = `
   attribute float aSize;
@@ -432,12 +370,15 @@ export function createValleCentralHorizon({
     return sampleValleCentralProfile(wx, wz, cx, cz, mapRadius).y;
   }
 
+  const isCoarsePointer = isCoarsePointerDevice();
+  const canyonFloorY = 0.38;
+
   // =========================================================================
   // 1) CONTINUOUS VALLE CENTRAL TERRAIN SKIRT + LUSH GREEN CARDINAL MOUNTAINS
   //    (ALL green vegetation — ZERO exposed grey/rocky cliffs!)
   // =========================================================================
-  const radialSegs = 76;
-  const angularSegs = 156;
+  const radialSegs = isCoarsePointer ? 38 : 76;
+  const angularSegs = isCoarsePointer ? 78 : 156;
   const rInner = mapRadius * 0.945;
   const rOuter = mapRadius * 6.85;
 
@@ -655,113 +596,6 @@ export function createValleCentralHorizon({
   group.add(cruzGroup);
 
   // =========================================================================
-  // 2) RÍO TIRIBÍ WATER RIBBON + LUSH MOSSY VEGETATED RIVERBANKS
-  // =========================================================================
-  const riverSegsU = 60;
-  const riverSegsV = 6;
-  const riverStartAng = 0.70;
-  const riverEndAng = 3.18;
-  const riverHalfWidth = 1.95;
-  const riverY = 0.38;
-
-  const rVertCount = (riverSegsU + 1) * (riverSegsV + 1);
-  const rPos = new Float32Array(rVertCount * 3);
-  const rUv = new Float32Array(rVertCount * 2);
-  const rIdx = [];
-
-  for (let ui = 0; ui <= riverSegsU; ui++) {
-    const u = ui / riverSegsU;
-    const ang = THREE.MathUtils.lerp(riverStartAng, riverEndAng, u);
-    const centerR = getCanyonRadius(ang, mapRadius);
-    const widthPulse = 0.84 + 0.28 * Math.sin(u * Math.PI * 3.0 + 0.4);
-    for (let vi = 0; vi <= riverSegsV; vi++) {
-      const v = vi / riverSegsV;
-      const rr = centerR + (v - 0.5) * 2.0 * riverHalfWidth * widthPulse;
-      const idx = ui * (riverSegsV + 1) + vi;
-      rPos[idx * 3] = cx + Math.cos(ang) * rr;
-      rPos[idx * 3 + 1] = riverY;
-      rPos[idx * 3 + 2] = cz + Math.sin(ang) * rr;
-      rUv[idx * 2] = u;
-      rUv[idx * 2 + 1] = v;
-    }
-  }
-  for (let ui = 0; ui < riverSegsU; ui++) {
-    for (let vi = 0; vi < riverSegsV; vi++) {
-      const a = ui * (riverSegsV + 1) + vi;
-      const b = a + 1;
-      const c = (ui + 1) * (riverSegsV + 1) + vi;
-      const d = c + 1;
-      rIdx.push(a, c, b);
-      rIdx.push(b, c, d);
-    }
-  }
-
-  const riverGeom = new THREE.BufferGeometry();
-  riverGeom.setAttribute("position", new THREE.BufferAttribute(rPos, 3));
-  riverGeom.setAttribute("uv", new THREE.BufferAttribute(rUv, 2));
-  riverGeom.setIndex(rIdx);
-  riverGeom.computeVertexNormals();
-
-  const riverMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(0x165e7a) },
-      uShallowColor: { value: new THREE.Color(0x3ba0b8) },
-      uFoamColor: { value: new THREE.Color(0xe6f8fd) },
-      uSkyReflectColor: { value: new THREE.Color(0xbce6fb) },
-      uSunGlintColor: { value: new THREE.Color(0xfff7dc) },
-      uSunDir: { value: new THREE.Vector3(22, 38, 18).normalize() },
-      uShimmerStrength: { value: 0.84 },
-    },
-    vertexShader: riverWaterVertexShader,
-    fragmentShader: riverWaterFragmentShader,
-    transparent: true,
-    depthWrite: false,
-  });
-  const riverMesh = new THREE.Mesh(riverGeom, riverMat);
-  riverMesh.renderOrder = 1;
-  group.add(riverMesh);
-
-  // Lush mossy riverbank vegetation clumps lining the Tiribí canyon banks (zero exposed grey rock)
-  const bankTuftData = [];
-  for (let i = 0; i < 95; i++) {
-    const u = 0.04 + rng() * 0.92;
-    const ang = THREE.MathUtils.lerp(riverStartAng, riverEndAng, u);
-    const side = rng() > 0.5 ? 1 : -1;
-    const centerR = getCanyonRadius(ang, mapRadius);
-    const rr = centerR + side * (riverHalfWidth * (0.82 + rng() * 0.65));
-    const wx = cx + Math.cos(ang) * rr;
-    const wz = cz + Math.sin(ang) * rr;
-    const wy = sampleValleHeight(wx, wz);
-    bankTuftData.push({
-      x: wx,
-      y: Math.max(riverY + 0.02, wy - 0.02),
-      z: wz,
-      sx: 0.30 + rng() * 0.42,
-      sy: 0.18 + rng() * 0.22,
-      sz: 0.28 + rng() * 0.40,
-      rotY: rng() * Math.PI * 2,
-    });
-  }
-  const bankGeo = new THREE.DodecahedronGeometry(1.0, 1);
-  const bankMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
-  const bankMesh = new THREE.InstancedMesh(bankGeo, bankMat, bankTuftData.length);
-  const bankDummy = new THREE.Object3D();
-  const bankCol = new THREE.Color();
-  bankTuftData.forEach((bk, i) => {
-    bankDummy.position.set(bk.x, bk.y, bk.z);
-    bankDummy.rotation.set((rng() - 0.5) * 0.25, bk.rotY, (rng() - 0.5) * 0.25);
-    bankDummy.scale.set(bk.sx, bk.sy, bk.sz);
-    bankDummy.updateMatrix();
-    bankMesh.setMatrixAt(i, bankDummy.matrix);
-    bankCol.setHex(rng() > 0.45 ? 0x245c2a : 0x2f6d34);
-    bankMesh.setColorAt(i, bankCol);
-  });
-  bankMesh.instanceMatrix.needsUpdate = true;
-  if (bankMesh.instanceColor) bankMesh.instanceColor.needsUpdate = true;
-  group.add(bankMesh);
-
-  // =========================================================================
   // 3) DENSE STREET-ALIGNED NEIGHBORING BARRIOS (STRICTLY OUTSIDE MAIN MAP!)
   // =========================================================================
   const distantHouses = [];
@@ -881,7 +715,7 @@ export function createValleCentralHorizon({
   const rimShrubs = [];
 
   // Ring A: Lush green rim belt hugging around the outer map border (r = 0.99..1.25 * R)
-  const rimSteps = 300;
+  const rimSteps = isCoarsePointer ? 120 : 300;
   for (let i = 0; i < rimSteps; i++) {
     const ang = (i / rimSteps) * Math.PI * 2 + (rng() - 0.5) * 0.035;
     const urbanWeight = getUrbanBasinWeight(ang);
@@ -892,7 +726,7 @@ export function createValleCentralHorizon({
     const wx = cx + Math.cos(ang) * r;
     const wz = cz + Math.sin(ang) * r;
     const wy = sampleValleHeight(wx, wz);
-    if (wy < riverY + 0.16) continue;
+    if (wy < canyonFloorY + 0.16) continue;
 
     const spRoll = rng();
     const species =
@@ -929,7 +763,7 @@ export function createValleCentralHorizon({
   }
 
   // Ring B: Dense lush Costa Rican mountain rainforests blanketing ALL 4 quadrants (Barva, Chompipe, Escazú, Pico Blanco, Alajuelita, Cartago, Desamparados)
-  const hillTreeAttempts = 2800;
+  const hillTreeAttempts = isCoarsePointer ? 800 : 2800;
   for (let i = 0; i < hillTreeAttempts; i++) {
     const ang = rng() * Math.PI * 2;
     const rFactor = 1.28 + Math.pow(rng(), 0.88) * 3.55; // 1.28*R out to 4.83*R
@@ -938,7 +772,7 @@ export function createValleCentralHorizon({
     const wz = cz + Math.sin(ang) * profSampleR;
     const prof = sampleValleCentralProfile(wx, wz, cx, cz, mapRadius);
     const wy = prof.y;
-    if (wy < riverY + 0.22 || wy > 29.0) continue;
+    if (wy < canyonFloorY + 0.22 || wy > 29.0) continue;
 
     const groveNoise = fbm2D(wx * 0.062, wz * 0.062, 2);
     // Dense tree cover across ALL mountain ranges with slight natural meadow breathing room
@@ -1092,7 +926,6 @@ export function createValleCentralHorizon({
   // 5) CLEAN DISTANT HORIZON MIST + HIGH BARVA SUMMIT CLOUDS
   //    (ZERO translucent white blobs over perimeter houses!)
   // =========================================================================
-  const isCoarsePointer = isCoarsePointerDevice();
   const mistMaterials = [];
   const mistSize = mapRadius * 13.8;
   const mistConfigs = isCoarsePointer
@@ -1221,7 +1054,7 @@ export function createValleCentralHorizon({
       const wx = cx + Math.cos(ang) * r;
       const wz = cz + Math.sin(ang) * r;
       const wy = sampleValleHeight(wx, wz);
-      if (wy < riverY + 0.35 || wy > 21.5) continue;
+      if (wy < canyonFloorY + 0.35 || wy > 21.5) continue;
 
       lightPositions.push(wx, wy + 0.18, wz);
       const col = warmRoadPalette[i % warmRoadPalette.length];
@@ -1464,14 +1297,6 @@ export function createValleCentralHorizon({
       vCloudMat.opacity = 0.30;
       vCloudMat.envMapIntensity = 0.15;
 
-      riverMat.uniforms.uDeepColor.value.setHex(0x2d2842);
-      riverMat.uniforms.uShallowColor.value.setHex(0xa85f52);
-      riverMat.uniforms.uFoamColor.value.setHex(0xf5c9a8);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0xd48364);
-      riverMat.uniforms.uSunGlintColor.value.setHex(0xffb563);
-      riverMat.uniforms.uSunDir.value.set(-30, 11.5, 19).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.94;
-
       if (distantWindowMat) {
         distantWindowMat.emissive.setHex(0xffa73b);
         distantWindowMat.emissiveIntensity = 0.98;
@@ -1501,14 +1326,6 @@ export function createValleCentralHorizon({
       vCloudMat.emissiveIntensity = 0.10;
       vCloudMat.opacity = 0.22;
       vCloudMat.envMapIntensity = 0.08;
-
-      riverMat.uniforms.uDeepColor.value.setHex(0x071124);
-      riverMat.uniforms.uShallowColor.value.setHex(0x142b52);
-      riverMat.uniforms.uFoamColor.value.setHex(0x88b4e8);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0x1f3a66);
-      riverMat.uniforms.uSunGlintColor.value.setHex(0xbcd8ff);
-      riverMat.uniforms.uSunDir.value.set(-18, 28, -20).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.72;
 
       if (distantWindowMat) {
         distantWindowMat.emissive.setHex(0xffc259);
@@ -1540,14 +1357,6 @@ export function createValleCentralHorizon({
       vCloudMat.opacity = 0.30;
       vCloudMat.envMapIntensity = 0.15;
 
-      riverMat.uniforms.uDeepColor.value.setHex(0x13546e);
-      riverMat.uniforms.uShallowColor.value.setHex(0x2d8ba3);
-      riverMat.uniforms.uFoamColor.value.setHex(0xd8f1fa);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0x9bcce8);
-      riverMat.uniforms.uSunGlintColor.value.setHex(0xfff1d0);
-      riverMat.uniforms.uSunDir.value.set(24, 30, 16).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.80;
-
       if (distantWindowMat) {
         distantWindowMat.emissive.setHex(0x000000);
         distantWindowMat.emissiveIntensity = 0;
@@ -1572,7 +1381,6 @@ export function createValleCentralHorizon({
     for (let i = 0; i < mistMaterials.length; i++) {
       mistMaterials[i].uniforms.uTime.value = elapsed;
     }
-    riverMat.uniforms.uTime.value = elapsed;
     if (cityLightsPoints.visible) {
       cityLightsMat.uniforms.uTime.value = elapsed;
     }

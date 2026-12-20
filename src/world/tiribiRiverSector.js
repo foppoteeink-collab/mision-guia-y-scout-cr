@@ -16,7 +16,15 @@ import {
   getRioTiribiCenterZ,
   getRuta207SectorCenterX,
 } from "./geometry.js";
-import { createHeroNativeTree } from "./costaRicanFlora.js";
+import {
+  buildNativeTreeParts,
+  createFlaredTrunkGeometry,
+  createOrganicCanopyGeometry,
+  createPalmFrondGeometry,
+  createUmbrellaCanopyGeometry,
+  getLeafClusterMaps,
+} from "./costaRicanFlora.js";
+import { getBarkMaps } from "./proceduralTextures.js";
 
 // =========================================================================
 // SUNKEN RÍO TIRIBÍ CANYON, CORREDOR BIOLÓGICO, END-OF-BULEVAR C. 39 PLAZA
@@ -794,6 +802,53 @@ export function createTiribiRiverSector({
   // 2) DENSE LUSH GREEN CORREDOR BIOLÓGICO (EXACT GOOGLE MAPS 6.35.14!)
   //    Continuous tropical gallery forest hugging BOTH canyon rims
   // ------------------------------------------------------------------
+  const instancedTreeParts = {
+    trunks: [],
+    branches: [],
+    canopyClumps: [],
+    umbrellaPads: [],
+    blossomClumps: [],
+    palmFronds: [],
+    coniferTiers: [],
+  };
+  const treeDummy = new THREE.Object3D();
+  const partDummy = new THREE.Object3D();
+  const treeWorldMat = new THREE.Matrix4();
+
+  function queueCanyonTree(speciesId, scale, rotY, localX, localY, localZ, parentMatrix = null) {
+    const treeRng = createSeededRng(Math.floor(Math.abs(rotY * 1000) + scale * 317));
+    const parts = buildNativeTreeParts({ x: 0, y: 0, z: 0, species: speciesId, scale, rotY }, treeRng);
+
+    treeDummy.position.set(localX, localY, localZ);
+    treeDummy.rotation.set(0, 0, 0);
+    treeDummy.scale.set(1, 1, 1);
+    treeDummy.updateMatrix();
+    if (parentMatrix) {
+      treeWorldMat.multiplyMatrices(parentMatrix, treeDummy.matrix);
+    } else {
+      treeWorldMat.copy(treeDummy.matrix);
+    }
+
+    const pushPart = (bucket, p) => {
+      partDummy.position.set(p.x, p.y, p.z);
+      partDummy.rotation.set(p.rotX || 0, p.rotY || 0, p.rotZ || 0);
+      partDummy.scale.set(p.sx, p.sy, p.sz);
+      partDummy.updateMatrix();
+      bucket.push({
+        matrix: new THREE.Matrix4().multiplyMatrices(treeWorldMat, partDummy.matrix),
+        color: p.color,
+      });
+    };
+
+    pushPart(instancedTreeParts.trunks, parts.trunk);
+    for (let i = 0; i < parts.branches.length; i++) pushPart(instancedTreeParts.branches, parts.branches[i]);
+    for (let i = 0; i < parts.canopyClumps.length; i++) pushPart(instancedTreeParts.canopyClumps, parts.canopyClumps[i]);
+    for (let i = 0; i < parts.umbrellaPads.length; i++) pushPart(instancedTreeParts.umbrellaPads, parts.umbrellaPads[i]);
+    for (let i = 0; i < parts.blossomClumps.length; i++) pushPart(instancedTreeParts.blossomClumps, parts.blossomClumps[i]);
+    for (let i = 0; i < parts.palmFronds.length; i++) pushPart(instancedTreeParts.palmFronds, parts.palmFronds[i]);
+    for (let i = 0; i < parts.coniferTiers.length; i++) pushPart(instancedTreeParts.coniferTiers, parts.coniferTiers[i]);
+  }
+
   const corridorSpecies = ["higueron", "guanacaste", "roble_sabana", "palma_real"];
   const bushMatDark = new THREE.MeshStandardMaterial({ color: 0x1d4d24, roughness: 0.94 });
   const bushMatMid = new THREE.MeshStandardMaterial({ color: 0x2d6d30, roughness: 0.92 });
@@ -809,9 +864,16 @@ export function createTiribiRiverSector({
       (wx > 5.0 && wx < 5.75);
     if (!inNorthGap) {
       const spN = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
-      const tN = createHeroNativeTree(spN, 0.95 + rng() * 0.28, rng() * Math.PI * 2);
-      tN.position.set(wx + (rng() - 0.5) * 0.26, sidewalkY - 0.01, rz - RIO_TIRIBI_HALF_WIDTH - 0.26 - rng() * 0.22);
-      root.add(tN);
+      const scN = 0.95 + rng() * 0.28;
+      const ryN = rng() * Math.PI * 2;
+      queueCanyonTree(
+        spN,
+        scN,
+        ryN,
+        wx + (rng() - 0.5) * 0.26,
+        sidewalkY - 0.01,
+        rz - RIO_TIRIBI_HALF_WIDTH - 0.26 - rng() * 0.22
+      );
     }
 
     // Lush riverbank shrubs overhanging the upper north canyon wall
@@ -826,16 +888,30 @@ export function createTiribiRiverSector({
     const onBridgeGap = wx > 4.6 && wx < 6.4;
     if (!onBridgeGap) {
       const spS = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
-      const tS = createHeroNativeTree(spS, 1.06 + rng() * 0.30, rng() * Math.PI * 2);
-      tS.position.set(wx + (rng() - 0.5) * 0.28, sidewalkY - 0.01, rz + RIO_TIRIBI_HALF_WIDTH + 0.24 + rng() * 0.24);
-      root.add(tS);
+      const scS = 1.06 + rng() * 0.30;
+      const ryS = rng() * Math.PI * 2;
+      queueCanyonTree(
+        spS,
+        scS,
+        ryS,
+        wx + (rng() - 0.5) * 0.28,
+        sidewalkY - 0.01,
+        rz + RIO_TIRIBI_HALF_WIDTH + 0.24 + rng() * 0.24
+      );
 
       // Compact second biological corridor canopy row hugging the tightened south rim
       if ((wx < -1.8 || wx > 4.8) && rng() > 0.25) {
         const spS2 = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
-        const tS2 = createHeroNativeTree(spS2, 1.06 + rng() * 0.28, rng() * Math.PI * 2);
-        tS2.position.set(wx + (rng() - 0.5) * 0.36, sidewalkY - 0.01, rz + RIO_TIRIBI_HALF_WIDTH + 0.60 + rng() * 0.24);
-        root.add(tS2);
+        const scS2 = 1.06 + rng() * 0.28;
+        const ryS2 = rng() * Math.PI * 2;
+        queueCanyonTree(
+          spS2,
+          scS2,
+          ryS2,
+          wx + (rng() - 0.5) * 0.36,
+          sidewalkY - 0.01,
+          rz + RIO_TIRIBI_HALF_WIDTH + 0.60 + rng() * 0.24
+        );
       }
       if (rng() > 0.18) {
         const bS = new THREE.Mesh(bushGeo, rng() < 0.5 ? bushMatDark : bushMatMid);
@@ -1119,9 +1195,8 @@ export function createTiribiRiverSector({
   islandSoil.position.set(0.0, roadLocalY + 0.031, 0.84);
   bulevarEnd.add(islandSoil);
 
-  const bigCenterTree = createHeroNativeTree("guanacaste", 1.28, 0.42);
-  bigCenterTree.position.set(0.0, roadLocalY + 0.036, 0.84);
-  bulevarEnd.add(bigCenterTree);
+  bulevarEnd.updateMatrix();
+  queueCanyonTree("guanacaste", 1.28, 0.42, 0.0, roadLocalY + 0.036, 0.84, bulevarEnd.matrix);
 
   const signPostMat = timberMat;
   for (const dx of [-0.06, 0.06]) {
@@ -1464,9 +1539,7 @@ export function createTiribiRiverSector({
     [-10.65, 9.65, "guanacaste", 0.98],
   ];
   for (const [tx, tz, sp, sc] of clavTrees) {
-    const t = createHeroNativeTree(sp, sc, rng() * Math.PI * 2);
-    t.position.set(tx, sidewalkY, tz);
-    clavGroup.add(t);
+    queueCanyonTree(sp, sc, rng() * Math.PI * 2, tx, sidewalkY, tz);
   }
 
   // Concrete canyon stairs down from Parque Los Clavelones to the deep Río Tiribí bank
@@ -1538,9 +1611,7 @@ export function createTiribiRiverSector({
   redRoofB.rotation.y = Math.PI * 0.25;
   saucGroup.add(redRoofB);
 
-  const saucHeroTree = createHeroNativeTree("guanacaste", 1.18, 1.35);
-  saucHeroTree.position.set(6.52, sidewalkY, 11.72);
-  saucGroup.add(saucHeroTree);
+  queueCanyonTree("guanacaste", 1.18, 1.35, 6.52, sidewalkY, 11.72);
 
   const saucSignTex = createSignTexture("PARQUE LOS SAUCITOS", "MIRADOR DEL CAÑÓN", "#15803d", "#ffffff", "#fde047");
   const saucSign = new THREE.Mesh(
@@ -1638,6 +1709,117 @@ export function createTiribiRiverSector({
   const av66bPocketGroup = new THREE.Group();
   av66bPocketGroup.name = "av66bPocketPark";
   root.add(av66bPocketGroup);
+
+  // Batch all queued canyon & rim trees into GPU InstancedMeshes per botanical part
+  const canyonTreesGroup = new THREE.Group();
+  canyonTreesGroup.name = "tiribiCanyonTrees";
+  const barkMaps = getBarkMaps();
+  const leafMaps = getLeafClusterMaps();
+  const cTreeCol = new THREE.Color();
+
+  const addInstancedTreeBucket = (list, geo, mat, castShadow = true, receiveShadow = false) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    for (let i = 0; i < list.length; i++) {
+      mesh.setMatrixAt(i, list[i].matrix);
+      if (typeof list[i].color === "number") {
+        cTreeCol.setHex(list[i].color);
+        mesh.setColorAt(i, cTreeCol);
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    canyonTreesGroup.add(mesh);
+  };
+
+  if (instancedTreeParts.trunks.length > 0) {
+    addInstancedTreeBucket(
+      instancedTreeParts.trunks,
+      createFlaredTrunkGeometry(),
+      new THREE.MeshStandardMaterial({
+        map: barkMaps.map || null,
+        bumpMap: barkMaps.bumpMap || null,
+        bumpScale: 0.015,
+        roughness: 0.92,
+      }),
+      true,
+      false
+    );
+  }
+  if (instancedTreeParts.branches.length > 0) {
+    addInstancedTreeBucket(
+      instancedTreeParts.branches,
+      new THREE.CylinderGeometry(0.45, 0.85, 1, 6),
+      new THREE.MeshStandardMaterial({ roughness: 0.88 }),
+      true,
+      false
+    );
+  }
+  if (instancedTreeParts.canopyClumps.length > 0 || instancedTreeParts.umbrellaPads.length > 0) {
+    const foliageMat = new THREE.MeshStandardMaterial({
+      map: leafMaps.map || null,
+      bumpMap: leafMaps.bumpMap || null,
+      bumpScale: 0.010,
+      roughness: 0.84,
+      metalness: 0.02,
+      envMapIntensity: 0.16,
+    });
+    addInstancedTreeBucket(instancedTreeParts.canopyClumps, createOrganicCanopyGeometry(0.145), foliageMat, true, true);
+    addInstancedTreeBucket(instancedTreeParts.umbrellaPads, createUmbrellaCanopyGeometry(), foliageMat, true, true);
+  }
+  if (instancedTreeParts.blossomClumps.length > 0) {
+    addInstancedTreeBucket(
+      instancedTreeParts.blossomClumps,
+      createOrganicCanopyGeometry(0.118),
+      new THREE.MeshStandardMaterial({
+        map: leafMaps.map || null,
+        bumpMap: leafMaps.bumpMap || null,
+        bumpScale: 0.010,
+        roughness: 0.76,
+        metalness: 0.02,
+        envMapIntensity: 0.16,
+      }),
+      true,
+      true
+    );
+  }
+  if (instancedTreeParts.palmFronds.length > 0) {
+    addInstancedTreeBucket(
+      instancedTreeParts.palmFronds,
+      createPalmFrondGeometry(),
+      new THREE.MeshStandardMaterial({
+        map: leafMaps.map || null,
+        bumpMap: leafMaps.bumpMap || null,
+        bumpScale: 0.010,
+        roughness: 0.78,
+        metalness: 0.02,
+        envMapIntensity: 0.16,
+        side: THREE.DoubleSide,
+      }),
+      true,
+      true
+    );
+  }
+  if (instancedTreeParts.coniferTiers.length > 0) {
+    addInstancedTreeBucket(
+      instancedTreeParts.coniferTiers,
+      new THREE.ConeGeometry(0.118, 0.24, 8),
+      new THREE.MeshStandardMaterial({
+        map: leafMaps.map || null,
+        bumpMap: leafMaps.bumpMap || null,
+        bumpScale: 0.010,
+        roughness: 0.88,
+        metalness: 0.02,
+        envMapIntensity: 0.16,
+      }),
+      true,
+      true
+    );
+  }
+  root.add(canyonTreesGroup);
 
   if (scene) scene.add(root);
 

@@ -107,7 +107,7 @@ export function createSceneSetup({
   }
   const isSoftwareGl = probeSoft || detectSoftwareRenderer(renderer);
   renderer.setSize(width, height);
-  const maxPixelRatio = isCoarsePointer ? 1.3 : 2;
+  const maxPixelRatio = isCoarsePointer ? 1.0 : 2;
   renderer.setPixelRatio(
     isSoftwareGl ? 0.7 : Math.min(window.devicePixelRatio || 1, maxPixelRatio)
   );
