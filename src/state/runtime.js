@@ -98,7 +98,6 @@ export let sunLight = null;
 export let cameraState = null;
 export let camTarget = null;
 export let nav = null;
-export let fog = null;
 export let destRing = null;
 
 export function bindSceneSetup(setup) {
@@ -108,10 +107,6 @@ export function bindSceneSetup(setup) {
 
 export function bindNavigation(system) {
   nav = system;
-}
-
-export function bindFog(system) {
-  fog = system;
 }
 
 export function bindDestRing(sceneRef) {
@@ -161,17 +156,6 @@ export const findWalkablePath = (sx, sz, tx, tz) => {
 };
 export const worldToNavGrid = (wx, wz) => nav.worldToNavGrid(wx, wz);
 export const isInAnyPark = (wx, wz) => (rt.inMinigameArena ? false : nav.isInAnyPark(wx, wz));
-
-// --- Fog of war passthroughs ---
-export const revealAtWorldPos = (x, z, forceSave) => {
-  if (rt.inMinigameArena) return;
-  return fog.revealAtWorldPos(x, z, forceSave);
-};
-export const paintFogReveal = (x, z, r) => fog.paintFogReveal(x, z, r);
-export const applyFogReveals = (reveals, syncNow) => fog.applyFogReveals(reveals, syncNow);
-export const reloadGroupFogVisuals = () => fog.reloadGroupFogVisuals();
-export const flushPendingFogReveals = () => fog.flushPendingFogReveals();
-export const updateExplorePercentage = () => fog.updateExplorePercentage();
 
 // --- Avatar helpers bound to the active session/state ---
 export function rebuildLocalPlayerAvatar() {

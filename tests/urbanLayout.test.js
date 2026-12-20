@@ -22,7 +22,6 @@ import {
   isInAnyNeighborhoodPark,
   isInChurchLot,
 } from "../src/world/geometry.js";
-import { createFogOfWarSystem } from "../src/world/fogOfWar.js";
 import { computeCameraPose } from "../src/world/cameraController.js";
 import {
   computeLeveledVertexY,
@@ -593,37 +592,6 @@ test("flattenPark unifies Parque El Bosque flush with sidewalkY and locates relo
   assert.ok(isInCentralPark(NORTH_PLAYGROUND.x, NORTH_PLAYGROUND.z), "Northern playground must sit inside Parque El Bosque");
   assert.equal(isInNorthernPlayground(NORTH_PLAYGROUND.x, NORTH_PLAYGROUND.z), true);
   assert.equal(isInNorthernPlayground(-2.19, -1.25), false, "Central campfire clearing stays outside northern playground");
-});
-
-test("fogOfWar runs puffless volumetric cloud layers without sphere puffs", () => {
-  const prevDoc = globalThis.document;
-  globalThis.document = {
-    createElement: () => ({
-      width: 256,
-      height: 256,
-      getContext: () => ({
-        clearRect() {},
-        fillRect() {},
-        save() {},
-        restore() {},
-        beginPath() {},
-        arc() {},
-        fill() {},
-        createRadialGradient: () => ({ addColorStop() {} }),
-        getImageData: () => ({ data: new Uint8ClampedArray(256 * 256 * 4).fill(255) }),
-        putImageData() {},
-      }),
-    }),
-  };
-  try {
-    const sys = createFogOfWarSystem({});
-    sys.initVolumetricCloudPuffs();
-    const st = sys.getFogState();
-    assert.equal(st.cloudPuffMesh, null, "No InstancedMesh sphere puffs may exist");
-    assert.equal(st.cloudPuffs.length, 0, "cloudPuffs must remain empty (sin bolitas)");
-  } finally {
-    globalThis.document = prevDoc;
-  }
 });
 
 test("shouldStripGlbTriangle removes all low GLB ground triangles & oversized stray bridges while keeping Church & compact buildings", () => {

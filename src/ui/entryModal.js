@@ -1,7 +1,7 @@
 import { playClickPop } from "../audio/soundEngine.js";
 import { session, setSession, setState, saveSession, loadGroupState } from "../state/groupStore.js";
 import {
-  rt, rebuildLocalPlayerAvatar, applyScarfColorsEverywhere, reloadGroupFogVisuals,
+  rt, rebuildLocalPlayerAvatar, applyScarfColorsEverywhere,
 } from "../state/runtime.js";
 import { connectLiveRoom, syncAllWorldPropsFromState } from "../network/multiplayerClient.js";
 import { renderAllUI } from "./hudRenderer.js";
@@ -85,9 +85,8 @@ export function initEntryModal() {
       rt.playerLabelEl.textContent = `${roleIcon}${session.playerName} (Tú)`;
     }
 
-    // Reload group fog & props
+    // Reload group props
     if (rt.terrainBounds) {
-      reloadGroupFogVisuals();
       syncAllWorldPropsFromState();
     }
 

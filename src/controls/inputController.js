@@ -3,15 +3,14 @@ import { WALK_SPEED, SPRINT_SPEED, NAV_RES } from "../config/constants.js";
 import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup.js";
 import { createStrategyCameraController } from "../world/cameraController.js";
 import { applyTimeOfDay } from "../world/livingWorld.js";
-import { playSuccessFanfare } from "../audio/soundEngine.js";
 import {
-  scene, camera, renderer, camTarget, cameraState, rt, fog, destRing, playerPos, playerGroup,
+  scene, camera, renderer, camTarget, cameraState, rt, destRing, playerPos, playerGroup,
   playerMoveTarget, mapCenter, mapSize,
-  isWalkable, getWalkableGroundY, findNearestWalkable, findWalkablePath, revealAtWorldPos,
+  isWalkable, getWalkableGroundY, findNearestWalkable, findWalkablePath,
 } from "../state/runtime.js";
 import {
-  showMapToast, markersLayer, compassDialEl, sidePanel, sidePanelCloseBtn, togglePanelBtn, toggleFogBtn,
-  settingsEdgeScrollBtn, hudMoreMenu,
+  showMapToast, markersLayer, compassDialEl, sidePanel, sidePanelCloseBtn, togglePanelBtn,
+  settingsEdgeScrollBtn,
 } from "../ui/domRefs.js";
 
 // --- PRO HYBRID CONTROLS: ARCADE PHYSICS + STRING-PULLED A* + HOLD-TO-WALK + STRATEGY CAMERA BRIDGE ---
@@ -358,8 +357,10 @@ function initKeyboardAndZoom() {
   window.addEventListener("keyup", (e) => {
     keysDown.delete(e.key.toLowerCase());
   });
-  document.getElementById("zoom-in-btn").addEventListener("click", () => zoomBy(0.82));
-  document.getElementById("zoom-out-btn").addEventListener("click", () => zoomBy(1.2));
+  const zoomInBtn = document.getElementById("zoom-in-btn");
+  const zoomOutBtn = document.getElementById("zoom-out-btn");
+  if (zoomInBtn) zoomInBtn.addEventListener("click", () => zoomBy(0.82));
+  if (zoomOutBtn) zoomOutBtn.addEventListener("click", () => zoomBy(1.2));
 }
 
 function syncOrbitalViewModeUI(mode) {
@@ -476,12 +477,10 @@ function initToolbarControls() {
       e.preventDefault();
       setSidePanelOpen(sidePanel.classList.contains("collapsed"));
     } else if (e.key === "Escape") {
-      const moreOpen = hudMoreMenu && !hudMoreMenu.classList.contains("hidden");
       const fullMapOpen = Boolean(rt.minimap && typeof rt.minimap.isFullMapOpen === "function" && rt.minimap.isFullMapOpen());
-      if (!moreOpen && !fullMapOpen && sidePanel && !sidePanel.classList.contains("collapsed")) {
+      if (!fullMapOpen && sidePanel && !sidePanel.classList.contains("collapsed")) {
         setSidePanelOpen(false);
       } else if (
-        !moreOpen &&
         !fullMapOpen &&
         rt.strategyCamera &&
         typeof rt.strategyCamera.isFollowingPlayer === "function" &&
@@ -512,23 +511,19 @@ function initToolbarControls() {
         else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
         document.body.classList.remove("cinema-fullscreen");
         fullscreenBtn.classList.remove("sprint-active");
+        fullscreenBtn.setAttribute("aria-pressed", "false");
       } else if (docEl.requestFullscreen || docEl.webkitRequestFullscreen) {
         const p = docEl.requestFullscreen ? docEl.requestFullscreen() : docEl.webkitRequestFullscreen();
         if (p && p.catch) p.catch(() => {});
         document.body.classList.add("cinema-fullscreen");
         fullscreenBtn.classList.add("sprint-active");
+        fullscreenBtn.setAttribute("aria-pressed", "true");
       } else {
         // Fallback for iOS Safari: toggle cinema fullscreen mode hiding top HUD!
         const active = document.body.classList.toggle("cinema-fullscreen");
         fullscreenBtn.classList.toggle("sprint-active", active);
+        fullscreenBtn.setAttribute("aria-pressed", String(active));
       }
-    });
-  }
-
-  if (toggleFogBtn) {
-    toggleFogBtn.addEventListener("click", () => {
-      const fogVisible = fog.toggleFogVisible();
-      toggleFogBtn.textContent = fogVisible ? "👁️ Libre" : "☁️ Niebla";
     });
   }
 
@@ -537,7 +532,9 @@ function initToolbarControls() {
   function applySatelliteLabelsSwitch() {
     if (toggleMapLabelsBtn) {
       const isOn = Boolean(rt.showSatelliteLabels);
-      toggleMapLabelsBtn.textContent = isOn ? "🗺️ Calles: ON" : "🗺️ Calles: OFF";
+      toggleMapLabelsBtn.textContent = isOn ? "🗺️ Calles" : "🗺️ Calles";
+      toggleMapLabelsBtn.classList.toggle("active", isOn);
+      toggleMapLabelsBtn.classList.toggle("inactive", !isOn);
       toggleMapLabelsBtn.classList.toggle("switch-on", isOn);
       toggleMapLabelsBtn.classList.toggle("switch-off", !isOn);
       toggleMapLabelsBtn.setAttribute("aria-pressed", String(isOn));
@@ -572,7 +569,9 @@ function initToolbarControls() {
     markersLayer.classList.toggle("labels-compact", rt.labelDisplayMode === "compact");
     markersLayer.classList.toggle("labels-hidden", !isVisible);
     if (toggleLabelsBtn) {
-      toggleLabelsBtn.textContent = isVisible ? "🏷️ Juego: ON" : "🏷️ Juego: OFF";
+      toggleLabelsBtn.textContent = "🏷️ Etiquetas";
+      toggleLabelsBtn.classList.toggle("active", isVisible);
+      toggleLabelsBtn.classList.toggle("inactive", !isVisible);
       toggleLabelsBtn.classList.toggle("switch-on", isVisible);
       toggleLabelsBtn.classList.toggle("switch-off", !isVisible);
       toggleLabelsBtn.setAttribute("aria-pressed", String(isVisible));
@@ -586,15 +585,10 @@ function initToolbarControls() {
     });
   }
 
-  // Day / Dusk / Night cycle selector (shared between Vista y Mapa & Radar Upper Arc)
-  const toggleTimeBtn = document.getElementById("toggle-time-btn");
+  // Day / Dusk / Night cycle selector (Radar Upper Arc)
   const radarTimeBtns = document.querySelectorAll(".radar-time-btn[data-time-mode]");
   function syncTimeOfDayUI(mode) {
     const active = mode === "dusk" ? "dusk" : mode === "night" ? "night" : "day";
-    if (toggleTimeBtn) {
-      toggleTimeBtn.textContent =
-        active === "day" ? "☀️ Día" : active === "dusk" ? "🌅 Tarde" : "🌙 Noche";
-    }
     radarTimeBtns.forEach((btn) => {
       const isSelected = btn.getAttribute("data-time-mode") === active;
       btn.classList.toggle("is-active", isSelected);
@@ -607,12 +601,6 @@ function initToolbarControls() {
     syncTimeOfDayUI(resolved);
   }
   syncTimeOfDayUI(rt.timeOfDayMode || "day");
-  if (toggleTimeBtn) {
-    toggleTimeBtn.addEventListener("click", () => {
-      const nextMode = rt.timeOfDayMode === "day" ? "dusk" : rt.timeOfDayMode === "dusk" ? "night" : "day";
-      setTimeOfDayMode(nextMode);
-    });
-  }
   radarTimeBtns.forEach((btn) => {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -633,18 +621,6 @@ function initToolbarControls() {
       syncOrbitalViewModeUI(rt.strategyCamera.getViewMode());
     });
   });
-
-  // Scout Fireworks manual celebration trigger
-  const fireworksBtn = document.getElementById("trigger-fireworks-btn");
-  if (fireworksBtn) {
-    fireworksBtn.addEventListener("click", () => {
-      if (rt.fireworks) {
-        rt.fireworks.launchCelebrationSalvo(playerPos.x, playerPos.z, 5);
-        playSuccessFanfare();
-        showMapToast("🎆 ¡Fuegos Artificiales Guías y Scouts sobre El Bosque!", 2600);
-      }
-    });
-  }
 
   // Interactive Scout Compass & Map Orientation Controls
   const rotLeftBtn = document.getElementById("rot-left-btn");
@@ -966,7 +942,6 @@ export function updatePlayerMovement(dt) {
       const rawGroundY = getWalkableGroundY(playerPos.x, playerPos.z);
       playerPos.y = rawGroundY;
       playerGroup.position.copy(playerPos);
-      revealAtWorldPos(playerPos.x, playerPos.z);
       if (activePathMode) updatePathVisual();
     } else {
       // Absorb momentum cleanly when pressed straight into an impassable perimeter

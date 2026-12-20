@@ -930,6 +930,56 @@ body {
   white-space: nowrap;
 }
 
+.hud-top-utils {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-icon-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(167, 243, 208, 0.24);
+  background: rgba(10, 26, 18, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f3f7f4;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.hud-icon-btn:hover {
+  border-color: rgba(245, 199, 107, 0.75);
+  background: rgba(16, 38, 28, 0.88);
+  color: #fef3c7;
+  transform: translateY(-1px);
+}
+
+.hud-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.hud-icon-btn.sprint-active {
+  border-color: rgba(245, 199, 107, 0.9);
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde68a;
+}
+
+.hud-icon-btn.is-muted {
+  opacity: 0.72;
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
 /* Side Panel */
 .side-panel {
   position: fixed;
@@ -1348,13 +1398,24 @@ body {
     width: auto;
     max-width: 100%;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, auto));
+    grid-template-columns: repeat(3, minmax(0, auto));
     gap: 4px;
     padding: 4px 6px;
     border-radius: 11px;
   }
 
-  /* Keep Era, Exploración, XP & Insignias crisp on compact mobile screens (Redmi 15C) */
+  .hud-top-utils {
+    gap: 5px;
+  }
+
+  .hud-icon-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    font-size: 13px;
+  }
+
+  /* Keep Era, XP & Insignias crisp on compact mobile screens (Redmi 15C) */
   .hud-stats .stat-pill-community {
     display: none;
   }
@@ -1568,23 +1629,11 @@ body.cinema-fullscreen .minimap-widget {
   .virtual-joystick.active {
     opacity: 1;
   }
-  /* Prevent Vista y Mapa popover from colliding with visible desktop joystick */
-  body.joystick-visible .hud-more-menu {
-    right: 138px;
-  }
-}
-
-@media (max-width: 820px) {
-  /* Lift Vista y Mapa popover cleanly above the mobile virtual joystick */
-  body.joystick-visible .hud-more-menu {
-    bottom: calc(100% + 146px);
-    max-height: calc(100vh - 280px);
-    overflow-y: auto;
-  }
 }
 
 /* --- ERGONOMIC ACTION MINIGAME ARENA HUD (LEFT THUMB JOYSTICK + RIGHT THUMB ACTION PAD) --- */
-body.in-minigame-arena .hud-bottom {
+body.in-minigame-arena .hud-bottom,
+body.in-minigame-arena .hud-zoom-capsule {
   display: none !important;
 }
 
@@ -3886,62 +3935,60 @@ body.in-minigame-arena .virtual-joystick {
   border-color: rgba(52, 211, 153, 0.65);
 }
 
-.hud-more-wrap {
-  position: relative;
-  display: inline-flex;
-}
-.hud-more-menu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 10px);
-  width: min(276px, calc(100vw - 24px));
-  padding: 11px 12px 12px;
-  border-radius: 14px;
-  background: rgba(11, 28, 20, 0.96);
-  border: 1px solid rgba(250, 204, 21, 0.34);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+/* Minimal Floating Vertical Zoom Capsule (Right Edge Below Orbital Radar) */
+.hud-zoom-capsule {
+  position: fixed;
+  top: 272px;
+  right: 18px;
+  z-index: 34;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  z-index: 600;
-}
-.hud-more-head {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(167, 243, 208, 0.16);
-}
-.hud-more-title {
-  font-size: 12px;
-  font-weight: 800;
-  color: #fef3c7;
-}
-.hud-more-group {
-  display: flex;
-  flex-direction: column;
   gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(11, 16, 23, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  pointer-events: auto;
+  user-select: none;
 }
-.hud-more-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #fde68a;
-  opacity: 0.85;
+
+.hud-zoom-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: radial-gradient(circle at 35% 28%, rgba(34, 44, 58, 0.88), rgba(11, 16, 23, 0.94));
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 17px;
   font-weight: 700;
-}
-.hud-more-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-.hud-more-grid .btn-mini {
-  width: 100%;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  text-align: center;
+  cursor: pointer;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.hud-zoom-btn:hover {
+  border-color: rgba(245, 199, 107, 0.82);
+  background: radial-gradient(circle at 35% 28%, rgba(44, 56, 72, 0.95), rgba(16, 23, 33, 0.96));
+  color: #fef3c7;
+  transform: scale(1.06);
+}
+
+.hud-zoom-btn:active {
+  transform: scale(0.92);
 }
 
 /* Interactive Tactile Minimap — Top-Right Tactical Orbital Radar (Option 2: Transparent Floating Bezel) */
@@ -4831,6 +4878,17 @@ body.in-minigame-arena .virtual-joystick {
     right: 6px;
     bottom: auto;
     padding: 0;
+  }
+  .hud-zoom-capsule {
+    top: 224px;
+    right: 10px;
+    padding: 4px;
+    gap: 5px;
+  }
+  .hud-zoom-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
   }
   .radar-orbital-stage {
     width: 184px;

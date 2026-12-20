@@ -6,7 +6,7 @@ import { createRallyDeClaves } from "./minigames/rallyDeClaves.js";
 import { createRobarElPanuelo } from "./minigames/robarElPanuelo.js";
 
 // --- MINIJUEGOS SCOUT 3D VS BOTS ---
-// 1) Robando la Caza (Modo Batalla en Parque El Bosque, niebla por equipo, banderín + duelo 🔥 Fuego / 🪵 Madera / 💧 Agua)
+// 1) Robando la Caza (Modo Batalla en Parque El Bosque, banderín + duelo 🔥 Fuego / 🪵 Madera / 💧 Agua)
 // 2) Argolla India (3v3 vs Bots en Planché Instanciado 14×8 aislado en (0,0,0), anillos de equipo, sprint/finta y tiro parabólico apuntado)
 
 export function createMinigamesController(ctx) {
@@ -20,9 +20,6 @@ export function createMinigamesController(ctx) {
     animateScoutAvatar,
     showMapToast,
     markersLayer,
-    onEnterBattleFog,
-    onExitBattleFog,
-    onRevealBattleFog,
     onPlayerTeleport,
     onCameraZoomOverride,
     onAwardReward,
@@ -235,7 +232,7 @@ export function createMinigamesController(ctx) {
   }
   const getActiveMode = () => activeMode;
   const setActiveMode = (mode) => { activeMode = mode; };
-  const shared = { getPlayerPos: ctx.getPlayerPos, walkPlayerTo: ctx.walkPlayerTo, MINI_PLANCHE, createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onEnterBattleFog, onRevealBattleFog, onPlayerTeleport, onCameraZoomOverride, onAwardReward, enterMinigameArena, getPlayerGroup, getPlayerAvatarMesh, getCamera, getDomElement, getTimeOfDay, setMinigameSprinting, gameGroup, touchControlsEl, passBigHudEl, triggerBigPassSplash, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, challengeModal, chIconEl, chTitleEl, chSubtitleEl, chBodyEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame };
+  const shared = { getPlayerPos: ctx.getPlayerPos, walkPlayerTo: ctx.walkPlayerTo, MINI_PLANCHE, createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onPlayerTeleport, onCameraZoomOverride, onAwardReward, enterMinigameArena, getPlayerGroup, getPlayerAvatarMesh, getCamera, getDomElement, getTimeOfDay, setMinigameSprinting, gameGroup, touchControlsEl, passBigHudEl, triggerBigPassSplash, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, challengeModal, chIconEl, chTitleEl, chSubtitleEl, chBodyEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame };
   const cazaMod = createRobandoLaCaza(shared);
   const rallyMod = createRallyDeClaves(shared);
   const panueloMod = createRobarElPanuelo(shared);
@@ -266,7 +263,6 @@ export function createMinigamesController(ctx) {
       pendingStopTimer = null;
     }
     if (!activeMode) return;
-    const prev = activeMode;
     activeMode = null;
     cazaMod.stop();
     argollaMod.stop();
@@ -295,8 +291,6 @@ export function createMinigamesController(ctx) {
     document.body.classList.remove("in-minigame-arena");
     duelModal.classList.add("hidden");
     challengeModal.classList.add("hidden");
-
-    if (prev === "caza") onExitBattleFog();
 
     if (typeof exitMinigameArena === "function") {
       exitMinigameArena();

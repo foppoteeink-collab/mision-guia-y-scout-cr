@@ -6,7 +6,7 @@ import { isAudioMuted, playClickPop, toggleAudioMute } from "../audio/soundEngin
 import { session, state, saveGroupState, saveSession, getCurrentEra, getActiveScarfColors } from "../state/groupStore.js";
 import {
   rt, playerPos, remotePlayers, peerActors, zoneWorldPositions, zoneCampProps,
-  updateExplorePercentage, syncCampUpgrades, syncCommunityEventVisuals, rebuildLocalPlayerAvatar,
+  syncCampUpgrades, syncCommunityEventVisuals, rebuildLocalPlayerAvatar,
 } from "../state/runtime.js";
 import {
   AVATAR_CUSTOM_OPTIONS,
@@ -28,10 +28,10 @@ import {
   scopeCommunityEl, patrolLeaderboardEl, myPatrolPillEl, avatarCustomBodyEl, avatarBadgesChipEl,
   hudGroupTag, hudPlayerSubtitle, eraNameEl, xpDisplayEl, communityDisplayEl,
   badgesDisplayEl, zonePillsEl, missionDetailEl, techTreeListEl, peersListEl, badgesGridEl,
-  settingsProfileSummaryEl, settingsSoundBtn, settingsFogBtn, settingsFsBtn, demoRolePillEl,
+  settingsProfileSummaryEl, settingsSoundBtn, settingsFsBtn, demoRolePillEl,
   demoToolsHintEl, demoNextDayBtn, demoClearCooldownsBtn, scarfPrimaryInput, scarfBorderInput,
-  impactGridEl, bitacoraHintEl, bitacoraListEl, copyImpactBtn, exploreDisplayEl,
-  bitacoraFiltersEl, toggleSoundBtn, hudMoreBtn, hudMoreMenu, hudMoreCloseBtn,
+  impactGridEl, bitacoraHintEl, bitacoraListEl, copyImpactBtn,
+  bitacoraFiltersEl, toggleSoundBtn,
 } from "./domRefs.js";
 
 function cardinalDirectionEs(dx, dz) {
@@ -84,7 +84,6 @@ export function renderAllUI() {
   const earnedBadgesTotal =
     (state.completedZones || []).length + (state.completedLandmarks || []).length;
   badgesDisplayEl.textContent = `${earnedBadgesTotal} / ${ZONES.length + LANDMARK_QUESTS.length}`;
-  updateExplorePercentage();
 
   zonePillsEl.innerHTML = "";
   ZONES.forEach((z) => {
@@ -780,40 +779,6 @@ export function initHudControls() {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  // Grouped bottom bar popover ("🧰 Más ▾" / "Vista y Mapa")
-  if (hudMoreBtn && hudMoreMenu) {
-    const setMoreOpen = (open) => {
-      hudMoreMenu.classList.toggle("hidden", !open);
-      hudMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      hudMoreBtn.classList.toggle("cam-active", open);
-    };
-    hudMoreBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const willOpen = hudMoreMenu.classList.contains("hidden");
-      setMoreOpen(willOpen);
-      playClickPop();
-    });
-    if (hudMoreCloseBtn) {
-      hudMoreCloseBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        setMoreOpen(false);
-        playClickPop();
-      });
-    }
-    hudMoreMenu.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-    });
-    document.addEventListener("click", () => {
-      if (!hudMoreMenu.classList.contains("hidden")) setMoreOpen(false);
-    });
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && !hudMoreMenu.classList.contains("hidden")) {
-        ev.stopPropagation();
-        setMoreOpen(false);
-      }
-    });
-  }
-
   if (copyImpactBtn) {
     copyImpactBtn.addEventListener("click", () => {
       const entries = state.bitacora || [];
@@ -827,7 +792,6 @@ export function initHudControls() {
         `⚜️ REPORTE DE IMPACTO — GRUPO ${session.groupNumber} (Guías y Scouts de CR)`,
         `📅 Fecha: ${new Date().toLocaleDateString("es-CR")}`,
         `🌟 Era actual: ${getCurrentEra().name} (${state.xp} XP)`,
-        `🗺️ Exploración El Bosque: ${exploreDisplayEl ? exploreDisplayEl.textContent : "—"}`,
         `🏘️ Impacto Comunitario: ${state.communityPoints || 0} pts (~${estHours} horas de servicio)`,
         `✅ Evidencias aprobadas por Dirigente: ${approved} de ${entries.length} (${photos} fotos reales)`,
         `🏅 Insignias de Zona: ${(state.completedZones || []).length} / ${ZONES.length}`,
@@ -860,10 +824,16 @@ export function initHudControls() {
   }
 
   if (toggleSoundBtn) {
-    toggleSoundBtn.textContent = isAudioMuted() ? "🔇" : "🔊";
+    const syncSoundBtn = (muted) => {
+      toggleSoundBtn.textContent = muted ? "🔇" : "🔊";
+      toggleSoundBtn.setAttribute("aria-pressed", String(muted));
+      toggleSoundBtn.classList.toggle("is-muted", muted);
+      toggleSoundBtn.title = muted ? "Activar efectos de sonido" : "Silenciar efectos de sonido";
+    };
+    syncSoundBtn(isAudioMuted());
     toggleSoundBtn.addEventListener("click", () => {
       const nowMuted = toggleAudioMute();
-      toggleSoundBtn.textContent = nowMuted ? "🔇" : "🔊";
+      syncSoundBtn(nowMuted);
       if (settingsSoundBtn) {
         settingsSoundBtn.textContent = nowMuted ? "🔇 Sonido: Silenciado" : "🔊 Sonido: Activado";
       }
@@ -874,13 +844,6 @@ export function initHudControls() {
   if (settingsSoundBtn) {
     settingsSoundBtn.addEventListener("click", () => {
       if (toggleSoundBtn) toggleSoundBtn.click();
-    });
-  }
-
-  if (settingsFogBtn) {
-    settingsFogBtn.addEventListener("click", () => {
-      const btn = document.getElementById("toggle-fog-btn");
-      if (btn) btn.click();
     });
   }
 

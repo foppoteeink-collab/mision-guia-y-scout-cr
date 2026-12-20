@@ -7,7 +7,7 @@ const RPS_RULES = {
 };
 
 export function createRobandoLaCaza(shared) {
-  const { createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onEnterBattleFog, onRevealBattleFog, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame, getPlayerPos } = shared;
+  const { createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame, getPlayerPos } = shared;
   let caza = null;
 
 
@@ -33,7 +33,6 @@ export function createRobandoLaCaza(shared) {
       maxZoom: 0.52,
       snap: true,
     });
-    onEnterBattleFog(blueBase.x, blueBase.z);
 
     const blueRing = new THREE.Mesh(
       new THREE.RingGeometry(0.35, 0.46, 24),
@@ -119,7 +118,7 @@ export function createRobandoLaCaza(shared) {
     caza.blueFlagMesh.visible = true;
     caza.phase = "hunt";
     updateCazaHUD();
-    showMapToast("🔍 ¡Banderín escondido! Explora la niebla blanca y roba el Banderín Rojo", 3500);
+    showMapToast("🔍 ¡Banderín escondido! Explora Parque El Bosque y roba el Banderín Rojo", 3500);
   }
 
   function updateCazaHUD() {
@@ -139,7 +138,7 @@ export function createRobandoLaCaza(shared) {
           ? "🔥 ¡MUY CALIENTE! Banderín Rojo muy cerca"
           : distRed < 2.8
             ? "🌤️ Tibio — te acercas al Banderín Rojo"
-            : "❄️ Frío — explora la niebla hacia el norte/este del parque";
+            : "❄️ Frío — explora hacia el norte/este del parque";
       bannerStatusEl.textContent = radar;
       bannerScoreEl.textContent = `Duelos: ${caza.duelsWon}G / ${caza.duelsLost}P`;
       bannerActionsEl.innerHTML = "";
@@ -211,7 +210,6 @@ export function createRobandoLaCaza(shared) {
   function update(dt, elapsed, playerPos) {
     if (!caza) return;
     caza.playerFootRing.position.set(playerPos.x, playerPos.y + 0.015, playerPos.z);
-    onRevealBattleFog(playerPos.x, playerPos.z);
 
     if (caza.phase === "hide") {
       caza.hideTimer -= dt;

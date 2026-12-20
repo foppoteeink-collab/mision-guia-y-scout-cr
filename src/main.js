@@ -17,7 +17,6 @@ import {
   syncSidewalkHeights,
   sealEnclosedMicroGaps,
 } from "./world/navigation.js";
-import { createFogOfWarSystem } from "./world/fogOfWar.js";
 import { loadTerrainModel, clearRoadAndParkObstacles } from "./world/terrainLoader.js";
 import {
   createMiniPlancheCourt,
@@ -73,7 +72,6 @@ import {
   rt,
   bindSceneSetup,
   bindNavigation,
-  bindFog,
   bindDestRing,
   scene,
   camera,
@@ -81,7 +79,6 @@ import {
   cameraState,
   camTarget,
   nav,
-  fog,
   destRing,
   playerGroup,
   playerPos,
@@ -98,7 +95,6 @@ import {
   findNearestWalkable,
   worldToNavGrid,
   isInAnyPark,
-  revealAtWorldPos,
   rebuildLocalPlayerAvatar,
 } from "./state/runtime.js";
 import {
@@ -109,10 +105,8 @@ import {
   loadingStatus,
   loadingBar,
   compassDialEl,
-  exploreDisplayEl,
   sidePanel,
   togglePanelBtn,
-  toggleFogBtn,
   minimapWidgetEl,
   minimapCanvasEl,
   minimapToggleBtn,
@@ -759,16 +753,6 @@ function initMinigames() {
     onCameraZoomOverride: (z) => {
       cameraState.zoom = z;
     },
-    onEnterBattleFog: (sx, sz) => {
-      fog.enterBattleFog(sx, sz);
-      if (toggleFogBtn) toggleFogBtn.textContent = "👁️ Vista Libre";
-    },
-    onRevealBattleFog: (wx, wz) => {
-      fog.revealBattleFog(wx, wz);
-    },
-    onExitBattleFog: () => {
-      fog.exitBattleFog();
-    },
     onAwardReward: (xp, commPts, icon, title, note) => {
       const patrolId = normalizePatrolId(session.patrol);
       const patrolPts = 30;
@@ -891,27 +875,7 @@ try {
   // --- 3) NAVIGATION GRID SYSTEM (A*, walkability, collision) ---
   bindNavigation(createNavigationSystem({}));
 
-  // --- 4) 3D VOLUMETRIC FOG OF WAR ---
-  bindFog(
-    createFogOfWarSystem({
-      scene,
-      getState: () => state,
-      getPlayerPos: () => playerPos,
-      getMapBounds: () => ({
-        terrainBounds: rt.terrainBounds,
-        mapCenter,
-        mapSize,
-        mapRadius: rt.mapRadius,
-      }),
-      exploreDisplayEl,
-      onSaveGroupState: saveGroupState,
-      getGroupNumber: () => session.groupNumber,
-      clientId: CLIENT_ID,
-      onOfflineSyncNeeded: () => setPendingOfflineSync(true),
-    })
-  );
-
-  // --- 5) CONTROLS (A* tap-to-walk, joystick, WASD/Q/E, strategy camera bridge) ---
+  // --- 4) CONTROLS (A* tap-to-walk, joystick, WASD/Q/E, strategy camera bridge) ---
   initInputControls();
 
   // --- 6) MODALS, HUD, SATELLITE LABELS & MULTIPLAYER CONTROLS ---
@@ -1045,7 +1009,7 @@ function startTerrainLoad(retryCount = 0) {
       }
 
       if (typeof window.__setLoadingStage === "function") {
-        window.__setLoadingStage("world-build", "Calibrando escala 700m, calles y niebla blanca 3D...");
+        window.__setLoadingStage("world-build", "Calibrando escala 700m y calles de El Bosque...");
       }
       loadingBar.style.width = "100%";
 
@@ -1172,8 +1136,7 @@ function startTerrainLoad(retryCount = 0) {
     });
     rt.valleHorizon.setTimeOfDay(rt.timeOfDayMode);
 
-    // 3D white volumetric Fog of War, Central Park camp, Comunidad Viva NPCs & peers
-    fog.initFogOfWar();
+    // Central Park camp, Comunidad Viva NPCs & peers
     const markers = createZoneMarkers({
       scene,
       terrainBounds: rt.terrainBounds,
@@ -1304,7 +1267,6 @@ function startTerrainLoad(retryCount = 0) {
     } else {
       camTarget.copy(playerPos);
     }
-    revealAtWorldPos(playerPos.x, playerPos.z, true);
 
     // Self floating label
     rt.playerLabelEl = document.createElement("div");
@@ -1413,9 +1375,6 @@ function animate(nowMs = performance.now()) {
   elapsed += dt;
 
   if (!rt.inMinigameArena) {
-    // 3D white volumetric mist shaders + instanced cloud puffs (smooth dissolve as map is explored)
-    fog.updateFogVisuals(dt, elapsed);
-
     // Animate Central Park campfire flame, sparks & Scout waypoint gems
     if (rt.campFlameMesh) {
       rt.campFlameMesh.scale.y = 0.9 + Math.sin(elapsed * 11) * 0.16;

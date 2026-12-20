@@ -25,7 +25,6 @@ export const toggleSoundBtn = document.getElementById("toggle-sound-btn");
 export const settingsProfileSummaryEl = document.getElementById("settings-profile-summary");
 export const settingsChangeProfileBtn = document.getElementById("settings-change-profile-btn");
 export const settingsSoundBtn = document.getElementById("settings-sound-btn");
-export const settingsFogBtn = document.getElementById("settings-fog-btn");
 export const settingsFsBtn = document.getElementById("settings-fs-btn");
 export const settingsEdgeScrollBtn = document.getElementById("settings-edge-scroll-btn");
 export const demoRolePillEl = document.getElementById("demo-role-pill");
@@ -36,7 +35,6 @@ export const liveStatusPillEl = document.getElementById("live-status-pill");
 export const hudGroupTag = document.getElementById("hud-group-tag");
 export const hudPlayerSubtitle = document.getElementById("hud-player-subtitle");
 export const eraNameEl = document.getElementById("era-name");
-export const exploreDisplayEl = document.getElementById("explore-display");
 export const xpDisplayEl = document.getElementById("xp-display");
 export const communityDisplayEl = document.getElementById("community-display");
 export const badgesDisplayEl = document.getElementById("badges-display");
@@ -75,9 +73,8 @@ export const compassDialEl = document.getElementById("compass-dial");
 export const sidePanel = document.getElementById("side-panel");
 export const sidePanelCloseBtn = document.getElementById("side-panel-close-btn");
 export const togglePanelBtn = document.getElementById("toggle-panel-btn");
-export const toggleFogBtn = document.getElementById("toggle-fog-btn");
 
-// Minimap, Full Map Modal, Live Group Chat & Grouped Bottom HUD Popover
+// Minimap, Full Map Modal & Live Group Chat
 export const minimapWidgetEl = document.getElementById("minimap-widget");
 export const minimapCanvasEl = document.getElementById("minimap-canvas");
 export const minimapToggleBtn = document.getElementById("minimap-toggle-btn");
@@ -95,9 +92,6 @@ export const chatPingBtn = document.getElementById("chat-ping-btn");
 export const chatCloseBtn = document.getElementById("chat-close-btn");
 export const toggleChatBtn = document.getElementById("toggle-chat-btn");
 export const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
-export const hudMoreBtn = document.getElementById("hud-more-btn");
-export const hudMoreMenu = document.getElementById("hud-more-menu");
-export const hudMoreCloseBtn = document.getElementById("hud-more-close-btn");
 
 // Non-intrusive map toast (e.g. when clicking a building roof)
 const mapToastEl = document.createElement("div");

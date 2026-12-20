@@ -8,9 +8,8 @@ import {
   hasPendingOfflineSync, setPendingOfflineSync,
 } from "../state/groupStore.js";
 import {
-  scene, rt, fog, playerPos, playerGroup, remotePlayers, zoneCampProps,
-  applyScarfColorsEverywhere, reloadGroupFogVisuals, applyFogReveals, paintFogReveal,
-  flushPendingFogReveals, syncCampUpgrades, syncCommunityEventVisuals,
+  scene, rt, playerPos, playerGroup, remotePlayers, zoneCampProps,
+  applyScarfColorsEverywhere, syncCampUpgrades, syncCommunityEventVisuals,
 } from "../state/runtime.js";
 import {
   markersLayer, liveStatusPillEl, scarfPrimaryInput, scarfBorderInput, saveScarfBtn, showMapToast,
@@ -40,7 +39,6 @@ export function syncAllWorldPropsFromState() {
 
 export function applyServerGroupState(serverState, meta = null) {
   if (!serverState || typeof serverState !== "object") return;
-  const incomingFog = Array.isArray(serverState.fogReveals) ? serverState.fogReveals : [];
 
   state.version = serverState.version || state.version || 1;
   state.updatedAt = serverState.updatedAt || Date.now();
@@ -62,7 +60,6 @@ export function applyServerGroupState(serverState, meta = null) {
   state.groupMissionProgress = serverState.groupMissionProgress || {};
   state.checkedSteps = serverState.checkedSteps || {};
   state.bitacora = Array.isArray(serverState.bitacora) ? serverState.bitacora : [];
-  state.fogReveals = incomingFog;
   if (serverState.treeState && typeof serverState.treeState === "object") {
     state.treeState = {
       stage: Number(serverState.treeState.stage) || 0,
@@ -76,11 +73,6 @@ export function applyServerGroupState(serverState, meta = null) {
       scarfBorder: serverState.groupConfig.scarfBorder || "#facc15",
     };
     applyScarfColorsEverywhere();
-  }
-
-  if (rt.terrainBounds && !fog.isInBattleFogMode() && fog.isFogLoaded() && incomingFog.length > 0) {
-    applyFogReveals(incomingFog, false);
-    state.fogDataUrl = fog.getFogState().fogCanvas.toDataURL("image/png");
   }
 
   saveGroupState();
@@ -122,15 +114,13 @@ export function syncLocalStateWithServer() {
     hasPendingOfflineSync ||
     (state.xp || 0) > 0 ||
     (state.bitacora || []).length > 0 ||
-    (state.fogReveals || []).length > 0 ||
     (state.completedZones || []).length > 0 ||
     (state.completedLandmarks || []).length > 0 ||
     (state.collectedSecrets || []).length > 0;
 
   if (hasLocalProgress) {
     // Merge any offline progress cleanly into the shared group state
-    const { fogDataUrl, ...shareableState } = state;
-    pushGroupUpdate({ state: shareableState });
+    pushGroupUpdate({ state });
   } else {
     fetch(`/api/group/state?group=${encodeURIComponent(session.groupNumber)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -211,7 +201,6 @@ export function connectLiveRoom() {
       updateLiveStatusPill(true);
       syncSelfToServer(true);
       syncLocalStateWithServer();
-      flushPendingFogReveals();
     });
 
     rt.liveEventSource.addEventListener("error", () => {
@@ -293,10 +282,6 @@ export function connectLiveRoom() {
               rp.label.textContent = `${badgePrefix} ${p.name}`;
             }
           }
-          // Real teammate footsteps also reveal shared group Fog of War!
-          if (!fog.isInBattleFogMode() && fog.isFogLoaded()) {
-            paintFogReveal(p.x, p.z, 16);
-          }
         });
 
         for (const [id, rp] of remotePlayers.entries()) {
@@ -360,27 +345,6 @@ export function connectLiveRoom() {
       }
     });
 
-    rt.liveEventSource.addEventListener("fog_reveal", (e) => {
-      try {
-        const msg = JSON.parse(e.data);
-        if (String(msg.group) !== String(session.groupNumber)) return;
-        if (msg.fromClientId === CLIENT_ID) return;
-        if (Array.isArray(msg.reveals) && msg.reveals.length > 0) {
-          state.fogReveals = Array.isArray(state.fogReveals) ? state.fogReveals : [];
-          msg.reveals.forEach((pt) => {
-            if (state.fogReveals.length < 6000) state.fogReveals.push(pt);
-          });
-          applyFogReveals(msg.reveals, false);
-          if (rt.terrainBounds && !fog.isInBattleFogMode() && fog.isFogLoaded()) {
-            state.fogDataUrl = fog.getFogState().fogCanvas.toDataURL("image/png");
-          }
-          saveGroupState();
-        }
-      } catch {
-        // ignore
-      }
-    });
-
     rt.liveEventSource.addEventListener("group_reset", (e) => {
       try {
         const msg = JSON.parse(e.data);
@@ -388,7 +352,6 @@ export function connectLiveRoom() {
         if (msg.fromClientId === CLIENT_ID) return;
         setState(createDefaultGroupState());
         saveGroupState();
-        reloadGroupFogVisuals();
         syncAllWorldPropsFromState();
         renderAllUI();
         showMapToast(`🔄 ${msg.author || "Un dirigente"} reinició el mapa del Grupo ${session.groupNumber}`, 3600);
@@ -669,7 +632,6 @@ export function initMultiplayerControls() {
 
       setState(createDefaultGroupState());
       saveGroupState();
-      reloadGroupFogVisuals();
       syncAllWorldPropsFromState();
       renderAllUI();
 

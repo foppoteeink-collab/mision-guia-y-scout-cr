@@ -284,10 +284,6 @@
         <strong id="era-name">Era I: Explorador</strong>
       </div>
       <div class="stat-pill">
-        <span class="stat-label">Exploración</span>
-        <strong id="explore-display">12%</strong>
-      </div>
-      <div class="stat-pill">
         <span class="stat-label">XP</span>
         <strong id="xp-display">0 XP</strong>
       </div>
@@ -299,6 +295,11 @@
         <span class="stat-label">Insignias</span>
         <strong id="badges-display">0 / 5</strong>
       </div>
+    </div>
+
+    <div class="hud-top-utils" role="group" aria-label="Audio y pantalla completa">
+      <button type="button" id="toggle-sound-btn" class="hud-icon-btn" aria-pressed="false" title="Activar o silenciar efectos de sonido">🔊</button>
+      <button type="button" id="fullscreen-btn" class="hud-icon-btn" aria-pressed="false" title="Pantalla completa">⛶</button>
     </div>
   </header>
 
@@ -355,7 +356,7 @@
             <span class="task-pill honor">Modo Batalla • vs Bots</span>
           </div>
           <p>
-            Cada equipo inicia en una esquina estratégica dentro de <strong>Parque El Bosque</strong> con <strong>niebla blanca de batalla</strong> (solo se ve tu círculo inicial). Esconde tu banderín, busca el rojo y vence a los Bots en duelos de <strong>🔥 Fuego / 🪵 Madera / 💧 Agua</strong>.
+            Cada equipo inicia en una esquina estratégica dentro de <strong>Parque El Bosque</strong>. Esconde tu banderín, busca el rojo y vence a los Bots en duelos de <strong>🔥 Fuego / 🪵 Madera / 💧 Agua</strong>.
           </p>
           <button id="play-caza-btn" class="btn-primary">🚩 Jugar Robando la Caza (vs Bots)</button>
         </div>
@@ -488,7 +489,6 @@
         </div>
         <div class="settings-btn-grid">
           <button id="settings-sound-btn" class="btn-mini">🔊 Sonido: Activado</button>
-          <button id="settings-fog-btn" class="btn-mini">👁️ Alternar Niebla</button>
           <button id="settings-edge-scroll-btn" class="btn-mini">🖱️ Borde RCT: Activado</button>
           <button id="settings-fs-btn" class="btn-mini">⛶ Pantalla Completa</button>
         </div>
@@ -840,6 +840,12 @@
     </div>
   </div>
 
+  <!-- Minimal Vertical Zoom Capsule (Right Edge Below Orbital Radar) -->
+  <div id="zoom-capsule" class="hud-zoom-capsule" role="group" aria-label="Zoom de cámara">
+    <button type="button" id="zoom-in-btn" class="hud-zoom-btn" title="Acercar cámara" aria-label="Acercar cámara">+</button>
+    <button type="button" id="zoom-out-btn" class="hud-zoom-btn" title="Alejar cámara" aria-label="Alejar cámara">−</button>
+  </div>
+
   <!-- Floating Return-to-Player Pill (visible only while free camera is decoupled from avatar) -->
   <button type="button" id="free-cam-return-btn" class="free-cam-return-btn hidden" title="Volver la cámara a tu avatar (Esc o Espacio)">
     📍 Volver a mí
@@ -878,6 +884,8 @@
         <button type="button" class="fullmap-filter-btn active" data-map-layer="landmarks" aria-pressed="true" title="Mostrar u ocultar Hitos"><i style="background:#34d399"></i>Hitos</button>
         <button type="button" class="fullmap-filter-btn active" data-map-layer="collectibles" aria-pressed="true" title="Mostrar u ocultar Tesoros"><i style="background:#fde047"></i>Tesoros</button>
         <button type="button" class="fullmap-filter-btn active" data-map-layer="group" aria-pressed="true" title="Mostrar u ocultar Grupo"><i style="background:#38bdf8"></i>Grupo</button>
+        <button type="button" id="toggle-map-labels-btn" class="fullmap-filter-btn active switch-on" aria-pressed="true" title="Mostrar u ocultar nombres de calles y lugares en vista Satelital">🗺️ Calles</button>
+        <button type="button" id="toggle-labels-btn" class="fullmap-filter-btn active switch-on" aria-pressed="true" title="Mostrar u ocultar nombres de usuarios y etiquetas del juego">🏷️ Etiquetas</button>
       </div>
     </div>
   </div>
@@ -904,7 +912,7 @@
     </form>
   </section>
 
-  <!-- Simplified Bottom HUD with Grouped Secondary Controls -->
+  <!-- Simplified Bottom HUD -->
   <footer class="hud-bottom">
     <span class="hud-hint">🕹️ Clic/Radar: caminar • <strong>Tab</strong>: Panel • <strong>Q/E</strong>: girar • <strong>V</strong>: Scout Cam • <strong>M</strong>: Satelital</span>
     <div class="bottom-actions">
@@ -914,34 +922,6 @@
       <button id="toggle-satellite-btn" class="btn-mini" title="Alternar Vista Satelital Cenital 90° desde arriba (tecla M)">🛰️ Satelital</button>
       <button id="center-player-btn" class="btn-mini" title="Centrar en mí (Espacio)">📍</button>
       <button id="toggle-chat-btn" class="btn-mini" title="Abrir chat rápido y alertas del grupo">💬 Chat <span id="chat-unread-badge" class="chat-unread-badge hidden">0</span></button>
-      <div class="hud-more-wrap">
-        <button id="hud-more-btn" class="btn-mini" aria-expanded="false" aria-controls="hud-more-menu" title="Abrir menú flotante de Vista y Mapa, zoom y extras">🧰 Más ▾</button>
-        <div id="hud-more-menu" class="hud-more-menu hidden" role="menu">
-          <div class="hud-more-head">
-            <span class="hud-more-title">🗺️ Vista y Mapa</span>
-            <button type="button" id="hud-more-close-btn" class="hud-popover-close" title="Cerrar menú (Esc)" aria-label="Cerrar menú Vista y Mapa">✕</button>
-          </div>
-          <div class="hud-more-group">
-            <span class="hud-more-label">Capas y Ambiente</span>
-            <div class="hud-more-grid">
-              <button id="toggle-fog-btn" class="btn-mini" title="Ocultar o mostrar la niebla para inspeccionar todo el mapa">👁️ Libre</button>
-              <button id="toggle-map-labels-btn" class="btn-mini switch-on" aria-pressed="true" title="Mostrar u ocultar nombres de calles y lugares del barrio (Vista Satelital)">🗺️ Calles: ON</button>
-              <button id="toggle-labels-btn" class="btn-mini switch-on" aria-pressed="true" title="Mostrar u ocultar etiquetas del juego">🏷️ Juego: ON</button>
-              <button id="toggle-time-btn" class="btn-mini" title="Cambiar hora del día: Día, Atardecer o Noche">☀️ Día</button>
-            </div>
-          </div>
-          <div class="hud-more-group">
-            <span class="hud-more-label">Zoom y Extras</span>
-            <div class="hud-more-grid">
-              <button id="zoom-in-btn" class="btn-mini" title="Acercar">＋ Acercar</button>
-              <button id="zoom-out-btn" class="btn-mini" title="Alejar">－ Alejar</button>
-              <button id="trigger-fireworks-btn" class="btn-mini" title="Lanzar espectáculo de Fuegos Artificiales Scout">🎆 Fuegos</button>
-              <button id="toggle-sound-btn" class="btn-mini" title="Activar o silenciar efectos de sonido scout">🔊</button>
-              <button id="fullscreen-btn" class="btn-mini" title="Pantalla completa">⛶ Pantalla</button>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   </footer>
 

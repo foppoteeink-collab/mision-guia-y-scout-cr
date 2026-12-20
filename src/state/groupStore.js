@@ -77,8 +77,6 @@ export function createDefaultGroupState() {
     groupMissionProgress: {},
     checkedSteps: {},
     bitacora: [],
-    fogReveals: [],
-    fogDataUrl: null,
     treeState: {
       stage: 0,
       lastCareDate: null,
@@ -106,13 +104,7 @@ export function saveGroupState() {
   try {
     localStorage.setItem(groupStorageKey(session.groupNumber), JSON.stringify(state));
   } catch {
-    // If localStorage is near quota due to legacy fogDataUrl, drop fogDataUrl (fogReveals is compact!)
-    try {
-      const compact = { ...state, fogDataUrl: null };
-      localStorage.setItem(groupStorageKey(session.groupNumber), JSON.stringify(compact));
-    } catch {
-      // ignore
-    }
+    // ignore storage quota errors
   }
 }
 
