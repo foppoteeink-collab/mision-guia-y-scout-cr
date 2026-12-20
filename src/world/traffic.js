@@ -34,6 +34,7 @@ import {
   computeVehicleTargetSpeed,
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
+import { isCoarsePointerDevice } from "./sceneSetup.js";
 
 // =========================================================================
 // PHASE 3: PARKED CARS (PARK PERIMETER + HOUSE COCHERAS) & LIVE TRAFFIC
@@ -657,7 +658,11 @@ export function initTrafficVehicles({
     maxR: Math.max(12.0, mapRadius * 0.94),
     sampleCurbSignedDist,
   });
-  const fleetPlan = buildRoamingFleetPlan(roadGraph, DEFAULT_TOTAL_VEHICLES, 40812);
+  const isCoarsePointer = isCoarsePointerDevice();
+  const totalVehicles = isCoarsePointer
+    ? Math.max(1, Math.round(DEFAULT_TOTAL_VEHICLES * 0.48))
+    : DEFAULT_TOTAL_VEHICLES;
+  const fleetPlan = buildRoamingFleetPlan(roadGraph, totalVehicles, 40812);
 
   for (let i = 0; i < fleetPlan.length; i++) {
     const entry = fleetPlan[i];
@@ -721,11 +726,15 @@ export function sampleLanePoint(lane, dist) {
   return { x, z, rotY };
 }
 
+let mobileTrafficTick = 0;
+
 export function updateTrafficVehicles(
   dt,
   { trafficVehicles = [], playerPos, nav, getWalkableGroundY: getWalkableGroundYOpt } = {}
 ) {
   if (trafficVehicles.length === 0) return;
+  const isCoarsePointer = isCoarsePointerDevice();
+  const runHeavyChecks = !isCoarsePointer || (mobileTrafficTick++ % 2 === 0);
   const getWalkableGroundY = getWalkableGroundYOpt || (nav && nav.getWalkableGroundY);
   const sampleCurb = nav && typeof nav.getCurbSignedDist === "function"
     ? (x, z) => nav.getCurbSignedDist(x, z)
@@ -764,34 +773,41 @@ export function updateTrafficVehicles(
   };
 
   // Snapshot positions/headings before stepping so loop order never causes asymmetric yielding
-  const vehicleSnapshot = trafficVehicles.map((tv) => ({
-    posX: tv.posX,
-    posZ: tv.posZ,
-    rotY: tv.rotY,
-    curSpeed: tv.curSpeed,
-    kind: tv.kind,
-    stuckTimer: tv.stuckTimer || 0,
-  }));
+  const vehicleSnapshot = runHeavyChecks
+    ? trafficVehicles.map((tv) => ({
+        posX: tv.posX,
+        posZ: tv.posZ,
+        rotY: tv.rotY,
+        curSpeed: tv.curSpeed,
+        kind: tv.kind,
+        stuckTimer: tv.stuckTimer || 0,
+      }))
+    : null;
 
   for (let i = 0; i < trafficVehicles.length; i++) {
     const v = trafficVehicles[i];
-    const activePts = v.inTurn ? v.turnPts : v.edge.pts;
-    const activeCum = v.inTurn ? v.turnCum : v.edge.cum;
-    const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
-    const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist);
-
-    const speedCheck = computeVehicleTargetSpeed(
-      i,
-      vehicleSnapshot,
-      pose,
-      v.baseSpeed,
-      {
-        playerPos,
-        stuckTimer: v.stuckTimer || 0,
-        kind: v.kind,
-        inTurn: v.inTurn,
-      }
-    );
+    let speedCheck = v._lastSpeedCheck;
+    if (runHeavyChecks || !speedCheck) {
+      const activePts = v.inTurn ? v.turnPts : v.edge.pts;
+      const activeCum = v.inTurn ? v.turnCum : v.edge.cum;
+      const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
+      const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist);
+      speedCheck = vehicleSnapshot
+        ? computeVehicleTargetSpeed(
+            i,
+            vehicleSnapshot,
+            pose,
+            v.baseSpeed,
+            {
+              playerPos,
+              stuckTimer: v.stuckTimer || 0,
+              kind: v.kind,
+              inTurn: v.inTurn,
+            }
+          )
+        : { targetSpeed: v.baseSpeed, blockedByVehicle: false, blockedByPlayer: false };
+      v._lastSpeedCheck = speedCheck;
+    }
     const targetSpeed = speedCheck.targetSpeed;
 
     // Track prolonged vehicle-on-vehicle waits so no car can stay permanently frozen
@@ -854,7 +870,7 @@ export function updateTrafficVehicles(
     let drawX = nextPose.x;
     let drawZ = nextPose.z;
     const curbFn = sampleCurb || v.sampleCurbSignedDist;
-    if (curbFn) {
+    if (curbFn && (runHeavyChecks || v.inTurn)) {
       const tireMargin =
         v.kind === "bus" ? 0.080
         : v.kind === "truck" ? 0.074
@@ -872,8 +888,12 @@ export function updateTrafficVehicles(
       }
     }
 
-    const rawGy = getWalkableGroundY(drawX, drawZ);
-    const roadY = Math.min(rawGy, 1.124);
+    let roadY = v._lastRoadY;
+    if (runHeavyChecks || !Number.isFinite(roadY)) {
+      const rawGy = getWalkableGroundY(drawX, drawZ);
+      roadY = Math.min(rawGy, 1.124);
+      v._lastRoadY = roadY;
+    }
     v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * Math.min(1, dt * 10.0);
     v.posX = drawX;
     v.posZ = drawZ;

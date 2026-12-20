@@ -12,6 +12,7 @@ import { buildRuta207CorridorGroup, getRuta207SlopeFactor } from "./ruta207Corri
 import { buildEastOkayamaDistrictGroup } from "./eastOkayamaDistrict.js";
 import { getSoftContactShadowTexture } from "./proceduralTextures.js";
 import { getTimeOfDayPreset } from "./lightingPresets.js";
+import { isCoarsePointerDevice } from "./sceneSetup.js";
 import {
   scene, renderer, hemiLight, sunLight, rt, nav, zoneWorldPositions, peerActors,
   findNearestWalkable, getWalkableGroundY, isWalkable, isInAnyPark, getCurbSignedDist,
@@ -485,7 +486,8 @@ export function createElBosqueLandmarks() {
 
 export function initNeighborhoodWalkers() {
   const pedCtx = getPedestrianSafetyCtx();
-  const assignments = buildVerifiedSidewalkRoutes(pedCtx, 60, 33109);
+  const walkerCount = isCoarsePointerDevice() ? 28 : 60;
+  const assignments = buildVerifiedSidewalkRoutes(pedCtx, walkerCount, 33109);
 
   // Shared lightweight geometries & color-cached materials for crisp performance
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -767,8 +769,12 @@ export function initParkFauna() {
   const birdColors = [0x38bdf8, 0xfacc15, 0xf8fafc, 0x94a3b8];
   const butterflyColors = [0x3b82f6, 0xf59e0b, 0xec4899, 0xa855f7, 0x22c55e];
 
-  // 8 soaring birds circling gracefully over Parque El Bosque treetops
-  for (let i = 0; i < 8; i++) {
+  const isCoarsePointer = isCoarsePointerDevice();
+  const birdCount = isCoarsePointer ? 3 : 8;
+  const butterflyCount = isCoarsePointer ? 2 : 6;
+
+  // Soaring birds circling gracefully over Parque El Bosque treetops (8 desktop, 3 touch)
+  for (let i = 0; i < birdCount; i++) {
     const g = new THREE.Group();
     const mat = new THREE.MeshStandardMaterial({ color: birdColors[i % birdColors.length], roughness: 0.6 });
     const wingL = new THREE.Mesh(wingGeo, mat);
@@ -795,8 +801,8 @@ export function initParkFauna() {
     });
   }
 
-  // 6 colorful Costa Rican Morpho / tropical butterflies fluttering near park flowers
-  for (let i = 0; i < 6; i++) {
+  // Colorful Costa Rican Morpho / tropical butterflies fluttering near park flowers (6 desktop, 2 touch)
+  for (let i = 0; i < butterflyCount; i++) {
     const g = new THREE.Group();
     const mat = new THREE.MeshStandardMaterial({ color: butterflyColors[i % butterflyColors.length], roughness: 0.4, side: THREE.DoubleSide });
     const wingL = new THREE.Mesh(wingGeo, mat);
