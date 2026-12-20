@@ -203,24 +203,27 @@ test("resolvePlayerSectorLabel resolves real El Bosque zones & streets and falls
 });
 
 test("stepDynamicRadarRadius smoothly interpolates between walk and sprint radii", () => {
+  assert.equal(RADAR_LOCAL_RADIUS, 8.5);
+  assert.equal(RADAR_SPRINT_RADIUS, 11.5);
+
   const r1 = stepDynamicRadarRadius({
     currentRadius: RADAR_LOCAL_RADIUS,
     isSprinting: true,
     dt: 0.1,
   });
-  assert.ok(r1 > RADAR_LOCAL_RADIUS && r1 < RADAR_SPRINT_RADIUS);
+  assert.ok(r1 > 8.5 && r1 < 11.5);
 
   let rSprint = RADAR_LOCAL_RADIUS;
   for (let i = 0; i < 40; i++) {
     rSprint = stepDynamicRadarRadius({ currentRadius: rSprint, isSprinting: true, dt: 0.05 });
   }
-  assert.equal(rSprint, RADAR_SPRINT_RADIUS);
+  assert.equal(rSprint, 11.5);
 
   let rWalk = rSprint;
   for (let i = 0; i < 40; i++) {
     rWalk = stepDynamicRadarRadius({ currentRadius: rWalk, isSprinting: false, dt: 0.05 });
   }
-  assert.equal(rWalk, RADAR_LOCAL_RADIUS);
+  assert.equal(rWalk, 8.5);
 });
 
 test("computeCardinalBadgePositions places N/S/E/O on inner border and rotates with radarYaw", () => {

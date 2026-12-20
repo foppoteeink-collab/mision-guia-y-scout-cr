@@ -106,7 +106,7 @@ import {
   loadingBar,
   compassDialEl,
   sidePanel,
-  togglePanelBtn,
+  setTogglePanelBtnState,
   minimapWidgetEl,
   minimapCanvasEl,
   minimapToggleBtn,
@@ -797,7 +797,7 @@ function initMinigames() {
     btn.addEventListener("click", () => {
       if (collapsePanel) {
         sidePanel.classList.add("collapsed");
-        togglePanelBtn.textContent = "🎯 Menú";
+        setTogglePanelBtnState(false);
       }
       rt.minigames[starter]();
     });

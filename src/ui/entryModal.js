@@ -7,7 +7,7 @@ import { connectLiveRoom, syncAllWorldPropsFromState } from "../network/multipla
 import { renderAllUI } from "./hudRenderer.js";
 import {
   entryModal, playerNameInput, groupNumberInput, entryBranchSelect, entryPatrolSelect, entryRoleSelect,
-  leaderPinGroup, leaderPinInput, avatarPickerEl, sidePanel, togglePanelBtn,
+  leaderPinGroup, leaderPinInput, avatarPickerEl, sidePanel, setTogglePanelBtnState,
   settingsChangeProfileBtn,
 } from "./domRefs.js";
 import { normalizePatrolId } from "../gameplay/neighborhoodExploration.js";
@@ -95,11 +95,7 @@ export function initEntryModal() {
     if (sidePanel) {
       sidePanel.classList.add("collapsed");
     }
-    if (togglePanelBtn) {
-      togglePanelBtn.textContent = "🎯 Panel";
-      togglePanelBtn.setAttribute("aria-expanded", "false");
-      togglePanelBtn.classList.remove("cam-active");
-    }
+    setTogglePanelBtnState(false);
     playClickPop();
     connectLiveRoom();
     renderAllUI();

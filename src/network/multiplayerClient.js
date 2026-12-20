@@ -14,8 +14,9 @@ import {
 import {
   markersLayer, liveStatusPillEl, scarfPrimaryInput, scarfBorderInput, saveScarfBtn, showMapToast,
   chatDrawerEl, chatMessagesEl, chatFormEl, chatInputEl, chatPingBtn, chatCloseBtn,
-  toggleChatBtn, chatUnreadBadgeEl, sidePanel, togglePanelBtn,
+  toggleChatBtn, shareLocationBtn, chatUnreadBadgeEl, sidePanel, setTogglePanelBtnState,
 } from "../ui/domRefs.js";
+import { resolvePlayerSectorLabel } from "../ui/minimap.js";
 import { projectToScreen } from "../ui/markers.js";
 import { renderAllUI } from "../ui/hudRenderer.js";
 import { walkPlayerTo } from "../controls/inputController.js";
@@ -679,7 +680,7 @@ export function initMultiplayerControls() {
       renderChatDrawer();
       if (window.innerWidth <= 820 && sidePanel && !sidePanel.classList.contains("collapsed")) {
         sidePanel.classList.add("collapsed");
-        if (togglePanelBtn) togglePanelBtn.textContent = "🎯 Menú";
+        setTogglePanelBtnState(false);
       }
       if (chatInputEl) chatInputEl.focus();
     }
@@ -714,6 +715,17 @@ export function initMultiplayerControls() {
       playScoutWhistle();
       sendGroupChat(customText, { includePing: true, kind: "ping" });
       showMapToast("📍 Ubicación compartida en el minimapa y chat del grupo", 2400);
+    });
+  }
+  if (shareLocationBtn) {
+    shareLocationBtn.addEventListener("click", () => {
+      const sector = resolvePlayerSectorLabel(playerPos);
+      const approxX = Math.round(playerPos.x * 10) / 10;
+      const approxZ = Math.round(playerPos.z * 10) / 10;
+      const locMsg = `📍 Estoy en ${sector} (${approxX}, ${approxZ})`;
+      playScoutWhistle();
+      sendGroupChat(locMsg, { includePing: true, kind: "ping" });
+      showMapToast(`📍 Ubicación enviada al chat: ${sector}`, 2400);
     });
   }
 

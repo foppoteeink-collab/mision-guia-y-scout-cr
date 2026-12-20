@@ -91,7 +91,20 @@ export const chatInputEl = document.getElementById("chat-input");
 export const chatPingBtn = document.getElementById("chat-ping-btn");
 export const chatCloseBtn = document.getElementById("chat-close-btn");
 export const toggleChatBtn = document.getElementById("toggle-chat-btn");
+export const shareLocationBtn = document.getElementById("share-location-btn");
 export const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
+
+export function setTogglePanelBtnState(open) {
+  if (!togglePanelBtn) return;
+  const iconEl = togglePanelBtn.querySelector(".hud-panel-btn-icon");
+  if (iconEl) {
+    iconEl.textContent = open ? "◀" : "🎯";
+  } else {
+    togglePanelBtn.textContent = open ? "◀ Panel" : "🎯 Panel";
+  }
+  togglePanelBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  togglePanelBtn.classList.toggle("cam-active", Boolean(open));
+}
 
 // Non-intrusive map toast (e.g. when clicking a building roof)
 const mapToastEl = document.createElement("div");

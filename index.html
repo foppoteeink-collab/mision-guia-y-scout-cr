@@ -263,6 +263,19 @@
 
   <!-- Top HUD (Compact Game-Style Floating Capsules) -->
   <header class="hud-top">
+    <button
+      type="button"
+      id="toggle-panel-btn"
+      class="hud-panel-btn"
+      aria-expanded="false"
+      aria-controls="side-panel"
+      title="Abrir o cerrar panel de misiones (Tab)"
+      aria-label="Abrir o cerrar panel de misiones"
+    >
+      <span class="hud-panel-btn-icon" aria-hidden="true">🎯</span>
+      <span class="hud-panel-btn-label">Panel</span>
+    </button>
+
     <div class="hud-capsule hud-identity-pill">
       <div class="brand">
         <span class="brand-icon">⚜️</span>
@@ -840,9 +853,16 @@
     </div>
   </div>
 
-  <!-- Minimal Vertical Zoom Capsule (Right Edge Below Orbital Radar) -->
-  <div id="zoom-capsule" class="hud-zoom-capsule" role="group" aria-label="Zoom de cámara">
+  <!-- Minimal Vertical Zoom & Recenter Capsule (Right Edge Below Orbital Radar) -->
+  <div id="zoom-capsule" class="hud-zoom-capsule" role="group" aria-label="Zoom y enfoque de cámara">
     <button type="button" id="zoom-in-btn" class="hud-zoom-btn" title="Acercar cámara" aria-label="Acercar cámara">+</button>
+    <button type="button" id="center-player-btn" class="hud-zoom-btn hud-recenter-btn" title="Centrar en mí (Espacio)" aria-label="Centrar cámara en mi avatar">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.9"/>
+        <circle cx="12" cy="12" r="1.4" fill="currentColor"/>
+        <path d="M12 3v3.2M12 17.8V21M3 12h3.2M17.8 12H21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+      </svg>
+    </button>
     <button type="button" id="zoom-out-btn" class="hud-zoom-btn" title="Alejar cámara" aria-label="Alejar cámara">−</button>
   </div>
 
@@ -912,16 +932,26 @@
     </form>
   </section>
 
-  <!-- Simplified Bottom HUD -->
-  <footer class="hud-bottom">
-    <span class="hud-hint">🕹️ Clic/Radar: caminar • <strong>Tab</strong>: Panel • <strong>Q/E</strong>: girar • <strong>V</strong>: Scout Cam • <strong>M</strong>: Satelital</span>
-    <div class="bottom-actions">
-      <button id="toggle-panel-btn" class="btn-mini" aria-expanded="false" aria-controls="side-panel" title="Abrir o cerrar panel de misiones (Tab)">🎯 Panel</button>
-      <button id="toggle-sprint-btn" class="btn-mini" title="Activar/desactivar trote (ideal para celular)">🏃 Trotar</button>
-      <button id="toggle-scout-cam-btn" class="btn-mini" title="Alternar Vista Scout 3D en 3ª persona (tecla V)">🎥 Scout Cam</button>
-      <button id="toggle-satellite-btn" class="btn-mini" title="Alternar Vista Satelital Cenital 90° desde arriba (tecla M)">🛰️ Satelital</button>
-      <button id="center-player-btn" class="btn-mini" title="Centrar en mí (Espacio)">📍</button>
-      <button id="toggle-chat-btn" class="btn-mini" title="Abrir chat rápido y alertas del grupo">💬 Chat <span id="chat-unread-badge" class="chat-unread-badge hidden">0</span></button>
+  <!-- Floating Translucent Bottom HUD Capsules -->
+  <footer class="hud-bottom" aria-label="Acciones rápidas">
+    <div class="hud-bottom-capsule hud-bottom-comms" role="group" aria-label="Chat y ubicación">
+      <button type="button" id="toggle-chat-btn" class="hud-pill-btn" title="Abrir chat rápido y alertas del grupo">
+        <span aria-hidden="true">💬</span>
+        <span>Chat</span>
+        <span id="chat-unread-badge" class="chat-unread-badge hidden">0</span>
+      </button>
+      <button type="button" id="share-location-btn" class="hud-pill-btn hud-pill-icon-btn" title="Enviar mi ubicación y sector actual al chat del grupo" aria-label="Enviar ubicación al chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 13a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2Z" fill="currentColor"/>
+          <path d="M12 20.5s-5.6-5-5.6-9.9a5.6 5.6 0 1 1 11.2 0c0 4.9-5.6 9.9-5.6 9.9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M4.2 7.5a8.8 8.8 0 0 0 0 6M19.8 7.5a8.8 8.8 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span class="hud-pill-label-desktop">Ubicación</span>
+      </button>
+    </div>
+
+    <div class="hud-bottom-capsule hud-bottom-sprint" role="group" aria-label="Velocidad de caminata">
+      <button type="button" id="toggle-sprint-btn" class="hud-pill-btn" title="Activar/desactivar trote para clic-para-caminar">🏃 Trotar</button>
     </div>
   </footer>
 

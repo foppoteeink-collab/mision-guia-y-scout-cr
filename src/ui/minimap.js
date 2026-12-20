@@ -63,8 +63,8 @@ export function resolveMapTheme(theme) {
 /**
  * Local radar visible radius in world units (expands smoothly while jogging/sprinting).
  */
-export const RADAR_LOCAL_RADIUS = 12;
-export const RADAR_SPRINT_RADIUS = 15.5;
+export const RADAR_LOCAL_RADIUS = 8.5;
+export const RADAR_SPRINT_RADIUS = 11.5;
 
 /**
  * World-scale conversion (~700m across 42 world units -> ~16.67 m/unit).

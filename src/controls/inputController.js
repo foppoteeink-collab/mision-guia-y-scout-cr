@@ -10,7 +10,7 @@ import {
 } from "../state/runtime.js";
 import {
   showMapToast, markersLayer, compassDialEl, sidePanel, sidePanelCloseBtn, togglePanelBtn,
-  settingsEdgeScrollBtn,
+  setTogglePanelBtnState, settingsEdgeScrollBtn,
 } from "../ui/domRefs.js";
 
 // --- PRO HYBRID CONTROLS: ARCADE PHYSICS + STRING-PULLED A* + HOLD-TO-WALK + STRATEGY CAMERA BRIDGE ---
@@ -416,8 +416,6 @@ function initStrategyCamera() {
     },
     centerBtnEl: document.getElementById("center-player-btn"),
     settingsEdgeBtnEl: settingsEdgeScrollBtn,
-    scoutCamBtnEl: document.getElementById("toggle-scout-cam-btn"),
-    satelliteBtnEl: document.getElementById("toggle-satellite-btn"),
     sidePanelEl: document.getElementById("side-panel"),
     topHudEl: document.querySelector(".hud-top"),
     bottomHudEl: document.querySelector(".hud-bottom"),
@@ -449,11 +447,7 @@ function initToolbarControls() {
   function setSidePanelOpen(open) {
     if (!sidePanel) return;
     sidePanel.classList.toggle("collapsed", !open);
-    if (togglePanelBtn) {
-      togglePanelBtn.textContent = open ? "◀ Panel" : "🎯 Panel";
-      togglePanelBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      togglePanelBtn.classList.toggle("cam-active", open);
-    }
+    setTogglePanelBtnState(open);
   }
 
   if (sidePanel) {

@@ -24,7 +24,7 @@ import { pushGroupUpdate, reviewBitacoraEntry, syncSelfToServer } from "../netwo
 import { openEvidenceModal } from "./evidenceModal.js";
 import { walkPlayerTo } from "../controls/inputController.js";
 import {
-  showMapToast, sidePanel, togglePanelBtn, scopeIndividualEl, scopeExploreEl, scopeBranchEl, scopeGroupEl,
+  showMapToast, sidePanel, setTogglePanelBtnState, scopeIndividualEl, scopeExploreEl, scopeBranchEl, scopeGroupEl,
   scopeCommunityEl, patrolLeaderboardEl, myPatrolPillEl, avatarCustomBodyEl, avatarBadgesChipEl,
   hudGroupTag, hudPlayerSubtitle, eraNameEl, xpDisplayEl, communityDisplayEl,
   badgesDisplayEl, zonePillsEl, missionDetailEl, techTreeListEl, peersListEl, badgesGridEl,
@@ -246,7 +246,7 @@ export function renderAllUI() {
         showMapToast(`🚶 Caminando hacia ${lm.icon} ${lm.name}...`, 2400);
         if (window.innerWidth <= 820) {
           sidePanel.classList.add("collapsed");
-          togglePanelBtn.textContent = "🎯 Menú";
+          setTogglePanelBtnState(false);
         }
       });
     });
@@ -434,7 +434,7 @@ export function renderAllUI() {
       if (rt.community) {
         if (window.innerWidth <= 820) {
           sidePanel.classList.add("collapsed");
-          togglePanelBtn.textContent = "🎯 Menú";
+          setTogglePanelBtnState(false);
         }
         rt.community.startEventQuestById(btn.dataset.startEvt);
       }
