@@ -579,7 +579,7 @@ export function updateRemotePlayers(dt, elapsed) {
       rp.mesh.position.lerp(rp.targetPos, Math.min(1, dt * 10));
       rp.mesh.rotation.y = rp.targetRotY;
       animateScoutAvatar(rp.mesh, rp.moving, false, dt, elapsed);
-      projectToScreen(rp.mesh.position, rp.label, 0.25);
+      projectToScreen(rp.mesh.position, rp.label, 0.25, { kind: "player" });
     });
 }
 

@@ -40,6 +40,8 @@ body {
 
 .zone-marker {
   position: absolute;
+  top: 0;
+  left: 0;
   transform: translate(-50%, -100%);
   pointer-events: auto;
   cursor: pointer;
@@ -54,13 +56,14 @@ body {
   font-size: 12px;
   font-weight: 600;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  transition: scale 0.15s ease, background 0.15s ease, border-color 0.15s ease;
   white-space: nowrap;
+  will-change: transform;
 }
 
 .zone-marker:hover,
 .zone-marker.active {
-  transform: translate(-50%, -108%) scale(1.06);
+  scale: 1.06;
   background: var(--accent-amber);
   color: #111;
 }
@@ -76,6 +79,8 @@ body {
 
 .peer-label {
   position: absolute;
+  top: 0;
+  left: 0;
   transform: translate(-50%, -100%);
   pointer-events: none;
   padding: 3px 8px;
@@ -86,6 +91,7 @@ body {
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
+  will-change: transform;
 }
 
 .peer-label.is-self {
@@ -211,6 +217,8 @@ body {
 
 .event-marker {
   position: absolute;
+  top: 0;
+  left: 0;
   transform: translate(-50%, -100%);
   pointer-events: auto;
   cursor: pointer;
@@ -226,11 +234,12 @@ body {
   font-weight: 700;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
   white-space: nowrap;
-  transition: transform 0.15s ease, background 0.15s ease;
+  transition: scale 0.15s ease, background 0.15s ease;
+  will-change: transform;
 }
 
 .event-marker:hover {
-  transform: translate(-50%, -110%) scale(1.06);
+  scale: 1.06;
   background: #0284c7;
 }
 
@@ -2352,6 +2361,107 @@ body.in-minigame-arena .virtual-joystick {
 }
 
 /* =========================================================================
+   FASE 3: 3D LABEL LOD (Scout Cam & Satellite / Vertical views)
+   ========================================================================= */
+#markers-layer.scout-cam-lod .peer-branch-tag,
+#markers-layer.satellite-lod .peer-branch-tag {
+  display: none;
+}
+
+#markers-layer.scout-cam-lod .zone-marker.is-pin,
+#markers-layer.scout-cam-lod .event-marker.is-pin,
+#markers-layer.scout-cam-lod .peer-label.is-pin,
+#markers-layer.satellite-lod .zone-marker.is-pin,
+#markers-layer.satellite-lod .event-marker.is-pin,
+#markers-layer.satellite-lod .peer-label.is-pin {
+  padding: 3px 6px !important;
+  min-width: 24px;
+  height: 24px;
+  justify-content: center;
+  gap: 0;
+  border-radius: 999px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+}
+
+#markers-layer.scout-cam-lod .zone-marker.is-pin > span:last-child,
+#markers-layer.scout-cam-lod .event-marker.is-pin > span:last-child,
+#markers-layer.scout-cam-lod .peer-label.is-pin > .marker-text,
+#markers-layer.satellite-lod .zone-marker.is-pin > span:last-child,
+#markers-layer.satellite-lod .event-marker.is-pin > span:last-child,
+#markers-layer.satellite-lod .peer-label.is-pin > .marker-text {
+  display: none;
+}
+
+#markers-layer.scout-cam-lod .peer-label.is-dot,
+#markers-layer.satellite-lod .peer-label.is-dot {
+  width: 9px;
+  height: 9px;
+  min-width: 9px;
+  padding: 0 !important;
+  border-radius: 50%;
+  font-size: 0 !important;
+  line-height: 0;
+  overflow: hidden;
+  background: rgba(34, 197, 94, 0.92);
+  border: 1.5px solid #f8fafc;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.55);
+}
+
+/* Compact self ("Tú") indicator in Satellite / Vertical view without obstructing the map */
+#markers-layer.satellite-lod .peer-label.is-self-compact {
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  padding: 0 !important;
+  border-radius: 50%;
+  font-size: 0 !important;
+  line-height: 0;
+  overflow: hidden;
+  background: #facc15;
+  border: 2px solid #0f172a;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.45), 0 2px 8px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #markers-layer.scout-cam-lod .zone-marker.is-pin:hover,
+  #markers-layer.scout-cam-lod .event-marker.is-pin:hover,
+  #markers-layer.scout-cam-lod .peer-label.is-pin:hover,
+  #markers-layer.satellite-lod .zone-marker.is-pin:hover,
+  #markers-layer.satellite-lod .event-marker.is-pin:hover,
+  #markers-layer.satellite-lod .peer-label.is-pin:hover {
+    padding: 5px 10px !important;
+    gap: 5px;
+    z-index: 12;
+  }
+
+  #markers-layer.scout-cam-lod .zone-marker.is-pin:hover > span:last-child,
+  #markers-layer.scout-cam-lod .event-marker.is-pin:hover > span:last-child,
+  #markers-layer.scout-cam-lod .peer-label.is-pin:hover > .marker-text,
+  #markers-layer.satellite-lod .zone-marker.is-pin:hover > span:last-child,
+  #markers-layer.satellite-lod .event-marker.is-pin:hover > span:last-child,
+  #markers-layer.satellite-lod .peer-label.is-pin:hover > .marker-text {
+    display: inline;
+  }
+
+  #markers-layer.satellite-lod .peer-label.is-dot:hover,
+  #markers-layer.satellite-lod .peer-label.is-self-compact:hover {
+    width: auto;
+    height: auto;
+    min-width: 0;
+    padding: 3px 8px !important;
+    border-radius: 999px;
+    font-size: 10px !important;
+    line-height: 1.2;
+    overflow: visible;
+    background: rgba(15, 23, 42, 0.9);
+    color: #fef08a;
+    border: 1px solid rgba(250, 204, 21, 0.72);
+    z-index: 14;
+  }
+}
+
+/* =========================================================================
    SATELLITE VIEW CARTOGRAPHIC LABELS (Google Maps subtle unboxed typography)
    ========================================================================= */
 #satellite-labels-layer {
@@ -3830,8 +3940,10 @@ body.in-minigame-arena .virtual-joystick {
   padding: 5px 9px;
 }
 .minimap-widget.collapsed .minimap-canvas,
+.minimap-widget.collapsed .minimap-sector-pill,
 .minimap-widget.collapsed .minimap-rot-controls,
-.minimap-widget.collapsed .minimap-legend {
+.minimap-widget.collapsed .minimap-legend,
+.minimap-widget.collapsed .minimap-distance-badge {
   display: none;
 }
 .minimap-head {
@@ -3839,12 +3951,52 @@ body.in-minigame-arena .virtual-joystick {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+}
+.minimap-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .minimap-title {
   font-size: 11px;
   font-weight: 700;
   color: #fef3c7;
+  white-space: nowrap;
+}
+.minimap-distance-badge,
+.fullmap-distance-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #fff7ed;
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.28), rgba(234, 88, 12, 0.18));
+  border: 1px solid rgba(251, 146, 60, 0.65);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+.fullmap-distance-badge {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+.minimap-distance-badge.is-walk,
+.fullmap-distance-badge.is-walk {
+  color: #ecfdf5;
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.28), rgba(16, 185, 129, 0.16));
+  border-color: rgba(74, 222, 128, 0.7);
+}
+.minimap-distance-badge.is-arrived,
+.fullmap-distance-badge.is-arrived {
+  color: #fef9c3;
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.3), rgba(34, 197, 94, 0.22));
+  border-color: rgba(250, 204, 21, 0.85);
 }
 .minimap-toggle-btn {
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -3859,14 +4011,51 @@ body.in-minigame-arena .virtual-joystick {
   display: block;
   border-radius: 50%;
   border: 2px solid rgba(250, 204, 21, 0.56);
-  box-shadow: 0 0 16px rgba(0, 0, 0, 0.48), inset 0 0 10px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.52), inset 0 0 10px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   touch-action: none;
-  transition: transform 0.16s ease, border-color 0.16s ease;
+  transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.22s ease;
 }
 .minimap-canvas:hover {
   border-color: rgba(250, 204, 21, 0.9);
   transform: scale(1.02);
+}
+.minimap-canvas.sprinting {
+  border-color: rgba(253, 224, 71, 0.92);
+  box-shadow:
+    0 0 16px rgba(250, 204, 21, 0.38),
+    0 0 28px rgba(249, 115, 22, 0.22),
+    inset 0 0 10px rgba(0, 0, 0, 0.35);
+}
+.minimap-sector-pill {
+  max-width: 158px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2.5px 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(16, 40, 28, 0.92), rgba(8, 22, 15, 0.94));
+  border: 1px solid rgba(250, 204, 21, 0.34);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38);
+  color: #ecfdf5;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.25;
+}
+.minimap-sector-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.85);
+}
+#minimap-sector-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .minimap-rot-controls {
   display: flex;
@@ -3893,6 +4082,11 @@ body.in-minigame-arena .virtual-joystick {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  transition: opacity 0.16s ease;
+}
+.minimap-legend span.layer-off {
+  opacity: 0.34;
+  text-decoration: line-through;
 }
 .minimap-legend i {
   display: inline-block;
@@ -3907,7 +4101,7 @@ body.in-minigame-arena .virtual-joystick {
   padding: 16px;
 }
 .fullmap-card {
-  width: min(92vw, 448px);
+  width: min(92vw, 456px);
   max-height: 92vh;
   display: flex;
   flex-direction: column;
@@ -3924,7 +4118,13 @@ body.in-minigame-arena .virtual-joystick {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+}
+.fullmap-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .fullmap-head h3 {
   margin: 0;
@@ -3963,21 +4163,63 @@ body.in-minigame-arena .virtual-joystick {
 .fullmap-legend {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
-  gap: 8px 14px;
+  gap: 6px 8px;
   font-size: 11px;
-  color: rgba(243, 247, 244, 0.86);
+  color: rgba(243, 247, 244, 0.9);
 }
-.fullmap-legend span {
+.fullmap-legend-self {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.34);
+  font-weight: 700;
+  color: #fef9c3;
+}
+.fullmap-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f3f7f4;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease, transform 0.12s ease;
+}
+.fullmap-filter-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(250, 204, 21, 0.55);
+}
+.fullmap-filter-btn:active {
+  transform: scale(0.96);
+}
+.fullmap-filter-btn.active {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(250, 204, 21, 0.56);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26);
+}
+.fullmap-filter-btn.inactive {
+  opacity: 0.44;
+  background: rgba(15, 23, 42, 0.45);
+  border-color: rgba(148, 163, 184, 0.24);
+  text-decoration: line-through;
 }
 .fullmap-legend i {
   display: inline-block;
   width: 8px;
   height: 8px;
   border-radius: 99px;
+  flex-shrink: 0;
 }
 
 /* Live Group Quick-Chat & Alerts Drawer */
@@ -4266,9 +4508,18 @@ body.in-minigame-arena .virtual-joystick {
   .minimap-title {
     font-size: 10px;
   }
+  .minimap-distance-badge {
+    font-size: 9px;
+    padding: 1.5px 5px;
+  }
   .minimap-canvas {
-    width: 96px !important;
-    height: 96px !important;
+    width: 108px !important;
+    height: 108px !important;
+  }
+  .minimap-sector-pill {
+    max-width: 114px;
+    font-size: 9px;
+    padding: 2px 7px;
   }
   .minimap-rot-controls .btn-mini {
     padding: 2px 6px;

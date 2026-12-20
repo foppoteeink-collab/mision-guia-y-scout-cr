@@ -1303,6 +1303,19 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
       };
     };
 
+    const setHidden = (el, cache) => {
+      if (cache) {
+        if (cache.display !== "none") {
+          el.style.display = "none";
+          cache.display = "none";
+        }
+      } else if (el.style.display !== "none") {
+        el.style.display = "none";
+      }
+    };
+
+    // Pass 1: project visible candidates and sort by cartographic priority (tier 1 POIs first)
+    const visibleCandidates = [];
     for (let i = 0; i < activeLabels.length; i++) {
       const item = activeLabels[i];
       const el = nodeMap.get(item.id);
@@ -1310,10 +1323,7 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
       const cache = isCoarse ? styleCache.get(item.id) : null;
 
       if (isCoarse && (item.tier || 1) > maxVisibleTier) {
-        if (cache.display !== "none") {
-          el.style.display = "none";
-          cache.display = "none";
-        }
+        setHidden(el, cache);
         continue;
       }
 
@@ -1323,14 +1333,7 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
         maxZoom: item.maxZoom,
       });
       if (opacity <= 0.02) {
-        if (isCoarse) {
-          if (cache.display !== "none") {
-            el.style.display = "none";
-            cache.display = "none";
-          }
-        } else if (el.style.display !== "none") {
-          el.style.display = "none";
-        }
+        setHidden(el, cache);
         continue;
       }
 
@@ -1346,19 +1349,48 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
       });
 
       if (!tf.visible) {
-        if (isCoarse) {
-          if (cache.display !== "none") {
-            el.style.display = "none";
-            cache.display = "none";
-          }
-        } else if (el.style.display !== "none") {
-          el.style.display = "none";
-        }
+        setHidden(el, cache);
         continue;
       }
 
+      const isPoi = item.kind !== "road" && item.kind !== "boulevard";
+      const priority = (item.tier || 1) * 10 + (isPoi ? 0 : 2);
+      visibleCandidates.push({ item, el, cache, opacity, tf, priority });
+    }
+
+    visibleCandidates.sort((a, b) => a.priority - b.priority);
+
+    // Pass 2: lightweight 2D AABB anti-collision before applying DOM styles
+    const placedCartoBoxes = [];
+    const padX = isCoarse ? 10 : 8;
+    const padY = isCoarse ? 8 : 6;
+
+    for (let i = 0; i < visibleCandidates.length; i++) {
+      const { item, el, cache, opacity, tf } = visibleCandidates[i];
+      const textLen = item.text ? item.text.length : 6;
+      const halfW = Math.min(110, Math.max(24, textLen * 3.4 + 10)) + padX;
+      const halfH = (item.tier === 1 ? 11 : 9) + padY;
+
+      let overlaps = false;
+      for (let j = 0; j < placedCartoBoxes.length; j++) {
+        const b = placedCartoBoxes[j];
+        if (Math.abs(tf.sx - b.sx) < halfW + b.halfW && Math.abs(tf.sy - b.sy) < halfH + b.halfH) {
+          overlaps = true;
+          break;
+        }
+      }
+
+      if (overlaps) {
+        setHidden(el, cache);
+        continue;
+      }
+
+      placedCartoBoxes.push({ sx: tf.sx, sy: tf.sy, halfW, halfH });
+
       const nextOpacity = opacity.toFixed(2);
-      const nextTransform = `translate3d(${tf.sx.toFixed(1)}px, ${tf.sy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${tf.angleDeg.toFixed(1)}deg)`;
+      const rx = isCoarse ? Math.round(tf.sx) : tf.sx.toFixed(1);
+      const ry = isCoarse ? Math.round(tf.sy) : tf.sy.toFixed(1);
+      const nextTransform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -50%) rotate(${tf.angleDeg.toFixed(1)}deg)`;
 
       if (isCoarse) {
         if (cache.display !== "inline-flex") {
@@ -1375,8 +1407,8 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
         }
       } else {
         if (el.style.display !== "inline-flex") el.style.display = "inline-flex";
-        el.style.opacity = nextOpacity;
-        el.style.transform = nextTransform;
+        if (el.style.opacity !== nextOpacity) el.style.opacity = nextOpacity;
+        if (el.style.transform !== nextTransform) el.style.transform = nextTransform;
       }
     }
   }
@@ -1386,4 +1418,336 @@ export function createSatelliteLabelsController({ containerEl, labels = SATELLIT
     update,
     getLabels: () => activeLabels,
   };
+}
+
+/**
+ * Distance, priority, and anti-stacking LOD configuration for 3D floating labels
+ * when the player is in Scout Cam (3rd-person perspective).
+ */
+export const SCOUT_LABEL_LOD_CONFIG = {
+  peerTextRadius: 15,
+  playerDotMaxRadius: 26,
+  landmarkFullRadius: 16,
+  landmarkPinMaxRadius: 32,
+  maxTextLabelsDesktop: 5,
+  maxTextLabelsCoarse: 3,
+  stackMinDxDesktop: 126,
+  stackMinDyDesktop: 34,
+  stackMinDxCoarse: 108,
+  stackMinDyCoarse: 30,
+  pinMinDx: 26,
+  pinMinDy: 24,
+  fadeStartRatio: 0.72,
+};
+
+function computeDistanceFade(dist, maxDist, fadeStartRatio, minOpacity) {
+  if (!Number.isFinite(dist) || !Number.isFinite(maxDist) || maxDist <= 0) return 1;
+  const start = maxDist * fadeStartRatio;
+  if (dist <= start) return 1;
+  if (dist >= maxDist) return minOpacity;
+  const t = (dist - start) / Math.max(0.001, maxDist - start);
+  return Number((1 - t * (1 - minOpacity)).toFixed(2));
+}
+
+function collidesScreenBox(placed, sx, sy, minDx, minDy) {
+  for (let i = 0; i < placed.length; i++) {
+    const p = placed[i];
+    if (Math.abs(p.sx - sx) < minDx && Math.abs(p.sy - sy) < minDy) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Pure Scout Cam LOD resolver for 3D floating markers:
+ * - Always hides the player's own ("self") overhead label in Scout Cam.
+ * - Always prioritizes the active mission target ("mission") as full text.
+ * - Highlights the nearest landmark ("landmark") within ~16 units and downgrades
+ *   farther or crowded landmarks to compact pins without text ("pin").
+ * - Restricts other players & NPCs to short names within ~15 units, hiding text
+ *   outside that radius (subtle "dot" for distant teammates, "hidden" for NPCs).
+ * - Enforces a simultaneous full-text label cap and screen-space anti-stacking.
+ */
+export function resolveScoutMarkersLod(entries, { isCoarse = false, config = SCOUT_LABEL_LOD_CONFIG } = {}) {
+  const count = Array.isArray(entries) ? entries.length : 0;
+  const results = new Array(count);
+  for (let i = 0; i < count; i++) {
+    results[i] = { mode: "hidden", opacity: 0 };
+  }
+  if (count === 0) return results;
+
+  // Locate the nearest on-screen landmark within full-text range
+  let nearestLandmarkIdx = -1;
+  let nearestLandmarkDist = Infinity;
+  for (let i = 0; i < count; i++) {
+    const e = entries[i];
+    if (!e || !e.onScreen || e.kind !== "landmark") continue;
+    if (e.dist <= config.landmarkFullRadius && e.dist < nearestLandmarkDist) {
+      nearestLandmarkDist = e.dist;
+      nearestLandmarkIdx = i;
+    }
+  }
+
+  const candidates = [];
+  for (let i = 0; i < count; i++) {
+    const e = entries[i];
+    if (!e || !e.onScreen) continue;
+    if (e.kind === "self") continue; // Never show self "Tú" label in Scout Cam
+
+    let priority = 4;
+    if (e.kind === "mission") {
+      priority = 0;
+    } else if (i === nearestLandmarkIdx) {
+      priority = 1;
+    } else if (e.kind === "collectible" || e.kind === "player") {
+      priority = 2;
+    } else if (e.kind === "npc" && e.priorityBoost) {
+      priority = 2.5;
+    } else if (e.kind === "landmark") {
+      priority = 3;
+    }
+
+    candidates.push({ idx: i, entry: e, priority });
+  }
+
+  candidates.sort((a, b) => a.priority - b.priority || a.entry.dist - b.entry.dist);
+
+  const maxTextLabels = isCoarse ? config.maxTextLabelsCoarse : config.maxTextLabelsDesktop;
+  const minDx = isCoarse ? config.stackMinDxCoarse : config.stackMinDxDesktop;
+  const minDy = isCoarse ? config.stackMinDyCoarse : config.stackMinDyDesktop;
+  const placedText = [];
+  const placedPins = [];
+  let fullCount = 0;
+
+  for (let c = 0; c < candidates.length; c++) {
+    const { idx, entry } = candidates[c];
+    const { kind, dist, sx, sy, clickable } = entry;
+
+    if (kind === "mission") {
+      results[idx] = { mode: "full", opacity: 1 };
+      placedText.push({ sx, sy });
+      fullCount++;
+      continue;
+    }
+
+    if (kind === "landmark") {
+      if (dist > config.landmarkPinMaxRadius) continue;
+      if (dist <= config.landmarkFullRadius) {
+        const isNearest = idx === nearestLandmarkIdx;
+        const canPlaceNearest =
+          isNearest &&
+          fullCount < maxTextLabels &&
+          !collidesScreenBox(placedText, sx, sy, minDx * 0.68, minDy * 0.68);
+        if (canPlaceNearest) {
+          results[idx] = {
+            mode: "full",
+            opacity: computeDistanceFade(dist, config.landmarkFullRadius, config.fadeStartRatio, 0.78),
+          };
+          placedText.push({ sx, sy });
+          fullCount++;
+          continue;
+        }
+        if (!collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+          results[idx] = { mode: "pin", opacity: 0.86 };
+          placedPins.push({ sx, sy });
+        }
+      } else {
+        if (!collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+          results[idx] = {
+            mode: "pin",
+            opacity: computeDistanceFade(dist, config.landmarkPinMaxRadius, 0.5, 0.56),
+          };
+          placedPins.push({ sx, sy });
+        }
+      }
+      continue;
+    }
+
+    if (kind === "player") {
+      if (dist <= config.peerTextRadius) {
+        if (fullCount < maxTextLabels && !collidesScreenBox(placedText, sx, sy, minDx, minDy)) {
+          results[idx] = {
+            mode: "full",
+            opacity: computeDistanceFade(dist, config.peerTextRadius, config.fadeStartRatio, 0.75),
+          };
+          placedText.push({ sx, sy });
+          fullCount++;
+          continue;
+        }
+        if (!collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+          results[idx] = { mode: "dot", opacity: 0.85 };
+          placedPins.push({ sx, sy });
+        }
+      } else if (dist <= config.playerDotMaxRadius) {
+        if (!collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+          results[idx] = {
+            mode: "dot",
+            opacity: computeDistanceFade(dist, config.playerDotMaxRadius, 0.55, 0.48),
+          };
+          placedPins.push({ sx, sy });
+        }
+      }
+      continue;
+    }
+
+    if (kind === "npc") {
+      if (dist <= config.peerTextRadius) {
+        if (fullCount < maxTextLabels && !collidesScreenBox(placedText, sx, sy, minDx, minDy)) {
+          results[idx] = {
+            mode: "full",
+            opacity: computeDistanceFade(dist, config.peerTextRadius, config.fadeStartRatio, 0.72),
+          };
+          placedText.push({ sx, sy });
+          fullCount++;
+          continue;
+        }
+        if (clickable && !collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+          results[idx] = { mode: "pin", opacity: 0.82 };
+          placedPins.push({ sx, sy });
+        }
+      }
+      continue;
+    }
+
+    if (kind === "collectible") {
+      if (fullCount < maxTextLabels && !collidesScreenBox(placedText, sx, sy, minDx, minDy)) {
+        results[idx] = { mode: "full", opacity: 1 };
+        placedText.push({ sx, sy });
+        fullCount++;
+      } else if (!collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+        results[idx] = { mode: "pin", opacity: 0.85 };
+        placedPins.push({ sx, sy });
+      }
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Zoom-aware priority and 2D anti-collision LOD configuration for 3D floating markers
+ * in Satellite / Vertical (strategy) overview views.
+ */
+export const SATELLITE_LABEL_LOD_CONFIG = {
+  zoomInRevealThresholdDesktop: 0.72,
+  zoomInRevealThresholdCoarse: 0.56,
+  maxTextLabelsDesktop: 10,
+  maxTextLabelsCoarse: 6,
+  stackMinDxDesktop: 118,
+  stackMinDyDesktop: 28,
+  stackMinDxCoarse: 98,
+  stackMinDyCoarse: 26,
+  pinMinDx: 22,
+  pinMinDy: 22,
+};
+
+/**
+ * Pure Satellite / Vertical view LOD resolver for 3D floating markers:
+ * - Local player ("self") renders as a compact minimal indicator ("self-compact")
+ *   so it never obstructs the map.
+ * - Active mission ("mission") and major landmarks ("isMajorLandmark": Iglesia, Parques,
+ *   Mirador) keep full text labels across zoom levels (falling back to compact "pin"
+ *   only if colliding with a higher-priority label).
+ * - Secondary landmarks, collectibles, other players, and NPCs turn into compact pins
+ *   without text when zoomed out, revealing text on zoom-in (or PC hover) while respecting
+ *   2D bounding-box anti-collision and simultaneous text caps.
+ */
+export function resolveSatelliteMarkersLod(
+  entries,
+  { zoom = 0.45, isCoarse = false, config = SATELLITE_LABEL_LOD_CONFIG } = {}
+) {
+  const count = Array.isArray(entries) ? entries.length : 0;
+  const results = new Array(count);
+  for (let i = 0; i < count; i++) {
+    results[i] = { mode: "hidden", opacity: 0 };
+  }
+  if (count === 0) return results;
+
+  const zoomThreshold = isCoarse
+    ? config.zoomInRevealThresholdCoarse
+    : config.zoomInRevealThresholdDesktop;
+  const isZoomedIn = Number.isFinite(zoom) && zoom <= zoomThreshold;
+
+  const candidates = [];
+  for (let i = 0; i < count; i++) {
+    const e = entries[i];
+    if (!e || !e.onScreen) continue;
+
+    if (e.kind === "self") {
+      results[i] = { mode: "self-compact", opacity: 0.94 };
+      continue;
+    }
+
+    let priority = 5;
+    if (e.kind === "mission") {
+      priority = 0;
+    } else if (e.kind === "landmark" && e.isMajorLandmark) {
+      priority = 1;
+    } else if (e.kind === "landmark") {
+      priority = 2;
+    } else if (e.kind === "collectible") {
+      priority = 3;
+    } else if (e.kind === "player") {
+      priority = 3.5;
+    } else if (e.kind === "npc" && e.priorityBoost) {
+      priority = 3.2;
+    } else if (e.kind === "npc") {
+      priority = 4;
+    }
+
+    candidates.push({ idx: i, entry: e, priority });
+  }
+
+  candidates.sort((a, b) => a.priority - b.priority || (a.entry.dist || 0) - (b.entry.dist || 0));
+
+  const maxTextLabels = isCoarse ? config.maxTextLabelsCoarse : config.maxTextLabelsDesktop;
+  const minDx = isCoarse ? config.stackMinDxCoarse : config.stackMinDxDesktop;
+  const minDy = isCoarse ? config.stackMinDyCoarse : config.stackMinDyDesktop;
+  const placedText = [];
+  const placedPins = [];
+  let fullCount = 0;
+
+  for (let c = 0; c < candidates.length; c++) {
+    const { idx, entry } = candidates[c];
+    const { kind, sx, sy, clickable, isMajorLandmark } = entry;
+
+    if (kind === "mission") {
+      results[idx] = { mode: "full", opacity: 1 };
+      placedText.push({ sx, sy });
+      fullCount++;
+      continue;
+    }
+
+    if (kind === "landmark" && isMajorLandmark) {
+      if (!collidesScreenBox(placedText, sx, sy, minDx * 0.85, minDy * 0.85)) {
+        results[idx] = { mode: "full", opacity: 1 };
+        placedText.push({ sx, sy });
+        fullCount++;
+      } else if (!collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+        results[idx] = { mode: "pin", opacity: 0.92 };
+        placedPins.push({ sx, sy });
+      }
+      continue;
+    }
+
+    const compactFallback =
+      kind === "landmark" || kind === "collectible" || clickable ? "pin" : "dot";
+
+    if (isZoomedIn) {
+      if (fullCount < maxTextLabels && !collidesScreenBox(placedText, sx, sy, minDx, minDy)) {
+        results[idx] = { mode: "full", opacity: 0.96 };
+        placedText.push({ sx, sy });
+        fullCount++;
+        continue;
+      }
+    }
+
+    if (!collidesScreenBox(placedPins, sx, sy, config.pinMinDx, config.pinMinDy)) {
+      results[idx] = { mode: compactFallback, opacity: isZoomedIn ? 0.88 : 0.84 };
+      placedPins.push({ sx, sy });
+    }
+  }
+
+  return results;
 }

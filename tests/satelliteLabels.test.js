@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import { NAV_RES } from "../src/config/constants.js";
 import {
   SATELLITE_MAP_LABELS,
+  SCOUT_LABEL_LOD_CONFIG,
+  SATELLITE_LABEL_LOD_CONFIG,
   computeSatelliteLabelOpacity,
   normalizeUprightLabelAngleDeg,
   computeSatelliteLabelScreenTransform,
   snapStreetLabelsToRoadGrid,
+  resolveScoutMarkersLod,
+  resolveSatelliteMarkersLod,
 } from "../src/ui/satelliteLabels.js";
 
 test("SATELLITE_MAP_LABELS includes unique curated El Bosque arteries and landmarks", () => {
@@ -137,4 +141,92 @@ test("snapStreetLabelsToRoadGrid locks off-center road labels onto exact asphalt
   assert.ok(Math.abs(snapped[0].z - -6.0) < 0.12, `Expected road label to snap near z=-6.0, got ${snapped[0].z}`);
   assert.equal(snapped[1].x, -2.4);
   assert.equal(snapped[1].z, -2.15);
+});
+
+test("resolveScoutMarkersLod hides self, prioritizes active mission & nearest landmark, and downgrades distant items", () => {
+  const entries = [
+    { kind: "self", dist: 0, sx: 640, sy: 480, onScreen: true, clickable: false },
+    { kind: "mission", dist: 24, sx: 400, sy: 240, onScreen: true, clickable: true },
+    { kind: "landmark", dist: 5, sx: 650, sy: 240, onScreen: true, clickable: true },
+    { kind: "landmark", dist: 22, sx: 920, sy: 240, onScreen: true, clickable: true },
+    { kind: "npc", dist: 10, sx: 220, sy: 340, onScreen: true, clickable: false },
+    { kind: "npc", dist: 19, sx: 840, sy: 340, onScreen: true, clickable: false },
+    { kind: "player", dist: 19, sx: 1020, sy: 340, onScreen: true, clickable: false },
+  ];
+
+  const out = resolveScoutMarkersLod(entries, { isCoarse: false });
+  assert.equal(out[0].mode, "hidden", "Self label ('Tú') must be hidden in Scout Cam");
+  assert.equal(out[1].mode, "full", "Active mission must always show full label");
+  assert.equal(out[2].mode, "full", "Nearest landmark within 16u must show full label");
+  assert.equal(out[3].mode, "pin", "Far landmark (>16u) must downgrade to compact pin");
+  assert.equal(out[4].mode, "full", "Nearby NPC (<=15u) must show short name");
+  assert.equal(out[5].mode, "hidden", "Distant NPC (>15u) must be hidden");
+  assert.equal(out[6].mode, "dot", "Distant teammate (15u-26u) must show subtle dot");
+});
+
+test("resolveScoutMarkersLod enforces simultaneous full-text cap and screen-space anti-stacking", () => {
+  // 8 landmarks clustered near the horizon in Scout Cam on a coarse mobile screen
+  const entries = Array.from({ length: 8 }, (_, idx) => ({
+    kind: "landmark",
+    dist: 4 + idx,
+    sx: 400 + idx * 14,
+    sy: 300,
+    onScreen: true,
+    clickable: true,
+  }));
+
+  const outCoarse = resolveScoutMarkersLod(entries, { isCoarse: true });
+  const fullCount = outCoarse.filter((r) => r.mode === "full").length;
+  assert.ok(
+    fullCount <= SCOUT_LABEL_LOD_CONFIG.maxTextLabelsCoarse,
+    `Expected at most ${SCOUT_LABEL_LOD_CONFIG.maxTextLabelsCoarse} full labels on mobile, got ${fullCount}`
+  );
+  assert.equal(outCoarse[0].mode, "full", "Closest landmark should win full text");
+  assert.ok(
+    outCoarse.slice(1).every((r) => r.mode !== "full"),
+    "Tightly stacked horizon landmarks must not pile up as full text"
+  );
+});
+
+test("resolveSatelliteMarkersLod renders compact self badge, keeps active mission & major landmarks full when zoomed out, and reveals secondary labels on zoom-in", () => {
+  const entries = [
+    { kind: "self", dist: 0, sx: 640, sy: 400, onScreen: true, clickable: false },
+    { kind: "mission", dist: 12, sx: 260, sy: 220, onScreen: true, clickable: true },
+    { kind: "landmark", isMajorLandmark: true, dist: 14, sx: 520, sy: 220, onScreen: true, clickable: true },
+    { kind: "landmark", isMajorLandmark: false, dist: 9, sx: 820, sy: 220, onScreen: true, clickable: true },
+    { kind: "player", dist: 8, sx: 360, sy: 520, onScreen: true, clickable: false },
+    { kind: "npc", dist: 7, sx: 780, sy: 520, onScreen: true, clickable: false },
+  ];
+
+  // Zoomed out overview
+  const zoomedOut = resolveSatelliteMarkersLod(entries, { zoom: 1.45, isCoarse: false });
+  assert.equal(zoomedOut[0].mode, "self-compact", "Self marker must use compact indicator in Satellite/Vertical view");
+  assert.equal(zoomedOut[1].mode, "full", "Active mission stays full when zoomed out");
+  assert.equal(zoomedOut[2].mode, "full", "Major landmark stays full when zoomed out");
+  assert.equal(zoomedOut[3].mode, "pin", "Secondary landmark downgrades to compact pin when zoomed out");
+  assert.equal(zoomedOut[4].mode, "dot", "Remote player downgrades to compact dot when zoomed out");
+  assert.equal(zoomedOut[5].mode, "dot", "NPC downgrades to compact dot when zoomed out");
+
+  // Zoomed in close
+  const zoomedIn = resolveSatelliteMarkersLod(entries, {
+    zoom: SATELLITE_LABEL_LOD_CONFIG.zoomInRevealThresholdDesktop - 0.2,
+    isCoarse: false,
+  });
+  assert.equal(zoomedIn[0].mode, "self-compact");
+  assert.equal(zoomedIn[3].mode, "full", "Secondary landmark reveals text on zoom-in");
+  assert.equal(zoomedIn[4].mode, "full", "Remote player reveals text on zoom-in");
+  assert.equal(zoomedIn[5].mode, "full", "NPC reveals text on zoom-in");
+});
+
+test("resolveSatelliteMarkersLod prevents 2D bounding-box overlap between higher and lower priority labels", () => {
+  const entries = [
+    { kind: "mission", dist: 10, sx: 500, sy: 300, onScreen: true, clickable: true },
+    { kind: "landmark", isMajorLandmark: true, dist: 6, sx: 510, sy: 305, onScreen: true, clickable: true },
+    { kind: "landmark", isMajorLandmark: false, dist: 4, sx: 515, sy: 302, onScreen: true, clickable: true },
+  ];
+
+  const out = resolveSatelliteMarkersLod(entries, { zoom: 0.35, isCoarse: false });
+  assert.equal(out[0].mode, "full", "Active mission wins collision");
+  assert.notEqual(out[1].mode, "full", "Colliding major landmark must downgrade instead of overlapping");
+  assert.notEqual(out[2].mode, "full", "Colliding secondary landmark must not render full text on top");
 });

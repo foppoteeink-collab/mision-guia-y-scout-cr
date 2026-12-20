@@ -78,7 +78,7 @@ export function createExplorationWorldController({
       labelEl = document.createElement("button");
       labelEl.type = "button";
       labelEl.className = "zone-marker landmark-marker";
-      labelEl.textContent = `${lm.icon} ${lm.name}`;
+      labelEl.innerHTML = `<span class="marker-icon">${lm.icon}</span><span class="marker-text">${lm.name}</span>`;
       labelEl.title = `Caminar a ${lm.name} para iniciar misión`;
       labelEl.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -163,7 +163,7 @@ export function createExplorationWorldController({
       labelEl = document.createElement("button");
       labelEl.type = "button";
       labelEl.className = "peer-label collectible-label";
-      labelEl.textContent = `${item.icon} Tesoro`;
+      labelEl.innerHTML = `<span class="marker-icon">${item.icon}</span><span class="marker-text">Tesoro</span>`;
       labelEl.style.display = "none";
       labelEl.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -195,7 +195,7 @@ export function createExplorationWorldController({
       node.gemMat.emissive.setHex(done ? 0xb45309 : 0x059669);
       node.ringMat.color.setHex(done ? 0xfacc15 : 0x10b981);
       if (node.labelEl) {
-        node.labelEl.textContent = `${node.quest.icon} ${node.quest.name}${done ? " ✓" : ""}`;
+        node.labelEl.innerHTML = `<span class="marker-icon">${node.quest.icon}</span><span class="marker-text">${node.quest.name}${done ? " ✓" : ""}</span>`;
         node.labelEl.classList.toggle("completed", done);
       }
     }
@@ -223,9 +223,15 @@ export function createExplorationWorldController({
 
       if (node.labelEl) {
         if (!showGameLabels) {
-          node.labelEl.style.display = "none";
+          if (node.labelEl.style.display !== "none") {
+            node.labelEl.style.display = "none";
+          }
         } else {
-          projectToScreen(node.worldPos, node.labelEl, 0.56);
+          projectToScreen(node.worldPos, node.labelEl, 0.56, {
+            kind: "landmark",
+            clickable: true,
+            isMajorLandmark: true,
+          });
         }
       }
 
@@ -264,8 +270,11 @@ export function createExplorationWorldController({
         const dist = Math.hypot(playerPos.x - node.worldPos.x, playerPos.z - node.worldPos.z);
         if (node.labelEl) {
           if (showGameLabels && dist < 4.8) {
-            projectToScreen(node.worldPos, node.labelEl, 0.42);
-          } else {
+            projectToScreen(node.worldPos, node.labelEl, 0.42, {
+              kind: "collectible",
+              clickable: true,
+            });
+          } else if (node.labelEl.style.display !== "none") {
             node.labelEl.style.display = "none";
           }
         }

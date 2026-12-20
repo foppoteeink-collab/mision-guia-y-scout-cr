@@ -884,6 +884,6 @@ export function updateSimulatedPeers(dt, elapsed) {
       peer.mesh.position.copy(peer.current);
     }
     animateScoutAvatar(peer.mesh, peerMoved, false, dt, elapsed + peer.phase);
-    projectToScreen(peer.mesh.position, peer.label, 0.24);
+    projectToScreen(peer.mesh.position, peer.label, 0.24, { kind: "npc" });
   });
 }

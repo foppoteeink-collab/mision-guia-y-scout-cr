@@ -365,7 +365,11 @@ export function createCommunityQuests(shared) {
       if (nb.mesh.userData.inner) {
         nb.mesh.userData.inner.position.y = Math.sin(elapsed * 3.2 + nb.phase) * 0.012;
       }
-      projectToScreen(nb.pos, nb.el, 0.34);
+      projectToScreen(nb.pos, nb.el, 0.34, {
+        kind: "npc",
+        clickable: true,
+        priorityBoost: !nb.asked,
+      });
     });
 
     if (getActiveQuest().phase === "approach" && dPlayerToNpc < 0.95) {

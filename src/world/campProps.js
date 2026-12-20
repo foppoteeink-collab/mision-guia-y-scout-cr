@@ -637,7 +637,7 @@ export function createSimulatedPeers({
     };
     const label = document.createElement("div");
     label.className = "peer-label";
-    label.textContent = `${p.name} • ${branchShort[p.branch] || p.branch.toUpperCase()}`;
+    label.innerHTML = `<span class="peer-short-name">${p.name}</span><span class="peer-branch-tag"> • ${branchShort[p.branch] || p.branch.toUpperCase()}</span>`;
     markersLayer.appendChild(label);
 
     peerActors.push({

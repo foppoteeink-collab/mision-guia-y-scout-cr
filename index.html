@@ -773,19 +773,26 @@
   <div id="minimap-widget" class="minimap-widget" aria-label="Radar local de Barrio El Bosque">
     <div class="minimap-head">
       <span class="minimap-title">🗺️ El Bosque</span>
-      <button type="button" id="minimap-toggle-btn" class="minimap-toggle-btn" title="Ocultar radar">✕</button>
+      <div class="minimap-head-actions">
+        <span id="minimap-distance-badge" class="minimap-distance-badge hidden" title="Distancia horizontal al objetivo"></span>
+        <button type="button" id="minimap-toggle-btn" class="minimap-toggle-btn" title="Ocultar radar">✕</button>
+      </div>
     </div>
     <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para abrir el mapa completo de El Bosque"></canvas>
+    <div id="minimap-sector-pill" class="minimap-sector-pill" aria-live="polite" title="Calle o sector actual">
+      <span class="minimap-sector-dot" aria-hidden="true"></span>
+      <span id="minimap-sector-name">Parque El Bosque</span>
+    </div>
     <div class="minimap-rot-controls" aria-label="Orientación del mapa">
       <button type="button" id="rot-left-btn" class="btn-mini" title="Girar mapa a la izquierda (Q)">⟲</button>
       <button type="button" id="rot-north-btn" class="btn-mini" title="Alinear Norte arriba">N</button>
       <button type="button" id="rot-right-btn" class="btn-mini" title="Girar mapa a la derecha (E)">⟳</button>
     </div>
     <div class="minimap-legend">
-      <span><i style="background:#34d399"></i>Hitos</span>
-      <span><i style="background:#facc15"></i>Tesoros</span>
-      <span><i style="background:#f97316"></i>Misión</span>
-      <span><i style="background:#38bdf8"></i>Grupo</span>
+      <span data-legend-layer="landmarks"><i style="background:#34d399"></i>Hitos</span>
+      <span data-legend-layer="collectibles"><i style="background:#facc15"></i>Tesoros</span>
+      <span data-legend-layer="mission"><i style="background:#f97316"></i>Misión</span>
+      <span data-legend-layer="group"><i style="background:#38bdf8"></i>Grupo</span>
     </div>
   </div>
 
@@ -797,17 +804,20 @@
           <h3 id="fullmap-modal-title">🗺️ Mapa completo de El Bosque</h3>
           <small>Toca o haz clic en cualquier punto para caminar hasta allí</small>
         </div>
-        <button type="button" id="fullmap-close-btn" class="btn-mini fullmap-close-btn" title="Cerrar mapa completo (Esc)" aria-label="Cerrar mapa completo">✕</button>
+        <div class="fullmap-head-actions">
+          <span id="fullmap-distance-badge" class="fullmap-distance-badge hidden" title="Distancia horizontal al objetivo"></span>
+          <button type="button" id="fullmap-close-btn" class="btn-mini fullmap-close-btn" title="Cerrar mapa completo (Esc)" aria-label="Cerrar mapa completo">✕</button>
+        </div>
       </div>
       <div class="fullmap-canvas-wrap">
         <canvas id="fullmap-canvas" class="fullmap-canvas" title="Haz clic o toca para caminar hasta ese punto"></canvas>
       </div>
-      <div class="fullmap-legend">
-        <span><i style="background:#facc15"></i>Tú</span>
-        <span><i style="background:#f97316"></i>Misión activa</span>
-        <span><i style="background:#34d399"></i>Hitos</span>
-        <span><i style="background:#fde047"></i>Tesoros</span>
-        <span><i style="background:#38bdf8"></i>Grupo</span>
+      <div class="fullmap-legend" role="group" aria-label="Filtros de capas del mapa">
+        <span class="fullmap-legend-self"><i style="background:#facc15"></i>Tú</span>
+        <button type="button" class="fullmap-filter-btn active" data-map-layer="mission" aria-pressed="true" title="Mostrar u ocultar Misión activa"><i style="background:#f97316"></i>Misión activa</button>
+        <button type="button" class="fullmap-filter-btn active" data-map-layer="landmarks" aria-pressed="true" title="Mostrar u ocultar Hitos"><i style="background:#34d399"></i>Hitos</button>
+        <button type="button" class="fullmap-filter-btn active" data-map-layer="collectibles" aria-pressed="true" title="Mostrar u ocultar Tesoros"><i style="background:#fde047"></i>Tesoros</button>
+        <button type="button" class="fullmap-filter-btn active" data-map-layer="group" aria-pressed="true" title="Mostrar u ocultar Grupo"><i style="background:#38bdf8"></i>Grupo</button>
       </div>
     </div>
   </div>

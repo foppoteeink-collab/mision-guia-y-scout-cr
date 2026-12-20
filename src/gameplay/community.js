@@ -555,14 +555,20 @@ export function createCommunityController(ctx) {
         const pulse = 1 + Math.sin(elapsed * 3.5 + actor.phase) * 0.12;
         actor.mesh.userData.ring.scale.set(pulse, pulse, 1);
       }
-      projectToScreen(actor.pos, actor.el, 0.28);
+      const isQuestActor = Boolean(activeQuest && activeQuest.actor === actor);
+      projectToScreen(actor.pos, actor.el, 0.28, {
+        kind: isQuestActor ? "mission" : "npc",
+        clickable: true,
+      });
     });
 
     if (!activeQuest) return;
 
     if (activeQuest.targetBeacon) {
       activeQuest.targetBeacon.grp.rotation.y = elapsed * 1.5;
-      projectToScreen(activeQuest.targetBeacon.pos, activeQuest.targetBeacon.el, 0.42);
+      projectToScreen(activeQuest.targetBeacon.pos, activeQuest.targetBeacon.el, 0.42, {
+        kind: "mission",
+      });
     }
 
     // --- CYCLIST: auto-open First Aid minigame once Scout arrives ---

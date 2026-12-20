@@ -116,12 +116,20 @@ import {
   minimapWidgetEl,
   minimapCanvasEl,
   minimapToggleBtn,
+  minimapDistanceBadgeEl,
+  minimapSectorNameEl,
   fullMapModalEl,
   fullMapCanvasEl,
   fullMapCloseBtn,
+  fullMapDistanceBadgeEl,
   showMapToast,
 } from "./ui/domRefs.js";
-import { projectToScreen, updateFloatingMarkers } from "./ui/markers.js";
+import {
+  beginFloatingMarkerFrame,
+  flushFloatingMarkers,
+  projectToScreen,
+  updateFloatingMarkers,
+} from "./ui/markers.js";
 import { createSatelliteLabelsController } from "./ui/satelliteLabels.js";
 import {
   initInputControls,
@@ -1208,9 +1216,12 @@ function startTerrainLoad(retryCount = 0) {
       widgetEl: minimapWidgetEl,
       canvasEl: minimapCanvasEl,
       toggleBtnEl: minimapToggleBtn,
+      distanceBadgeEl: minimapDistanceBadgeEl,
+      sectorNameEl: minimapSectorNameEl,
       fullMapModalEl,
       fullMapCanvasEl,
       fullMapCloseBtnEl: fullMapCloseBtn,
+      fullMapDistanceBadgeEl,
       getMapBounds: () => ({ mapCenter, mapSize, mapRadius: rt.mapRadius }),
       getNavData: () => nav.getNavData(),
       getPlayerPos: () => playerPos,
@@ -1220,6 +1231,9 @@ function startTerrainLoad(retryCount = 0) {
         rt.isMovingToTarget && rt.activePath && rt.activePath.length > 0
           ? rt.activePath[rt.activePath.length - 1]
           : null,
+      getWalkPath: () =>
+        rt.isMovingToTarget && rt.activePath && rt.activePath.length > 0 ? rt.activePath : null,
+      getIsSprinting: () => Boolean(rt.isPlayerSprinting),
       getRemotePlayers: () => remotePlayers,
       getExplorationPoints: () => (rt.exploration ? rt.exploration.getMinimapPoints() : null),
       getActivePings: () => rt.activeMapPings || [],
@@ -1231,7 +1245,7 @@ function startTerrainLoad(retryCount = 0) {
         const zone = ZONES.find((z) => z.id === zoneId);
         return {
           id: zoneId,
-          name: zone ? zone.name : zoneId,
+          name: zone ? zone.title || zone.name || zoneId : zoneId,
           x: pos.x,
           z: pos.z,
         };
@@ -1411,15 +1425,17 @@ function animate(nowMs = performance.now()) {
 
   // Player movement (Q/E rotation, compass, joystick/WASD, A* tap-to-walk)
   const { playerMoving, playerSprinting } = updatePlayerMovement(dt);
+  rt.isPlayerSprinting = Boolean(playerSprinting || rt.minigameSprinting);
   animateScoutAvatar(
     rt.playerAvatarMesh,
     playerMoving || rt.minigameSprinting,
-    playerSprinting || rt.minigameSprinting,
+    rt.isPlayerSprinting,
     dt,
     elapsed
   );
 
   if (!rt.inMinigameArena) {
+    beginFloatingMarkerFrame();
     syncSelfToServer(false, playerMoving);
 
     // Smoothly animate live connected multiplayer teammates
@@ -1488,6 +1504,10 @@ function animate(nowMs = performance.now()) {
     if (rt.exploration) {
       rt.exploration.update(dt, elapsed, playerPos, rt.labelDisplayMode !== "hidden");
     }
+    flushFloatingMarkers({
+      viewMode: activeCamMode === "minigame" ? "strategy" : activeViewMode,
+      zoom: cameraState.zoom,
+    });
     if (rt.minimap) {
       rt.minimap.update(elapsed);
     }
