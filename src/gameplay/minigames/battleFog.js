@@ -331,6 +331,13 @@ export function createBattleFog({ resolution = BATTLE_FOG_RES } = {}) {
     return changed;
   }
 
+  function reset() {
+    if (!maskData || !maskTexture) return false;
+    maskData.fill(255);
+    maskTexture.needsUpdate = true;
+    return true;
+  }
+
   function update(dt) {
     if (!fogGroup || layerMaterials.length === 0) return;
     if (!Number.isFinite(dt) || dt <= 0) return;
@@ -374,6 +381,7 @@ export function createBattleFog({ resolution = BATTLE_FOG_RES } = {}) {
   return {
     mount,
     revealAt,
+    reset,
     update,
     dispose,
   };

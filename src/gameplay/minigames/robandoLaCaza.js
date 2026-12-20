@@ -1,12 +1,38 @@
 import * as THREE from "three";
 import { createBattleFog, DEFAULT_REVEAL_RADIUS } from "./battleFog.js";
 
+const TOTAL_ROUNDS = 3;
+const HIDDEN_FLAG_SCALE = 0.55;
+const FLAG_CAPTURE_RADIUS = 0.48;
+const MIN_FLAG_RELOCATE_DIST = 2.0;
+
 const BATTLE_FOG_BOUNDS = {
   minX: -6.0,
   maxX: 1.1,
   minZ: -5.3,
   maxZ: 2.4,
 };
+
+// Strict interior bounds of Parque El Bosque so every flag spawn stays inside the playable park
+const PARK_FLAG_BOUNDS = {
+  minX: -5.3,
+  maxX: 0.3,
+  minZ: -4.5,
+  maxZ: 1.35,
+};
+
+const RED_FLAG_SPOTS = [
+  { x: -1.1, z: -3.2 },
+  { x: -2.4, z: -3.8 },
+  { x: -0.9, z: -2.0 },
+  { x: -3.4, z: -3.4 },
+  { x: -4.2, z: -2.4 },
+  { x: -1.6, z: -0.6 },
+  { x: -3.1, z: -0.9 },
+  { x: -2.2, z: 0.55 },
+  { x: -0.45, z: -3.4 },
+  { x: -4.6, z: -0.5 },
+];
 
 const RPS_RULES = {
   fuego: { beats: "madera", icon: "🔥", label: "Fuego" },
@@ -18,6 +44,51 @@ export function createRobandoLaCaza(shared) {
   const { scene, createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onPlayerTeleport, onAwardReward, gameGroup, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame, getPlayerPos } = shared;
   const battleFog = createBattleFog();
   let caza = null;
+
+  function isInsideParkBounds(pos) {
+    return (
+      pos.x >= PARK_FLAG_BOUNDS.minX &&
+      pos.x <= PARK_FLAG_BOUNDS.maxX &&
+      pos.z >= PARK_FLAG_BOUNDS.minZ &&
+      pos.z <= PARK_FLAG_BOUNDS.maxZ
+    );
+  }
+
+  function pickNextFlagPos(avoidPositions = [], minDist = MIN_FLAG_RELOCATE_DIST) {
+    const validCandidates = [];
+    for (const spot of RED_FLAG_SPOTS) {
+      const resolved = findNearestWalkable(spot.x, spot.z, 1.5);
+      if (isInsideParkBounds(resolved) && isWalkable(resolved.x, resolved.z, 0.08)) {
+        validCandidates.push(resolved);
+      }
+    }
+
+    if (validCandidates.length === 0) {
+      return findNearestWalkable(-2.2, -1.8, 2.0);
+    }
+
+    const farCandidates = validCandidates.filter((cand) =>
+      avoidPositions.every((ref) => Math.hypot(cand.x - ref.x, cand.z - ref.z) >= minDist)
+    );
+
+    if (farCandidates.length > 0) {
+      return farCandidates[Math.floor(Math.random() * farCandidates.length)].clone();
+    }
+
+    // Fallback: choose the candidate that maximizes minimum distance from avoidPositions
+    let best = validCandidates[0];
+    let bestMinDist = -1;
+    for (const cand of validCandidates) {
+      const d = avoidPositions.length > 0
+        ? Math.min(...avoidPositions.map((ref) => Math.hypot(cand.x - ref.x, cand.z - ref.z)))
+        : Infinity;
+      if (d > bestMinDist) {
+        bestMinDist = d;
+        best = cand;
+      }
+    }
+    return best.clone();
+  }
 
 
   // =========================================================================
@@ -68,15 +139,9 @@ export function createRobandoLaCaza(shared) {
     const playerFootRing = createTeamFootRing(0x38bdf8, { isSelf: true, radius: 0.22 });
     gameGroup.add(playerFootRing);
 
-    const redFlagSpots = [
-      { x: -1.1, z: -3.2 },
-      { x: -2.4, z: -3.8 },
-      { x: -0.9, z: -2.0 },
-      { x: -3.4, z: -3.4 },
-    ];
-    const pickedSpot = redFlagSpots[Math.floor(Math.random() * redFlagSpots.length)];
-    const redFlagPos = findNearestWalkable(pickedSpot.x, pickedSpot.z, 2.0);
+    const redFlagPos = pickNextFlagPos([blueBase], MIN_FLAG_RELOCATE_DIST);
     const redFlagMesh = createFlagMesh(0xef4444);
+    redFlagMesh.scale.setScalar(HIDDEN_FLAG_SCALE);
     redFlagMesh.position.copy(redFlagPos);
     redFlagMesh.visible = false;
     gameGroup.add(redFlagMesh);
@@ -105,6 +170,8 @@ export function createRobandoLaCaza(shared) {
     caza = {
       phase: "hide",
       hideTimer: 12,
+      currentRound: 1,
+      totalRounds: TOTAL_ROUNDS,
       blueBase,
       redBase,
       playerFootRing,
@@ -113,7 +180,6 @@ export function createRobandoLaCaza(shared) {
       redFlagPos,
       redFlagMesh,
       redFlagFound: false,
-      playerCarryingRedFlag: false,
       duelsWon: 0,
       duelsLost: 0,
       bots,
@@ -121,9 +187,9 @@ export function createRobandoLaCaza(shared) {
     };
 
     bannerEl.classList.remove("hidden");
-    bannerTitleEl.textContent = "🚩 Robando la Caza — Parque El Bosque (vs Bots)";
+    bannerTitleEl.textContent = `🚩 Robando la Caza — Parque El Bosque (Ronda 1/${TOTAL_ROUNDS})`;
     updateCazaHUD();
-    showMapToast("🚩 Fase 1: Camina a un punto de Parque El Bosque y pulsa 'Esconder Banderín' (12s)", 3800);
+    showMapToast(`🚩 Ronda 1/${TOTAL_ROUNDS}: Esconde tu banderín y busca la bandera oculta en Parque El Bosque`, 3800);
   }
 
   function hideBlueFlagNow(playerPos) {
@@ -138,24 +204,23 @@ export function createRobandoLaCaza(shared) {
 
   function updateCazaHUD() {
     if (!caza) return;
+    bannerTitleEl.textContent = `🚩 Robando la Caza — Parque El Bosque (Ronda ${caza.currentRound}/${caza.totalRounds})`;
     if (caza.phase === "hide") {
       bannerStatusEl.textContent = `Esconde tu Banderín Azul en tu zona (${Math.ceil(caza.hideTimer)}s)`;
-      bannerScoreEl.textContent = "Fase: Esconder 🚩";
+      bannerScoreEl.textContent = `Ronda ${caza.currentRound}/${caza.totalRounds} · Fase: Esconder 🚩`;
       bannerActionsEl.innerHTML = `<button id="mg-hide-flag-btn" class="btn-primary" style="width:auto;padding:5px 11px;">🚩 Esconder Banderín Aquí</button>`;
       const btn = document.getElementById("mg-hide-flag-btn");
       if (btn) btn.addEventListener("click", () => hideBlueFlagNow(getPlayerPos()));
     } else if (caza.phase === "hunt") {
       const pPos = getPlayerPos();
       const distRed = Math.hypot(pPos.x - caza.redFlagPos.x, pPos.z - caza.redFlagPos.z);
-      const radar = caza.playerCarryingRedFlag
-        ? "🏃 ¡Llevas el Banderín Rojo! Vuelve a tu Base Azul"
-        : distRed < 1.3
-          ? "🔥 ¡MUY CALIENTE! Banderín Rojo muy cerca"
-          : distRed < 2.8
-            ? "🌤️ Tibio — te acercas al Banderín Rojo"
-            : "❄️ Frío — explora hacia el norte/este del parque";
+      const radar = distRed < 1.3
+        ? "🔥 ¡MUY CALIENTE! Banderín Rojo muy cerca"
+        : distRed < 2.8
+          ? "🌤️ Tibio — te acercas al Banderín Rojo"
+          : "❄️ Frío — explora Parque El Bosque bajo la niebla";
       bannerStatusEl.textContent = radar;
-      bannerScoreEl.textContent = `Duelos: ${caza.duelsWon}G / ${caza.duelsLost}P`;
+      bannerScoreEl.textContent = `Ronda ${caza.currentRound}/${caza.totalRounds} · Duelos: ${caza.duelsWon}G / ${caza.duelsLost}P`;
       bannerActionsEl.innerHTML = "";
     }
   }
@@ -193,11 +258,6 @@ export function createRobandoLaCaza(shared) {
       outcome = "lose";
       caza.duelsLost++;
       caza.activeDuelBot.duelCooldown = 5.0;
-      if (caza.playerCarryingRedFlag) {
-        caza.playerCarryingRedFlag = false;
-        caza.redFlagMesh.position.copy(caza.redFlagPos);
-        caza.redFlagMesh.visible = true;
-      }
       onPlayerTeleport(caza.blueBase.x, caza.blueBase.z);
       msg = `💥 Perdiste el duelo: ${bRule.icon} ${bRule.label} vence a ${pRule.icon} ${pRule.label}. Vuelves a tu Base Azul.`;
     }
@@ -222,10 +282,48 @@ export function createRobandoLaCaza(shared) {
     btn.addEventListener("click", () => resolveRpsDuel(btn.dataset.rps));
   });
 
+  function handleFlagCaptured(playerPos) {
+    if (!caza || caza.phase !== "hunt") return;
+
+    if (caza.currentRound < caza.totalRounds) {
+      const completedRound = caza.currentRound;
+      const prevFlagPos = caza.redFlagPos.clone();
+      caza.currentRound += 1;
+      battleFog.reset();
+      battleFog.revealAt(playerPos.x, playerPos.z, DEFAULT_REVEAL_RADIUS);
+
+      const nextFlagPos = pickNextFlagPos([prevFlagPos, playerPos], MIN_FLAG_RELOCATE_DIST);
+      caza.redFlagPos = nextFlagPos;
+      caza.redFlagFound = false;
+      caza.redFlagMesh.position.copy(nextFlagPos);
+      caza.redFlagMesh.visible = false;
+
+      showMapToast(
+        `✅ ¡Ronda ${completedRound}/${caza.totalRounds} superada! La niebla vuelve — busca la bandera (Ronda ${caza.currentRound}/${caza.totalRounds})`,
+        3000
+      );
+      updateCazaHUD();
+      return;
+    }
+
+    caza.phase = "ended";
+    battleFog.dispose();
+    onAwardReward(
+      200,
+      50,
+      "🚩",
+      `Victoria en Robando la Caza (${caza.totalRounds}/${caza.totalRounds})`,
+      `Completaste las ${caza.totalRounds} rondas en Parque El Bosque (Duelos ganados: ${caza.duelsWon}).`
+    );
+    scheduleStopMinigame(1800);
+  }
+
   function update(dt, elapsed, playerPos) {
     if (!caza) return;
-    battleFog.update(dt);
-    battleFog.revealAt(playerPos.x, playerPos.z, DEFAULT_REVEAL_RADIUS);
+    if (caza.phase !== "ended") {
+      battleFog.update(dt);
+      battleFog.revealAt(playerPos.x, playerPos.z, DEFAULT_REVEAL_RADIUS);
+    }
     caza.playerFootRing.position.set(playerPos.x, playerPos.y + 0.015, playerPos.z);
 
     if (caza.phase === "hide") {
@@ -237,34 +335,15 @@ export function createRobandoLaCaza(shared) {
       }
     } else if (caza.phase === "hunt") {
       const dRed = Math.hypot(playerPos.x - caza.redFlagPos.x, playerPos.z - caza.redFlagPos.z);
-      if (!caza.redFlagFound && dRed < 1.45) {
+      if (!caza.redFlagFound && dRed < DEFAULT_REVEAL_RADIUS) {
         caza.redFlagFound = true;
         caza.redFlagMesh.visible = true;
-        showMapToast("🚩 ¡Encontraste el Banderín Rojo! Acércate para capturarlo", 2500);
+        showMapToast("🚩 ¡Encontraste el Banderín Rojo! Acércate para capturarlo", 2200);
       }
 
-      if (!caza.playerCarryingRedFlag && dRed < 0.42) {
-        caza.playerCarryingRedFlag = true;
-        showMapToast("🏃 ¡Capturaste el Banderín Rojo! Corre de vuelta a tu Base Azul", 3200);
-        updateCazaHUD();
-      }
-
-      if (caza.playerCarryingRedFlag) {
-        caza.redFlagMesh.position.set(playerPos.x, playerPos.y + 0.14, playerPos.z);
-        caza.redFlagMesh.visible = true;
-        const dHome = Math.hypot(playerPos.x - caza.blueBase.x, playerPos.z - caza.blueBase.z);
-        if (dHome < 0.55) {
-          caza.phase = "ended";
-          onAwardReward(
-            200,
-            50,
-            "🚩",
-            "Victoria en Robando la Caza (vs Bots)",
-            `Capturaste el Banderín Rojo en Parque El Bosque (Duelos ganados: ${caza.duelsWon}).`
-          );
-          scheduleStopMinigame(1800);
-          return;
-        }
+      if (dRed < FLAG_CAPTURE_RADIUS) {
+        handleFlagCaptured(playerPos);
+        return;
       }
 
       caza.bots.forEach((bot) => {

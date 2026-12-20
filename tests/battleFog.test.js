@@ -103,8 +103,50 @@ test("battleFog dispose removes group from scene and disposes all geometries, ma
 
   // Post-dispose calls are safe no-ops
   assert.equal(battleFog.revealAt(-2.0, -1.5, 1.2), false);
+  assert.equal(battleFog.reset(), false);
   assert.doesNotThrow(() => {
     battleFog.update(0.16);
     battleFog.dispose();
   });
+});
+
+test("battleFog reset re-covers previously revealed areas without altering scene meshes or materials", () => {
+  const scene = new THREE.Scene();
+  const bounds = { minX: -6.0, maxX: 1.1, minZ: -5.3, maxZ: 2.4, baseY: 1.3 };
+  const battleFog = createBattleFog({ resolution: 64 });
+
+  assert.equal(battleFog.mount(scene, bounds), true);
+
+  const fogGroupBefore = scene.children[0];
+  const meshesBefore = [...fogGroupBefore.children];
+  const geometriesBefore = meshesBefore.map((m) => m.geometry);
+  const materialsBefore = meshesBefore.map((m) => m.material);
+  const maskTextureBefore = meshesBefore[0].material.uniforms.uFogMask.value;
+
+  // Reveal two separate areas
+  assert.equal(battleFog.revealAt(-4.4, 0.85, 1.45), true);
+  assert.equal(battleFog.revealAt(-1.2, -3.1, 1.45), true);
+  assert.equal(sampleMaskAlphaAt(maskTextureBefore, bounds, -4.4, 0.85), 0);
+  assert.equal(sampleMaskAlphaAt(maskTextureBefore, bounds, -1.2, -3.1), 0);
+
+  const versionBeforeReset = maskTextureBefore.version;
+  assert.equal(battleFog.reset(), true);
+
+  // Scene hierarchy, geometries, materials, and texture instance remain unchanged
+  assert.equal(scene.children.length, 1);
+  assert.equal(scene.children[0], fogGroupBefore);
+  assert.equal(fogGroupBefore.children.length, meshesBefore.length);
+  for (let i = 0; i < meshesBefore.length; i++) {
+    assert.equal(fogGroupBefore.children[i], meshesBefore[i]);
+    assert.equal(fogGroupBefore.children[i].geometry, geometriesBefore[i]);
+    assert.equal(fogGroupBefore.children[i].material, materialsBefore[i]);
+  }
+  assert.equal(meshesBefore[0].material.uniforms.uFogMask.value, maskTextureBefore);
+  assert.ok(maskTextureBefore.version > versionBeforeReset);
+
+  // Previously revealed areas are fully fogged again
+  assert.equal(sampleMaskAlphaAt(maskTextureBefore, bounds, -4.4, 0.85), 255);
+  assert.equal(sampleMaskAlphaAt(maskTextureBefore, bounds, -1.2, -3.1), 255);
+
+  battleFog.dispose();
 });
