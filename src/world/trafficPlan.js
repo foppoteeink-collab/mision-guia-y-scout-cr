@@ -784,11 +784,52 @@ export function getVehicleHalfLength(kind) {
   return 0.11;
 }
 
+export const INTERSECTION_BOX_RADIUS = 0.36;
+export const STUCK_RELEASE_THRESHOLD = 2.2;
+export const STUCK_RELEASE_WINDOW = 1.4;
+
+/**
+ * Strict total-order priority comparator for multi-vehicle conflict resolution.
+ * Returns < 0 if `a` has higher priority than `b`, > 0 if `b` has higher priority.
+ * Lexicographic tuple: (active release window, already inside intersection, road tier,
+ * quantized distance to intersection, deterministic vehicle id) — mathematically
+ * acyclic, preventing 3- or 4-car A->B->C->A wait cycles.
+ */
+export function compareVehiclePriority(a, b) {
+  const aRel = (a?.releaseTimer || 0) > 0 ? 0 : 1;
+  const bRel = (b?.releaseTimer || 0) > 0 ? 0 : 1;
+  if (aRel !== bRel) return aRel - bRel;
+
+  const aIn = a?.inIntersection ? 0 : 1;
+  const bIn = b?.inIntersection ? 0 : 1;
+  if (aIn !== bIn) return aIn - bIn;
+
+  const aTier = Number.isFinite(a?.tier) ? a.tier : 4;
+  const bTier = Number.isFinite(b?.tier) ? b.tier : 4;
+  if (aTier !== bTier) return aTier - bTier;
+
+  const aDist = Number.isFinite(a?.distToIntersection)
+    ? Math.round(Math.max(0, a.distToIntersection) * 20)
+    : 99999;
+  const bDist = Number.isFinite(b?.distToIntersection)
+    ? Math.round(Math.max(0, b.distToIntersection) * 20)
+    : 99999;
+  if (aDist !== bDist) return aDist - bDist;
+
+  const aId = Number.isFinite(a?.id) ? a.id : 0;
+  const bId = Number.isFinite(b?.id) ? b.id : 0;
+  return aId - bId;
+}
+
 /**
  * Pure, deadlock-free target speed calculator for a vehicle at `vIndex`.
- * - Ignores opposite-lane oncoming traffic so narrow residential lanes never head-on lock.
- * - Uses deterministic index priority tie-breaking at intersections so two cars NEVER both yield forever.
- * - Includes a `stuckTimer` release so no vehicle can stay permanently static (except yielding for the player).
+ * - Always yields unconditionally to the player.
+ * - Gives absolute priority to vehicles already inside the intersection box to clear it,
+ *   and holds approaching vehicles outside the box when the exit lane is occupied.
+ * - Uses strict total-order multi-vehicle priority (tier -> progress -> id) so 3-4 car
+ *   intersection cycles cannot form.
+ * - Grants a short jam-release window strictly to the jam leader after sustained waits
+ *   (> STUCK_RELEASE_THRESHOLD) without rear-end overlaps.
  */
 export function computeVehicleTargetSpeed(
   vIndex,
@@ -798,8 +839,13 @@ export function computeVehicleTargetSpeed(
   {
     playerPos = null,
     stuckTimer = 0,
+    releaseTimer = 0,
     kind = "sedan",
     inTurn = false,
+    inIntersection = undefined,
+    distToIntersection = undefined,
+    tier = undefined,
+    id = undefined,
   } = {}
 ) {
   const fwdX = Math.sin(pose.rotY);
@@ -809,14 +855,14 @@ export function computeVehicleTargetSpeed(
   const myHalfLen = getVehicleHalfLength(kind);
 
   let targetSpeed = inTurn ? baseSpeed * 0.68 : baseSpeed;
-  let blockedByPlayer = false;
+  const blockedByPlayer = false;
   let blockedByVehicle = false;
 
   // Scale lookahead and braking buffers proportionally with cruise speed so faster traffic never overlaps
   const speedScale = Math.max(1, baseSpeed / 0.85);
   const speedExcess = Math.max(0, baseSpeed - 0.85);
 
-  // 1) Courtesy stop if the player is crossing directly ahead
+  // 1) Courtesy stop if the player is crossing directly ahead (NEVER overridden by stuckTimer)
   if (playerPos) {
     const toPlayerX = playerPos.x - pose.x;
     const toPlayerZ = playerPos.z - pose.z;
@@ -825,12 +871,45 @@ export function computeVehicleTargetSpeed(
     if (pDist < playerStopDist) {
       const forwardDot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / Math.max(0.001, pDist);
       if (forwardDot > 0.45) {
-        return { targetSpeed: 0, blockedByPlayer: true, blockedByVehicle: false };
+        return {
+          targetSpeed: 0,
+          blockedByPlayer: true,
+          blockedByVehicle: false,
+          isJamLeader: false,
+        };
       }
     }
   }
 
-  // 2) Heading-aware, corridor-scoped vehicle spacing & intersection tie-break
+  const selfVeh = vehicles[vIndex] || {};
+  const selfInIntersection = Boolean(
+    inIntersection !== undefined
+      ? inIntersection
+      : (selfVeh.inIntersection ?? (inTurn || selfVeh.inTurn))
+  );
+  const selfDistToIntersection = Number.isFinite(distToIntersection)
+    ? distToIntersection
+    : (Number.isFinite(selfVeh.distToIntersection)
+        ? selfVeh.distToIntersection
+        : (selfInIntersection ? 0 : null));
+  const selfTier = Number.isFinite(tier)
+    ? tier
+    : (Number.isFinite(selfVeh.tier) ? selfVeh.tier : 4);
+  const selfId = Number.isFinite(id)
+    ? id
+    : (Number.isFinite(selfVeh.id) ? selfVeh.id : vIndex);
+  const selfReleaseTimer = Math.max(releaseTimer || 0, selfVeh.releaseTimer || 0);
+  const selfSpeed = Number.isFinite(selfVeh.curSpeed) ? selfVeh.curSpeed : 0;
+
+  const selfMeta = {
+    id: selfId,
+    tier: selfTier,
+    inIntersection: selfInIntersection,
+    distToIntersection: selfDistToIntersection,
+    releaseTimer: selfReleaseTimer,
+  };
+
+  // 2) Heading-aware, corridor-scoped vehicle spacing & acyclic multi-vehicle tie-breaking
   const isLarge = kind === "bus" || kind === "truck";
   const sameLaneWidth = isLarge ? 0.20 : 0.165;
   const crossLaneWidth = isLarge ? 0.34 : 0.30;
@@ -838,13 +917,39 @@ export function computeVehicleTargetSpeed(
   const followZone = 0.48 * speedScale;
   const crossBuffer = 0.14 + speedExcess * 0.18;
 
+  let hasSameLaneBlockerAhead = false;
+  let hasImminentRearEnd = false;
+  let hasHigherPriorityStuckPeer = false;
+
   for (let j = 0; j < vehicles.length; j++) {
     if (j === vIndex) continue;
     const other = vehicles[j];
     const ox = other.posX - pose.x;
     const oz = other.posZ - pose.z;
     const gap = Math.hypot(ox, oz);
-    if (gap <= 0.001 || gap >= maxScanGap) continue;
+    if (gap <= 0.001 || gap >= maxScanGap + 0.25) continue;
+
+    const otherInIntersection = Boolean(other.inIntersection ?? other.inTurn);
+    const otherMeta = {
+      id: Number.isFinite(other.id) ? other.id : j,
+      tier: Number.isFinite(other.tier) ? other.tier : 4,
+      inIntersection: otherInIntersection,
+      distToIntersection: Number.isFinite(other.distToIntersection)
+        ? other.distToIntersection
+        : (otherInIntersection ? 0 : null),
+      releaseTimer: other.releaseTimer || 0,
+    };
+    const iHavePriority = compareVehiclePriority(selfMeta, otherMeta) < 0;
+
+    // Only one leader per local jam cluster should enter a release window at a time
+    if (
+      otherMeta.releaseTimer > 0 ||
+      ((other.stuckTimer || 0) > 1.2 && !other.blockedByPlayer && !iHavePriority)
+    ) {
+      hasHigherPriorityStuckPeer = true;
+    }
+
+    if (gap >= maxScanGap) continue;
 
     const along = ox * fwdX + oz * fwdZ;
     if (along <= 0.04) continue; // Behind or strictly alongside us
@@ -861,14 +966,23 @@ export function computeVehicleTargetSpeed(
       // Case A: Same-direction vehicle ahead in our lane corridor
       if (lat > sameLaneWidth) continue;
       if (along <= stopGap) {
-        const otherAlsoStuck = (other.stuckTimer || 0) > 1.4 || otherSpeed < 0.03;
-        if (stuckTimer > 1.6 && otherAlsoStuck && vIndex < j) {
-          // Deterministic tie-break creep to unwind chain deadlocks
-          targetSpeed = Math.min(targetSpeed, baseSpeed * 0.42);
-        } else {
-          targetSpeed = 0;
-          blockedByVehicle = true;
+        hasSameLaneBlockerAhead = true;
+        if (along <= myHalfLen + otherHalfLen + 0.09) {
+          hasImminentRearEnd = true;
         }
+        targetSpeed = 0;
+        blockedByVehicle = true;
+      } else if (
+        !selfInIntersection &&
+        selfDistToIntersection !== null &&
+        selfDistToIntersection <= 0.58 &&
+        otherSpeed < 0.14 &&
+        along <= selfDistToIntersection + 0.52 + otherHalfLen
+      ) {
+        // Don't block the box: wait outside intersection when exit lane is occupied
+        hasSameLaneBlockerAhead = true;
+        targetSpeed = 0;
+        blockedByVehicle = true;
       } else if (along < stopGap + followZone) {
         const blend = (along - stopGap) / followZone;
         const followCap = otherSpeed * 0.9 + (baseSpeed - otherSpeed * 0.9) * blend;
@@ -876,11 +990,29 @@ export function computeVehicleTargetSpeed(
       }
     } else if (headingDot >= -0.35) {
       // Case B: Crossing / merging vehicle at an intersection or T-junction
-      if (lat > crossLaneWidth || along > stopGap + crossBuffer) continue;
-      // Only one car yields: let fast-moving cars clear first, otherwise lower index has right-of-way
-      const otherClearlyMoving = otherSpeed > 0.18 && (vehicles[vIndex]?.curSpeed ?? 0) <= otherSpeed + 0.05;
-      if (otherClearlyMoving || vIndex > j) {
-        if (stuckTimer > 1.6 && vIndex < j) continue;
+      const effectiveCrossBuffer =
+        otherInIntersection && !selfInIntersection ? crossBuffer + 0.12 : crossBuffer;
+      if (lat > crossLaneWidth || along > stopGap + effectiveCrossBuffer) continue;
+
+      if (selfInIntersection && !otherInIntersection) {
+        // Absolute priority to clear the intersection box
+        continue;
+      }
+      if (!selfInIntersection && otherInIntersection) {
+        // Always wait outside the box while a crossing vehicle clears it
+        targetSpeed = 0;
+        blockedByVehicle = true;
+        continue;
+      }
+      if (selfReleaseTimer > 0 && iHavePriority) {
+        continue;
+      }
+
+      // Same intersection state: strict acyclic priority (tier -> progress -> id),
+      // plus courtesy yield only when stopped and the other car is already cruising freely
+      const otherCruisingFreely =
+        otherSpeed > 0.38 && (other.stuckTimer || 0) < 0.4 && selfSpeed < 0.08;
+      if (!iHavePriority || otherCruisingFreely) {
         targetSpeed = 0;
         blockedByVehicle = true;
       }
@@ -888,21 +1020,33 @@ export function computeVehicleTargetSpeed(
       // Case C: Oncoming / opposite-direction vehicle
       // Never lock on opposite lanes (residential lane spacing is 0.25, arterial is 0.38+)
       if (lat >= 0.145 || along > stopGap + 0.08) continue;
-      // Rare exact head-on overlap inside tight U-turn/turn arc: deterministic tie-break
-      if (vIndex > j && stuckTimer <= 1.8) {
+      // Rare exact head-on bottleneck inside tight U-turn/turn arc: strict priority tie-break
+      if (selfReleaseTimer > 0 && iHavePriority) continue;
+      if (!iHavePriority) {
         targetSpeed = 0;
         blockedByVehicle = true;
       }
     }
   }
 
-  // 3) Universal anti-freeze guarantee: never remain permanently static unless blocked by player
-  if (stuckTimer > 2.0 && !blockedByPlayer) {
-    targetSpeed = Math.max(targetSpeed, baseSpeed * 0.52);
+  // 3) Real jam-leader drainage: only the local jam leader receives a release window
+  // (never when blocked by the player, and never overriding imminent rear-end overlap)
+  const isJamLeader =
+    !blockedByPlayer &&
+    !hasSameLaneBlockerAhead &&
+    !hasHigherPriorityStuckPeer;
+
+  const releaseActive =
+    !blockedByPlayer &&
+    !hasImminentRearEnd &&
+    (selfReleaseTimer > 0 || (stuckTimer > STUCK_RELEASE_THRESHOLD && isJamLeader));
+
+  if (releaseActive) {
+    targetSpeed = Math.max(targetSpeed, baseSpeed * 0.58);
     blockedByVehicle = false;
   }
 
-  return { targetSpeed, blockedByPlayer, blockedByVehicle };
+  return { targetSpeed, blockedByPlayer, blockedByVehicle, isJamLeader };
 }
 
 function sampleEdgePointSimple(edge, dist) {

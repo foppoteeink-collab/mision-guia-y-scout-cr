@@ -398,25 +398,25 @@ export function getRoutingCellCost(surface, wallDist, mode = "walk") {
 
   if (m === "bike") {
     if (surface === ROUTING_SURFACE.ROAD) baseCost = 1.0;
-    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.55;
-    else if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 2.2;
-    else baseCost = 6.5;
+    else if (surface === ROUTING_SURFACE.PARK) baseCost = 3.2;
+    else if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 4.2;
+    else baseCost = 7.5;
 
     if (wallDist <= 1) baseCost += 3.2;
     else if (wallDist === 2) baseCost += 0.45;
   } else if (m === "sprint") {
     if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 1.0;
-    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.05;
-    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 1.2;
-    else baseCost = 4.8;
+    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.1;
+    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 2.8;
+    else baseCost = 5.5;
 
     if (wallDist <= 1) baseCost += 2.2;
     else if (wallDist === 2) baseCost += 0.25;
   } else {
     if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 1.0;
-    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.05;
-    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 1.35;
-    else baseCost = 5.0;
+    else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.1;
+    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 3.0;
+    else baseCost = 5.8;
 
     if (wallDist <= 1) baseCost += 2.0;
     else if (wallDist === 2) baseCost += 0.2;

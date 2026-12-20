@@ -2,9 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_TOTAL_VEHICLES,
+  INTERSECTION_BOX_RADIUS,
   LANE_OFFSET_RESIDENTIAL,
   LANE_OFFSET_RUTA_207,
   LANE_OFFSET_BOULEVARD,
+  STUCK_RELEASE_THRESHOLD,
+  STUCK_RELEASE_WINDOW,
   buildOffsetLanePoints,
   buildTwoWayStreetCatalog,
   buildConnectedRoadGraph,
@@ -12,6 +15,7 @@ import {
   pickNextEdge,
   buildRoamingFleetPlan,
   clampPointInsideAsphalt,
+  compareVehiclePriority,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
 } from "../src/world/trafficPlan.js";
@@ -226,5 +230,133 @@ describe("Deadlock-free vehicle spacing & intersection right-of-way", () => {
     );
     assert.equal(playerYield.targetSpeed, 0);
     assert.equal(playerYield.blockedByPlayer, true);
+  });
+
+  it("enforces strict acyclic multi-vehicle priority (inIntersection -> tier -> progress -> id) and holds outside box when exit is occupied", () => {
+    // Already inside intersection beats approaching arterial car
+    const insideTier4 = { id: 9, tier: 4, inIntersection: true, distToIntersection: 0, releaseTimer: 0 };
+    const outsideTier1 = { id: 0, tier: 1, inIntersection: false, distToIntersection: 0.45, releaseTimer: 0 };
+    assert.ok(compareVehiclePriority(insideTier4, outsideTier1) < 0);
+
+    // Arterial tier 2 beats residential tier 4 outside intersection
+    const arterial = { id: 8, tier: 2, inIntersection: false, distToIntersection: 0.5, releaseTimer: 0 };
+    const residential = { id: 1, tier: 4, inIntersection: false, distToIntersection: 0.25, releaseTimer: 0 };
+    assert.ok(compareVehiclePriority(arterial, residential) < 0);
+
+    // Don't block the box: approaching car waits outside intersection if exit lane has a stopped car
+    const boxScenario = [
+      { id: 0, posX: 0, posZ: -0.45, rotY: 0, curSpeed: 0.6, kind: "sedan", tier: 4, inIntersection: false, distToIntersection: 0.45, stuckTimer: 0 },
+      { id: 1, posX: 0, posZ: 0.35, rotY: 0, curSpeed: 0.0, kind: "sedan", tier: 4, inIntersection: false, distToIntersection: 2.0, stuckTimer: 0 },
+    ];
+    const waitOutside = computeVehicleTargetSpeed(0, boxScenario, { x: 0, z: -0.45, rotY: 0 }, 1.1, {
+      kind: "sedan",
+      tier: 4,
+      inIntersection: false,
+      distToIntersection: 0.45,
+    });
+    assert.equal(waitOutside.targetSpeed, 0, "Approaching car should wait outside box when exit is blocked");
+    assert.equal(waitOutside.blockedByVehicle, true);
+
+    // In a same-lane queue of 2 cars, only the jam leader gets isJamLeader = true
+    const queue = [
+      { id: 0, posX: 0, posZ: 0.0, rotY: 0, curSpeed: 0.0, kind: "sedan", tier: 4, stuckTimer: 2.5 },
+      { id: 1, posX: 0, posZ: -0.34, rotY: 0, curSpeed: 0.0, kind: "sedan", tier: 4, stuckTimer: 2.5 },
+    ];
+    const leaderCheck = computeVehicleTargetSpeed(0, queue, { x: 0, z: 0.0, rotY: 0 }, 1.1, { kind: "sedan", stuckTimer: 2.5 });
+    const followerCheck = computeVehicleTargetSpeed(1, queue, { x: 0, z: -0.34, rotY: 0 }, 1.1, { kind: "sedan", stuckTimer: 2.5 });
+    assert.equal(leaderCheck.isJamLeader, true);
+    assert.equal(followerCheck.isJamLeader, false);
+    assert.equal(followerCheck.targetSpeed, 0, "Follower must not surge into the leader");
+  });
+
+  it("resolves a 4-vehicle simultaneous intersection convergence stress test within a few simulated seconds without deadlock", () => {
+    // 4 vehicles converging on (0, 0) from North, South, East, West simultaneously
+    // Cars 0 & 1 on Tier 2 arterial (N-S); Cars 2 & 3 on Tier 4 residential (E-W)
+    const simVehicles = [
+      { id: 0, posX: -0.125, posZ: -0.58, rotY: 0, baseSpeed: 1.35, curSpeed: 0.05, kind: "sedan", tier: 2, stuckTimer: 0, releaseTimer: 0 },
+      { id: 1, posX: 0.125, posZ: 0.62, rotY: Math.PI, baseSpeed: 1.35, curSpeed: 0.05, kind: "suv", tier: 2, stuckTimer: 0, releaseTimer: 0 },
+      { id: 2, posX: -0.52, posZ: 0.125, rotY: Math.PI * 0.5, baseSpeed: 1.12, curSpeed: 0.05, kind: "taxi", tier: 4, stuckTimer: 0, releaseTimer: 0 },
+      { id: 3, posX: 0.54, posZ: -0.125, rotY: -Math.PI * 0.5, baseSpeed: 1.12, curSpeed: 0.05, kind: "hatchback", tier: 4, stuckTimer: 0, releaseTimer: 0 },
+    ];
+
+    const dt = 0.05;
+    const totalSteps = 120; // 6.0 simulated seconds
+    let arterialClearedFirst = false;
+
+    for (let step = 0; step < totalSteps; step++) {
+      const snapshot = simVehicles.map((v) => {
+        const fwdX = Math.sin(v.rotY);
+        const fwdZ = Math.cos(v.rotY);
+        const signedAlongToCenter = -v.posX * fwdX - v.posZ * fwdZ;
+        const distToIntersection = Math.max(0, signedAlongToCenter);
+        const inIntersection =
+          Math.hypot(v.posX, v.posZ) <= INTERSECTION_BOX_RADIUS && signedAlongToCenter >= -0.22;
+        return {
+          id: v.id,
+          posX: v.posX,
+          posZ: v.posZ,
+          rotY: v.rotY,
+          curSpeed: v.curSpeed,
+          kind: v.kind,
+          tier: v.tier,
+          inTurn: false,
+          inIntersection,
+          distToIntersection,
+          stuckTimer: v.stuckTimer,
+          releaseTimer: v.releaseTimer,
+          blockedByPlayer: false,
+        };
+      });
+
+      const checks = simVehicles.map((v, idx) =>
+        computeVehicleTargetSpeed(
+          idx,
+          snapshot,
+          { x: v.posX, z: v.posZ, rotY: v.rotY },
+          v.baseSpeed,
+          {
+            stuckTimer: v.stuckTimer,
+            releaseTimer: v.releaseTimer,
+            kind: v.kind,
+            tier: v.tier,
+            id: v.id,
+            inIntersection: snapshot[idx].inIntersection,
+            distToIntersection: snapshot[idx].distToIntersection,
+          }
+        )
+      );
+
+      for (let i = 0; i < simVehicles.length; i++) {
+        const v = simVehicles[i];
+        const sc = checks[i];
+        if (v.releaseTimer > 0) {
+          v.releaseTimer = Math.max(0, v.releaseTimer - dt);
+          v.stuckTimer = 0;
+        } else if (sc.blockedByVehicle && v.curSpeed < 0.10) {
+          v.stuckTimer += dt;
+          if (v.stuckTimer > STUCK_RELEASE_THRESHOLD && sc.isJamLeader) {
+            v.releaseTimer = STUCK_RELEASE_WINDOW;
+            v.stuckTimer = 0;
+          }
+        } else if (v.curSpeed > 0.20) {
+          v.stuckTimer = Math.max(0, v.stuckTimer - dt * 1.8);
+        }
+
+        const rate = sc.targetSpeed < v.curSpeed ? 8.5 : 5.5;
+        v.curSpeed = Math.max(0, v.curSpeed + (sc.targetSpeed - v.curSpeed) * Math.min(1, dt * rate));
+        v.posX += Math.sin(v.rotY) * v.curSpeed * dt;
+        v.posZ += Math.cos(v.rotY) * v.curSpeed * dt;
+      }
+
+      if (!arterialClearedFirst && simVehicles[0].posZ > 0.45 && simVehicles[2].posX < 0.45) {
+        arterialClearedFirst = true;
+      }
+    }
+
+    assert.equal(arterialClearedFirst, true, "Tier 2 arterial vehicle should clear before Tier 4 residential vehicle");
+    assert.ok(simVehicles[0].posZ > 1.2, `Car 0 failed to clear intersection: z=${simVehicles[0].posZ.toFixed(2)}`);
+    assert.ok(simVehicles[1].posZ < -1.2, `Car 1 failed to clear intersection: z=${simVehicles[1].posZ.toFixed(2)}`);
+    assert.ok(simVehicles[2].posX > 1.2, `Car 2 failed to clear intersection: x=${simVehicles[2].posX.toFixed(2)}`);
+    assert.ok(simVehicles[3].posX < -1.2, `Car 3 failed to clear intersection: x=${simVehicles[3].posX.toFixed(2)}`);
   });
 });

@@ -39,6 +39,9 @@ test("getRoutingCellCost enforces mode hierarchy (bike->road, walk/sprint->sidew
   const bikeWallHug = getRoutingCellCost(ROUTING_SURFACE.ROAD, 1, "bike");
 
   assert.equal(bikeRoad, 1.0);
+  assert.equal(bikePark, 3.2);
+  assert.equal(bikeSidewalk, 4.2);
+  assert.ok(bikeLot >= 7.5, `Bike off-road lot cost must be >= 7.5, got ${bikeLot}`);
   assert.ok(bikeRoad < bikePark && bikePark < bikeSidewalk && bikeSidewalk < bikeLot);
   assert.ok(bikeWallHug > bikeRoad + 2.0, "Bike should strongly penalize hugging walls");
 
@@ -49,13 +52,21 @@ test("getRoutingCellCost enforces mode hierarchy (bike->road, walk/sprint->sidew
   const walkWallHug = getRoutingCellCost(ROUTING_SURFACE.SIDEWALK, 1, "walk");
 
   assert.equal(walkSidewalk, 1.0);
+  assert.equal(walkPark, 1.1);
+  assert.ok(walkRoad >= 2.8 && walkRoad <= 3.0, `Walk road cost must be in [2.8, 3.0], got ${walkRoad}`);
+  assert.ok(walkLot >= 5.5, `Walk lot cost must be >= 5.5, got ${walkLot}`);
   assert.ok(walkSidewalk < walkPark && walkPark < walkRoad && walkRoad < walkLot);
   assert.ok(walkWallHug > walkSidewalk + 1.5, "Walk should penalize hugging walls");
 
   const sprintSidewalk = getRoutingCellCost(ROUTING_SURFACE.SIDEWALK, 3, "sprint");
+  const sprintPark = getRoutingCellCost(ROUTING_SURFACE.PARK, 3, "sprint");
   const sprintRoad = getRoutingCellCost(ROUTING_SURFACE.ROAD, 3, "sprint");
+  const sprintLot = getRoutingCellCost(ROUTING_SURFACE.LOT, 3, "sprint");
   assert.equal(sprintSidewalk, 1.0);
-  assert.ok(sprintSidewalk < sprintRoad);
+  assert.equal(sprintPark, 1.1);
+  assert.ok(sprintRoad >= 2.8 && sprintRoad <= 3.0, `Sprint road cost must be in [2.8, 3.0], got ${sprintRoad}`);
+  assert.ok(sprintLot >= 5.5, `Sprint lot cost must be >= 5.5, got ${sprintLot}`);
+  assert.ok(sprintSidewalk < sprintPark && sprintPark < sprintRoad && sprintRoad < sprintLot);
 });
 
 test("Street-aware A* routes around houses via street (bike) and sidewalk (walk) instead of yards", () => {
@@ -177,4 +188,126 @@ test("computeCornerSpeedScale slows smoothly before 90-degree turns (strongest o
 
   assert.ok(bikeScale < 0.85 && bikeScale >= getRoutingSteeringParams("bike").minCornerSpeedScale);
   assert.ok(bikeScale < sprintScale && sprintScale < walkScale);
+});
+
+test("Strict surface routing: bike prefers longer asphalt road over shorter sidewalk shortcut; walk/sprint prefer longer sidewalk over shorter asphalt shortcut", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.08, 0, 0.1, 1.08, 0, 0, 1.08, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const navData = nav.getNavData();
+  navData.obstacleGrid.fill(0);
+  navData.roadGrid.fill(0);
+  navData.parkGrid.fill(0);
+
+  // Scenario 1 (Bike): direct straight path along z = 0 is SIDEWALK (sd = +0.10),
+  // while a slightly longer U-shaped asphalt road loops south at z in [1.4, 2.8] (sd < -0.02),
+  // connected by vertical asphalt legs at x in [-6.5, -5.2] and [5.2, 6.5].
+  const bikeCurbSampler = (wx, wz) => {
+    const onSouthRoad = Math.abs(wz - 2.1) <= 0.7 && Math.abs(wx) <= 6.5;
+    const onWestLeg = Math.abs(wx + 5.85) <= 0.65 && wz >= -0.3 && wz <= 2.8;
+    const onEastLeg = Math.abs(wx - 5.85) <= 0.65 && wz >= -0.3 && wz <= 2.8;
+    if (onSouthRoad || onWestLeg || onEastLeg) return -0.25; // ROAD
+    if (Math.abs(wz) <= 0.8 && Math.abs(wx) <= 7.0) return 0.10; // SIDEWALK shortcut
+    return 1.5; // LOT
+  };
+  nav.setExactSurfaceSampler(bikeCurbSampler, 1.122, 1.148);
+  nav.invalidateRoutingCache();
+
+  const bikePath = nav.findWalkablePath(-5.85, 0.0, 5.85, 0.0, { mode: "bike" });
+  assert.ok(bikePath.length >= 2);
+  const maxBikeZ = Math.max(...bikePath.map((p) => p.z));
+  assert.ok(
+    maxBikeZ >= 1.4,
+    `Bike should detour onto asphalt road (z >= 1.4) instead of cutting across shorter sidewalk (maxZ=${maxBikeZ.toFixed(2)})`
+  );
+
+  // Scenario 2 (Walk & Sprint): direct straight path along z = 0 is ROAD (sd = -0.25),
+  // while a slightly longer U-shaped SIDEWALK loops north at z in [-2.6, -1.4] (sd = +0.10),
+  // connected by sidewalk legs at x in [-6.5, -5.2] and [5.2, 6.5].
+  const pedCurbSampler = (wx, wz) => {
+    const onNorthSidewalk = Math.abs(wz + 2.0) <= 0.6 && Math.abs(wx) <= 6.5;
+    const onWestLeg = Math.abs(wx + 5.85) <= 0.65 && wz >= -2.6 && wz <= 0.3;
+    const onEastLeg = Math.abs(wx - 5.85) <= 0.65 && wz >= -2.6 && wz <= 0.3;
+    if (onNorthSidewalk || onWestLeg || onEastLeg) return 0.10; // SIDEWALK
+    if (Math.abs(wz) <= 0.7 && Math.abs(wx) <= 7.0) return -0.25; // ROAD shortcut
+    return 1.5; // LOT
+  };
+  nav.setExactSurfaceSampler(pedCurbSampler, 1.122, 1.148);
+  nav.invalidateRoutingCache();
+
+  const walkPath = nav.findWalkablePath(-5.85, 0.0, 5.85, 0.0, { mode: "walk" });
+  const sprintPath = nav.findWalkablePath(-5.85, 0.0, 5.85, 0.0, { mode: "sprint" });
+  assert.ok(walkPath.length >= 2);
+  assert.ok(sprintPath.length >= 2);
+
+  const minWalkZ = Math.min(...walkPath.map((p) => p.z));
+  const minSprintZ = Math.min(...sprintPath.map((p) => p.z));
+  assert.ok(
+    minWalkZ <= -1.4,
+    `Walk should follow longer sidewalk (z <= -1.4) instead of cutting across shorter asphalt road (minZ=${minWalkZ.toFixed(2)})`
+  );
+  assert.ok(
+    minSprintZ <= -1.4,
+    `Sprint should follow longer sidewalk (z <= -1.4) instead of cutting across shorter asphalt road (minZ=${minSprintZ.toFixed(2)})`
+  );
+});
+
+test("smoothSmartPath never cuts corners onto sidewalk (bike) or road (walk/sprint) even from high-cost endpoints", () => {
+  const alwaysWalkable = () => true;
+
+  // Bike starts on sidewalk (x = 0, z = -0.5 -> cost 4.2), drops onto L-shaped road
+  // (x in [-0.35, 0.35], z in [0, 4] and z in [3.65, 4.35], x in [0, 4] -> cost 1.0).
+  const bikeCost = (x, z) => {
+    const onRoad =
+      (Math.abs(x) <= 0.35 && z >= 0 && z <= 4.35) ||
+      (Math.abs(z - 4.0) <= 0.35 && x >= -0.35 && x <= 4.35);
+    return onRoad ? 1.0 : 4.2;
+  };
+  const bikeRaw = [
+    new THREE.Vector3(0, 1.12, 0.2),
+    new THREE.Vector3(0, 1.12, 2.0),
+    new THREE.Vector3(0, 1.12, 4.0),
+    new THREE.Vector3(2, 1.12, 4.0),
+    new THREE.Vector3(4, 1.12, 4.0),
+  ];
+  const bikeSmooth = smoothSmartPath(new THREE.Vector3(0, 1.15, -0.5), bikeRaw, {
+    isWalkable: alwaysWalkable,
+    getCost: bikeCost,
+    mode: "bike",
+  });
+  assert.ok(
+    bikeSmooth.some((p) => Math.abs(p.x) < 0.2 && Math.abs(p.z - 4.0) < 0.2),
+    "Bike smoothing must preserve road corner (0, 4) and never cut diagonally across sidewalk"
+  );
+
+  // Walk follows L-shaped sidewalk (cost 1.0) and finishes on road (x = 4.6, z = 4.0 -> cost 3.0).
+  const walkCost = (x, z) => {
+    const onSidewalk =
+      (Math.abs(x) <= 0.35 && z >= -0.35 && z <= 4.35) ||
+      (Math.abs(z - 4.0) <= 0.35 && x >= -0.35 && x <= 4.1);
+    return onSidewalk ? 1.0 : 3.0;
+  };
+  const walkRaw = [
+    new THREE.Vector3(0, 1.15, 2.0),
+    new THREE.Vector3(0, 1.15, 4.0),
+    new THREE.Vector3(2, 1.15, 4.0),
+    new THREE.Vector3(4, 1.15, 4.0),
+    new THREE.Vector3(4.6, 1.12, 4.0),
+  ];
+  const walkSmooth = smoothSmartPath(new THREE.Vector3(0, 1.15, 0), walkRaw, {
+    isWalkable: alwaysWalkable,
+    getCost: walkCost,
+    mode: "walk",
+  });
+  assert.ok(
+    walkSmooth.some((p) => Math.abs(p.x) < 0.2 && Math.abs(p.z - 4.0) < 0.2),
+    "Walk smoothing must preserve sidewalk corner (0, 4) and never cut diagonally across the street"
+  );
 });

@@ -90,8 +90,31 @@ export function hasSafeLineOfSight(
 }
 
 /**
+ * Samples the integrated surface cost along a straight segment [a -> b].
+ * Returns Infinity if any sample is non-walkable or exceeds maxAllowedCost.
+ */
+function evaluateSegmentSurfaceCost(ax, az, bx, bz, getCost, mode, stepSize) {
+  const dist = Math.hypot(bx - ax, bz - az);
+  if (dist < 1e-4) return 0;
+  const steps = Math.max(1, Math.ceil(dist / stepSize));
+  const segStep = dist / steps;
+  let total = 0;
+  for (let i = 1; i <= steps; i++) {
+    const t = (i - 0.5) / steps;
+    const px = ax + (bx - ax) * t;
+    const pz = az + (bz - az) * t;
+    const c = getCost(px, pz, mode);
+    if (!Number.isFinite(c)) return Infinity;
+    total += c * segStep;
+  }
+  return total;
+}
+
+/**
  * Cost-aware string-pulling: removes A* staircase jitter along straight or gently curved
  * streets/sidewalks while strictly preserving street/sidewalk preference and wall clearance.
+ * Never cuts corners across sidewalks (bike) or roads (walk/sprint), even when start or
+ * destination sits on a non-preferred transition surface.
  */
 export function smoothSmartPath(
   startPos,
@@ -103,27 +126,62 @@ export function smoothSmartPath(
 
   const params = getRoutingSteeringParams(mode);
   const pts = [startPos, ...rawPath];
+  const hasCost = typeof getCost === "function";
+
+  // Precompute per-point surface cost and cumulative integrated cost along the raw A* polyline
+  const ptCosts = hasCost
+    ? pts.map((p) => {
+        const c = getCost(p.x, p.z, params.mode);
+        return Number.isFinite(c) ? c : 1.5;
+      })
+    : null;
+  const cumRawCost = hasCost ? new Float64Array(pts.length) : null;
+  if (hasCost) {
+    cumRawCost[0] = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const segCost = evaluateSegmentSurfaceCost(
+        pts[i - 1].x,
+        pts[i - 1].z,
+        pts[i].x,
+        pts[i].z,
+        getCost,
+        params.mode,
+        params.losStepSize
+      );
+      cumRawCost[i] = cumRawCost[i - 1] + (Number.isFinite(segCost) ? segCost : 1e6);
+    }
+  }
+
   const smoothed = [];
   let anchorIdx = 0;
 
   while (anchorIdx < pts.length - 1) {
     let nextIdx = anchorIdx + 1;
     const anchorPt = pts[anchorIdx];
-    const anchorCost =
-      typeof getCost === "function" ? getCost(anchorPt.x, anchorPt.z, params.mode) : 1.0;
+    const anchorCost = hasCost ? ptCosts[anchorIdx] : 1.0;
 
     for (let probe = pts.length - 1; probe > anchorIdx + 1; probe--) {
       const probePt = pts[probe];
       let maxAllowedCost = Infinity;
-      if (typeof getCost === "function") {
-        const probeCost = getCost(probePt.x, probePt.z, params.mode);
-        const finiteAnchor = Number.isFinite(anchorCost) ? anchorCost : 1.5;
-        const finiteProbe = Number.isFinite(probeCost) ? probeCost : 1.5;
-        maxAllowedCost = Math.max(finiteAnchor, finiteProbe) + params.maxCostTolerance;
+      if (hasCost) {
+        const probeCost = ptCosts[probe];
+        let maxInteriorCost = 0;
+        for (let k = anchorIdx + 1; k < probe; k++) {
+          if (ptCosts[k] > maxInteriorCost) maxInteriorCost = ptCosts[k];
+        }
+        // Cap per-sample cost tightly: if interior points sit on a preferred surface
+        // (e.g. road for bike, sidewalk for walk), do not let a high-cost endpoint
+        // relax the tolerance and pull the whole segment off that surface.
+        const endpointCeiling = Math.max(anchorCost, probeCost);
+        const strictCeiling =
+          maxInteriorCost > 0 && maxInteriorCost + 0.5 < endpointCeiling
+            ? Math.max(Math.min(anchorCost, probeCost), maxInteriorCost)
+            : endpointCeiling;
+        maxAllowedCost = strictCeiling + params.maxCostTolerance;
       }
 
       if (
-        hasSafeLineOfSight(anchorPt.x, anchorPt.z, probePt.x, probePt.z, {
+        !hasSafeLineOfSight(anchorPt.x, anchorPt.z, probePt.x, probePt.z, {
           isWalkable,
           getCost,
           mode: params.mode,
@@ -132,9 +190,28 @@ export function smoothSmartPath(
           maxAllowedCost,
         })
       ) {
-        nextIdx = probe;
-        break;
+        continue;
       }
+
+      // Reject any shortcut whose integrated surface cost is worse than the A* polyline
+      if (hasCost) {
+        const rawSpanCost = cumRawCost[probe] - cumRawCost[anchorIdx];
+        const directSpanCost = evaluateSegmentSurfaceCost(
+          anchorPt.x,
+          anchorPt.z,
+          probePt.x,
+          probePt.z,
+          getCost,
+          params.mode,
+          params.losStepSize
+        );
+        if (directSpanCost > rawSpanCost * 1.02 + 1e-4) {
+          continue;
+        }
+      }
+
+      nextIdx = probe;
+      break;
     }
 
     smoothed.push(pts[nextIdx]);

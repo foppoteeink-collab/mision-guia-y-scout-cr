@@ -25,6 +25,9 @@ import {
 } from "./geometry.js";
 import {
   DEFAULT_TOTAL_VEHICLES,
+  INTERSECTION_BOX_RADIUS,
+  STUCK_RELEASE_THRESHOLD,
+  STUCK_RELEASE_WINDOW,
   buildConnectedRoadGraph,
   buildTurnTransitionPoints,
   pickNextEdge,
@@ -674,6 +677,7 @@ export function initTrafficVehicles({
 
     const initPose = sampleLanePoint(entry.edge, entry.startDist);
     trafficVehicles.push({
+      id: i,
       graph: roadGraph,
       sampleCurbSignedDist,
       edge: entry.edge,
@@ -696,6 +700,7 @@ export function initTrafficVehicles({
       lastSafeX: initPose.x,
       lastSafeZ: initPose.z,
       stuckTimer: 0,
+      releaseTimer: 0,
       rngSeed: 90127 + i * 7919,
     });
   }
@@ -774,16 +779,31 @@ export function updateTrafficVehicles(
     return diff;
   };
 
-  // Snapshot positions/headings before stepping so loop order never causes asymmetric yielding
+  // Snapshot positions/headings/intersection state before stepping so loop order never causes asymmetric yielding
   const vehicleSnapshot = runHeavyChecks
-    ? trafficVehicles.map((tv) => ({
-        posX: tv.posX,
-        posZ: tv.posZ,
-        rotY: tv.rotY,
-        curSpeed: tv.curSpeed,
-        kind: tv.kind,
-        stuckTimer: tv.stuckTimer || 0,
-      }))
+    ? trafficVehicles.map((tv, idx) => {
+        const remEdgeDist = tv.inTurn
+          ? 0
+          : Math.max(0, (tv.edge?.totalLen || 0) - tv.dist);
+        const inIntersection = Boolean(
+          tv.inTurn || (tv.edge && remEdgeDist <= INTERSECTION_BOX_RADIUS)
+        );
+        return {
+          id: Number.isFinite(tv.id) ? tv.id : idx,
+          posX: tv.posX,
+          posZ: tv.posZ,
+          rotY: tv.rotY,
+          curSpeed: tv.curSpeed,
+          kind: tv.kind,
+          tier: tv.edge?.tier ?? 4,
+          inTurn: Boolean(tv.inTurn),
+          inIntersection,
+          distToIntersection: remEdgeDist,
+          stuckTimer: tv.stuckTimer || 0,
+          releaseTimer: tv.releaseTimer || 0,
+          blockedByPlayer: Boolean(tv._lastSpeedCheck?.blockedByPlayer),
+        };
+      })
     : null;
 
   for (let i = 0; i < trafficVehicles.length; i++) {
@@ -800,6 +820,7 @@ export function updateTrafficVehicles(
       const activeCum = v.inTurn ? v.turnCum : v.edge.cum;
       const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
       const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist);
+      const snapSelf = vehicleSnapshot ? vehicleSnapshot[i] : null;
       speedCheck = vehicleSnapshot
         ? computeVehicleTargetSpeed(
             i,
@@ -809,22 +830,41 @@ export function updateTrafficVehicles(
             {
               playerPos,
               stuckTimer: v.stuckTimer || 0,
+              releaseTimer: v.releaseTimer || 0,
               kind: v.kind,
               inTurn: v.inTurn,
+              inIntersection: snapSelf?.inIntersection,
+              distToIntersection: snapSelf?.distToIntersection,
+              tier: v.edge?.tier ?? 4,
+              id: Number.isFinite(v.id) ? v.id : i,
             }
           )
-        : { targetSpeed: cruiseSpeed, blockedByVehicle: false, blockedByPlayer: false };
+        : {
+            targetSpeed: cruiseSpeed,
+            blockedByVehicle: false,
+            blockedByPlayer: false,
+            isJamLeader: false,
+          };
       v._lastSpeedCheck = speedCheck;
     }
     const targetSpeed = speedCheck.targetSpeed;
 
-    // Track prolonged vehicle-on-vehicle waits so no car can stay permanently frozen
-    if (speedCheck.blockedByVehicle && !speedCheck.blockedByPlayer && v.curSpeed < 0.08) {
-      v.stuckTimer = (v.stuckTimer || 0) + dt;
-    } else if (speedCheck.blockedByPlayer) {
+    // Real jam-leader drainage: track prolonged vehicle-on-vehicle waits and grant a
+    // short release window strictly to the jam leader (NEVER when yielding to the player)
+    if (speedCheck.blockedByPlayer) {
       v.stuckTimer = 0;
-    } else if (v.curSpeed > 0.14) {
-      v.stuckTimer = Math.max(0, (v.stuckTimer || 0) - dt * 2.5);
+      v.releaseTimer = 0;
+    } else if ((v.releaseTimer || 0) > 0) {
+      v.releaseTimer = Math.max(0, v.releaseTimer - dt);
+      v.stuckTimer = 0;
+    } else if (speedCheck.blockedByVehicle && v.curSpeed < 0.10) {
+      v.stuckTimer = (v.stuckTimer || 0) + dt;
+      if (v.stuckTimer > STUCK_RELEASE_THRESHOLD && speedCheck.isJamLeader) {
+        v.releaseTimer = STUCK_RELEASE_WINDOW;
+        v.stuckTimer = 0;
+      }
+    } else if (v.curSpeed > 0.20) {
+      v.stuckTimer = Math.max(0, (v.stuckTimer || 0) - dt * 1.8);
     }
 
     const speedLerpRate = targetSpeed < v.curSpeed ? 8.5 : 5.5;
