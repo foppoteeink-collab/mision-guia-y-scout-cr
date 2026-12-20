@@ -10,8 +10,8 @@ import {
   isWalkable, getWalkableGroundY, findNearestWalkable, findWalkablePath, revealAtWorldPos,
 } from "../state/runtime.js";
 import {
-  showMapToast, markersLayer, compassDialEl, sidePanel, togglePanelBtn, toggleFogBtn,
-  settingsEdgeScrollBtn,
+  showMapToast, markersLayer, compassDialEl, sidePanel, sidePanelCloseBtn, togglePanelBtn, toggleFogBtn,
+  settingsEdgeScrollBtn, hudMoreMenu,
 } from "../ui/domRefs.js";
 
 // --- PRO HYBRID CONTROLS: ARCADE PHYSICS + STRING-PULLED A* + HOLD-TO-WALK + STRATEGY CAMERA BRIDGE ---
@@ -338,9 +338,42 @@ function initToolbarControls() {
     });
   }
 
-  togglePanelBtn.addEventListener("click", () => {
-    const collapsed = sidePanel.classList.toggle("collapsed");
-    togglePanelBtn.textContent = collapsed ? "🎯 Menú" : "◀ Panel";
+  function setSidePanelOpen(open) {
+    if (!sidePanel) return;
+    sidePanel.classList.toggle("collapsed", !open);
+    if (togglePanelBtn) {
+      togglePanelBtn.textContent = open ? "◀ Panel" : "🎯 Panel";
+      togglePanelBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      togglePanelBtn.classList.toggle("cam-active", open);
+    }
+  }
+
+  if (sidePanel) {
+    setSidePanelOpen(!sidePanel.classList.contains("collapsed"));
+  }
+  if (togglePanelBtn) {
+    togglePanelBtn.addEventListener("click", () => {
+      setSidePanelOpen(sidePanel.classList.contains("collapsed"));
+    });
+  }
+  if (sidePanelCloseBtn) {
+    sidePanelCloseBtn.addEventListener("click", () => {
+      setSidePanelOpen(false);
+    });
+  }
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag && ["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
+    if (isAnyOverlayModalOpen()) return;
+    if (e.key === "Tab") {
+      e.preventDefault();
+      setSidePanelOpen(sidePanel.classList.contains("collapsed"));
+    } else if (e.key === "Escape") {
+      const moreOpen = hudMoreMenu && !hudMoreMenu.classList.contains("hidden");
+      if (!moreOpen && sidePanel && !sidePanel.classList.contains("collapsed")) {
+        setSidePanelOpen(false);
+      }
+    }
   });
 
   const fullscreenBtn = document.getElementById("fullscreen-btn");

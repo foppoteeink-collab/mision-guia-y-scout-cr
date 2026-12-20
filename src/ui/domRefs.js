@@ -73,6 +73,7 @@ export const evCancelBtn = document.getElementById("ev-cancel-btn");
 
 export const compassDialEl = document.getElementById("compass-dial");
 export const sidePanel = document.getElementById("side-panel");
+export const sidePanelCloseBtn = document.getElementById("side-panel-close-btn");
 export const togglePanelBtn = document.getElementById("toggle-panel-btn");
 export const toggleFogBtn = document.getElementById("toggle-fog-btn");
 
@@ -90,6 +91,7 @@ export const toggleChatBtn = document.getElementById("toggle-chat-btn");
 export const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
 export const hudMoreBtn = document.getElementById("hud-more-btn");
 export const hudMoreMenu = document.getElementById("hud-more-menu");
+export const hudMoreCloseBtn = document.getElementById("hud-more-close-btn");
 
 // Non-intrusive map toast (e.g. when clicking a building roof)
 const mapToastEl = document.createElement("div");

@@ -92,10 +92,14 @@ export function initEntryModal() {
     }
 
     entryModal.classList.add("hidden");
-    // On mobile phones, start with the side panel collapsed so the 3D world fills the whole screen!
-    if (window.innerWidth <= 820) {
+    // Start with side panel collapsed on desktop & mobile so 85-90% of the screen is the 3D world
+    if (sidePanel) {
       sidePanel.classList.add("collapsed");
-      togglePanelBtn.textContent = "🎯 Menú";
+    }
+    if (togglePanelBtn) {
+      togglePanelBtn.textContent = "🎯 Panel";
+      togglePanelBtn.setAttribute("aria-expanded", "false");
+      togglePanelBtn.classList.remove("cam-active");
     }
     playClickPop();
     connectLiveRoom();

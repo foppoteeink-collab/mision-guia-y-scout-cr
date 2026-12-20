@@ -31,7 +31,7 @@ import {
   settingsProfileSummaryEl, settingsSoundBtn, settingsFogBtn, settingsFsBtn, demoRolePillEl,
   demoToolsHintEl, demoNextDayBtn, demoClearCooldownsBtn, scarfPrimaryInput, scarfBorderInput,
   impactGridEl, bitacoraHintEl, bitacoraListEl, copyImpactBtn, exploreDisplayEl,
-  bitacoraFiltersEl, toggleSoundBtn, hudMoreBtn, hudMoreMenu,
+  bitacoraFiltersEl, toggleSoundBtn, hudMoreBtn, hudMoreMenu, hudMoreCloseBtn,
 } from "./domRefs.js";
 
 function cardinalDirectionEs(dx, dz) {
@@ -780,11 +780,12 @@ export function initHudControls() {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  // Grouped bottom bar popover ("🧰 Más ▾")
+  // Grouped bottom bar popover ("🧰 Más ▾" / "Vista y Mapa")
   if (hudMoreBtn && hudMoreMenu) {
     const setMoreOpen = (open) => {
       hudMoreMenu.classList.toggle("hidden", !open);
       hudMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      hudMoreBtn.classList.toggle("cam-active", open);
     };
     hudMoreBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -792,6 +793,13 @@ export function initHudControls() {
       setMoreOpen(willOpen);
       playClickPop();
     });
+    if (hudMoreCloseBtn) {
+      hudMoreCloseBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        setMoreOpen(false);
+        playClickPop();
+      });
+    }
     hudMoreMenu.addEventListener("click", (ev) => {
       ev.stopPropagation();
     });
@@ -800,6 +808,7 @@ export function initHudControls() {
     });
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape" && !hudMoreMenu.classList.contains("hidden")) {
+        ev.stopPropagation();
         setMoreOpen(false);
       }
     });

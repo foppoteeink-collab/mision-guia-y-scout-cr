@@ -261,23 +261,25 @@
     </div>
   </div>
 
-  <!-- Top HUD -->
+  <!-- Top HUD (Compact Game-Style Floating Capsules) -->
   <header class="hud-top">
-    <div class="brand">
-      <span class="brand-icon">⚜️</span>
-      <div>
-        <h1>Misión Guía y Scout <span class="tag-cr" id="hud-group-tag">Grupo 10</span></h1>
-        <p class="subtitle" id="hud-player-subtitle">El Bosque • Tropa</p>
+    <div class="hud-capsule hud-identity-pill">
+      <div class="brand">
+        <span class="brand-icon">⚜️</span>
+        <div class="brand-copy">
+          <h1><span class="brand-title-text">Misión Guía y Scout </span><span class="tag-cr" id="hud-group-tag">Grupo 10</span></h1>
+          <p class="subtitle" id="hud-player-subtitle">El Bosque • Tropa</p>
+        </div>
+      </div>
+
+      <div class="branch-selector">
+        <span id="live-status-pill" class="live-pill">🟢 En vivo: 1</span>
+        <button id="change-group-btn" class="btn-mini" title="Cambiar Grupo o Rama">🔄 <span class="btn-label-desktop">Cambiar</span></button>
       </div>
     </div>
 
-    <div class="branch-selector">
-      <span id="live-status-pill" class="live-pill">🟢 En vivo: 1</span>
-      <button id="change-group-btn" class="btn-mini">🔄 Cambiar Grupo / Rama</button>
-    </div>
-
-    <div class="hud-stats">
-      <div class="stat-pill">
+    <div class="hud-capsule hud-stats">
+      <div class="stat-pill stat-pill-era">
         <span class="stat-label">Era</span>
         <strong id="era-name">Era I: Explorador</strong>
       </div>
@@ -286,10 +288,10 @@
         <strong id="explore-display">12%</strong>
       </div>
       <div class="stat-pill">
-        <span class="stat-label">Experiencia</span>
+        <span class="stat-label">XP</span>
         <strong id="xp-display">0 XP</strong>
       </div>
-      <div class="stat-pill">
+      <div class="stat-pill stat-pill-community">
         <span class="stat-label">Comunidad</span>
         <strong id="community-display">0 pts</strong>
       </div>
@@ -300,24 +302,12 @@
     </div>
   </header>
 
-  <!-- Interactive Scout Compass & Map Orientation Widget -->
-  <div id="compass-widget" class="compass-widget" title="Haz clic en la brújula para alinear el Norte arriba">
-    <div id="compass-dial" class="compass-dial">
-      <span class="c-dir c-n">N</span>
-      <span class="c-dir c-e">E</span>
-      <span class="c-dir c-s">S</span>
-      <span class="c-dir c-o">O</span>
-      <div class="compass-needle"></div>
+  <!-- Side Panel (Collapsed by default for clean 3D viewport) -->
+  <aside class="side-panel collapsed" id="side-panel">
+    <div class="side-panel-head">
+      <span class="side-panel-title">⚜️ Panel Guía y Scout</span>
+      <button type="button" id="side-panel-close-btn" class="hud-popover-close" title="Cerrar panel (Esc / Tab)" aria-label="Cerrar panel">✕</button>
     </div>
-    <div class="compass-controls">
-      <button id="rot-left-btn" class="btn-mini" title="Girar mapa a la izquierda (Q)">⟲</button>
-      <button id="rot-north-btn" class="btn-mini" title="Alinear Norte arriba">N</button>
-      <button id="rot-right-btn" class="btn-mini" title="Girar mapa a la derecha (E)">⟳</button>
-    </div>
-  </div>
-
-  <!-- Side Panel -->
-  <aside class="side-panel" id="side-panel">
     <div class="panel-tabs panel-tabs-5">
       <button class="tab-btn active" data-tab="missions">🎯 Misiones</button>
       <button class="tab-btn" data-tab="games">🎮 Juegos</button>
@@ -779,13 +769,18 @@
     <span id="joy-hint" class="joy-hint">Mover • Borde = Trotar</span>
   </div>
 
-  <!-- Interactive Tactile Minimap (Tap to Navigate Barrio El Bosque) -->
+  <!-- Interactive Tactile Minimap / Top-Right Radar (Tap to Navigate Barrio El Bosque) -->
   <div id="minimap-widget" class="minimap-widget" aria-label="Minimapa táctil de Barrio El Bosque">
     <div class="minimap-head">
       <span class="minimap-title">🗺️ El Bosque</span>
       <button type="button" id="minimap-toggle-btn" class="minimap-toggle-btn" title="Ocultar minimapa">✕</button>
     </div>
     <canvas id="minimap-canvas" class="minimap-canvas" title="Toca o haz clic para caminar hasta ese punto"></canvas>
+    <div class="minimap-rot-controls" aria-label="Orientación del mapa">
+      <button type="button" id="rot-left-btn" class="btn-mini" title="Girar mapa a la izquierda (Q)">⟲</button>
+      <button type="button" id="rot-north-btn" class="btn-mini" title="Alinear Norte arriba">N</button>
+      <button type="button" id="rot-right-btn" class="btn-mini" title="Girar mapa a la derecha (E)">⟳</button>
+    </div>
     <div class="minimap-legend">
       <span><i style="background:#34d399"></i>Hitos</span>
       <span><i style="background:#facc15"></i>Tesoros</span>
@@ -817,19 +812,23 @@
 
   <!-- Simplified Bottom HUD with Grouped Secondary Controls -->
   <footer class="hud-bottom">
-    <span class="hud-hint">🕹️ Clic/Minimapa: caminar • <strong>Q/E</strong>: girar • <strong>V</strong>: Scout Cam • <strong>M</strong>: Satelital</span>
+    <span class="hud-hint">🕹️ Clic/Radar: caminar • <strong>Tab</strong>: Panel • <strong>Q/E</strong>: girar • <strong>V</strong>: Scout Cam • <strong>M</strong>: Satelital</span>
     <div class="bottom-actions">
-      <button id="toggle-panel-btn" class="btn-mini">◀ Panel</button>
+      <button id="toggle-panel-btn" class="btn-mini" aria-expanded="false" aria-controls="side-panel" title="Abrir o cerrar panel de misiones (Tab)">🎯 Panel</button>
       <button id="toggle-sprint-btn" class="btn-mini" title="Activar/desactivar trote (ideal para celular)">🏃 Trotar</button>
       <button id="toggle-scout-cam-btn" class="btn-mini" title="Alternar Vista Scout 3D en 3ª persona (tecla V)">🎥 Scout Cam</button>
       <button id="toggle-satellite-btn" class="btn-mini" title="Alternar Vista Satelital Cenital 90° desde arriba (tecla M)">🛰️ Satelital</button>
       <button id="center-player-btn" class="btn-mini" title="Centrar en mí (Espacio)">📍</button>
       <button id="toggle-chat-btn" class="btn-mini" title="Abrir chat rápido y alertas del grupo">💬 Chat <span id="chat-unread-badge" class="chat-unread-badge hidden">0</span></button>
       <div class="hud-more-wrap">
-        <button id="hud-more-btn" class="btn-mini" aria-expanded="false" aria-controls="hud-more-menu" title="Más controles de vista, ambiente y zoom">🧰 Más ▾</button>
+        <button id="hud-more-btn" class="btn-mini" aria-expanded="false" aria-controls="hud-more-menu" title="Abrir menú flotante de Vista y Mapa, zoom y extras">🧰 Más ▾</button>
         <div id="hud-more-menu" class="hud-more-menu hidden" role="menu">
+          <div class="hud-more-head">
+            <span class="hud-more-title">🗺️ Vista y Mapa</span>
+            <button type="button" id="hud-more-close-btn" class="hud-popover-close" title="Cerrar menú (Esc)" aria-label="Cerrar menú Vista y Mapa">✕</button>
+          </div>
           <div class="hud-more-group">
-            <span class="hud-more-label">Vista y Mapa</span>
+            <span class="hud-more-label">Capas y Ambiente</span>
             <div class="hud-more-grid">
               <button id="toggle-fog-btn" class="btn-mini" title="Ocultar o mostrar la niebla para inspeccionar todo el mapa">👁️ Libre</button>
               <button id="toggle-map-labels-btn" class="btn-mini switch-on" aria-pressed="true" title="Mostrar u ocultar nombres de calles y lugares del barrio (Vista Satelital)">🗺️ Calles: ON</button>
