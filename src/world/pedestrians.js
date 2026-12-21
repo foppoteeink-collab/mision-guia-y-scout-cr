@@ -578,9 +578,9 @@ export function buildPedestrianProfile(index, rng = createSeededRng(42077 + inde
  * Resolve all verified, strictly safe sidewalk & park walkway segments across the whole neighborhood.
  * Never returns segments on asphalt or inside the two sidewalk-free Vía 207 embankments.
  */
-export const BOT_COLLISION_RADIUS = 0.032;
-// Scale neighborhood walker base mesh (~0.177 unscaled head height) to match player AVATAR_SCALE (~0.095 world height)
-export const NEIGHBORHOOD_WALKER_BASE_SCALE = Number(((1.64 * AVATAR_SCALE) / 0.177).toFixed(4));
+export const BOT_COLLISION_RADIUS = 0.036;
+// Scale neighborhood walker base mesh (~0.177 unscaled head height) so youth match player (~0.10 u) and adults stand slightly taller (~0.118 u)
+export const NEIGHBORHOOD_WALKER_BASE_SCALE = Number(((2.22 * AVATAR_SCALE) / 0.177).toFixed(4));
 
 function overlapsAnyBotCircle(px, pz, playerRadius, bots, ignoreIndex = -1) {
   for (let i = 0; i < bots.length; i++) {

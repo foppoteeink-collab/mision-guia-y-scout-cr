@@ -249,12 +249,12 @@ describe("Contiguous sidewalk segment extraction & neighborhood coverage", () =>
   });
 
   it("matches neighborhood walker height to player AVATAR_SCALE and blocks player-bot overlap with smooth sliding", () => {
-    const playerHeadH = 1.56 * AVATAR_SCALE;
-    const walkerAdultHeadH = 0.177 * NEIGHBORHOOD_WALKER_BASE_SCALE;
-    const ratio = walkerAdultHeadH / playerHeadH;
+    const playerHatH = 1.715 * AVATAR_SCALE;
+    const walkerAvgHeadH = 0.177 * NEIGHBORHOOD_WALKER_BASE_SCALE * 0.92;
+    const ratio = walkerAvgHeadH / playerHatH;
     assert.ok(
-      ratio >= 0.95 && ratio <= 1.15,
-      `Expected walker height (${walkerAdultHeadH.toFixed(4)}) to match player (${playerHeadH.toFixed(4)}), got ratio ${ratio.toFixed(2)}`
+      ratio >= 1.05 && ratio <= 1.30,
+      `Expected average adult walker height (${walkerAvgHeadH.toFixed(4)}) slightly above youth player (${playerHatH.toFixed(4)}), got ratio ${ratio.toFixed(2)}`
     );
 
     const playerR = 0.032;
