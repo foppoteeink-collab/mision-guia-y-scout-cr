@@ -311,19 +311,90 @@ export function isInScoutRiverAccessTrail(wx, wz, pad = 0) {
   return mainTrail || westParkTrail || saucitosTrail;
 }
 
-// Enlarged Peri • San Antonio supermarket & parking lot right south of Río Tiribí and NW of Ruta 207
-export const PERI_SAN_ANTONIO_CENTER = { x: 1.50, z: 15.65 };
+// Relocated Centro Comercial San Antonio (Peri • San Antonio + 1-level L-wing + parking lot)
+// Shifted cleanly west of Ruta 207, south of Río Tiribí, and east of Calle Damas / Impact Global
+export const PERI_SAN_ANTONIO_CENTER = { x: 1.05, z: 15.95 };
 
 export function isInPeriSanAntonio(wx, wz, pad = 0) {
-  if (wx < -1.55 - pad || wx > 5.20 + pad || wz < 13.40 - pad || wz > 18.85 + pad) return false;
-  const riverSouth = getRioTiribiCenterZ(wx) + RIO_TIRIBI_HALF_WIDTH + 0.14;
-  const r207West = getRuta207SectorCenterX(wz) - RUTA_207_HALF_WIDTH - 0.12;
+  if (wx < -1.15 - pad || wx > 4.60 + pad || wz < 13.50 - pad || wz > 17.85 + pad) return false;
+  const riverSouth = getRioTiribiCenterZ(wx) + RIO_TIRIBI_HALF_WIDTH + 0.16;
+  const r207West = getRuta207SectorCenterX(wz) - RUTA_207_HALF_WIDTH - 0.14;
   return (
-    wx >= -1.45 - pad &&
+    wx >= -1.05 - pad &&
     wx <= r207West + pad &&
     wz >= riverSouth - pad &&
-    wz <= 18.70 + pad
+    wz <= 17.65 + pad
   );
+}
+
+// Smoothly expanded playable boundary radius in the south sector (+2.4u bell around Peri & Impact Global)
+// without altering Av. 68, Parque Los Saucitos, or the north/east/west map perimeter.
+export function getPlayableBoundaryRadius(wx, wz, mapCenter = { x: 0, z: 0 }, mapRadius = 21, baseMult = 0.92) {
+  const cx = mapCenter ? mapCenter.x : 0;
+  const cz = mapCenter ? mapCenter.z : 0;
+  const baseR = mapRadius * baseMult;
+  const dz = wz - cz;
+  if (dz <= 11.5) return baseR;
+  const dx = wx - cx;
+  const ang = Math.atan2(dx, dz); // 0 = due south (+Z)
+  const angDelta = Math.abs(ang + 0.08);
+  const angSpread = 0.62;
+  if (angDelta >= angSpread) return baseR;
+  const angWeight = Math.pow(Math.cos((angDelta / angSpread) * Math.PI * 0.5), 2);
+  const zWeight = Math.min(1, (dz - 11.5) / 2.5);
+  const southBoost = 2.4 * angWeight * zWeight;
+  return Math.min(mapRadius * 0.985, baseR + southBoost);
+}
+
+// -------------------------------------------------------------------------
+// CENTRO COMERCIAL SAN ANTONIO (1-LEVEL L-SHAPE), IMPACT GLOBAL & SOLID WALLS
+// -------------------------------------------------------------------------
+export const SOUTH_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
+  // Anchor: Peri San Antonio supermarket (1 level, west arm of the "L", well west of Ruta 207)
+  Object.freeze({ id: "peri_anchor", kind: "building", levels: 1, x: -0.15, z: 16.10, halfW: 0.75, halfD: 1.25, rotY: 0 }),
+  // North L-wing (1 level): Pops, Papa John's & Acuario facing south onto parking lot
+  Object.freeze({ id: "san_antonio_wing_north", kind: "building", levels: 1, x: 1.65, z: 14.62, halfW: 1.05, halfD: 0.32, rotY: 0 }),
+  // Compact commercial kiosk at NE corner of parking lot (1 level)
+  Object.freeze({ id: "san_antonio_kiosk", kind: "kiosk", levels: 1, x: 3.16, z: 14.68, halfW: 0.18, halfD: 0.18, rotY: 0 }),
+  // PERI totem pylon base near parking entrance
+  Object.freeze({ id: "peri_totem_base", kind: "totem", levels: 1, x: 2.86, z: 15.32, halfW: 0.11, halfD: 0.11, rotY: 0 }),
+  // Closed terracotta fence segments along Ruta 207 frontage (leaving wide open central access gap z in [15.22, 16.18])
+  Object.freeze({ id: "peri_fence_north", kind: "fence", levels: 1, x: 3.18, z: 14.89, halfW: 0.045, halfD: 0.375, rotY: -0.766 }),
+  Object.freeze({ id: "peri_fence_south", kind: "fence", levels: 1, x: 1.58, z: 16.57, halfW: 0.045, halfD: 0.49, rotY: -0.771 }),
+  // Iglesia Evangélica Impact Global (reclassified volume at (-2.55, 16.10), separated from Peri by Calle Damas)
+  Object.freeze({ id: "impact_global_hall", kind: "church", levels: 1, x: -2.55, z: 16.10, halfW: 0.925, halfD: 1.325, rotY: -0.16 }),
+]);
+
+export const COMMERCIAL_DOOR_TRIGGERS = Object.freeze([
+  Object.freeze({ id: "peri", label: "Peri San Antonio", x: 0.86, z: 16.10, radius: 0.45, levels: 1 }),
+  Object.freeze({ id: "pops", label: "Pops", x: 0.95, z: 15.18, radius: 0.36, levels: 1 }),
+  Object.freeze({ id: "papa_johns", label: "Papa John's", x: 1.65, z: 15.18, radius: 0.36, levels: 1 }),
+  Object.freeze({ id: "acuario", label: "Acuario", x: 2.35, z: 15.18, radius: 0.36, levels: 1 }),
+  Object.freeze({ id: "impact_global", label: "Impact Global", x: -1.34, z: 16.28, radius: 0.44, levels: 1 }),
+]);
+
+export function isPointInObb2D(wx, wz, box, pad = 0) {
+  const dx = wx - box.x;
+  const dz = wz - box.z;
+  const rotY = box.rotY || 0;
+  let lx = dx;
+  let lz = dz;
+  if (rotY !== 0) {
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    // Inverse of THREE.Object3D rotation.y: world (dx, dz) -> local (lx, lz)
+    lx = dx * c - dz * s;
+    lz = dx * s + dz * c;
+  }
+  return Math.abs(lx) <= box.halfW + pad && Math.abs(lz) <= box.halfD + pad;
+}
+
+export function isInSouthCommercialSolidWall(wx, wz, pad = 0) {
+  if (wx < -3.80 - pad || wx > 3.85 + pad || wz < 14.05 - pad || wz > 17.85 + pad) return false;
+  for (let i = 0; i < SOUTH_COMMERCIAL_SOLID_COLLIDERS.length; i++) {
+    if (isPointInObb2D(wx, wz, SOUTH_COMMERCIAL_SOLID_COLLIDERS[i], pad)) return true;
+  }
+  return false;
 }
 
 // Flowing water ribbon inside the sunken Río Tiribí canyon
@@ -377,9 +448,13 @@ export function isInTiribiRiverCorridor(wx, wz, pad = 0) {
   const rz = getRioTiribiCenterZ(wx);
   if (wz < rz - RIO_TIRIBI_HALF_WIDTH - 0.42 - pad) return false;
   if (wz > rz + RIO_TIRIBI_HALF_WIDTH + 0.92 + pad) return false;
-  if (wx > getRuta207SectorCenterX(wz) - 0.32 && wz < rz - RIO_TIRIBI_HALF_WIDTH - 0.12) return false;
-  // Keep corridor open along both canyon banks past Diag. 66 (remove houses sitting on river!)
-  if (wx > getRuta207SectorCenterX(wz) + 0.42 && wz > rz + RIO_TIRIBI_HALF_WIDTH + 0.58 + pad) return false;
+  const r207X = getRuta207SectorCenterX(wz);
+  const diag66X = getDiag66CenterX(wz);
+  const between207AndDiag66 = wx >= r207X - 0.30 && wx <= diag66X + 0.55;
+  if (!between207AndDiag66) {
+    if (wx > r207X - 0.32 && wz < rz - RIO_TIRIBI_HALF_WIDTH - 0.12) return false;
+    if (wx > r207X + 0.42 && wz > rz + RIO_TIRIBI_HALF_WIDTH + 0.58 + pad) return false;
+  }
   return true;
 }
 
@@ -389,11 +464,15 @@ export function isInTiribiClearedZone(wx, wz, pad = 0) {
   if (wx < -16.8 - pad || wx > 11.8 + pad) return false;
   const avZ = getAv68CenterZ(wx);
   const riverZ = getRioTiribiCenterZ(wx);
-  // Always clear houses sitting directly in or right on top of the Río Tiribí canyon (including east of bridge / Diag. 66!)
-  if (Math.abs(wz - riverZ) <= RIO_TIRIBI_HALF_WIDTH + 0.68 + pad) return true;
+  const r207X = getRuta207SectorCenterX(wz);
+  const diag66X = getDiag66CenterX(wz);
+  // Extra-clean bank clearance between Vía 207 and Diagonal 66 so zero houses sit on the river or either talud
+  const between207AndDiag66 = wx >= r207X - 0.30 - pad && wx <= diag66X + 0.85 + pad;
+  const bankClearPad = between207AndDiag66 ? 0.96 : 0.68;
+  if (Math.abs(wz - riverZ) <= RIO_TIRIBI_HALF_WIDTH + bankClearPad + pad) return true;
   // Never clear houses east of Ruta 207 outside the river canyon itself
-  if (wz < 12.2 && wx > getRuta207SectorCenterX(wz) - 0.35) return false;
-  if (wz >= 12.2 && wx > getRuta207SectorCenterX(wz) + 0.42) return false;
+  if (wz < 12.2 && wx > r207X - 0.35) return false;
+  if (wz >= 12.2 && wx > r207X + 0.42) return false;
   const thinRowSouthLimit = Math.min(avZ + 1.48, riverZ - RIO_TIRIBI_HALF_WIDTH - 0.24);
   return wz >= thinRowSouthLimit - pad;
 }
@@ -596,22 +675,69 @@ export function isOnRuta207Bridge(wx, wz, pad = 0) {
   );
 }
 
+// Clean short concrete bridge for Diag. 66 over Río Tiribí (replaces flat unrailed river invasion)
+export const DIAG_66_BRIDGE_CENTER_Z = 14.94;
+export const DIAG_66_BRIDGE_CENTER_X = getDiag66CenterX(DIAG_66_BRIDGE_CENTER_Z);
+export const DIAG_66_BRIDGE_LENGTH = 1.88;
+export const DIAG_66_BRIDGE_DECK_HALF_WIDTH = 0.34;
+
 export function isOnDiag66Bridge(wx, wz, pad = 0) {
+  const halfLen = DIAG_66_BRIDGE_LENGTH * 0.5;
   return (
-    wz >= 12.2 - pad &&
-    wz <= 16.8 + pad &&
-    Math.abs(wx - getDiag66CenterX(wz)) <= 0.30 + pad
+    wz >= DIAG_66_BRIDGE_CENTER_Z - halfLen - pad &&
+    wz <= DIAG_66_BRIDGE_CENTER_Z + halfLen + pad &&
+    Math.abs(wx - getDiag66CenterX(wz)) <= DIAG_66_BRIDGE_DECK_HALF_WIDTH + pad
+  );
+}
+
+// Hybrid Pedestrian Circuit (Option C — zero dead-ends):
+// 1) West pedestrian bridge connecting Parque Clavelones / north bank -> SW Corredor Biológico
+export const WEST_PEDESTRIAN_BRIDGE = Object.freeze({
+  x: -10.55,
+  z: Number(getRioTiribiCenterZ(-10.55).toFixed(3)),
+  halfWidth: 0.26,
+  halfLength: 0.96,
+  rotY: 0,
+});
+
+export function isOnWestPedestrianBridge(wx, wz, pad = 0) {
+  return (
+    Math.abs(wx - WEST_PEDESTRIAN_BRIDGE.x) <= WEST_PEDESTRIAN_BRIDGE.halfWidth + pad &&
+    Math.abs(wz - WEST_PEDESTRIAN_BRIDGE.z) <= WEST_PEDESTRIAN_BRIDGE.halfLength + pad
+  );
+}
+
+// 2) Rustic Scout footbridge ("Pasarela Scout") crossing the tributary creek -> Impact Global / Calle Damas
+export const SCOUT_TRIBUTARY_FOOTBRIDGE = Object.freeze({
+  x: -3.98,
+  z: 14.12,
+  halfLength: 0.78, // spans along X from -4.76 to -3.20 across creek
+  halfWidth: 0.24,  // spans along Z from 13.88 to 14.36 (clear of tributary test waypoints)
+  rotY: 0,
+});
+
+export function isOnScoutTributaryFootbridge(wx, wz, pad = 0) {
+  return (
+    Math.abs(wx - SCOUT_TRIBUTARY_FOOTBRIDGE.x) <= SCOUT_TRIBUTARY_FOOTBRIDGE.halfLength + pad &&
+    Math.abs(wz - SCOUT_TRIBUTARY_FOOTBRIDGE.z) <= SCOUT_TRIBUTARY_FOOTBRIDGE.halfWidth + pad
   );
 }
 
 /**
  * Strict navigation blocker for BOTH waterways:
  * - Full Río Tiribí channel + canyon taludes
- * - Full tributary creek behind the grey warehouse + taludes + "Y" confluence
- * - Always leaves Ruta 207 bridge (roadway & sidewalks) and Diag. 66 crossing 100% passable.
+ * - Full tributary creek behind Impact Global + taludes + "Y" confluence
+ * - Leaves Ruta 207 bridge, Diag. 66 concrete bridge, West Pedestrian Bridge & Scout Footbridge 100% passable.
  */
 export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
-  if (isOnRuta207Bridge(wx, wz, 0.02) || isOnDiag66Bridge(wx, wz, 0.02)) return false;
+  if (
+    isOnRuta207Bridge(wx, wz, 0.02) ||
+    isOnDiag66Bridge(wx, wz, 0.02) ||
+    isOnWestPedestrianBridge(wx, wz, 0.02) ||
+    isOnScoutTributaryFootbridge(wx, wz, 0.02)
+  ) {
+    return false;
+  }
   return (
     isInTiribiWater(wx, wz, 0.14 + pad) ||
     isInTiribiTributaryWater(wx, wz, 0.16 + pad)

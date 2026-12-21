@@ -9,13 +9,18 @@ import {
   BOULEVARD_END_Z,
   OKAYAMA_PARK_CENTER,
   getBoulevardCenterX,
+  getPlayableBoundaryRadius,
   isInCentralPark,
   isInCentralParkResidentialRing,
   isInAnyNeighborhoodPark,
   isInChurchLot,
+  isInSouthCommercialSolidWall,
   isInTiribiWaterwayBlocked,
   isOnBoulevard,
+  isOnDiag66Bridge,
   isOnRuta207Bridge,
+  isOnScoutTributaryFootbridge,
+  isOnWestPedestrianBridge,
 } from "./geometry.js";
 
 export function pointInTri2D(px, pz, ax, az, bx, bz, cx, cz) {
@@ -664,12 +669,16 @@ export function createNavigationSystem(options = {}) {
         }
 
         // Strict waterway blocking: Río Tiribí + taludes + tributary creek + Y-confluence
-        // while keeping the Ruta 207 bridge deck 100% open and traversable
-        if (isOnRuta207Bridge(wx, wz, 0)) {
+        // while keeping Ruta 207 bridge, Diag. 66 concrete bridge, West Pedestrian Bridge & Scout Footbridge traversable
+        if (isOnRuta207Bridge(wx, wz, 0) || isOnDiag66Bridge(wx, wz, 0)) {
           obstacleGrid[idx] = 0;
           parkGrid[idx] = 0;
           roadGrid[idx] = 1;
-        } else if (isInTiribiWaterwayBlocked(wx, wz, 0)) {
+        } else if (isOnWestPedestrianBridge(wx, wz, 0) || isOnScoutTributaryFootbridge(wx, wz, 0)) {
+          obstacleGrid[idx] = 0;
+          parkGrid[idx] = 1;
+          roadGrid[idx] = 0;
+        } else if (isInTiribiWaterwayBlocked(wx, wz, 0) || isInSouthCommercialSolidWall(wx, wz, 0)) {
           obstacleGrid[idx] = 1;
           roadGrid[idx] = 0;
           parkGrid[idx] = 0;
@@ -698,12 +707,15 @@ export function createNavigationSystem(options = {}) {
   }
 
   function isCellWalkable(wx, wz) {
+    if (isInSouthCommercialSolidWall(wx, wz, 0)) return false;
+    if (isInTiribiWaterwayBlocked(wx, wz, 0)) return false;
     if (!navGridReady) return true;
     const distFromCenter = Math.hypot(wx - mapCenter.x, wz - mapCenter.z);
-    if (distFromCenter > resolveMapRadius() * 0.92) return false;
-    if (isInTiribiWaterwayBlocked(wx, wz, 0)) return false;
+    const maxPlayableR = getPlayableBoundaryRadius(wx, wz, mapCenter, resolveMapRadius(), 0.92);
+    if (distFromCenter > maxPlayableR) return false;
     const { gx, gz } = worldToNavGrid(wx, wz);
     if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
+    if (isOnWestPedestrianBridge(wx, wz, 0) || isOnScoutTributaryFootbridge(wx, wz, 0)) return true;
     return obstacleGrid[gz * NAV_RES + gx] === 0;
   }
 
@@ -801,8 +813,7 @@ export function createNavigationSystem(options = {}) {
     if (!routingCacheDirty || !navGridReady || !(mapSize.x > 0) || !(mapSize.z > 0)) return;
     const minX = mapCenter.x - mapSize.x * 0.5;
     const minZ = mapCenter.z - mapSize.z * 0.5;
-    const maxR = resolveMapRadius() * 0.92;
-    const maxR2 = maxR * maxR;
+    const resolvedRadius = resolveMapRadius();
 
     for (let gz = 0; gz < ASTAR_RES; gz++) {
       const wz = minZ + (gz / (ASTAR_RES - 1)) * mapSize.z;
@@ -813,6 +824,7 @@ export function createNavigationSystem(options = {}) {
         const wx = minX + (gx / (ASTAR_RES - 1)) * mapSize.x;
         const dxC = wx - mapCenter.x;
         const dzC = wz - mapCenter.z;
+        const localMaxR = getPlayableBoundaryRadius(wx, wz, mapCenter, resolvedRadius, 0.92);
         const ox = gx * 2;
         const ox1 = Math.min(NAV_RES - 1, ox + 1);
 
@@ -826,14 +838,20 @@ export function createNavigationSystem(options = {}) {
           gx === ASTAR_RES - 1 ||
           gz === 0 ||
           gz === ASTAR_RES - 1 ||
-          dxC * dxC + dzC * dzC > maxR2;
+          dxC * dxC + dzC * dzC > localMaxR * localMaxR;
 
-        const hasObstacle =
-          isInTiribiWaterwayBlocked(wx, wz, 0.05) ||
-          obstacleGrid[i00] === 1 ||
-          obstacleGrid[i10] === 1 ||
-          obstacleGrid[i01] === 1 ||
-          obstacleGrid[i11] === 1;
+        const onPedBridge =
+          isOnWestPedestrianBridge(wx, wz, 0.04) ||
+          isOnScoutTributaryFootbridge(wx, wz, 0.04);
+
+        const hasObstacle = onPedBridge
+          ? false
+          : isInTiribiWaterwayBlocked(wx, wz, 0.05) ||
+            isInSouthCommercialSolidWall(wx, wz, 0.02) ||
+            obstacleGrid[i00] === 1 ||
+            obstacleGrid[i10] === 1 ||
+            obstacleGrid[i01] === 1 ||
+            obstacleGrid[i11] === 1;
 
         blocked128[idx] = outOfBounds || hasObstacle ? 1 : 0;
 

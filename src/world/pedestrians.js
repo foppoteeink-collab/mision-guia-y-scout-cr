@@ -18,8 +18,10 @@ import {
   getAv58NeCenterZ,
   getAv62CenterZ,
   getCalle49CenterX,
+  getPlayableBoundaryRadius,
   isInDiag66MedianIsland,
   isInRuta207WestMaleza,
+  isInSouthCommercialSolidWall,
   isInTiribiWater,
   isInTiribiWaterwayBlocked,
   isInAnyNeighborhoodPark,
@@ -118,9 +120,10 @@ function isRoadClearInGrid(wx, wz, clearance, ctx) {
  */
 export function isSafePedestrianPoint(wx, wz, ctx = {}, opts = {}) {
   if (!Number.isFinite(wx) || !Number.isFinite(wz)) return false;
-  const maxRadius = opts.maxRadius ?? (ctx.navData && ctx.navData.mapRadius ? ctx.navData.mapRadius * 0.90 : 19.0);
   const cx = ctx.navData && ctx.navData.mapCenter ? ctx.navData.mapCenter.x : 0;
   const cz = ctx.navData && ctx.navData.mapCenter ? ctx.navData.mapCenter.z : 0;
+  const baseMapR = ctx.navData && ctx.navData.mapRadius ? ctx.navData.mapRadius : 21;
+  const maxRadius = opts.maxRadius ?? getPlayableBoundaryRadius(wx, wz, { x: cx, z: cz }, baseMapR, 0.90);
   if (Math.hypot(wx - cx, wz - cz) > maxRadius) return false;
 
   if (isInTiribiWater(wx, wz, opts.waterPad ?? 0.08)) return false;
@@ -128,6 +131,7 @@ export function isSafePedestrianPoint(wx, wz, ctx = {}, opts = {}) {
   if (isInSidewalkFreeRuta207Stretch(wx, wz, opts.malezaPad ?? 0.14)) return false;
 
   const obsClearance = opts.obsClearance ?? 0.045;
+  if (isInSouthCommercialSolidWall(wx, wz, obsClearance)) return false;
   if (!isObstacleClear(wx, wz, obsClearance, ctx)) return false;
 
   const inPark =

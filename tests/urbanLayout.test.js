@@ -13,8 +13,13 @@ import {
 } from "../src/world/navigation.js";
 import { AVATAR_SCALE, MINI_PLANCHE, NORTH_PLAYGROUND } from "../src/config/constants.js";
 import {
+  COMMERCIAL_DOOR_TRIGGERS,
+  DIAG_66_BRIDGE_CENTER_X,
+  DIAG_66_BRIDGE_CENTER_Z,
   getAv68CenterZ,
   getBoulevardCenterX,
+  getDiag66CenterX,
+  getPlayableBoundaryRadius,
   getRioTiribiCenterZ,
   getRioTiribiMeanderOffset,
   getRuta207SectorCenterX,
@@ -27,14 +32,24 @@ import {
   isInSaucesPark,
   isInAnyNeighborhoodPark,
   isInChurchLot,
+  isInSouthCommercialSolidWall,
+  isInTiribiClearedZone,
   isInTiribiTributaryWater,
   isInTiribiWaterwayBlocked,
+  isOnDiag66Bridge,
   isOnRuta207Bridge,
+  isOnScoutTributaryFootbridge,
+  isOnWestPedestrianBridge,
+  RIO_TIRIBI_HALF_WIDTH,
   RUTA_207_BRIDGE_CENTER_X,
   RUTA_207_BRIDGE_CENTER_Z,
+  RUTA_207_HALF_WIDTH,
   SAUCITOS_PARK_CENTER,
+  SCOUT_TRIBUTARY_FOOTBRIDGE,
+  SOUTH_COMMERCIAL_SOLID_COLLIDERS,
   TIRIBI_TRIBUTARY_CONFLUENCE,
   TIRIBI_TRIBUTARY_POLYLINE,
+  WEST_PEDESTRIAN_BRIDGE,
 } from "../src/world/geometry.js";
 import { createTiribiRiverSector, SAUCITOS_YELLOW_RAIL_HEIGHT } from "../src/world/tiribiRiverSector.js";
 import { isSafePedestrianPoint } from "../src/world/pedestrians.js";
@@ -1179,5 +1194,174 @@ test("Río Tiribí water flow is inverted downstream (East->West), tributary flo
 
   // Artificial circular white rock foam rings must be completely removed
   assert.equal(root.getObjectByName("tiribiRockFoamRings"), undefined, "Artificial white foam rings must be removed");
+});
+
+test("South Phase 2: zero houses over Río Tiribí between Diagonal 66 and Vía 207, clean Diag. 66 concrete bridge, and east Ruta 207 houses strictly south of talud", () => {
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148 });
+  const root = sector.group;
+
+  // Every point along Río Tiribí channel & both taludes between Vía 207 and Diagonal 66 must be cleared of houses
+  for (let wx = 6.0; wx <= 10.2; wx += 0.6) {
+    const rz = getRioTiribiCenterZ(wx);
+    assert.equal(isInTiribiClearedZone(wx, rz), true, `River center at x=${wx.toFixed(1)} must be cleared`);
+    assert.equal(
+      isInTiribiClearedZone(wx, rz - RIO_TIRIBI_HALF_WIDTH - 0.55),
+      true,
+      `North talud between Vía 207 and Diag. 66 at x=${wx.toFixed(1)} must be cleared of houses`
+    );
+    assert.equal(
+      isInTiribiClearedZone(wx, rz + RIO_TIRIBI_HALF_WIDTH + 0.55),
+      true,
+      `South talud between Vía 207 and Diag. 66 at x=${wx.toFixed(1)} must be cleared of houses`
+    );
+  }
+
+  // Diag. 66 crossing must be a clean concrete bridge with parapets (not an unrailed flat invasion)
+  const diagBridge = root.getObjectByName("diag66Bridge");
+  assert.ok(diagBridge, "diag66Bridge concrete bridge group must exist");
+  assert.equal(isOnDiag66Bridge(DIAG_66_BRIDGE_CENTER_X, DIAG_66_BRIDGE_CENTER_Z), true);
+  assert.ok(
+    Math.abs(DIAG_66_BRIDGE_CENTER_X - getDiag66CenterX(DIAG_66_BRIDGE_CENTER_Z)) < 0.05,
+    "Diag. 66 bridge must align with Diag. 66 centerline"
+  );
+
+  // Houses on the east side of Ruta 207 must sit strictly east of Ruta 207 AND south of the clean Tiribí talud
+  const east207 = root.getObjectByName("ruta207EastSouthHouses");
+  assert.ok(east207 && east207.children.length >= 4, "East Ruta 207 south houses must exist");
+  for (const house of east207.children) {
+    const { x, z } = house.position;
+    const r207East = getRuta207SectorCenterX(z) + RUTA_207_HALF_WIDTH;
+    const riverSouthTalud = getRioTiribiCenterZ(x) + RIO_TIRIBI_HALF_WIDTH + 0.72;
+    assert.ok(x > r207East + 0.35, `East house (${x.toFixed(2)}, ${z.toFixed(2)}) must sit strictly east of Ruta 207`);
+    assert.ok(z > riverSouthTalud, `East house (${x.toFixed(2)}, ${z.toFixed(2)}) must sit strictly south of Tiribí talud`);
+  }
+});
+
+test("South Phase 2: Centro Comercial San Antonio is strictly 1-level L-shape outside Ruta 207, with Impact Global at (-2.55, 16.10)", () => {
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148 });
+  const root = sector.group;
+
+  const periGroup = root.getObjectByName("periSanAntonio");
+  const periAnchor = root.getObjectByName("periAnchor");
+  const northWing = root.getObjectByName("sanAntonioNorthWing");
+  const kiosk = root.getObjectByName("sanAntonioKiosk");
+  const fence = root.getObjectByName("periTerracottaFence");
+  const totem = root.getObjectByName("periTotem");
+  const busStop = root.getObjectByName("laPeriBusStop");
+  const impactGlobal = root.getObjectByName("impactGlobalChurch");
+
+  assert.ok(periGroup && periAnchor && northWing && kiosk && fence && totem && busStop, "All Centro Comercial San Antonio parts must exist");
+  assert.equal(periGroup.userData.levels, 1, "Centro Comercial San Antonio must be 1 level");
+  assert.equal(periAnchor.userData.levels, 1, "Peri anchor must be 1 level");
+  assert.equal(northWing.userData.levels, 1, "North L-wing must be strictly 1 level");
+  assert.equal(kiosk.userData.levels, 1, "NE kiosk must be 1 level");
+
+  assert.ok(impactGlobal, "Impact Global Evangelical Church must exist");
+  assert.ok(
+    Math.hypot(impactGlobal.position.x - -2.55, impactGlobal.position.z - 16.10) < 0.05,
+    "Impact Global must preserve the (-2.55, 16.10) volume"
+  );
+
+  // Every commercial building collider must have levels === 1 and stay strictly west of Ruta 207
+  for (const box of SOUTH_COMMERCIAL_SOLID_COLLIDERS) {
+    assert.equal(box.levels, 1, `Collider ${box.id} must have levels === 1`);
+    const cR = Math.cos(box.rotY || 0);
+    const sR = Math.sin(box.rotY || 0);
+    const localCorners = [
+      [-box.halfW, -box.halfD],
+      [box.halfW, -box.halfD],
+      [-box.halfW, box.halfD],
+      [box.halfW, box.halfD],
+    ];
+    for (const [lx, lz] of localCorners) {
+      const cx = box.x + lx * cR + lz * sR;
+      const cz = box.z - lx * sR + lz * cR;
+      const r207West = getRuta207SectorCenterX(cz) - RUTA_207_HALF_WIDTH;
+      assert.ok(
+        cx < r207West - 0.02,
+        `Collider ${box.id} corner (${cx.toFixed(2)}, ${cz.toFixed(2)}) must stay strictly west of Ruta 207 (west edge ${r207West.toFixed(2)})`
+      );
+    }
+  }
+});
+
+test("South Phase 2: solid walls block movement, COMMERCIAL_DOOR_TRIGGERS & pedestrian bridges are walkable, waterways stay blocked, and south arc expands without touching Av. 68", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.12, 0, 0.1, 1.12, 0, 0, 1.12, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148, nav });
+  assert.ok(sector.group.getObjectByName("westPedestrianBridge"), "West pedestrian bridge must exist");
+  assert.ok(sector.group.getObjectByName("scoutTributaryFootbridge"), "Scout tributary footbridge must exist");
+  assert.ok(sector.group.getObjectByName("swBiologicalCorridor"), "SW biological corridor must exist");
+  assert.ok(sector.group.getObjectByName("calleDamasWalkway"), "Calle Damas walkway must exist");
+
+  // 1) Solid walls (Peri, L-wing, kiosk, totem, closed fence spans, Impact Global) -> isWalkable === false
+  for (const box of SOUTH_COMMERCIAL_SOLID_COLLIDERS) {
+    assert.equal(isInSouthCommercialSolidWall(box.x, box.z), true, `${box.id} center must register as solid wall`);
+    assert.equal(nav.isWalkable(box.x, box.z), false, `Solid collider ${box.id} must NOT be walkable`);
+    assert.equal(
+      isSafePedestrianPoint(box.x, box.z, { navData: nav.getNavData() }),
+      false,
+      `Pedestrians must NOT walk inside solid collider ${box.id}`
+    );
+  }
+
+  // 2) All 5 COMMERCIAL_DOOR_TRIGGERS exist and their thresholds are walkable (isWalkable === true)
+  const triggerIds = COMMERCIAL_DOOR_TRIGGERS.map((t) => t.id).sort();
+  assert.deepEqual(triggerIds, ["acuario", "impact_global", "papa_johns", "peri", "pops"]);
+  for (const trig of COMMERCIAL_DOOR_TRIGGERS) {
+    assert.equal(
+      isInSouthCommercialSolidWall(trig.x, trig.z, 0.04),
+      false,
+      `Door trigger ${trig.id} must sit cleanly outside solid walls`
+    );
+    assert.equal(
+      nav.isWalkable(trig.x, trig.z),
+      true,
+      `Door trigger ${trig.id} at (${trig.x}, ${trig.z}) must be walkable`
+    );
+  }
+
+  // 3) Hybrid pedestrian bridges are walkable ONLY on their decks while adjacent river/creek water stays blocked
+  assert.equal(isOnWestPedestrianBridge(WEST_PEDESTRIAN_BRIDGE.x, WEST_PEDESTRIAN_BRIDGE.z), true);
+  assert.equal(
+    nav.isWalkable(WEST_PEDESTRIAN_BRIDGE.x, WEST_PEDESTRIAN_BRIDGE.z),
+    true,
+    "West pedestrian bridge deck must be walkable"
+  );
+  assert.equal(
+    nav.isWalkable(WEST_PEDESTRIAN_BRIDGE.x + 0.95, getRioTiribiCenterZ(WEST_PEDESTRIAN_BRIDGE.x + 0.95)),
+    false,
+    "Río Tiribí water immediately beside west pedestrian bridge must remain blocked"
+  );
+
+  assert.equal(isOnScoutTributaryFootbridge(SCOUT_TRIBUTARY_FOOTBRIDGE.x, SCOUT_TRIBUTARY_FOOTBRIDGE.z), true);
+  assert.equal(
+    nav.isWalkable(SCOUT_TRIBUTARY_FOOTBRIDGE.x, SCOUT_TRIBUTARY_FOOTBRIDGE.z),
+    true,
+    "Scout tributary footbridge deck must be walkable"
+  );
+  assert.equal(
+    nav.isWalkable(-4.06, 16.00),
+    false,
+    "Tributary creek water away from Pasarela Scout must remain blocked"
+  );
+
+  // 4) South boundary arc gives real walkable margin south of Peri/Impact Global without shifting Av. 68 or Saucitos
+  const southMarginR = getPlayableBoundaryRadius(-1.5, 19.8, mapCenter, 21, 0.92);
+  assert.ok(southMarginR > 21 * 0.92 + 1.0, `South playable arc must expand beyond default 19.32 (got ${southMarginR.toFixed(2)})`);
+  assert.equal(nav.isWalkable(-1.5, 19.6), true, "Expanded south margin behind Impact Global/Peri must be walkable");
+  const av68BoundaryR = getPlayableBoundaryRadius(-1.03, getAv68CenterZ(-1.03), mapCenter, 21, 0.92);
+  assert.equal(av68BoundaryR, 21 * 0.92, "Av. 68 boundary radius must remain completely untouched");
 });
 

@@ -1119,10 +1119,10 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   }
 
   bool evalIsInPeriSanAntonio(vec2 p) {
-    if (p.x < -1.55 || p.x > 5.20 || p.y < 13.40 || p.y > 18.85) return false;
-    float riverSouth = evalRioTiribiZ(p.x) + 0.70;
-    float r207West = evalRuta207X(p.y) - 0.495;
-    return p.x >= -1.45 && p.x <= r207West && p.y >= riverSouth && p.y <= 18.70;
+    if (p.x < -1.15 || p.x > 4.60 || p.y < 13.50 || p.y > 17.85) return false;
+    float riverSouth = evalRioTiribiZ(p.x) + 0.72;
+    float r207West = evalRuta207X(p.y) - 0.515;
+    return p.x >= -1.05 && p.x <= r207West && p.y >= riverSouth && p.y <= 17.65;
   }
 
   float evalDistToSeg2D(vec2 p, vec2 a, vec2 b) {
@@ -1260,7 +1260,7 @@ function createFlatDiscMaterial({
 
         bool onBridgeBase =
           (vTerrainWorldPos.x >= 4.2 && vTerrainWorldPos.z >= 10.6 && vTerrainWorldPos.z <= 16.0 && abs(vTerrainWorldPos.x - evalRuta207X(vTerrainWorldPos.z)) <= 0.43) ||
-          (vTerrainWorldPos.x >= 8.8 && vTerrainWorldPos.z >= 12.2 && vTerrainWorldPos.z <= 16.8 && abs(vTerrainWorldPos.x - evalDiag66X(vTerrainWorldPos.z)) <= 0.30);
+          (vTerrainWorldPos.x >= 8.8 && vTerrainWorldPos.z >= 14.0 && vTerrainWorldPos.z <= 15.88 && abs(vTerrainWorldPos.x - evalDiag66X(vTerrainWorldPos.z)) <= 0.34);
         if ((evalIsInTiribiWater(vTerrainWorldPos.xz) || evalIsInTiribiTributaryWater(vTerrainWorldPos.xz)) && !onBridgeBase) {
           discard;
         }
@@ -1357,7 +1357,7 @@ function createFlatDiscMaterial({
         bool inPeriLot = evalIsInPeriSanAntonio(vTerrainWorldPos.xz);
         bool onRuta207BridgeDeck =
           (vTerrainWorldPos.x >= 4.2 && vTerrainWorldPos.z >= 10.6 && vTerrainWorldPos.z <= 16.0 && abs(vTerrainWorldPos.x - evalRuta207X(vTerrainWorldPos.z)) <= 0.41) ||
-          (vTerrainWorldPos.x >= 8.8 && vTerrainWorldPos.z >= 12.2 && vTerrainWorldPos.z <= 16.8 && abs(vTerrainWorldPos.x - evalDiag66X(vTerrainWorldPos.z)) <= 0.28);
+          (vTerrainWorldPos.x >= 8.8 && vTerrainWorldPos.z >= 14.0 && vTerrainWorldPos.z <= 15.88 && abs(vTerrainWorldPos.x - evalDiag66X(vTerrainWorldPos.z)) <= 0.34);
         float outerParkBlend = (!inCentral && !inChurchPark && !inOkayama && !inClavelones && !inSaucitos && !inArpoza && !inBosqueTres && !inAv66bPocket && !inWestPockets && !inChurchLot && !inDiag66Island && !inRuta207WestBank && !inRotondaIsland && !inTiribiBank && !inPeriLot && !evalInResidentialRing(vTerrainWorldPos.xz))
           ? smoothstep(0.47, 0.55, tMask.g) * ${outerParkCurbGate} * smoothstep(0.84, 0.96, blvdDx)
           : 0.0;
@@ -1526,7 +1526,7 @@ function createFlatTerrainStack({
 
   // 1) Continuous lower flat asphalt road base disc at avgRoadY
   const flatBaseMesh = new THREE.Mesh(
-    new THREE.CircleGeometry(mapRadius * 0.975, 128).rotateX(-Math.PI * 0.5),
+    new THREE.CircleGeometry(mapRadius * 0.988, 128).rotateX(-Math.PI * 0.5),
     createFlatDiscMaterial({
       layerRole: "base",
       urbanMaskTex,
@@ -1893,7 +1893,10 @@ export function applyTerrainSemanticColoring(
         isInWestPocketParks(cx, cz, 0.08) ||
         isInBulevarEndLandmark(cx, cz, 0.10) ||
         isInPeriSanAntonio(cx, cz, 0.12) ||
-        isInTiribiClearedZone(cx, cz, 0.14) ||
+        isInTiribiClearedZone(cx, cz, 0.16) ||
+        isInTiribiClearedZone(worldV0.x, worldV0.z, 0.12) ||
+        isInTiribiClearedZone(worldV1.x, worldV1.z, 0.12) ||
+        isInTiribiClearedZone(worldV2.x, worldV2.z, 0.12) ||
         isInTiribiTributaryCorridor(cx, cz, 0.14) ||
         isInTiribiWater(cx, cz, 0.28) ||
         isInTiribiTributaryWater(cx, cz, 0.22) ||

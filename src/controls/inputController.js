@@ -4,7 +4,11 @@ import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup
 import { createStrategyCameraController } from "../world/cameraController.js";
 import { applyTimeOfDay, neighborhoodWalkers } from "../world/livingWorld.js";
 import { BOT_COLLISION_RADIUS, resolvePlayerBotCollision } from "../world/pedestrians.js";
-import { isInTiribiWaterwayBlocked } from "../world/geometry.js";
+import {
+  getPlayableBoundaryRadius,
+  isInSouthCommercialSolidWall,
+  isInTiribiWaterwayBlocked,
+} from "../world/geometry.js";
 import { resolvePlayerVehicleCollision } from "../world/trafficPlan.js";
 import { createPathGuide } from "./pathGuide.js";
 import {
@@ -153,9 +157,9 @@ export function walkPlayerTo(
     targetZ = snapped.z;
     const isInWaterway = isInTiribiWaterwayBlocked(x, z, 0.10);
     const inPark = Boolean(isInAnyPark && isInAnyPark(x, z));
-    let isSolidBuilding = false;
+    let isSolidBuilding = isInSouthCommercialSolidWall(x, z, 0.04);
     const navData = nav && typeof nav.getNavData === "function" ? nav.getNavData() : null;
-    if (navData?.obstacleGrid && !isInWaterway && !inPark) {
+    if (!isSolidBuilding && navData?.obstacleGrid && !isInWaterway && !inPark) {
       const cell = worldToNavGrid(x, z);
       if (cell && cell.gx >= 1 && cell.gx < NAV_RES - 1 && cell.gz >= 1 && cell.gz < NAV_RES - 1) {
         isSolidBuilding = navData.obstacleGrid[cell.gz * NAV_RES + cell.gx] === 1;
@@ -914,20 +918,24 @@ export function tryMovePlayer(dx, dz) {
     return Math.hypot(playerPos.x - prevX, playerPos.z - prevZ) > 1e-5;
   };
 
+  const canStepTo = (x, z, clearance = undefined) =>
+    !isInSouthCommercialSolidWall(x, z, clearance === 0 ? 0.01 : 0.03) &&
+    (clearance === undefined ? isWalkable(x, z) : isWalkable(x, z, clearance));
+
   const nextX = playerPos.x + dx;
   const nextZ = playerPos.z + dz;
-  if (isWalkable(nextX, nextZ)) {
+  if (canStepTo(nextX, nextZ)) {
     playerPos.x = nextX;
     playerPos.z = nextZ;
     return commitMove();
   }
 
   // Axis-decomposed wall-sliding: try moving strictly along dx first, then strictly along dz
-  if (Math.abs(dx) > 1e-6 && isWalkable(nextX, playerPos.z)) {
+  if (Math.abs(dx) > 1e-6 && canStepTo(nextX, playerPos.z)) {
     playerPos.x = nextX;
     return commitMove();
   }
-  if (Math.abs(dz) > 1e-6 && isWalkable(playerPos.x, nextZ)) {
+  if (Math.abs(dz) > 1e-6 && canStepTo(playerPos.x, nextZ)) {
     playerPos.z = nextZ;
     return commitMove();
   }
@@ -940,7 +948,7 @@ export function tryMovePlayer(dx, dz) {
     const scale = Math.max(0.35, Math.cos(off));
     const sx = Math.cos(baseAng + off) * stepLen * scale;
     const sz = Math.sin(baseAng + off) * stepLen * scale;
-    if (isWalkable(playerPos.x + sx, playerPos.z + sz)) {
+    if (canStepTo(playerPos.x + sx, playerPos.z + sz)) {
       playerPos.x += sx;
       playerPos.z += sz;
       return commitMove();
@@ -948,11 +956,11 @@ export function tryMovePlayer(dx, dz) {
   }
 
   // Fallback axis slide with zero clearance for tight curb corners
-  if (Math.abs(dx) > 1e-5 && isWalkable(nextX, playerPos.z, 0)) {
+  if (Math.abs(dx) > 1e-5 && canStepTo(nextX, playerPos.z, 0)) {
     playerPos.x = nextX;
     return commitMove();
   }
-  if (Math.abs(dz) > 1e-5 && isWalkable(playerPos.x, nextZ, 0)) {
+  if (Math.abs(dz) > 1e-5 && canStepTo(playerPos.x, nextZ, 0)) {
     playerPos.z = nextZ;
     return commitMove();
   }
@@ -960,7 +968,8 @@ export function tryMovePlayer(dx, dz) {
   // Friendly diegetic toast when trying to cross the outer patrol perimeter
   const nextDist = Math.hypot(nextX - mapCenter.x, nextZ - mapCenter.z);
   const currDist = Math.hypot(playerPos.x - mapCenter.x, playerPos.z - mapCenter.z);
-  if (nextDist > rt.mapRadius * 0.915 && nextDist > currDist) {
+  const boundaryLimit = getPlayableBoundaryRadius(nextX, nextZ, mapCenter, rt.mapRadius, 0.915);
+  if (nextDist > boundaryLimit && nextDist > currDist) {
     const now = performance.now();
     if (now - rt.lastBoundaryToastTime > 4500) {
       rt.lastBoundaryToastTime = now;
