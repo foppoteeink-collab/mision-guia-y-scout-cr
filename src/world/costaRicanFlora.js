@@ -18,6 +18,7 @@ import {
   isInNorthernPlayground,
   isInPeriSanAntonio,
   isInScoutRiverAccessTrail,
+  isInTiribiTributaryWater,
   isInTiribiWater,
   isInWestPocketParks,
   isPointOnArpozaWalkway,
@@ -944,6 +945,7 @@ export function buildCostaRicanArboretum({
     if (isInChurchMiniPark(spot.x, spot.z, 0.14)) continue;
     if (
       isInTiribiWater(spot.x, spot.z, 0.25) ||
+      isInTiribiTributaryWater(spot.x, spot.z, 0.22) ||
       isInScoutRiverAccessTrail(spot.x, spot.z, 0.15) ||
       isInBulevarEndLandmark(spot.x, spot.z, 0.08) ||
       isInPeriSanAntonio(spot.x, spot.z, 0.12)
@@ -1004,6 +1006,7 @@ export function buildCostaRicanArboretum({
       if (isInChurchMiniPark(jx, jz, 0.14)) continue;
       if (
         isInTiribiWater(jx, jz, 0.25) ||
+        isInTiribiTributaryWater(jx, jz, 0.22) ||
         isInScoutRiverAccessTrail(jx, jz, 0.15) ||
         isInBulevarEndLandmark(jx, jz, 0.08) ||
         isInPeriSanAntonio(jx, jz, 0.12)
@@ -1048,6 +1051,7 @@ export function buildCostaRicanArboretum({
       if (isInAnyPark(jx, jz) || isNearRoad(jx, jz, 0.34)) continue;
       if (
         isInTiribiWater(jx, jz, 0.25) ||
+        isInTiribiTributaryWater(jx, jz, 0.22) ||
         isInScoutRiverAccessTrail(jx, jz, 0.15) ||
         isInBulevarEndLandmark(jx, jz, 0.08) ||
         isInPeriSanAntonio(jx, jz, 0.12)
@@ -1389,7 +1393,7 @@ export function buildParkGrassTufts({
       }
 
       if (isInChurchLot(jx, jz, 0.20)) continue;
-      if (isInTiribiWater(jx, jz, 0.42)) continue;
+      if (isInTiribiWater(jx, jz, 0.42) || isInTiribiTributaryWater(jx, jz, 0.30)) continue;
       if (isInScoutRiverAccessTrail(jx, jz, 0.14)) continue;
       if (isInPeriSanAntonio(jx, jz, 0.14)) continue;
       const gy = getWalkableGroundY(jx, jz);

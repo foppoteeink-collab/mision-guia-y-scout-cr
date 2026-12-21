@@ -9,12 +9,20 @@ import {
   BOULEVARD_END_ENTRANCE_HALF_WIDTH,
   RIO_TIRIBI_HALF_WIDTH,
   RIO_TIRIBI_POLYLINE,
+  RUTA_207_BRIDGE_CENTER_X,
+  RUTA_207_BRIDGE_CENTER_Z,
+  RUTA_207_BRIDGE_LENGTH,
   RUTA_207_HALF_WIDTH,
   SAUCITOS_PARK_CENTER,
+  TIRIBI_TRIBUTARY_CONFLUENCE,
+  TIRIBI_TRIBUTARY_HALF_WIDTH,
+  TIRIBI_TRIBUTARY_POLYLINE,
   createSeededRng,
   getAv68CenterZ,
   getRioTiribiCenterZ,
   getRuta207SectorCenterX,
+  isInTiribiTributaryWater,
+  isOnRuta207Bridge,
 } from "./geometry.js";
 import {
   buildNativeTreeParts,
@@ -499,17 +507,28 @@ function buildChainLinkFenceSpan(group, x0, z0, x1, z1, baseY, height = 0.24, po
   }
 }
 
-function buildLowTimberOverlookRail(group, ptsXZ, baseY, timberMat) {
-  const curvePts = ptsXZ.map(([x, z]) => new THREE.Vector3(x, baseY + 0.145, z));
-  const curve = new THREE.CatmullRomCurve3(curvePts);
-  const topTube = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.018, 6, false), timberMat);
-  topTube.castShadow = true;
-  group.add(topTube);
+function buildYellowTubularPedestrianRail(group, ptsXZ, baseY, yellowMat) {
+  const topCurvePts = ptsXZ.map(([x, z]) => new THREE.Vector3(x, baseY + 0.165, z));
+  const midCurvePts = ptsXZ.map(([x, z]) => new THREE.Vector3(x, baseY + 0.092, z));
+  const topCurve = new THREE.CatmullRomCurve3(topCurvePts, false, "catmullrom", 0.25);
+  const midCurve = new THREE.CatmullRomCurve3(midCurvePts, false, "catmullrom", 0.25);
 
-  for (let i = 0; i <= 5; i++) {
-    const p = curve.getPoint(i / 5);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.020, 0.16, 6), timberMat);
-    post.position.set(p.x, baseY + 0.08, p.z);
+  const railSegs = Math.max(16, ptsXZ.length * 6);
+  const topRail = new THREE.Mesh(new THREE.TubeGeometry(topCurve, railSegs, 0.011, 6, false), yellowMat);
+  topRail.castShadow = true;
+  group.add(topRail);
+
+  const midRail = new THREE.Mesh(new THREE.TubeGeometry(midCurve, railSegs, 0.008, 6, false), yellowMat);
+  midRail.castShadow = true;
+  group.add(midRail);
+
+  const totalLen = topCurve.getLength();
+  const postCount = Math.max(5, Math.round(totalLen / 0.24) + 1);
+  const postGeo = new THREE.CylinderGeometry(0.011, 0.012, 0.175, 6);
+  for (let i = 0; i < postCount; i++) {
+    const p = topCurve.getPoint(i / (postCount - 1));
+    const post = new THREE.Mesh(postGeo, yellowMat);
+    post.position.set(p.x, baseY + 0.0875, p.z);
     post.castShadow = true;
     group.add(post);
   }
@@ -652,39 +671,52 @@ export function createTiribiRiverSector({
 
   // ------------------------------------------------------------------
   // 1) DEEP SCULPTED 3D RÍO TIRIBÍ CANYON GORGE & REFLECTIVE WATER
+  //    + TRIBUTARY CREEK ("QUEBRADA AFLUENTE") & "Y" CONFLUENCE BEHIND WAREHOUSE
   // ------------------------------------------------------------------
   const waterPts = RIO_TIRIBI_POLYLINE.map(([x, z]) => new THREE.Vector3(x, waterY, z));
   const riverCurve = new THREE.CatmullRomCurve3(waterPts);
-  const segsU = 112;
+  const segsU = 128;
   const up = new THREE.Vector3(0, 1, 0);
 
   // 1a) Sculpted earthen/rocky/mossy canyon trough plunging smoothly from sidewalkY down to bedY!
   // Cross-section profile [offsetFromCenter, heightY, r, g, b]
   const profile = [
-    [-0.78, sidewalkY - 0.020, 0.16, 0.32, 0.12], // Tucked under north green rim
-    [-0.56, sidewalkY - 0.025, 0.20, 0.28, 0.13], // Steep north upper ledge
-    [-0.44, waterY + 0.08,     0.24, 0.20, 0.13], // North canyon earthen/rock cliff wall
-    [-0.28, bedY + 0.02,       0.12, 0.16, 0.12], // Wet dark shore shelf
-    [ 0.00, bedY,              0.08, 0.14, 0.12], // Deep riverbed center
-    [ 0.28, bedY + 0.02,       0.12, 0.16, 0.12], // South wet dark shore shelf
-    [ 0.44, waterY + 0.08,     0.24, 0.20, 0.13], // South canyon earthen/rock cliff wall
-    [ 0.56, sidewalkY - 0.025, 0.20, 0.28, 0.13], // Steep south upper ledge
-    [ 0.78, sidewalkY - 0.020, 0.16, 0.32, 0.12], // Tucked under south green rim
+    [-0.86, sidewalkY - 0.018, 0.15, 0.31, 0.12], // Tucked under north green rim
+    [-0.60, sidewalkY - 0.024, 0.19, 0.27, 0.13], // North upper vegetated ledge
+    [-0.46, waterY + 0.16,     0.25, 0.21, 0.14], // North upper earthen/rocky talud
+    [-0.36, waterY + 0.02,     0.21, 0.19, 0.14], // North wet rocky bank shelf
+    [-0.22, bedY + 0.02,       0.12, 0.15, 0.11], // North riverbed cobble shelf
+    [ 0.00, bedY,              0.09, 0.13, 0.10], // Deep riverbed center
+    [ 0.22, bedY + 0.02,       0.12, 0.15, 0.11], // South riverbed cobble shelf
+    [ 0.36, waterY + 0.02,     0.21, 0.19, 0.14], // South wet rocky bank shelf
+    [ 0.46, waterY + 0.16,     0.25, 0.21, 0.14], // South upper earthen/rocky talud
+    [ 0.60, sidewalkY - 0.024, 0.19, 0.27, 0.13], // South upper vegetated ledge
+    [ 0.86, sidewalkY - 0.018, 0.15, 0.31, 0.12], // Tucked under south green rim
   ];
   const profN = profile.length;
   const cPos = new Float32Array((segsU + 1) * profN * 3);
   const cCol = new Float32Array((segsU + 1) * profN * 3);
   const cIdx = [];
+  const confluenceX = TIRIBI_TRIBUTARY_CONFLUENCE.x;
 
   for (let ui = 0; ui <= segsU; ui++) {
     const u = ui / segsU;
     const p = riverCurve.getPoint(u);
     const tangent = riverCurve.getTangent(u).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const mottle = Math.sin(u * 42.0) * 0.03;
+    const mottle = Math.sin(u * 46.0) * 0.032 + Math.cos(u * 19.0) * 0.018;
+
+    // Smoothly carve open the south canyon wall right at the tributary "Y" confluence
+    // so there is ZERO earthen wall blocking the mouth of the tributary creek!
+    const distConfX = Math.abs(p.x - confluenceX);
+    const confOpen = distConfX < 0.62 ? Math.pow(Math.cos((distConfX / 0.62) * Math.PI * 0.5), 1.6) : 0;
 
     for (let pi = 0; pi < profN; pi++) {
-      const [off, py, r, g, b] = profile[pi];
+      const [off, basePy, r, g, b] = profile[pi];
+      let py = basePy;
+      if (off > 0.20 && confOpen > 0) {
+        py = THREE.MathUtils.lerp(basePy, bedY + 0.01, confOpen);
+      }
       const idx = ui * profN + pi;
       cPos[idx * 3] = p.x + normal.x * off;
       cPos[idx * 3 + 1] = py;
@@ -715,10 +747,11 @@ export function createTiribiRiverSector({
     side: THREE.DoubleSide,
   });
   const canyonMesh = new THREE.Mesh(canyonGeo, canyonMat);
+  canyonMesh.name = "rioTiribiCanyon";
   canyonMesh.receiveShadow = true;
   root.add(canyonMesh);
 
-  // 1b) Animated reflective water ribbon resting DEEP inside the canyon gorge!
+  // 1b) Animated reflective water ribbon resting DEEP inside the Río Tiribí canyon gorge!
   const segsV = 6;
   const rPos = new Float32Array((segsU + 1) * (segsV + 1) * 3);
   const rUv = new Float32Array((segsU + 1) * (segsV + 1) * 2);
@@ -729,7 +762,7 @@ export function createTiribiRiverSector({
     const p = riverCurve.getPoint(u);
     const tangent = riverCurve.getTangent(u).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const halfW = RIO_TIRIBI_HALF_WIDTH - 0.02;
+    const halfW = RIO_TIRIBI_HALF_WIDTH - 0.10; // Fits strictly inside the sloped rocky canyon walls
 
     for (let vi = 0; vi <= segsV; vi++) {
       const v = vi / segsV;
@@ -760,13 +793,13 @@ export function createTiribiRiverSector({
   const riverMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(0x0b3a47) },
-      uShallowColor: { value: new THREE.Color(0x1f7284) },
-      uFoamColor: { value: new THREE.Color(0xdcf3fa) },
-      uSkyReflectColor: { value: new THREE.Color(0x8ec5e4) },
+      uDeepColor: { value: new THREE.Color(0x16362e) },
+      uShallowColor: { value: new THREE.Color(0x365b4a) },
+      uFoamColor: { value: new THREE.Color(0xdce9e2) },
+      uSkyReflectColor: { value: new THREE.Color(0x88b4c4) },
       uSunGlintColor: { value: new THREE.Color(0xfff1d0) },
       uSunDir: { value: new THREE.Vector3(24, 30, 16).normalize() },
-      uShimmerStrength: { value: 0.85 },
+      uShimmerStrength: { value: 0.80 },
     },
     vertexShader: TIRIBI_WATER_VERTEX,
     fragmentShader: TIRIBI_WATER_FRAGMENT,
@@ -774,33 +807,206 @@ export function createTiribiRiverSector({
     depthWrite: false,
   });
   const riverMesh = new THREE.Mesh(riverGeo, riverMat);
+  riverMesh.name = "rioTiribiWater";
   riverMesh.renderOrder = 2;
   root.add(riverMesh);
 
-  // Mossy boulders resting deeply inside the canyon gorge along both wet shores
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c645a, roughness: 0.94, metalness: 0.02 });
-  const mossRockMat = new THREE.MeshStandardMaterial({ color: 0x365531, roughness: 0.96, metalness: 0.0 });
+  // 1c) Secondary Tributary Creek ("Quebrada Afluente") canyon & water ribbon behind grey warehouse
+  //     Flowing from SW/S -> west/NW flank of grey warehouse -> clean "Y" confluence with Río Tiribí
+  const tribPts = TIRIBI_TRIBUTARY_POLYLINE.map(([x, z]) => new THREE.Vector3(x, waterY, z));
+  const tribCurve = new THREE.CatmullRomCurve3(tribPts);
+  const tribSegsU = 44;
+  const tribProfile = [
+    [-0.54, sidewalkY - 0.018, 0.15, 0.31, 0.12], // West vegetated canyon rim
+    [-0.38, sidewalkY - 0.024, 0.19, 0.27, 0.13], // West upper ledge
+    [-0.29, waterY + 0.14,     0.25, 0.21, 0.14], // West earthen/rocky talud
+    [-0.22, waterY + 0.015,    0.20, 0.18, 0.13], // West wet rocky shore
+    [ 0.00, bedY + 0.004,      0.09, 0.13, 0.10], // Creek riverbed center
+    [ 0.22, waterY + 0.015,    0.20, 0.18, 0.13], // East wet rocky shore
+    [ 0.29, waterY + 0.14,     0.25, 0.21, 0.14], // East earthen/rocky talud
+    [ 0.38, sidewalkY - 0.024, 0.19, 0.27, 0.13], // East upper ledge
+    [ 0.54, sidewalkY - 0.018, 0.15, 0.31, 0.12], // East vegetated canyon rim
+  ];
+  const tribProfN = tribProfile.length;
+  const tcPos = new Float32Array((tribSegsU + 1) * tribProfN * 3);
+  const tcCol = new Float32Array((tribSegsU + 1) * tribProfN * 3);
+  const tcIdx = [];
+
+  for (let ui = 0; ui <= tribSegsU; ui++) {
+    const u = ui / tribSegsU;
+    const p = tribCurve.getPoint(u);
+    const tangent = tribCurve.getTangent(u).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const mottle = Math.sin(u * 28.0) * 0.028;
+    // Smoothly drop the tributary rim into Río Tiribí's riverbed at the Y-confluence (u > 0.84)
+    // so there are zero floating walls or seams inside the main river channel!
+    const mouthBlend = u > 0.84 ? Math.min(1, (u - 0.84) / 0.14) : 0;
+    const mouthFlare = 1.0 + mouthBlend * 0.22;
+
+    for (let pi = 0; pi < tribProfN; pi++) {
+      const [off, basePy, r, g, b] = tribProfile[pi];
+      const py = THREE.MathUtils.lerp(basePy, bedY + 0.005, mouthBlend);
+      const idx = ui * tribProfN + pi;
+      tcPos[idx * 3] = p.x + normal.x * off * mouthFlare;
+      tcPos[idx * 3 + 1] = py;
+      tcPos[idx * 3 + 2] = p.z + normal.z * off * mouthFlare;
+      tcCol[idx * 3] = Math.max(0, r + mottle * 0.5);
+      tcCol[idx * 3 + 1] = Math.max(0, g + mottle);
+      tcCol[idx * 3 + 2] = Math.max(0, b + mottle * 0.4);
+    }
+  }
+  for (let ui = 0; ui < tribSegsU; ui++) {
+    for (let pi = 0; pi < tribProfN - 1; pi++) {
+      const a = ui * tribProfN + pi;
+      const b = a + 1;
+      const c = (ui + 1) * tribProfN + pi;
+      const d = c + 1;
+      tcIdx.push(a, c, b, b, c, d);
+    }
+  }
+  const tribCanyonGeo = new THREE.BufferGeometry();
+  tribCanyonGeo.setAttribute("position", new THREE.BufferAttribute(tcPos, 3));
+  tribCanyonGeo.setAttribute("color", new THREE.BufferAttribute(tcCol, 3));
+  tribCanyonGeo.setIndex(tcIdx);
+  tribCanyonGeo.computeVertexNormals();
+  const tribCanyonMesh = new THREE.Mesh(tribCanyonGeo, canyonMat);
+  tribCanyonMesh.name = "tiribiTributaryCanyon";
+  tribCanyonMesh.receiveShadow = true;
+  root.add(tribCanyonMesh);
+
+  // Tributary water ribbon (seated 2mm below main river waterY with renderOrder=1 so zero z-fighting at Y-confluence!)
+  const tribSegsV = 4;
+  const twPos = new Float32Array((tribSegsU + 1) * (tribSegsV + 1) * 3);
+  const twUv = new Float32Array((tribSegsU + 1) * (tribSegsV + 1) * 2);
+  const twIdx = [];
+  for (let ui = 0; ui <= tribSegsU; ui++) {
+    const u = ui / tribSegsU;
+    // Terminate right inside the south half of Río Tiribí's water ribbon for a seamless liquid join
+    const p = tribCurve.getPoint(u * 0.985);
+    const tangent = tribCurve.getTangent(u * 0.985).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const mouthWiden = u > 0.85 ? 1.0 + ((u - 0.85) / 0.15) * 0.35 : 1.0;
+    const halfW = (TIRIBI_TRIBUTARY_HALF_WIDTH - 0.06) * mouthWiden;
+
+    for (let vi = 0; vi <= tribSegsV; vi++) {
+      const v = vi / tribSegsV;
+      const offset = (v - 0.5) * 2.0 * halfW;
+      const idx = ui * (tribSegsV + 1) + vi;
+      twPos[idx * 3] = p.x + normal.x * offset;
+      twPos[idx * 3 + 1] = waterY - 0.002;
+      twPos[idx * 3 + 2] = p.z + normal.z * offset;
+      twUv[idx * 2] = u * 0.45;
+      twUv[idx * 2 + 1] = v;
+    }
+  }
+  for (let ui = 0; ui < tribSegsU; ui++) {
+    for (let vi = 0; vi < tribSegsV; vi++) {
+      const a = ui * (tribSegsV + 1) + vi;
+      const b = a + 1;
+      const c = (ui + 1) * (tribSegsV + 1) + vi;
+      const d = c + 1;
+      twIdx.push(a, c, b, b, c, d);
+    }
+  }
+  const tribWaterGeo = new THREE.BufferGeometry();
+  tribWaterGeo.setAttribute("position", new THREE.BufferAttribute(twPos, 3));
+  tribWaterGeo.setAttribute("uv", new THREE.BufferAttribute(twUv, 2));
+  tribWaterGeo.setIndex(twIdx);
+  tribWaterGeo.computeVertexNormals();
+  const tribWaterMesh = new THREE.Mesh(tribWaterGeo, riverMat);
+  tribWaterMesh.name = "tiribiTributaryWater";
+  tribWaterMesh.renderOrder = 1;
+  root.add(tribWaterMesh);
+
+  // 1d) Instanced mossy boulders & riverbed cobbles along BOTH Río Tiribí and the tributary creek
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x5d645b, roughness: 0.94, metalness: 0.02 });
   const rockGeo = new THREE.DodecahedronGeometry(0.11, 0);
-  for (let wx = -16.2; wx <= 10.6; wx += 0.62) {
+  const rockInstances = [];
+  const rockDummy = new THREE.Object3D();
+  const pushRock = (x, y, z, sx, sy, sz, colHex) => {
+    rockDummy.position.set(x, y, z);
+    rockDummy.rotation.set(rng() * 0.6, rng() * Math.PI * 2, rng() * 0.6);
+    rockDummy.scale.set(sx, sy, sz);
+    rockDummy.updateMatrix();
+    rockInstances.push({ matrix: rockDummy.matrix.clone(), color: colHex });
+  };
+  const rockPalette = [0x5c645a, 0x4b5549, 0x365531, 0x6b6a60, 0x3e4c3a];
+
+  // Río Tiribí shore boulders & emerging riverbed stones
+  for (let wx = -16.4; wx <= 10.6; wx += 0.44) {
     const rz = getRioTiribiCenterZ(wx);
     for (const side of [-1, 1]) {
-      if (rng() < 0.25) continue;
-      const rx = wx + (rng() - 0.5) * 0.36;
-      const bz = rz + side * (RIO_TIRIBI_HALF_WIDTH - 0.14 + rng() * 0.12);
-      const rMesh = new THREE.Mesh(rockGeo, rng() < 0.60 ? mossRockMat : rockMat);
-      const sc = 0.72 + rng() * 0.95;
-      rMesh.scale.set(sc * 1.3, sc * 0.68, sc);
-      rMesh.position.set(rx, waterY + 0.02 * sc, bz);
-      rMesh.rotation.set(rng() * 0.5, rng() * Math.PI * 2, rng() * 0.5);
-      rMesh.castShadow = true;
-      rMesh.receiveShadow = true;
-      root.add(rMesh);
+      if (side === 1 && Math.abs(wx - confluenceX) < 0.56) continue; // Keep Y-confluence mouth open
+      if (rng() < 0.16) continue;
+      const rx = wx + (rng() - 0.5) * 0.28;
+      const bz = rz + side * (0.28 + rng() * 0.16);
+      const sc = 0.62 + rng() * 0.95;
+      pushRock(rx, waterY + 0.015 * sc, bz, sc * 1.28, sc * 0.62, sc, rockPalette[Math.floor(rng() * rockPalette.length)]);
+    }
+    // Mid-stream river cobbles partially emerging from the water
+    if (rng() < 0.55) {
+      const mx = wx + (rng() - 0.5) * 0.24;
+      const mz = rz + (rng() - 0.5) * 0.34;
+      const sc = 0.42 + rng() * 0.55;
+      pushRock(mx, waterY - 0.015, mz, sc * 1.2, sc * 0.45, sc * 0.95, rockPalette[Math.floor(rng() * rockPalette.length)]);
     }
   }
 
+  // Tributary creek shore boulders & riverbed cobbles
+  for (let i = 1; i < 24; i++) {
+    const u = i / 24;
+    const p = tribCurve.getPoint(u * 0.94);
+    const tangent = tribCurve.getTangent(u * 0.94).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    for (const side of [-1, 1]) {
+      if (rng() < 0.18) continue;
+      const off = side * (0.17 + rng() * 0.10);
+      const sc = 0.48 + rng() * 0.68;
+      pushRock(
+        p.x + normal.x * off,
+        waterY + 0.012 * sc,
+        p.z + normal.z * off,
+        sc * 1.2,
+        sc * 0.58,
+        sc,
+        rockPalette[Math.floor(rng() * rockPalette.length)]
+      );
+    }
+    if (rng() < 0.52) {
+      const off = (rng() - 0.5) * 0.18;
+      const sc = 0.34 + rng() * 0.42;
+      pushRock(
+        p.x + normal.x * off,
+        waterY - 0.018,
+        p.z + normal.z * off,
+        sc * 1.1,
+        sc * 0.42,
+        sc,
+        rockPalette[Math.floor(rng() * rockPalette.length)]
+      );
+    }
+  }
+
+  if (rockInstances.length > 0) {
+    const rockInstMesh = new THREE.InstancedMesh(rockGeo, rockMat, rockInstances.length);
+    rockInstMesh.name = "tiribiCanyonRocks";
+    rockInstMesh.castShadow = true;
+    rockInstMesh.receiveShadow = true;
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < rockInstances.length; i++) {
+      rockInstMesh.setMatrixAt(i, rockInstances[i].matrix);
+      tmpCol.setHex(rockInstances[i].color);
+      rockInstMesh.setColorAt(i, tmpCol);
+    }
+    rockInstMesh.instanceMatrix.needsUpdate = true;
+    if (rockInstMesh.instanceColor) rockInstMesh.instanceColor.needsUpdate = true;
+    rockInstMesh.computeBoundingSphere();
+    root.add(rockInstMesh);
+  }
+
   // ------------------------------------------------------------------
-  // 2) DENSE LUSH GREEN CORREDOR BIOLÓGICO (EXACT GOOGLE MAPS 6.35.14!)
-  //    Continuous tropical gallery forest hugging BOTH canyon rims
+  // 2) DENSE LUSH GREEN CORREDOR BIOLÓGICO (RÍO TIRIBÍ + QUEBRADA AFLUENTE)
+  //    Continuous tropical gallery forest + InstancedMesh bamboo clumps & riparian shrubs
   // ------------------------------------------------------------------
   const instancedTreeParts = {
     trunks: [],
@@ -811,9 +1017,58 @@ export function createTiribiRiverSector({
     palmFronds: [],
     coniferTiers: [],
   };
+  const bambooCulmInstances = [];
+  const bambooFoliageInstances = [];
+  const bushInstances = [];
   const treeDummy = new THREE.Object3D();
   const partDummy = new THREE.Object3D();
   const treeWorldMat = new THREE.Matrix4();
+
+  function queueBambooClump(cx, baseY, cz, scale = 1.0) {
+    const culms = 5 + Math.floor(rng() * 4);
+    for (let c = 0; c < culms; c++) {
+      const ang = (c / culms) * Math.PI * 2 + rng() * 0.55;
+      const rad = 0.04 + rng() * 0.11 * scale;
+      const h = (0.52 + rng() * 0.36) * scale;
+      const lean = 0.14 + rng() * 0.22;
+      const bx = cx + Math.cos(ang) * rad;
+      const bz = cz + Math.sin(ang) * rad;
+
+      partDummy.position.set(bx + Math.cos(ang) * h * lean * 0.35, baseY + h * 0.46, bz + Math.sin(ang) * h * lean * 0.35);
+      partDummy.rotation.set(Math.sin(ang) * lean, ang, -Math.cos(ang) * lean);
+      partDummy.scale.set(0.015 * scale, h, 0.015 * scale);
+      partDummy.updateMatrix();
+      bambooCulmInstances.push({
+        matrix: partDummy.matrix.clone(),
+        color: rng() < 0.5 ? 0x6b8e32 : 0x7da13c,
+      });
+
+      // Feathery upper bamboo foliage clusters arching toward the river canyon
+      const tipX = bx + Math.cos(ang) * h * lean * 0.85;
+      const tipY = baseY + h * 0.86;
+      const tipZ = bz + Math.sin(ang) * h * lean * 0.85;
+      partDummy.position.set(tipX, tipY, tipZ);
+      partDummy.rotation.set(rng() * 0.4, rng() * Math.PI * 2, rng() * 0.4);
+      const fs = (0.14 + rng() * 0.09) * scale;
+      partDummy.scale.set(fs * 1.45, fs * 0.85, fs * 1.25);
+      partDummy.updateMatrix();
+      bambooFoliageInstances.push({
+        matrix: partDummy.matrix.clone(),
+        color: rng() < 0.55 ? 0x2d6d2c : 0x3f8a36,
+      });
+    }
+  }
+
+  function queueRiparianBush(bx, by, bz, sx, sy, sz) {
+    partDummy.position.set(bx, by, bz);
+    partDummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    partDummy.scale.set(sx, sy, sz);
+    partDummy.updateMatrix();
+    bushInstances.push({
+      matrix: partDummy.matrix.clone(),
+      color: rng() < 0.5 ? 0x1d4d24 : 0x2d6d30,
+    });
+  }
 
   function queueCanyonTree(speciesId, scale, rotY, localX, localY, localZ, parentMatrix = null) {
     const treeRng = createSeededRng(Math.floor(Math.abs(rotY * 1000) + scale * 317));
@@ -850,122 +1105,240 @@ export function createTiribiRiverSector({
   }
 
   const corridorSpecies = ["higueron", "guanacaste", "roble_sabana", "palma_real"];
-  const bushMatDark = new THREE.MeshStandardMaterial({ color: 0x1d4d24, roughness: 0.94 });
-  const bushMatMid = new THREE.MeshStandardMaterial({ color: 0x2d6d30, roughness: 0.92 });
-  const bushGeo = new THREE.DodecahedronGeometry(0.16, 0);
 
-  for (let wx = -16.6; wx <= 10.6; wx += 0.78) {
+  for (let wx = -16.6; wx <= 10.6; wx += 0.72) {
     const rz = getRioTiribiCenterZ(wx);
-    // North canyon rim trees (leave clean openings ONLY for the 3 river staircases!)
+    // North canyon rim trees & bamboo (leave clean openings ONLY for the 3 river staircases & Ruta 207 bridge!)
     const inNorthGap =
       Math.abs(wx - -1.42) < 0.62 ||
       Math.abs(wx - -10.15) < 0.68 ||
       Math.abs(wx - 6.02) < 0.55 ||
-      (wx > 5.0 && wx < 5.75);
+      (wx > 4.9 && wx < 6.45);
     if (!inNorthGap) {
-      const spN = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
-      const scN = 0.95 + rng() * 0.28;
-      const ryN = rng() * Math.PI * 2;
-      queueCanyonTree(
-        spN,
-        scN,
-        ryN,
-        wx + (rng() - 0.5) * 0.26,
-        sidewalkY - 0.01,
-        rz - RIO_TIRIBI_HALF_WIDTH - 0.26 - rng() * 0.22
-      );
+      const txN = wx + (rng() - 0.5) * 0.24;
+      const tzN = rz - RIO_TIRIBI_HALF_WIDTH - 0.26 - rng() * 0.20;
+      if (!isOnRuta207Bridge(txN, tzN, 0.38)) {
+        const spN = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
+        queueCanyonTree(spN, 0.96 + rng() * 0.28, rng() * Math.PI * 2, txN, sidewalkY - 0.01, tzN);
+      }
+      if (rng() > 0.28) {
+        const bxN = wx + (rng() - 0.5) * 0.26;
+        const bzN = rz - RIO_TIRIBI_HALF_WIDTH - 0.04;
+        if (!isOnRuta207Bridge(bxN, bzN, 0.28)) {
+          queueBambooClump(bxN, sidewalkY - 0.14, bzN, 0.85 + rng() * 0.45);
+        }
+      }
     }
 
     // Lush riverbank shrubs overhanging the upper north canyon wall
-    if (!inNorthGap && rng() > 0.22) {
-      const bN = new THREE.Mesh(bushGeo, rng() < 0.5 ? bushMatDark : bushMatMid);
-      bN.position.set(wx + (rng() - 0.5) * 0.28, sidewalkY - 0.04, rz - RIO_TIRIBI_HALF_WIDTH - 0.08);
-      bN.scale.set(1.25, 0.78, 1.0);
-      root.add(bN);
+    if (!inNorthGap && rng() > 0.16) {
+      const sxN = wx + (rng() - 0.5) * 0.26;
+      const szN = rz - RIO_TIRIBI_HALF_WIDTH - 0.05;
+      if (!isOnRuta207Bridge(sxN, szN, 0.25)) {
+        queueRiparianBush(sxN, sidewalkY - 0.06, szN, 1.35, 0.82, 1.05);
+      }
     }
 
-    // South canyon rim gallery forest (thick lush wall all along Peri • San Antonio & west canyon!)
-    const onBridgeGap = wx > 4.6 && wx < 6.4;
-    if (!onBridgeGap) {
-      const spS = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
-      const scS = 1.06 + rng() * 0.30;
-      const ryS = rng() * Math.PI * 2;
-      queueCanyonTree(
-        spS,
-        scS,
-        ryS,
-        wx + (rng() - 0.5) * 0.28,
-        sidewalkY - 0.01,
-        rz + RIO_TIRIBI_HALF_WIDTH + 0.24 + rng() * 0.24
-      );
-
-      // Compact second biological corridor canopy row hugging the tightened south rim
-      if ((wx < -1.8 || wx > 4.8) && rng() > 0.25) {
-        const spS2 = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
-        const scS2 = 1.06 + rng() * 0.28;
-        const ryS2 = rng() * Math.PI * 2;
-        queueCanyonTree(
-          spS2,
-          scS2,
-          ryS2,
-          wx + (rng() - 0.5) * 0.36,
-          sidewalkY - 0.01,
-          rz + RIO_TIRIBI_HALF_WIDTH + 0.60 + rng() * 0.24
-        );
+    // South canyon rim gallery forest + bamboo (leave clean opening for Ruta 207 bridge AND tributary "Y" mouth!)
+    const inSouthMouthGap = Math.abs(wx - confluenceX) < 0.58;
+    const onBridgeGap = wx > 4.35 && wx < 6.65;
+    if (!onBridgeGap && !inSouthMouthGap) {
+      const txS = wx + (rng() - 0.5) * 0.26;
+      const tzS = rz + RIO_TIRIBI_HALF_WIDTH + 0.24 + rng() * 0.22;
+      if (!isOnRuta207Bridge(txS, tzS, 0.42) && !isInTiribiTributaryWater(txS, tzS, 0.22)) {
+        const spS = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
+        queueCanyonTree(spS, 1.06 + rng() * 0.30, rng() * Math.PI * 2, txS, sidewalkY - 0.01, tzS);
       }
-      if (rng() > 0.18) {
-        const bS = new THREE.Mesh(bushGeo, rng() < 0.5 ? bushMatDark : bushMatMid);
-        bS.position.set(wx + (rng() - 0.5) * 0.28, sidewalkY - 0.04, rz + RIO_TIRIBI_HALF_WIDTH + 0.08);
-        bS.scale.set(1.3, 0.80, 1.0);
-        root.add(bS);
+
+      if (rng() > 0.24) {
+        const bxS = wx + (rng() - 0.5) * 0.28;
+        const bzS = rz + RIO_TIRIBI_HALF_WIDTH + 0.05;
+        if (!isOnRuta207Bridge(bxS, bzS, 0.32) && !isInTiribiTributaryWater(bxS, bzS, 0.18)) {
+          queueBambooClump(bxS, sidewalkY - 0.14, bzS, 0.90 + rng() * 0.45);
+        }
+      }
+
+      // Compact second biological corridor canopy row hugging the south rim
+      if ((wx < -1.8 || wx > 5.0) && rng() > 0.24) {
+        const txS2 = wx + (rng() - 0.5) * 0.34;
+        const tzS2 = rz + RIO_TIRIBI_HALF_WIDTH + 0.60 + rng() * 0.24;
+        if (!isOnRuta207Bridge(txS2, tzS2, 0.45) && !isInTiribiTributaryWater(txS2, tzS2, 0.24)) {
+          const spS2 = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
+          queueCanyonTree(spS2, 1.06 + rng() * 0.28, rng() * Math.PI * 2, txS2, sidewalkY - 0.01, tzS2);
+        }
+      }
+      if (rng() > 0.14) {
+        const sxS = wx + (rng() - 0.5) * 0.26;
+        const szS = rz + RIO_TIRIBI_HALF_WIDTH + 0.06;
+        if (!isOnRuta207Bridge(sxS, szS, 0.28) && !isInTiribiTributaryWater(sxS, szS, 0.16)) {
+          queueRiparianBush(sxS, sidewalkY - 0.06, szS, 1.38, 0.84, 1.08);
+        }
       }
     }
   }
 
+  // Dense riparian bamboo, shrubs & gallery trees hugging BOTH banks of the tributary creek behind the grey warehouse
+  for (let i = 1; i <= 11; i++) {
+    const u = i / 12;
+    const p = tribCurve.getPoint(u * 0.90);
+    const tangent = tribCurve.getTangent(u * 0.90).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+
+    // West bank (-normal): thick biological corridor trees + bamboo + bushes
+    const wxT = p.x - normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.34 + rng() * 0.16);
+    const wzT = p.z - normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.34 + rng() * 0.16);
+    queueCanyonTree(corridorSpecies[Math.floor(rng() * corridorSpecies.length)], 0.95 + rng() * 0.25, rng() * Math.PI * 2, wxT, sidewalkY - 0.01, wzT);
+    queueBambooClump(
+      p.x - normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.08),
+      sidewalkY - 0.12,
+      p.z - normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.08),
+      0.80 + rng() * 0.36
+    );
+    queueRiparianBush(
+      p.x - normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.05),
+      sidewalkY - 0.06,
+      p.z - normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.05),
+      1.18,
+      0.74,
+      0.95
+    );
+
+    // East bank (+normal, between creek and grey warehouse west wall): bamboo + shrubs + trees where clear of warehouse
+    const exB = p.x + normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.08);
+    const ezB = p.z + normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.08);
+    if (rng() > 0.20) {
+      queueBambooClump(exB, sidewalkY - 0.12, ezB, 0.72 + rng() * 0.32);
+    }
+    queueRiparianBush(exB, sidewalkY - 0.06, ezB, 1.05, 0.68, 0.88);
+    if (u > 0.68 || u < 0.24) {
+      const exT = p.x + normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.30);
+      const ezT = p.z + normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.30);
+      queueCanyonTree(corridorSpecies[Math.floor(rng() * corridorSpecies.length)], 0.86 + rng() * 0.22, rng() * Math.PI * 2, exT, sidewalkY - 0.01, ezT);
+    }
+  }
+
+  // Mount instanced bamboo culms, bamboo foliage, and riparian bushes
+  if (bambooCulmInstances.length > 0) {
+    const culmMesh = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.75, 1.0, 1.0, 5),
+      new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.04 }),
+      bambooCulmInstances.length
+    );
+    culmMesh.name = "tiribiBambooCulms";
+    culmMesh.castShadow = true;
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < bambooCulmInstances.length; i++) {
+      culmMesh.setMatrixAt(i, bambooCulmInstances[i].matrix);
+      tmpCol.setHex(bambooCulmInstances[i].color);
+      culmMesh.setColorAt(i, tmpCol);
+    }
+    culmMesh.instanceMatrix.needsUpdate = true;
+    if (culmMesh.instanceColor) culmMesh.instanceColor.needsUpdate = true;
+    culmMesh.computeBoundingSphere();
+    root.add(culmMesh);
+  }
+  if (bambooFoliageInstances.length > 0) {
+    const bFolMesh = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(1.0, 0),
+      new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02 }),
+      bambooFoliageInstances.length
+    );
+    bFolMesh.name = "tiribiBambooFoliage";
+    bFolMesh.castShadow = true;
+    bFolMesh.receiveShadow = true;
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < bambooFoliageInstances.length; i++) {
+      bFolMesh.setMatrixAt(i, bambooFoliageInstances[i].matrix);
+      tmpCol.setHex(bambooFoliageInstances[i].color);
+      bFolMesh.setColorAt(i, tmpCol);
+    }
+    bFolMesh.instanceMatrix.needsUpdate = true;
+    if (bFolMesh.instanceColor) bFolMesh.instanceColor.needsUpdate = true;
+    bFolMesh.computeBoundingSphere();
+    root.add(bFolMesh);
+  }
+  if (bushInstances.length > 0) {
+    const bushInstMesh = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(0.16, 0),
+      new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.01 }),
+      bushInstances.length
+    );
+    bushInstMesh.name = "tiribiRiparianBushes";
+    bushInstMesh.castShadow = true;
+    bushInstMesh.receiveShadow = true;
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < bushInstances.length; i++) {
+      bushInstMesh.setMatrixAt(i, bushInstances[i].matrix);
+      tmpCol.setHex(bushInstances[i].color);
+      bushInstMesh.setColorAt(i, tmpCol);
+    }
+    bushInstMesh.instanceMatrix.needsUpdate = true;
+    if (bushInstMesh.instanceColor) bushInstMesh.instanceColor.needsUpdate = true;
+    bushInstMesh.computeBoundingSphere();
+    root.add(bushInstMesh);
+  }
+
   // ------------------------------------------------------------------
-  // 3) RUTA 207 HIGH CONCRETE BRIDGE + DEEP CANYON PIERS
+  // 3) RUTA 207 CONCRETE ROAD BRIDGE + LOW GREY CONCRETE RAILINGS + DEEP PIERS
   // ------------------------------------------------------------------
-  const bridgeZ = 13.45;
-  const bridgeX = getRuta207SectorCenterX(bridgeZ);
+  const bridgeZ = RUTA_207_BRIDGE_CENTER_Z;
+  const bridgeX = RUTA_207_BRIDGE_CENTER_X;
   const bridgeSlopeX = getRuta207SectorCenterX(bridgeZ + 0.5) - getRuta207SectorCenterX(bridgeZ - 0.5);
   const bridgeRotY = Math.atan2(bridgeSlopeX, 1.0);
   const bridgeGroup = new THREE.Group();
+  bridgeGroup.name = "ruta207Bridge";
   bridgeGroup.position.set(bridgeX, avgRoadY, bridgeZ);
   bridgeGroup.rotation.y = bridgeRotY;
 
-  const deckLen = 1.74;
-  const deckW = RUTA_207_HALF_WIDTH * 2 + 0.18;
+  const deckLen = RUTA_207_BRIDGE_LENGTH;
+  const deckW = RUTA_207_HALF_WIDTH * 2 + 0.24; // Covers ±0.375 roadway + ±0.12 raised concrete curbs/sidewalks
   const bridgeDeck = new THREE.Mesh(
     new THREE.BoxGeometry(deckW, 0.085, deckLen),
-    new THREE.MeshStandardMaterial({ color: 0x353c46, roughness: 0.85, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({ color: 0x303740, roughness: 0.85, metalness: 0.04 })
   );
-  bridgeDeck.position.y = -0.015;
+  bridgeDeck.position.y = -0.042;
   bridgeDeck.receiveShadow = true;
   bridgeDeck.castShadow = true;
   bridgeGroup.add(bridgeDeck);
 
   // Deep concrete abutment piers descending from the bridge straight down into the canyon riverbed!
-  const pierH = CANYON_DEPTH + 0.22;
-  for (const pz of [-0.54, 0.54]) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(deckW * 0.92, pierH, 0.20), darkConcreteMat);
+  const pierH = CANYON_DEPTH + 0.24;
+  for (const pz of [-0.62, 0.62]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(deckW * 0.92, pierH, 0.22), darkConcreteMat);
     pier.position.set(0, -pierH * 0.5 - 0.04, pz);
     pier.castShadow = true;
     bridgeGroup.add(pier);
   }
 
+  // Low grey concrete bridge railings (square concrete posts + continuous grey concrete top beam)
+  // Positioned strictly outside the ±RUTA_207_HALF_WIDTH asphalt lanes without invading lanes or sidewalks
+  const bridgeConcreteMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88, metalness: 0.03 });
+  const bridgeRailBeamMat = new THREE.MeshStandardMaterial({ color: 0xa8aeb6, roughness: 0.84, metalness: 0.04 });
+  const postGeoBridge = new THREE.BoxGeometry(0.052, 0.11, 0.052);
+  const railOffsetX = RUTA_207_HALF_WIDTH + 0.115;
+
   for (const side of [-1, 1]) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.10, deckLen), concreteMat);
-    curb.position.set(side * (deckW * 0.5 + 0.02), 0.05, 0);
+    // Raised grey concrete curb / narrow pedestrian ledge along bridge edge
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.055, deckLen), bridgeConcreteMat);
+    curb.position.set(side * (RUTA_207_HALF_WIDTH + 0.075), 0.025, 0);
     curb.castShadow = true;
+    curb.receiveShadow = true;
     bridgeGroup.add(curb);
 
-    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, deckLen), yellowRailMat);
-    railTop.position.set(side * (deckW * 0.5 + 0.02), 0.17, 0);
+    // Continuous grey concrete upper beam resting atop the square posts
+    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.046, deckLen), bridgeRailBeamMat);
+    railTop.position.set(side * railOffsetX, 0.165, 0);
+    railTop.castShadow = true;
+    railTop.receiveShadow = true;
     bridgeGroup.add(railTop);
-    for (let pz = -0.7; pz <= 0.71; pz += 0.35) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.11, 0.035), yellowRailMat);
-      p.position.set(side * (deckW * 0.5 + 0.02), 0.12, pz);
-      bridgeGroup.add(p);
+
+    // Evenly spaced square grey concrete posts along both sides of the bridge
+    for (let pz = -0.84; pz <= 0.85; pz += 0.336) {
+      const post = new THREE.Mesh(postGeoBridge, bridgeConcreteMat);
+      post.position.set(side * railOffsetX, 0.095, pz);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      bridgeGroup.add(post);
     }
   }
   root.add(bridgeGroup);
@@ -1442,16 +1815,12 @@ export function createTiribiRiverSector({
   }
   root.add(periGroup);
 
-  // 5c) Neighboring buildings & residential houses right in front of / flanking Peri • San Antonio
-  //     (Impact Global grey commercial hall west of Peri + neat row of Costa Rican houses!)
+  // 5c) Neighboring buildings & residential houses flanking Peri • San Antonio
+  //     (Grey warehouse hall contiguous west of Peri + southern row; 5 invasive houses over
+  //      Río Tiribí bank & tributary creek west/NW of the grey warehouse removed in Phase 1!)
   const frontHousesGroup = new THREE.Group();
   frontHousesGroup.name = "periSurroundingNeighborhood";
   buildCostaRicanHouse(frontHousesGroup, -2.55, 16.10, sidewalkY, 1.85, 2.65, 0.62, 0xe2e8f0, 0x94a3b8, -0.16);
-  buildCostaRicanHouse(frontHousesGroup, -2.18, 14.32, sidewalkY, 1.20, 0.85, 0.48, 0xfef3c7, 0xc2410c, -0.16);
-  buildCostaRicanHouse(frontHousesGroup, -4.15, 15.15, sidewalkY, 0.72, 0.68, 0.36, 0xf1f5f9, 0x9a3412, -0.18);
-  buildCostaRicanHouse(frontHousesGroup, -4.32, 16.05, sidewalkY, 0.74, 0.72, 0.40, 0xfde68a, 0x166534, -0.18);
-  buildCostaRicanHouse(frontHousesGroup, -4.48, 17.02, sidewalkY, 0.76, 0.70, 0.38, 0xe0f2fe, 0x991b1b, -0.18);
-  buildCostaRicanHouse(frontHousesGroup, -3.55, 17.65, sidewalkY, 0.78, 0.68, 0.36, 0xffedd5, 0x7c2d12, -0.18);
   buildCostaRicanHouse(frontHousesGroup, -2.10, 18.05, sidewalkY, 0.85, 0.65, 0.40, 0xf1f5f9, 0x78350f, -0.15);
   buildCostaRicanHouse(frontHousesGroup, -0.82, 18.18, sidewalkY, 0.78, 0.64, 0.38, 0xfef9c3, 0xb91c1c, -0.14);
   buildCostaRicanHouse(frontHousesGroup, 0.18, 18.30, sidewalkY, 0.74, 0.62, 0.36, 0xecfdf5, 0x9a3412, -0.14);
@@ -1555,19 +1924,25 @@ export function createTiribiRiverSector({
   const saucGroup = new THREE.Group();
   saucGroup.name = "parqueLosSaucitos";
 
-  // Low natural timber canyon overlook rail framing the north/east edge flush behind Av. 68's south sidewalk
+  // Yellow tubular pedestrian safety railing wrapping the Av. 68 / Parque Los Saucitos
+  // corner curb and running down to the north approach of the Ruta 207 bridge
   const av68RotY = -Math.atan2(AV68_SLOPE, 1.0);
-  buildLowTimberOverlookRail(
-    saucGroup,
+  const saucitosYellowRail = new THREE.Group();
+  saucitosYellowRail.name = "saucitosYellowPedestrianRail";
+  buildYellowTubularPedestrianRail(
+    saucitosYellowRail,
     [
-      [5.25, getAv68CenterZ(5.25) + 0.54],
-      [6.18, getAv68CenterZ(6.18) + 0.54],
-      [6.72, getAv68CenterZ(6.72) + 0.56],
-      [6.60, 12.15],
+      [5.25, getAv68CenterZ(5.25) + 0.50],
+      [6.18, getAv68CenterZ(6.18) + 0.50],
+      [6.82, getAv68CenterZ(6.82) + 0.50],
+      [getRuta207SectorCenterX(11.55) - RUTA_207_HALF_WIDTH - 0.16, 11.55],
+      [getRuta207SectorCenterX(12.02) - RUTA_207_HALF_WIDTH - 0.16, 12.02],
+      [getRuta207SectorCenterX(12.48) - RUTA_207_HALF_WIDTH - 0.16, 12.48],
     ],
     sidewalkY,
-    timberMat
+    yellowRailMat
   );
+  saucGroup.add(saucitosYellowRail);
 
   // Open bus stop shelter cleanly behind straightened Av. 68's south sidewalk
   const busStop = new THREE.Group();
@@ -1843,13 +2218,13 @@ export function createTiribiRiverSector({
       riverMat.uniforms.uShimmerStrength.value = 0.72;
       nightWindowMat.emissiveIntensity = 2.4;
     } else {
-      riverMat.uniforms.uDeepColor.value.setHex(0x0b3a47);
-      riverMat.uniforms.uShallowColor.value.setHex(0x1f7284);
-      riverMat.uniforms.uFoamColor.value.setHex(0xdcf3fa);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0x8ec5e4);
+      riverMat.uniforms.uDeepColor.value.setHex(0x16362e);
+      riverMat.uniforms.uShallowColor.value.setHex(0x365b4a);
+      riverMat.uniforms.uFoamColor.value.setHex(0xdce9e2);
+      riverMat.uniforms.uSkyReflectColor.value.setHex(0x88b4c4);
       riverMat.uniforms.uSunGlintColor.value.setHex(0xfff1d0);
       riverMat.uniforms.uSunDir.value.set(24, 30, 16).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.85;
+      riverMat.uniforms.uShimmerStrength.value = 0.80;
       nightWindowMat.emissiveIntensity = 0.0;
     }
   }

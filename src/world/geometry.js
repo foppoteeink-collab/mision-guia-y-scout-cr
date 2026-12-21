@@ -301,6 +301,43 @@ export function isInTiribiWater(wx, wz, pad = 0) {
   return Math.abs(wz - rz) <= RIO_TIRIBI_HALF_WIDTH + pad;
 }
 
+// Unnamed tributary creek ("Quebrada Afluente") flowing from SW/S behind the grey warehouse
+// (west/NW flank of Impact Global hall contiguous to Peri) into a "Y" confluence with Río Tiribí
+export const TIRIBI_TRIBUTARY_HALF_WIDTH = 0.34;
+export const TIRIBI_TRIBUTARY_CONFLUENCE = {
+  x: -3.60,
+  z: getRioTiribiCenterZ(-3.60),
+};
+export const TIRIBI_TRIBUTARY_POLYLINE = [
+  [-5.55, 19.30], // SW origin near southern map rim
+  [-4.95, 18.25], // SW approach behind southern residential edge
+  [-4.52, 17.20], // Behind SW corner of grey warehouse
+  [-4.22, 15.95], // Directly behind west flank of grey warehouse
+  [-3.96, 14.65], // Behind NW corner of grey warehouse
+  [-3.76, 13.55], // Approaching "Y" confluence
+  [TIRIBI_TRIBUTARY_CONFLUENCE.x, TIRIBI_TRIBUTARY_CONFLUENCE.z], // Exact "Y" confluence with Río Tiribí
+];
+
+export function getTiribiTributaryDistance(wx, wz) {
+  let minD = Infinity;
+  const pts = TIRIBI_TRIBUTARY_POLYLINE;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d = distToSegment2D(wx, wz, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+export function isInTiribiTributaryWater(wx, wz, pad = 0) {
+  if (wx < -6.6 - pad || wx > -2.6 + pad || wz < 11.8 - pad || wz > 20.2 + pad) return false;
+  return getTiribiTributaryDistance(wx, wz) <= TIRIBI_TRIBUTARY_HALF_WIDTH + pad;
+}
+
+export function isInTiribiTributaryCorridor(wx, wz, pad = 0) {
+  if (wx < -7.2 - pad || wx > -2.1 + pad || wz < 11.4 - pad || wz > 20.6 + pad) return false;
+  return getTiribiTributaryDistance(wx, wz) <= TIRIBI_TRIBUTARY_HALF_WIDTH + 0.44 + pad;
+}
+
 // Compact riparian canyon / Corredor Biológico wooded green bank area behind thin Av. 68 house row
 // Tightened south rim (~0.92 world units beyond water edge) preserves neighboring terrain outside the gorge!
 export function isInTiribiRiverCorridor(wx, wz, pad = 0) {
@@ -314,8 +351,9 @@ export function isInTiribiRiverCorridor(wx, wz, pad = 0) {
   return true;
 }
 
-// Houses south of the thin Av. 68 row & directly over Río Tiribí / Diag. 66 crossing must be cleared
+// Houses south of the thin Av. 68 row & directly over Río Tiribí / tributary creek / Diag. 66 crossing must be cleared
 export function isInTiribiClearedZone(wx, wz, pad = 0) {
+  if (isInTiribiTributaryCorridor(wx, wz, 0.14 + pad)) return true;
   if (wx < -16.8 - pad || wx > 11.8 + pad) return false;
   const avZ = getAv68CenterZ(wx);
   const riverZ = getRioTiribiCenterZ(wx);
@@ -501,6 +539,51 @@ export function getDiag66CenterX(wz) {
   const [xa, za] = pts[pts.length - 2];
   const [xb, zb] = pts[pts.length - 1];
   return xb + ((xb - xa) / (zb - za)) * (wz - zb);
+}
+
+// Ruta 207 bridge deck geometry over Río Tiribí (strictly aligned with Ruta 207 roadway & sidewalks)
+export const RUTA_207_BRIDGE_CENTER_Z = 13.33;
+export const RUTA_207_BRIDGE_CENTER_X = getRuta207SectorCenterX(RUTA_207_BRIDGE_CENTER_Z);
+export const RUTA_207_BRIDGE_LENGTH = 1.96;
+export const RUTA_207_BRIDGE_DECK_HALF_WIDTH = RUTA_207_HALF_WIDTH + 0.12;
+
+export function isOnRuta207Bridge(wx, wz, pad = 0) {
+  const cx = RUTA_207_BRIDGE_CENTER_X;
+  const cz = RUTA_207_BRIDGE_CENTER_Z;
+  const slopeX = getRuta207SectorCenterX(cz + 0.5) - getRuta207SectorCenterX(cz - 0.5);
+  const rotY = Math.atan2(slopeX, 1.0);
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const dx = wx - cx;
+  const dz = wz - cz;
+  const lx = dx * cosR - dz * sinR;
+  const lz = dx * sinR + dz * cosR;
+  return (
+    Math.abs(lx) <= RUTA_207_BRIDGE_DECK_HALF_WIDTH + pad &&
+    Math.abs(lz) <= RUTA_207_BRIDGE_LENGTH * 0.5 + pad
+  );
+}
+
+export function isOnDiag66Bridge(wx, wz, pad = 0) {
+  return (
+    wz >= 12.2 - pad &&
+    wz <= 16.8 + pad &&
+    Math.abs(wx - getDiag66CenterX(wz)) <= 0.30 + pad
+  );
+}
+
+/**
+ * Strict navigation blocker for BOTH waterways:
+ * - Full Río Tiribí channel + canyon taludes
+ * - Full tributary creek behind the grey warehouse + taludes + "Y" confluence
+ * - Always leaves Ruta 207 bridge (roadway & sidewalks) and Diag. 66 crossing 100% passable.
+ */
+export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
+  if (isOnRuta207Bridge(wx, wz, 0.02) || isOnDiag66Bridge(wx, wz, 0.02)) return false;
+  return (
+    isInTiribiWater(wx, wz, 0.24 + pad) ||
+    isInTiribiTributaryWater(wx, wz, 0.20 + pad)
+  );
 }
 
 // NO sidewalk on east side of Vía 207 from Diagonal 66 heading south — road meets wild grass embankment directly.

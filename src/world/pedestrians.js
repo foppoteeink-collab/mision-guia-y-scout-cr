@@ -21,6 +21,7 @@ import {
   isInDiag66MedianIsland,
   isInRuta207WestMaleza,
   isInTiribiWater,
+  isInTiribiWaterwayBlocked,
   isInAnyNeighborhoodPark,
   isInCentralPark,
   isInOkayamaPark,
@@ -123,6 +124,7 @@ export function isSafePedestrianPoint(wx, wz, ctx = {}, opts = {}) {
   if (Math.hypot(wx - cx, wz - cz) > maxRadius) return false;
 
   if (isInTiribiWater(wx, wz, opts.waterPad ?? 0.08)) return false;
+  if (isInTiribiWaterwayBlocked(wx, wz, opts.waterPad ?? 0.08)) return false;
   if (isInSidewalkFreeRuta207Stretch(wx, wz, opts.malezaPad ?? 0.14)) return false;
 
   const obsClearance = opts.obsClearance ?? 0.045;

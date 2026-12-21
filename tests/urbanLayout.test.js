@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as THREE from "three";
 import { getTimeOfDayPreset } from "../src/world/lightingPresets.js";
 import {
+  createNavigationSystem,
   healRoadGridGaps,
   syncSidewalkHeights,
   sealEnclosedMicroGaps,
@@ -12,6 +14,8 @@ import {
 import { MINI_PLANCHE, NORTH_PLAYGROUND } from "../src/config/constants.js";
 import {
   getBoulevardCenterX,
+  getRioTiribiCenterZ,
+  getRuta207SectorCenterX,
   isInCentralPark,
   getCentralParkSignedDist,
   isInCentralParkResidentialRing,
@@ -21,7 +25,15 @@ import {
   isInSaucesPark,
   isInAnyNeighborhoodPark,
   isInChurchLot,
+  isInTiribiTributaryWater,
+  isInTiribiWaterwayBlocked,
+  isOnRuta207Bridge,
+  RUTA_207_BRIDGE_CENTER_X,
+  RUTA_207_BRIDGE_CENTER_Z,
+  TIRIBI_TRIBUTARY_CONFLUENCE,
 } from "../src/world/geometry.js";
+import { createTiribiRiverSector } from "../src/world/tiribiRiverSector.js";
+import { isSafePedestrianPoint } from "../src/world/pedestrians.js";
 import { computeCameraPose } from "../src/world/cameraController.js";
 import {
   computeLeveledVertexY,
@@ -873,5 +885,101 @@ test("buildVectorCurbDistanceField computes exact world-unit signed distance to 
     Math.abs(dInStreet - -0.40) < 0.03,
     `Expected exact -0.40 world distance inside street, got ${dInStreet.toFixed(4)}`
   );
+});
+
+test("Navigation strictly blocks Río Tiribí, tributary creek behind grey warehouse, and Y-confluence while keeping Ruta 207 bridge walkable", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  // Build synthetic terrain root so navGridReady becomes true
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.12, 0, 0.1, 1.12, 0, 0, 1.12, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  // 1) Points inside Río Tiribí channel and banks must return isWalkable === false
+  const riverSamples = [
+    [-8.0, getRioTiribiCenterZ(-8.0)],
+    [-1.03, getRioTiribiCenterZ(-1.03)],
+    [2.2, getRioTiribiCenterZ(2.2)],
+    [2.2, getRioTiribiCenterZ(2.2) + 0.62], // South talud
+    [-1.03, getRioTiribiCenterZ(-1.03) - 0.62], // North talud
+  ];
+  for (const [rx, rz] of riverSamples) {
+    assert.equal(
+      nav.isWalkable(rx, rz),
+      false,
+      `Río Tiribí point (${rx.toFixed(2)}, ${rz.toFixed(2)}) must NOT be walkable`
+    );
+  }
+
+  // 2) Points inside the tributary creek behind the grey warehouse and at the Y-confluence must return isWalkable === false
+  const tributarySamples = [
+    [-4.52, 17.20], // Behind SW corner of grey warehouse
+    [-4.22, 15.95], // Directly behind west flank of grey warehouse
+    [-3.96, 14.65], // Behind NW corner of grey warehouse
+    [-3.76, 13.55], // Approaching Y-confluence
+    [TIRIBI_TRIBUTARY_CONFLUENCE.x, TIRIBI_TRIBUTARY_CONFLUENCE.z], // Exact Y-confluence
+  ];
+  for (const [tx, tz] of tributarySamples) {
+    assert.equal(isInTiribiTributaryWater(tx, tz), true, `Expected (${tx}, ${tz}) inside tributary water`);
+    assert.equal(isInTiribiWaterwayBlocked(tx, tz), true, `Expected (${tx}, ${tz}) blocked by waterway guard`);
+    assert.equal(
+      nav.isWalkable(tx, tz),
+      false,
+      `Tributary/confluence point (${tx.toFixed(2)}, ${tz.toFixed(2)}) must NOT be walkable`
+    );
+    assert.equal(
+      isSafePedestrianPoint(tx, tz, { navData: nav.getNavData() }),
+      false,
+      `Pedestrians must NOT spawn or walk on tributary point (${tx.toFixed(2)}, ${tz.toFixed(2)})`
+    );
+  }
+
+  // 3) Ruta 207 bridge deck (roadway center + bridge approaches) must return isWalkable === true
+  const bridgeCenterX = RUTA_207_BRIDGE_CENTER_X;
+  const bridgeCenterZ = RUTA_207_BRIDGE_CENTER_Z;
+  assert.equal(isOnRuta207Bridge(bridgeCenterX, bridgeCenterZ), true);
+  assert.equal(
+    nav.isWalkable(bridgeCenterX, bridgeCenterZ),
+    true,
+    `Ruta 207 bridge center (${bridgeCenterX.toFixed(2)}, ${bridgeCenterZ.toFixed(2)}) must be walkable`
+  );
+  const bridgeNorthZ = bridgeCenterZ - 0.35;
+  assert.equal(
+    nav.isWalkable(getRuta207SectorCenterX(bridgeNorthZ), bridgeNorthZ),
+    true,
+    "Ruta 207 bridge north span must be walkable"
+  );
+  const bridgeSouthZ = bridgeCenterZ + 0.35;
+  assert.equal(
+    nav.isWalkable(getRuta207SectorCenterX(bridgeSouthZ), bridgeSouthZ),
+    true,
+    "Ruta 207 bridge south span must be walkable"
+  );
+});
+
+test("createTiribiRiverSector builds tributary canyon, instanced bamboo/rocks, grey concrete Ruta 207 bridge, yellow Saucitos rail, and removes 5 invasive houses", () => {
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148 });
+  const root = sector.group;
+
+  assert.ok(root.getObjectByName("rioTiribiCanyon"), "Río Tiribí canyon mesh must exist");
+  assert.ok(root.getObjectByName("rioTiribiWater"), "Río Tiribí water mesh must exist");
+  assert.ok(root.getObjectByName("tiribiTributaryCanyon"), "Tributary creek canyon mesh must exist");
+  assert.ok(root.getObjectByName("tiribiTributaryWater"), "Tributary creek water mesh must exist");
+  assert.ok(root.getObjectByName("tiribiCanyonRocks")?.isInstancedMesh, "Riverbed rocks must use InstancedMesh");
+  assert.ok(root.getObjectByName("tiribiBambooCulms")?.isInstancedMesh, "Bamboo culms must use InstancedMesh");
+  assert.ok(root.getObjectByName("tiribiBambooFoliage")?.isInstancedMesh, "Bamboo foliage must use InstancedMesh");
+  assert.ok(root.getObjectByName("tiribiRiparianBushes")?.isInstancedMesh, "Riparian bushes must use InstancedMesh");
+  assert.ok(root.getObjectByName("ruta207Bridge"), "Ruta 207 bridge group must exist");
+  assert.ok(root.getObjectByName("saucitosYellowPedestrianRail"), "Parque Los Saucitos yellow tubular rail must exist");
+
+  // 5 invasive houses behind/west of grey warehouse & on river bank removed -> 5 structures remain (1 grey warehouse + 4 southern houses)
+  const neighborhood = root.getObjectByName("periSurroundingNeighborhood");
+  assert.ok(neighborhood);
+  assert.equal(neighborhood.children.length, 5, "Only grey warehouse + 4 southern houses should remain after removing 5 invasive houses");
 });
 

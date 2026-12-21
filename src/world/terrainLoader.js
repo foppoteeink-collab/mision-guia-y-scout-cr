@@ -25,6 +25,8 @@ import {
   isInScoutRiverAccessTrail,
   isInTiribiClearedZone,
   isInTiribiRiverCorridor,
+  isInTiribiTributaryCorridor,
+  isInTiribiTributaryWater,
   isInTiribiWater,
   isInWestPocketParks,
   isOnBoulevard,
@@ -575,7 +577,9 @@ function buildHiResUrbanMask(
           isInBulevarEndLandmark(cx, cz, 0.10) ||
           isInPeriSanAntonio(cx, cz, 0.12) ||
           isInTiribiClearedZone(cx, cz, 0.14) ||
+          isInTiribiTributaryCorridor(cx, cz, 0.12) ||
           isInTiribiWater(cx, cz, 0.28) ||
+          isInTiribiTributaryWater(cx, cz, 0.20) ||
           isInTiribiWater(v0.x, v0.z, 0.24) ||
           isInTiribiWater(v1.x, v1.z, 0.24) ||
           isInTiribiWater(v2.x, v2.z, 0.24);
@@ -1113,6 +1117,34 @@ const FLAT_TERRAIN_GLSL_COMMON = `
     return p.x >= -1.45 && p.x <= r207West && p.y >= riverSouth && p.y <= 18.70;
   }
 
+  float evalDistToSeg2D(vec2 p, vec2 a, vec2 b) {
+    vec2 ab = b - a;
+    float lenSq = dot(ab, ab);
+    if (lenSq < 1e-6) return length(p - a);
+    float t = clamp(dot(p - a, ab) / lenSq, 0.0, 1.0);
+    return length(p - (a + ab * t));
+  }
+
+  float evalTiribiTributaryDist(vec2 p) {
+    float d = evalDistToSeg2D(p, vec2(-5.55, 19.30), vec2(-4.95, 18.25));
+    d = min(d, evalDistToSeg2D(p, vec2(-4.95, 18.25), vec2(-4.52, 17.20)));
+    d = min(d, evalDistToSeg2D(p, vec2(-4.52, 17.20), vec2(-4.22, 15.95)));
+    d = min(d, evalDistToSeg2D(p, vec2(-4.22, 15.95), vec2(-3.96, 14.65)));
+    d = min(d, evalDistToSeg2D(p, vec2(-3.96, 14.65), vec2(-3.76, 13.55)));
+    d = min(d, evalDistToSeg2D(p, vec2(-3.76, 13.55), vec2(-3.60, 12.517)));
+    return d;
+  }
+
+  bool evalIsInTiribiTributaryWater(vec2 p) {
+    if (p.x < -6.6 || p.x > -2.6 || p.y < 11.8 || p.y > 20.2) return false;
+    return evalTiribiTributaryDist(p) <= 0.34;
+  }
+
+  bool evalIsInTiribiTributaryBank(vec2 p) {
+    if (p.x < -7.2 || p.x > -2.1 || p.y < 11.4 || p.y > 20.6) return false;
+    return evalTiribiTributaryDist(p) <= 0.78;
+  }
+
   bool evalIsInTiribiWater(vec2 p) {
     if (p.x < -19.2 || p.x > 12.2) return false;
     float rz = evalRioTiribiZ(p.x);
@@ -1120,6 +1152,7 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   }
 
   bool evalIsInTiribiBank(vec2 p) {
+    if (evalIsInTiribiTributaryBank(p)) return true;
     if (p.x < -19.2 || p.x > 11.8) return false;
     float rz = evalRioTiribiZ(p.x);
     if (p.y < rz - 0.98) return false;
@@ -1212,7 +1245,7 @@ function createFlatDiscMaterial({
         bool onBridgeBase =
           (vTerrainWorldPos.x >= 4.2 && vTerrainWorldPos.z >= 10.6 && vTerrainWorldPos.z <= 16.0 && abs(vTerrainWorldPos.x - evalRuta207X(vTerrainWorldPos.z)) <= 0.43) ||
           (vTerrainWorldPos.x >= 8.8 && vTerrainWorldPos.z >= 12.2 && vTerrainWorldPos.z <= 16.8 && abs(vTerrainWorldPos.x - evalDiag66X(vTerrainWorldPos.z)) <= 0.30);
-        if (evalIsInTiribiWater(vTerrainWorldPos.xz) && !onBridgeBase) {
+        if ((evalIsInTiribiWater(vTerrainWorldPos.xz) || evalIsInTiribiTributaryWater(vTerrainWorldPos.xz)) && !onBridgeBase) {
           discard;
         }
         float blvdCenter = evalBoulevardCenterX(vTerrainWorldPos.z);
@@ -1302,7 +1335,7 @@ function createFlatDiscMaterial({
         bool inDiag66Island = evalIsInDiag66MedianIsland(vTerrainWorldPos.xz);
         bool inRuta207WestBank = evalIsInRuta207WestMaleza(vTerrainWorldPos.xz);
         bool inRotondaIsland = evalIsInAv66bRotondaIsland(vTerrainWorldPos.xz);
-        bool inTiribiWater = evalIsInTiribiWater(vTerrainWorldPos.xz);
+        bool inTiribiWater = evalIsInTiribiWater(vTerrainWorldPos.xz) || evalIsInTiribiTributaryWater(vTerrainWorldPos.xz);
         bool inTiribiBank = evalIsInTiribiBank(vTerrainWorldPos.xz);
         bool inScoutAccess = evalIsInScoutRiverAccess(vTerrainWorldPos.xz);
         bool inPeriLot = evalIsInPeriSanAntonio(vTerrainWorldPos.xz);

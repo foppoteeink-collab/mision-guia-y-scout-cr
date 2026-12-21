@@ -13,7 +13,9 @@ import {
   isInCentralParkResidentialRing,
   isInAnyNeighborhoodPark,
   isInChurchLot,
+  isInTiribiWaterwayBlocked,
   isOnBoulevard,
+  isOnRuta207Bridge,
 } from "./geometry.js";
 
 export function pointInTri2D(px, pz, ax, az, bx, bz, cx, cz) {
@@ -657,6 +659,18 @@ export function createNavigationSystem(options = {}) {
           roadGrid[idx] = 0;
           continue;
         }
+
+        // Strict waterway blocking: Río Tiribí + taludes + tributary creek + Y-confluence
+        // while keeping the Ruta 207 bridge deck 100% open and traversable
+        if (isOnRuta207Bridge(wx, wz, 0)) {
+          obstacleGrid[idx] = 0;
+          parkGrid[idx] = 0;
+          roadGrid[idx] = 1;
+        } else if (isInTiribiWaterwayBlocked(wx, wz, 0)) {
+          obstacleGrid[idx] = 1;
+          roadGrid[idx] = 0;
+          parkGrid[idx] = 0;
+        }
       }
     }
 
@@ -684,6 +698,7 @@ export function createNavigationSystem(options = {}) {
     if (!navGridReady) return true;
     const distFromCenter = Math.hypot(wx - mapCenter.x, wz - mapCenter.z);
     if (distFromCenter > resolveMapRadius() * 0.92) return false;
+    if (isInTiribiWaterwayBlocked(wx, wz, 0)) return false;
     const { gx, gz } = worldToNavGrid(wx, wz);
     if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;
     return obstacleGrid[gz * NAV_RES + gx] === 0;
@@ -811,6 +826,7 @@ export function createNavigationSystem(options = {}) {
           dxC * dxC + dzC * dzC > maxR2;
 
         const hasObstacle =
+          isInTiribiWaterwayBlocked(wx, wz, 0.05) ||
           obstacleGrid[i00] === 1 ||
           obstacleGrid[i10] === 1 ||
           obstacleGrid[i01] === 1 ||
