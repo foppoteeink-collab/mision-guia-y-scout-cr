@@ -479,6 +479,50 @@ function createAltoSignTexture() {
   return tex;
 }
 
+function createNaturalBankTexture() {
+  if (typeof document === "undefined") return null;
+  const W = 256;
+  const H = 256;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d");
+
+  ctx.fillStyle = "#e8e6df";
+  ctx.fillRect(0, 0, W, H);
+
+  const texRng = createSeededRng(20260416);
+  // Subtle earthen strata & pebble grain so vertex-colored taludes never read as smooth concrete
+  for (let i = 0; i < 650; i++) {
+    const x = texRng() * W;
+    const y = texRng() * H;
+    const rx = 2 + texRng() * 14;
+    const ry = 1.5 + texRng() * 6;
+    const shade = Math.floor(185 + texRng() * 65);
+    const warm = Math.floor(texRng() * 12);
+    ctx.fillStyle = `rgba(${Math.min(255, shade + warm)}, ${shade}, ${Math.max(150, shade - warm)}, ${0.14 + texRng() * 0.18})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, texRng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 180; i++) {
+    const x = texRng() * W;
+    const y = texRng() * H;
+    const r = 1 + texRng() * 3.2;
+    ctx.fillStyle = `rgba(92, 82, 68, ${0.12 + texRng() * 0.16})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(18, 2.5);
+  return tex;
+}
+
 // --- GEOMETRY HELPERS ---
 
 function buildChainLinkFenceSpan(group, x0, z0, x1, z1, baseY, height = 0.24, postMat, meshMat) {
@@ -670,34 +714,59 @@ export function createTiribiRiverSector({
   const riverCurve = new THREE.CatmullRomCurve3(waterPts);
   const segsU = 128;
   const up = new THREE.Vector3(0, 1, 0);
+  const confluenceX = TIRIBI_TRIBUTARY_CONFLUENCE.x;
 
-  // 1a) Sculpted earthen/rocky/mossy canyon trough plunging smoothly from sidewalkY down to bedY!
-  // Cross-section profile [offsetFromCenter, heightY, r, g, b]
+  // Deterministic organic bank width variation (±15-20%) & subtle waterline sinuosity
+  // Kept strictly inside isInTiribiWaterwayBlocked while breaking up the straight-canal silhouette
+  const sampleRiverOrganicBank = (u, px) => {
+    const distConf = Math.abs(px - confluenceX);
+    const distBridge = Math.abs(px - RUTA_207_BRIDGE_CENTER_X);
+    const dampConf = distConf < 0.85 ? THREE.MathUtils.smoothstep(distConf, 0.25, 0.85) : 1.0;
+    const dampBridge = distBridge < 0.85 ? THREE.MathUtils.smoothstep(distBridge, 0.30, 0.85) : 1.0;
+    const damp = dampConf * dampBridge;
+    const leftFactor =
+      1.0 +
+      damp * (0.135 * Math.sin(u * 23.0 + 0.45) + 0.055 * Math.cos(u * 53.0 - 1.15));
+    const rightFactor =
+      1.0 +
+      damp * (0.130 * Math.sin(u * 19.0 + 2.35) + 0.055 * Math.sin(u * 47.0 + 0.85));
+    const centerShift =
+      damp * (0.042 * Math.sin(u * 29.0 + 0.7) + 0.018 * Math.cos(u * 61.0 - 0.5));
+    return { leftFactor, rightFactor, centerShift };
+  };
+
+  // 1a) Sculpted 2-tone natural earthen/mossy canyon trough plunging from sidewalkY down to bedY!
+  //     Lower layer: wet earthy brown / dark volcanic river rock; upper lip: mossy dark-green blending into lawn
+  // Cross-section profile [offsetFromCenter, heightY, r, g, b, isOuterRim, bankJitterScale]
   const profile = [
-    [-0.86, sidewalkY - 0.018, 0.15, 0.31, 0.12], // Tucked under north green rim
-    [-0.60, sidewalkY - 0.024, 0.19, 0.27, 0.13], // North upper vegetated ledge
-    [-0.46, waterY + 0.16,     0.25, 0.21, 0.14], // North upper earthen/rocky talud
-    [-0.36, waterY + 0.02,     0.21, 0.19, 0.14], // North wet rocky bank shelf
-    [-0.22, bedY + 0.02,       0.12, 0.15, 0.11], // North riverbed cobble shelf
-    [ 0.00, bedY,              0.09, 0.13, 0.10], // Deep riverbed center
-    [ 0.22, bedY + 0.02,       0.12, 0.15, 0.11], // South riverbed cobble shelf
-    [ 0.36, waterY + 0.02,     0.21, 0.19, 0.14], // South wet rocky bank shelf
-    [ 0.46, waterY + 0.16,     0.25, 0.21, 0.14], // South upper earthen/rocky talud
-    [ 0.60, sidewalkY - 0.024, 0.19, 0.27, 0.13], // South upper vegetated ledge
-    [ 0.86, sidewalkY - 0.018, 0.15, 0.31, 0.12], // Tucked under south green rim
+    [-0.90, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // Outer north mossy grass blend
+    [-0.68, sidewalkY - 0.016, 0.15, 0.31, 0.12, false, 0.6], // North mossy upper lip
+    [-0.55, sidewalkY - 0.085, 0.18, 0.27, 0.11, false, 1.0], // North earthy-mossy upper slope
+    [-0.45, waterY + 0.20,     0.27, 0.19, 0.11, false, 1.0], // North mid-talud rich brown earth
+    [-0.36, waterY + 0.04,     0.21, 0.14, 0.09, false, 0.8], // North wet muddy/rocky base
+    [-0.22, bedY + 0.02,       0.12, 0.13, 0.09, false, 0.4], // North riverbed cobble shelf
+    [ 0.00, bedY,              0.09, 0.11, 0.08, false, 0.0], // Deep riverbed center
+    [ 0.22, bedY + 0.02,       0.12, 0.13, 0.09, false, 0.4], // South riverbed cobble shelf
+    [ 0.36, waterY + 0.04,     0.21, 0.14, 0.09, false, 0.8], // South wet muddy/rocky base
+    [ 0.45, waterY + 0.20,     0.27, 0.19, 0.11, false, 1.0], // South mid-talud rich brown earth
+    [ 0.55, sidewalkY - 0.085, 0.18, 0.27, 0.11, false, 1.0], // South earthy-mossy upper slope
+    [ 0.68, sidewalkY - 0.016, 0.15, 0.31, 0.12, false, 0.6], // South mossy upper lip
+    [ 0.90, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // Outer south mossy grass blend
   ];
   const profN = profile.length;
   const cPos = new Float32Array((segsU + 1) * profN * 3);
   const cCol = new Float32Array((segsU + 1) * profN * 3);
+  const cUv = new Float32Array((segsU + 1) * profN * 2);
   const cIdx = [];
-  const confluenceX = TIRIBI_TRIBUTARY_CONFLUENCE.x;
 
   for (let ui = 0; ui <= segsU; ui++) {
     const u = ui / segsU;
     const p = riverCurve.getPoint(u);
     const tangent = riverCurve.getTangent(u).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const mottle = Math.sin(u * 46.0) * 0.032 + Math.cos(u * 19.0) * 0.018;
+    const { leftFactor, rightFactor, centerShift } = sampleRiverOrganicBank(u, p.x);
+    const mottleA = Math.sin(u * 46.0) * 0.032 + Math.cos(u * 19.0) * 0.020;
+    const mottleB = Math.sin(u * 79.0 + 1.4) * 0.024;
 
     // Smoothly carve open the south canyon wall right at the tributary "Y" confluence
     // so there is ZERO earthen wall blocking the mouth of the tributary creek!
@@ -705,18 +774,29 @@ export function createTiribiRiverSector({
     const confOpen = distConfX < 0.62 ? Math.pow(Math.cos((distConfX / 0.62) * Math.PI * 0.5), 1.6) : 0;
 
     for (let pi = 0; pi < profN; pi++) {
-      const [off, basePy, r, g, b] = profile[pi];
-      let py = basePy;
+      const [off, basePy, r, g, b, isOuterRim, jitterScale] = profile[pi];
+      const sideFactor = off < 0 ? leftFactor : off > 0 ? rightFactor : 1.0;
+      // Outer rim never pulls inward (avoids any terrain gap), inner talud & shore undulate organically
+      const effFactor = isOuterRim ? Math.max(1.0, sideFactor) : sideFactor;
+      const microY =
+        jitterScale > 0
+          ? jitterScale * (0.022 * Math.sin(u * 67.0 + pi * 1.7) + 0.014 * Math.cos(u * 113.0 - pi * 2.1))
+          : 0;
+      let py = basePy + microY;
       if (off > 0.20 && confOpen > 0) {
-        py = THREE.MathUtils.lerp(basePy, bedY + 0.01, confOpen);
+        py = THREE.MathUtils.lerp(py, bedY + 0.01, confOpen);
       }
+      const scaledOff = centerShift + off * effFactor;
       const idx = ui * profN + pi;
-      cPos[idx * 3] = p.x + normal.x * off;
+      cPos[idx * 3] = p.x + normal.x * scaledOff;
       cPos[idx * 3 + 1] = py;
-      cPos[idx * 3 + 2] = p.z + normal.z * off;
-      cCol[idx * 3] = Math.max(0, r + mottle * 0.6);
-      cCol[idx * 3 + 1] = Math.max(0, g + mottle);
-      cCol[idx * 3 + 2] = Math.max(0, b + mottle * 0.4);
+      cPos[idx * 3 + 2] = p.z + normal.z * scaledOff;
+      cUv[idx * 2] = u;
+      cUv[idx * 2 + 1] = pi / (profN - 1);
+      const localMottle = mottleA + mottleB * (pi % 2 === 0 ? 1 : -0.7);
+      cCol[idx * 3] = Math.max(0, r + localMottle * 0.65);
+      cCol[idx * 3 + 1] = Math.max(0, g + localMottle * 0.95);
+      cCol[idx * 3 + 2] = Math.max(0, b + localMottle * 0.35);
     }
   }
   for (let ui = 0; ui < segsU; ui++) {
@@ -731,12 +811,17 @@ export function createTiribiRiverSector({
   const canyonGeo = new THREE.BufferGeometry();
   canyonGeo.setAttribute("position", new THREE.BufferAttribute(cPos, 3));
   canyonGeo.setAttribute("color", new THREE.BufferAttribute(cCol, 3));
+  canyonGeo.setAttribute("uv", new THREE.BufferAttribute(cUv, 2));
   canyonGeo.setIndex(cIdx);
   canyonGeo.computeVertexNormals();
+  const naturalBankTex = createNaturalBankTexture();
   const canyonMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.96,
-    metalness: 0.02,
+    map: naturalBankTex || null,
+    bumpMap: naturalBankTex || null,
+    bumpScale: 0.018,
+    roughness: 0.97,
+    metalness: 0.01,
     side: THREE.DoubleSide,
   });
   const canyonMesh = new THREE.Mesh(canyonGeo, canyonMat);
@@ -749,17 +834,20 @@ export function createTiribiRiverSector({
   const rPos = new Float32Array((segsU + 1) * (segsV + 1) * 3);
   const rUv = new Float32Array((segsU + 1) * (segsV + 1) * 2);
   const rIdx = [];
+  const baseRiverWaterHalfW = RIO_TIRIBI_HALF_WIDTH - 0.11;
 
   for (let ui = 0; ui <= segsU; ui++) {
     const u = ui / segsU;
     const p = riverCurve.getPoint(u);
     const tangent = riverCurve.getTangent(u).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const halfW = RIO_TIRIBI_HALF_WIDTH - 0.10; // Fits strictly inside the sloped rocky canyon walls
+    const { leftFactor, rightFactor, centerShift } = sampleRiverOrganicBank(u, p.x);
+    const leftHalfW = baseRiverWaterHalfW * leftFactor;
+    const rightHalfW = baseRiverWaterHalfW * rightFactor;
 
     for (let vi = 0; vi <= segsV; vi++) {
       const v = vi / segsV;
-      const offset = (v - 0.5) * 2.0 * halfW;
+      const offset = centerShift + THREE.MathUtils.lerp(-leftHalfW, rightHalfW, v);
       const idx = ui * (segsV + 1) + vi;
       rPos[idx * 3] = p.x + normal.x * offset;
       rPos[idx * 3 + 1] = waterY;
@@ -786,13 +874,13 @@ export function createTiribiRiverSector({
   const riverMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(0x0e5a6d) },
-      uShallowColor: { value: new THREE.Color(0x2292a4) },
-      uFoamColor: { value: new THREE.Color(0xe8f8fc) },
-      uSkyReflectColor: { value: new THREE.Color(0x7dd3fc) },
-      uSunGlintColor: { value: new THREE.Color(0xfff8dc) },
+      uDeepColor: { value: new THREE.Color(0x16423c) },
+      uShallowColor: { value: new THREE.Color(0x2d6b63) },
+      uFoamColor: { value: new THREE.Color(0xd8ebe6) },
+      uSkyReflectColor: { value: new THREE.Color(0x8ab8c4) },
+      uSunGlintColor: { value: new THREE.Color(0xfbf4d8) },
       uSunDir: { value: new THREE.Vector3(24, 30, 16).normalize() },
-      uShimmerStrength: { value: 0.95 },
+      uShimmerStrength: { value: 0.78 },
     },
     vertexShader: TIRIBI_WATER_VERTEX,
     fragmentShader: TIRIBI_WATER_FRAGMENT,
@@ -810,20 +898,35 @@ export function createTiribiRiverSector({
   const tribPts = TIRIBI_TRIBUTARY_POLYLINE.map(([x, z]) => new THREE.Vector3(x, waterY, z));
   const tribCurve = new THREE.CatmullRomCurve3(tribPts);
   const tribSegsU = 44;
+
+  const sampleTribOrganicBank = (u) => {
+    // Damp organic width variation near the Y-confluence (u > 0.78) so the liquid join stays seamless
+    const damp = u > 0.78 ? Math.max(0, 1.0 - (u - 0.78) / 0.18) : 1.0;
+    const leftFactor =
+      1.0 +
+      damp * (0.14 * Math.sin(u * 17.0 + 0.8) + 0.055 * Math.cos(u * 37.0 - 0.6));
+    const rightFactor =
+      1.0 +
+      damp * (0.135 * Math.sin(u * 15.0 + 2.6) + 0.055 * Math.sin(u * 33.0 + 1.1));
+    const centerShift = damp * (0.026 * Math.sin(u * 21.0 + 0.3));
+    return { leftFactor, rightFactor, centerShift };
+  };
+
   const tribProfile = [
-    [-0.54, sidewalkY - 0.018, 0.15, 0.31, 0.12], // West vegetated canyon rim
-    [-0.38, sidewalkY - 0.024, 0.19, 0.27, 0.13], // West upper ledge
-    [-0.29, waterY + 0.14,     0.25, 0.21, 0.14], // West earthen/rocky talud
-    [-0.22, waterY + 0.015,    0.20, 0.18, 0.13], // West wet rocky shore
-    [ 0.00, bedY + 0.004,      0.09, 0.13, 0.10], // Creek riverbed center
-    [ 0.22, waterY + 0.015,    0.20, 0.18, 0.13], // East wet rocky shore
-    [ 0.29, waterY + 0.14,     0.25, 0.21, 0.14], // East earthen/rocky talud
-    [ 0.38, sidewalkY - 0.024, 0.19, 0.27, 0.13], // East upper ledge
-    [ 0.54, sidewalkY - 0.018, 0.15, 0.31, 0.12], // East vegetated canyon rim
+    [-0.58, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // West mossy grass blend
+    [-0.42, sidewalkY - 0.018, 0.16, 0.30, 0.12, false, 0.6], // West mossy upper lip
+    [-0.31, waterY + 0.18,     0.27, 0.19, 0.11, false, 1.0], // West brown earthen talud
+    [-0.22, waterY + 0.03,     0.20, 0.14, 0.09, false, 0.7], // West wet rocky shore
+    [ 0.00, bedY + 0.004,      0.09, 0.11, 0.08, false, 0.0], // Creek riverbed center
+    [ 0.22, waterY + 0.03,     0.20, 0.14, 0.09, false, 0.7], // East wet rocky shore
+    [ 0.31, waterY + 0.18,     0.27, 0.19, 0.11, false, 1.0], // East brown earthen talud
+    [ 0.42, sidewalkY - 0.018, 0.16, 0.30, 0.12, false, 0.6], // East mossy upper lip
+    [ 0.58, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // East mossy grass blend
   ];
   const tribProfN = tribProfile.length;
   const tcPos = new Float32Array((tribSegsU + 1) * tribProfN * 3);
   const tcCol = new Float32Array((tribSegsU + 1) * tribProfN * 3);
+  const tcUv = new Float32Array((tribSegsU + 1) * tribProfN * 2);
   const tcIdx = [];
 
   for (let ui = 0; ui <= tribSegsU; ui++) {
@@ -831,22 +934,32 @@ export function createTiribiRiverSector({
     const p = tribCurve.getPoint(u);
     const tangent = tribCurve.getTangent(u).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const mottle = Math.sin(u * 28.0) * 0.028;
+    const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u);
+    const mottle = Math.sin(u * 28.0) * 0.028 + Math.cos(u * 51.0) * 0.016;
     // Smoothly drop the tributary rim into Río Tiribí's riverbed at the Y-confluence (u > 0.84)
     // so there are zero floating walls or seams inside the main river channel!
     const mouthBlend = u > 0.84 ? Math.min(1, (u - 0.84) / 0.14) : 0;
     const mouthFlare = 1.0 + mouthBlend * 0.22;
 
     for (let pi = 0; pi < tribProfN; pi++) {
-      const [off, basePy, r, g, b] = tribProfile[pi];
-      const py = THREE.MathUtils.lerp(basePy, bedY + 0.005, mouthBlend);
+      const [off, basePy, r, g, b, isOuterRim, jitterScale] = tribProfile[pi];
+      const sideFactor = off < 0 ? leftFactor : off > 0 ? rightFactor : 1.0;
+      const effFactor = isOuterRim ? Math.max(1.0, sideFactor) : sideFactor;
+      const microY =
+        jitterScale > 0
+          ? jitterScale * (1.0 - mouthBlend) * (0.016 * Math.sin(u * 43.0 + pi * 1.9))
+          : 0;
+      const py = THREE.MathUtils.lerp(basePy + microY, bedY + 0.005, mouthBlend);
+      const scaledOff = centerShift + off * effFactor * mouthFlare;
       const idx = ui * tribProfN + pi;
-      tcPos[idx * 3] = p.x + normal.x * off * mouthFlare;
+      tcPos[idx * 3] = p.x + normal.x * scaledOff;
       tcPos[idx * 3 + 1] = py;
-      tcPos[idx * 3 + 2] = p.z + normal.z * off * mouthFlare;
-      tcCol[idx * 3] = Math.max(0, r + mottle * 0.5);
-      tcCol[idx * 3 + 1] = Math.max(0, g + mottle);
-      tcCol[idx * 3 + 2] = Math.max(0, b + mottle * 0.4);
+      tcPos[idx * 3 + 2] = p.z + normal.z * scaledOff;
+      tcUv[idx * 2] = u * 0.4;
+      tcUv[idx * 2 + 1] = pi / (tribProfN - 1);
+      tcCol[idx * 3] = Math.max(0, r + mottle * 0.6);
+      tcCol[idx * 3 + 1] = Math.max(0, g + mottle * 0.9);
+      tcCol[idx * 3 + 2] = Math.max(0, b + mottle * 0.35);
     }
   }
   for (let ui = 0; ui < tribSegsU; ui++) {
@@ -861,6 +974,7 @@ export function createTiribiRiverSector({
   const tribCanyonGeo = new THREE.BufferGeometry();
   tribCanyonGeo.setAttribute("position", new THREE.BufferAttribute(tcPos, 3));
   tribCanyonGeo.setAttribute("color", new THREE.BufferAttribute(tcCol, 3));
+  tribCanyonGeo.setAttribute("uv", new THREE.BufferAttribute(tcUv, 2));
   tribCanyonGeo.setIndex(tcIdx);
   tribCanyonGeo.computeVertexNormals();
   const tribCanyonMesh = new THREE.Mesh(tribCanyonGeo, canyonMat);
@@ -868,23 +982,27 @@ export function createTiribiRiverSector({
   tribCanyonMesh.receiveShadow = true;
   root.add(tribCanyonMesh);
 
-  // Tributary water ribbon (seated 2mm below main river waterY with renderOrder=1 so zero z-fighting at Y-confluence!)
+  // Tributary water ribbon (seated 2mm above main river waterY with renderOrder=1 so zero z-fighting at Y-confluence!)
   const tribSegsV = 4;
   const twPos = new Float32Array((tribSegsU + 1) * (tribSegsV + 1) * 3);
   const twUv = new Float32Array((tribSegsU + 1) * (tribSegsV + 1) * 2);
   const twIdx = [];
+  const baseTribWaterHalfW = TIRIBI_TRIBUTARY_HALF_WIDTH - 0.03;
+
   for (let ui = 0; ui <= tribSegsU; ui++) {
     const u = ui / tribSegsU;
     // Terminate right inside the south half of Río Tiribí's water ribbon for a seamless liquid join
     const p = tribCurve.getPoint(u * 0.985);
     const tangent = tribCurve.getTangent(u * 0.985).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u);
     const mouthWiden = u > 0.82 ? 1.0 + ((u - 0.82) / 0.18) * 0.42 : 1.0;
-    const halfW = (TIRIBI_TRIBUTARY_HALF_WIDTH - 0.02) * mouthWiden;
+    const leftHalfW = baseTribWaterHalfW * leftFactor * mouthWiden;
+    const rightHalfW = baseTribWaterHalfW * rightFactor * mouthWiden;
 
     for (let vi = 0; vi <= tribSegsV; vi++) {
       const v = vi / tribSegsV;
-      const offset = (v - 0.5) * 2.0 * halfW;
+      const offset = centerShift + THREE.MathUtils.lerp(-leftHalfW, rightHalfW, v);
       const idx = ui * (tribSegsV + 1) + vi;
       twPos[idx * 3] = p.x + normal.x * offset;
       twPos[idx * 3 + 1] = waterY + 0.002;
@@ -912,72 +1030,124 @@ export function createTiribiRiverSector({
   tribWaterMesh.renderOrder = 1;
   root.add(tribWaterMesh);
 
-  // 1d) Instanced mossy boulders & riverbed cobbles along BOTH Río Tiribí and the tributary creek
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x5d645b, roughness: 0.94, metalness: 0.02 });
+  // 1d) Instanced natural stone/grey-brown boulders clustered at the BASE of both taludes
+  //     + a few emergent mid-stream stones with subtle water-ripple foam rings
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.02 });
   const rockGeo = new THREE.DodecahedronGeometry(0.11, 0);
   const rockInstances = [];
+  const foamRingInstances = [];
   const rockDummy = new THREE.Object3D();
   const pushRock = (x, y, z, sx, sy, sz, colHex) => {
     rockDummy.position.set(x, y, z);
-    rockDummy.rotation.set(rng() * 0.6, rng() * Math.PI * 2, rng() * 0.6);
+    rockDummy.rotation.set(rng() * 0.65, rng() * Math.PI * 2, rng() * 0.65);
     rockDummy.scale.set(sx, sy, sz);
     rockDummy.updateMatrix();
     rockInstances.push({ matrix: rockDummy.matrix.clone(), color: colHex });
   };
-  const rockPalette = [0x5c645a, 0x4b5549, 0x365531, 0x6b6a60, 0x3e4c3a];
+  const pushFoamRing = (x, z, radX, radZ, rotY) => {
+    rockDummy.position.set(x, waterY + 0.005, z);
+    rockDummy.rotation.set(-Math.PI * 0.5, rotY, 0);
+    rockDummy.scale.set(radX, radZ, 1);
+    rockDummy.updateMatrix();
+    foamRingInstances.push(rockDummy.matrix.clone());
+  };
+  const rockPalette = [0x6d665b, 0x5c554a, 0x7a7266, 0x4f4940, 0x645e52, 0x4c5445];
 
-  // Río Tiribí shore boulders & emerging riverbed stones
-  for (let wx = -16.4; wx <= 10.6; wx += 0.44) {
-    const rz = getRioTiribiCenterZ(wx);
+  // Río Tiribí clustered shore boulders hugging the organic base of BOTH taludes
+  const riverRockSteps = 74;
+  for (let i = 1; i < riverRockSteps; i++) {
+    const u = i / riverRockSteps;
+    const p = riverCurve.getPoint(u);
+    if (p.x < -16.8 || p.x > 10.8) continue;
+    const tangent = riverCurve.getTangent(u).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const { leftFactor, rightFactor, centerShift } = sampleRiverOrganicBank(u, p.x);
+
     for (const side of [-1, 1]) {
-      if (side === 1 && Math.abs(wx - confluenceX) < 0.56) continue; // Keep Y-confluence mouth open
-      if (rng() < 0.16) continue;
-      const rx = wx + (rng() - 0.5) * 0.28;
-      const bz = rz + side * (0.28 + rng() * 0.16);
-      const sc = 0.62 + rng() * 0.95;
-      pushRock(rx, waterY + 0.015 * sc, bz, sc * 1.28, sc * 0.62, sc, rockPalette[Math.floor(rng() * rockPalette.length)]);
+      if (side === 1 && Math.abs(p.x - confluenceX) < 0.64) continue; // Keep Y-confluence mouth open
+      if (rng() < 0.14) continue;
+      const bankFactor = side < 0 ? leftFactor : rightFactor;
+      const baseOff = centerShift + side * (0.35 * bankFactor + (rng() - 0.35) * 0.09);
+      const along = (rng() - 0.5) * 0.22;
+      const cx = p.x + normal.x * baseOff + tangent.x * along;
+      const cz = p.z + normal.z * baseOff + tangent.z * along;
+      const mainSc = 0.68 + rng() * 0.88;
+      // Primary boulder anchored right at the water-to-talud seam
+      pushRock(
+        cx,
+        waterY + 0.018 * mainSc,
+        cz,
+        mainSc * (1.15 + rng() * 0.32),
+        mainSc * (0.52 + rng() * 0.24),
+        mainSc * (0.88 + rng() * 0.28),
+        rockPalette[Math.floor(rng() * rockPalette.length)]
+      );
+      // 1–2 companion stones tucked beside it to break up any straight edge
+      const clusterExtras = 1 + (rng() < 0.58 ? 1 : 0);
+      for (let k = 0; k < clusterExtras; k++) {
+        const subSc = mainSc * (0.42 + rng() * 0.36);
+        const subAlong = (rng() - 0.5) * 0.24;
+        const subOut = side * (0.04 + rng() * 0.09);
+        pushRock(
+          cx + tangent.x * subAlong + normal.x * subOut,
+          waterY + 0.012 * subSc + Math.max(0, subOut * side) * 0.28,
+          cz + tangent.z * subAlong + normal.z * subOut,
+          subSc * (1.1 + rng() * 0.35),
+          subSc * (0.46 + rng() * 0.25),
+          subSc * (0.85 + rng() * 0.3),
+          rockPalette[Math.floor(rng() * rockPalette.length)]
+        );
+      }
     }
-    // Mid-stream river cobbles partially emerging from the water
-    if (rng() < 0.55) {
-      const mx = wx + (rng() - 0.5) * 0.24;
-      const mz = rz + (rng() - 0.5) * 0.34;
-      const sc = 0.42 + rng() * 0.55;
-      pushRock(mx, waterY - 0.015, mz, sc * 1.2, sc * 0.45, sc * 0.95, rockPalette[Math.floor(rng() * rockPalette.length)]);
+
+    // Sparse emergent mid-stream stones with subtle water-ripple foam ring
+    if (rng() < 0.22 && Math.abs(p.x - RUTA_207_BRIDGE_CENTER_X) > 0.55) {
+      const midOff = centerShift + (rng() - 0.5) * 0.28;
+      const mx = p.x + normal.x * midOff;
+      const mz = p.z + normal.z * midOff;
+      const sc = 0.44 + rng() * 0.48;
+      pushRock(mx, waterY - 0.012, mz, sc * 1.24, sc * 0.46, sc * 0.96, rockPalette[Math.floor(rng() * rockPalette.length)]);
+      pushFoamRing(mx, mz, sc * 0.18, sc * 0.14, Math.atan2(tangent.x, tangent.z));
     }
   }
 
-  // Tributary creek shore boulders & riverbed cobbles
-  for (let i = 1; i < 24; i++) {
-    const u = i / 24;
-    const p = tribCurve.getPoint(u * 0.94);
-    const tangent = tribCurve.getTangent(u * 0.94).normalize();
+  // Tributary creek clustered shore boulders & sparse emergent stones
+  for (let i = 1; i < 26; i++) {
+    const u = i / 26;
+    const p = tribCurve.getPoint(u * 0.93);
+    const tangent = tribCurve.getTangent(u * 0.93).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u * 0.93);
+
     for (const side of [-1, 1]) {
-      if (rng() < 0.18) continue;
-      const off = side * (0.17 + rng() * 0.10);
-      const sc = 0.48 + rng() * 0.68;
-      pushRock(
-        p.x + normal.x * off,
-        waterY + 0.012 * sc,
-        p.z + normal.z * off,
-        sc * 1.2,
-        sc * 0.58,
-        sc,
-        rockPalette[Math.floor(rng() * rockPalette.length)]
-      );
+      if (rng() < 0.16) continue;
+      const bankFactor = side < 0 ? leftFactor : rightFactor;
+      const baseOff = centerShift + side * (0.21 * bankFactor + (rng() - 0.3) * 0.06);
+      const cx = p.x + normal.x * baseOff;
+      const cz = p.z + normal.z * baseOff;
+      const sc = 0.48 + rng() * 0.64;
+      pushRock(cx, waterY + 0.014 * sc, cz, sc * 1.22, sc * 0.56, sc * 0.95, rockPalette[Math.floor(rng() * rockPalette.length)]);
+      if (rng() < 0.65) {
+        const subSc = sc * (0.45 + rng() * 0.35);
+        const subAlong = (rng() - 0.5) * 0.16;
+        pushRock(
+          cx + tangent.x * subAlong + normal.x * side * 0.04,
+          waterY + 0.022 * subSc,
+          cz + tangent.z * subAlong + normal.z * side * 0.04,
+          subSc * 1.12,
+          subSc * 0.48,
+          subSc * 0.92,
+          rockPalette[Math.floor(rng() * rockPalette.length)]
+        );
+      }
     }
-    if (rng() < 0.52) {
-      const off = (rng() - 0.5) * 0.18;
-      const sc = 0.34 + rng() * 0.42;
-      pushRock(
-        p.x + normal.x * off,
-        waterY - 0.018,
-        p.z + normal.z * off,
-        sc * 1.1,
-        sc * 0.42,
-        sc,
-        rockPalette[Math.floor(rng() * rockPalette.length)]
-      );
+    if (rng() < 0.20) {
+      const midOff = centerShift + (rng() - 0.5) * 0.14;
+      const mx = p.x + normal.x * midOff;
+      const mz = p.z + normal.z * midOff;
+      const sc = 0.34 + rng() * 0.36;
+      pushRock(mx, waterY - 0.015, mz, sc * 1.15, sc * 0.42, sc * 0.94, rockPalette[Math.floor(rng() * rockPalette.length)]);
+      pushFoamRing(mx, mz, sc * 0.15, sc * 0.12, Math.atan2(tangent.x, tangent.z));
     }
   }
 
@@ -996,6 +1166,25 @@ export function createTiribiRiverSector({
     if (rockInstMesh.instanceColor) rockInstMesh.instanceColor.needsUpdate = true;
     rockInstMesh.computeBoundingSphere();
     root.add(rockInstMesh);
+  }
+  if (foamRingInstances.length > 0) {
+    const foamRingGeo = new THREE.RingGeometry(0.68, 1.0, 14);
+    const foamRingMat = new THREE.MeshBasicMaterial({
+      color: 0xe2f0ec,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const foamRingMesh = new THREE.InstancedMesh(foamRingGeo, foamRingMat, foamRingInstances.length);
+    foamRingMesh.name = "tiribiRockFoamRings";
+    foamRingMesh.renderOrder = 3;
+    for (let i = 0; i < foamRingInstances.length; i++) {
+      foamRingMesh.setMatrixAt(i, foamRingInstances[i]);
+    }
+    foamRingMesh.instanceMatrix.needsUpdate = true;
+    foamRingMesh.computeBoundingSphere();
+    root.add(foamRingMesh);
   }
 
   // ------------------------------------------------------------------
@@ -1018,33 +1207,37 @@ export function createTiribiRiverSector({
   const partDummy = new THREE.Object3D();
   const treeWorldMat = new THREE.Matrix4();
 
-  function queueBambooClump(cx, baseY, cz, scale = 1.0) {
+  function queueBambooClump(cx, baseY, cz, scale = 1.0, leanDirX = 0, leanDirZ = 0) {
     const culms = 5 + Math.floor(rng() * 4);
+    const hasBias = Math.hypot(leanDirX, leanDirZ) > 0.01;
+    const biasAng = hasBias ? Math.atan2(leanDirZ, leanDirX) : 0;
     for (let c = 0; c < culms; c++) {
-      const ang = (c / culms) * Math.PI * 2 + rng() * 0.55;
-      const rad = 0.04 + rng() * 0.11 * scale;
-      const h = (0.52 + rng() * 0.36) * scale;
-      const lean = 0.14 + rng() * 0.22;
-      const bx = cx + Math.cos(ang) * rad;
-      const bz = cz + Math.sin(ang) * rad;
+      const spreadAng = (c / culms) * Math.PI * 2 + rng() * 0.55;
+      // Bias ~60% of culms to gently arch toward the river channel without covering the center strip
+      const ang = hasBias && c % 3 !== 0 ? biasAng + (rng() - 0.5) * 1.15 : spreadAng;
+      const rad = 0.03 + rng() * 0.09 * scale;
+      const h = (0.48 + rng() * 0.34) * scale;
+      const lean = hasBias && c % 3 !== 0 ? 0.18 + rng() * 0.22 : 0.12 + rng() * 0.18;
+      const bx = cx + Math.cos(spreadAng) * rad;
+      const bz = cz + Math.sin(spreadAng) * rad;
 
       partDummy.position.set(bx + Math.cos(ang) * h * lean * 0.35, baseY + h * 0.46, bz + Math.sin(ang) * h * lean * 0.35);
       partDummy.rotation.set(Math.sin(ang) * lean, ang, -Math.cos(ang) * lean);
-      partDummy.scale.set(0.015 * scale, h, 0.015 * scale);
+      partDummy.scale.set(0.014 * scale, h, 0.014 * scale);
       partDummy.updateMatrix();
       bambooCulmInstances.push({
         matrix: partDummy.matrix.clone(),
         color: rng() < 0.5 ? 0x6b8e32 : 0x7da13c,
       });
 
-      // Feathery upper bamboo foliage clusters arching toward the river canyon
-      const tipX = bx + Math.cos(ang) * h * lean * 0.85;
-      const tipY = baseY + h * 0.86;
-      const tipZ = bz + Math.sin(ang) * h * lean * 0.85;
+      // Feathery upper bamboo foliage clusters arching gently over the bank
+      const tipX = bx + Math.cos(ang) * h * lean * 0.82;
+      const tipY = baseY + h * 0.85;
+      const tipZ = bz + Math.sin(ang) * h * lean * 0.82;
       partDummy.position.set(tipX, tipY, tipZ);
       partDummy.rotation.set(rng() * 0.4, rng() * Math.PI * 2, rng() * 0.4);
-      const fs = (0.14 + rng() * 0.09) * scale;
-      partDummy.scale.set(fs * 1.45, fs * 0.85, fs * 1.25);
+      const fs = (0.12 + rng() * 0.08) * scale;
+      partDummy.scale.set(fs * 1.4, fs * 0.82, fs * 1.2);
       partDummy.updateMatrix();
       bambooFoliageInstances.push({
         matrix: partDummy.matrix.clone(),
@@ -1100,9 +1293,9 @@ export function createTiribiRiverSector({
 
   const corridorSpecies = ["higueron", "guanacaste", "roble_sabana", "palma_real"];
 
+  // Outer gallery trees along the Río Tiribí rim (spaced back so central water strip stays crystal clear)
   for (let wx = -16.6; wx <= 10.6; wx += 0.96) {
     const rz = getRioTiribiCenterZ(wx);
-    // North canyon rim trees & bamboo (spaced slightly back so the turquoise river channel reads clearly from above!)
     const inNorthGap =
       Math.abs(wx - -1.42) < 0.78 ||
       Math.abs(wx - -10.15) < 0.72 ||
@@ -1115,25 +1308,8 @@ export function createTiribiRiverSector({
         const spN = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
         queueCanyonTree(spN, 0.82 + rng() * 0.22, rng() * Math.PI * 2, txN, sidewalkY - 0.01, tzN);
       }
-      if (rng() > 0.36) {
-        const bxN = wx + (rng() - 0.5) * 0.26;
-        const bzN = rz - RIO_TIRIBI_HALF_WIDTH - 0.16;
-        if (!isOnRuta207Bridge(bxN, bzN, 0.32)) {
-          queueBambooClump(bxN, sidewalkY - 0.14, bzN, 0.75 + rng() * 0.35);
-        }
-      }
     }
 
-    // Lush riverbank shrubs hugging the upper north canyon wall
-    if (!inNorthGap && rng() > 0.28) {
-      const sxN = wx + (rng() - 0.5) * 0.26;
-      const szN = rz - RIO_TIRIBI_HALF_WIDTH - 0.14;
-      if (!isOnRuta207Bridge(sxN, szN, 0.28)) {
-        queueRiparianBush(sxN, sidewalkY - 0.06, szN, 1.15, 0.72, 0.92);
-      }
-    }
-
-    // South canyon rim gallery forest + bamboo (leave clean opening for Ruta 207 bridge AND tributary "Y" mouth!)
     const inSouthMouthGap = Math.abs(wx - confluenceX) < 0.92;
     const onBridgeGap = wx > 4.35 && wx < 6.65;
     if (!onBridgeGap && !inSouthMouthGap) {
@@ -1142,14 +1318,6 @@ export function createTiribiRiverSector({
       if (!isOnRuta207Bridge(txS, tzS, 0.44) && !isInTiribiTributaryWater(txS, tzS, 0.38)) {
         const spS = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
         queueCanyonTree(spS, 0.86 + rng() * 0.24, rng() * Math.PI * 2, txS, sidewalkY - 0.01, tzS);
-      }
-
-      if (rng() > 0.34) {
-        const bxS = wx + (rng() - 0.5) * 0.28;
-        const bzS = rz + RIO_TIRIBI_HALF_WIDTH + 0.16;
-        if (!isOnRuta207Bridge(bxS, bzS, 0.34) && !isInTiribiTributaryWater(bxS, bzS, 0.30)) {
-          queueBambooClump(bxS, sidewalkY - 0.14, bzS, 0.78 + rng() * 0.35);
-        }
       }
 
       // Compact second biological corridor canopy row hugging the outer south rim
@@ -1161,51 +1329,121 @@ export function createTiribiRiverSector({
           queueCanyonTree(spS2, 0.88 + rng() * 0.24, rng() * Math.PI * 2, txS2, sidewalkY - 0.01, tzS2);
         }
       }
-      if (rng() > 0.26) {
-        const sxS = wx + (rng() - 0.5) * 0.26;
-        const szS = rz + RIO_TIRIBI_HALF_WIDTH + 0.16;
-        if (!isOnRuta207Bridge(sxS, szS, 0.28) && !isInTiribiTributaryWater(sxS, szS, 0.26)) {
-          queueRiparianBush(sxS, sidewalkY - 0.06, szS, 1.18, 0.74, 0.94);
+    }
+  }
+
+  // Bank-integrated bamboo clumps & riparian shrubs rooted directly on the organic talud & immediate lip
+  const riverFloraSteps = 34;
+  for (let i = 1; i < riverFloraSteps; i++) {
+    const u = i / riverFloraSteps;
+    const p = riverCurve.getPoint(u);
+    if (p.x < -16.6 || p.x > 10.6) continue;
+    const tangent = riverCurve.getTangent(u).normalize();
+    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const { leftFactor, rightFactor, centerShift } = sampleRiverOrganicBank(u, p.x);
+
+    // North bank (-normal): skip stair landings, Y-confluence overlook, and bridge span
+    const inNorthGap =
+      Math.abs(p.x - -1.42) < 0.72 ||
+      Math.abs(p.x - -10.15) < 0.68 ||
+      (p.x > 5.10 && p.x < 6.45);
+    if (!inNorthGap) {
+      const slopeOff = centerShift - (0.48 + rng() * 0.14) * leftFactor;
+      const bxN = p.x + normal.x * slopeOff;
+      const bzN = p.z + normal.z * slopeOff;
+      if (!isOnRuta207Bridge(bxN, bzN, 0.34)) {
+        if (rng() > 0.30) {
+          // Rooted right on the mid-upper talud, gently leaning toward the river (+normal)
+          queueBambooClump(bxN, waterY + 0.18 + rng() * 0.14, bzN, 0.68 + rng() * 0.32, normal.x, normal.z);
+        }
+        if (rng() > 0.22) {
+          const bushOff = centerShift - (0.44 + rng() * 0.16) * leftFactor;
+          const sxN = p.x + normal.x * bushOff;
+          const szN = p.z + normal.z * bushOff;
+          queueRiparianBush(sxN, waterY + 0.24 + rng() * 0.16, szN, 0.92 + rng() * 0.32, 0.60 + rng() * 0.22, 0.82 + rng() * 0.24);
+        }
+      }
+    }
+
+    // South bank (+normal): keep Y-confluence mouth and bridge span clear
+    const inSouthMouthGap = Math.abs(p.x - confluenceX) < 0.86;
+    const onBridgeGap = p.x > 4.40 && p.x < 6.60;
+    if (!onBridgeGap && !inSouthMouthGap) {
+      const slopeOff = centerShift + (0.48 + rng() * 0.14) * rightFactor;
+      const bxS = p.x + normal.x * slopeOff;
+      const bzS = p.z + normal.z * slopeOff;
+      if (!isOnRuta207Bridge(bxS, bzS, 0.34) && !isInTiribiTributaryWater(bxS, bzS, 0.28)) {
+        if (rng() > 0.28) {
+          // Rooted on the south talud, gently arching north (-normal) toward the water
+          queueBambooClump(bxS, waterY + 0.18 + rng() * 0.14, bzS, 0.70 + rng() * 0.32, -normal.x, -normal.z);
+        }
+        if (rng() > 0.20) {
+          const bushOff = centerShift + (0.44 + rng() * 0.16) * rightFactor;
+          const sxS = p.x + normal.x * bushOff;
+          const szS = p.z + normal.z * bushOff;
+          queueRiparianBush(sxS, waterY + 0.24 + rng() * 0.16, szS, 0.96 + rng() * 0.32, 0.62 + rng() * 0.22, 0.84 + rng() * 0.24);
         }
       }
     }
   }
 
-  // Riparian bamboo, shrubs & spaced gallery trees framing the tributary creek without hiding the water or Y-confluence
-  for (let i = 1; i <= 8; i++) {
-    const u = i / 10;
-    const p = tribCurve.getPoint(u * 0.84);
-    const tangent = tribCurve.getTangent(u * 0.84).normalize();
+  // Riparian bamboo, shrubs & spaced gallery trees rooted on the tributary creek talud & immediate lip
+  for (let i = 1; i <= 9; i++) {
+    const u = (i / 10.5) * 0.84;
+    const p = tribCurve.getPoint(u);
+    const tangent = tribCurve.getTangent(u).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
+    const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u);
 
-    // West bank (-normal): spaced gallery trees + bamboo set back cleanly from the water channel
+    // West bank (-normal): spaced gallery trees back on the rim + bamboo/bushes rooted on the talud
     if (i % 2 === 1) {
-      const wxT = p.x - normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.56 + rng() * 0.18);
-      const wzT = p.z - normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.56 + rng() * 0.18);
+      const wxT = p.x + normal.x * (centerShift - (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.56 + rng() * 0.18));
+      const wzT = p.z + normal.z * (centerShift - (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.56 + rng() * 0.18));
       queueCanyonTree(corridorSpecies[Math.floor(rng() * corridorSpecies.length)], 0.78 + rng() * 0.20, rng() * Math.PI * 2, wxT, sidewalkY - 0.01, wzT);
     }
-    if (rng() > 0.30) {
+    if (rng() > 0.28) {
+      const wSlopeOff = centerShift - (0.31 + rng() * 0.08) * leftFactor;
       queueBambooClump(
-        p.x - normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.24),
-        sidewalkY - 0.12,
-        p.z - normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.24),
-        0.68 + rng() * 0.28
+        p.x + normal.x * wSlopeOff,
+        waterY + 0.17 + rng() * 0.14,
+        p.z + normal.z * wSlopeOff,
+        0.58 + rng() * 0.26,
+        normal.x,
+        normal.z
       );
     }
+    const wBushOff = centerShift - (0.29 + rng() * 0.09) * leftFactor;
     queueRiparianBush(
-      p.x - normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.20),
-      sidewalkY - 0.06,
-      p.z - normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.20),
-      0.95,
-      0.62,
-      0.78
+      p.x + normal.x * wBushOff,
+      waterY + 0.22 + rng() * 0.14,
+      p.z + normal.z * wBushOff,
+      0.82 + rng() * 0.22,
+      0.54 + rng() * 0.16,
+      0.70 + rng() * 0.18
     );
 
-    // East bank (+normal, between creek and grey warehouse): low riparian shrubs only so satellite view stays crystal clear
-    const exB = p.x + normal.x * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.22);
-    const ezB = p.z + normal.z * (TIRIBI_TRIBUTARY_HALF_WIDTH + 0.22);
-    if (rng() > 0.35) {
-      queueRiparianBush(exB, sidewalkY - 0.06, ezB, 0.86, 0.56, 0.72);
+    // East bank (+normal, between creek and grey warehouse): low bank-hugging shrubs & occasional light bamboo
+    const eBushOff = centerShift + (0.29 + rng() * 0.09) * rightFactor;
+    if (rng() > 0.26) {
+      queueRiparianBush(
+        p.x + normal.x * eBushOff,
+        waterY + 0.22 + rng() * 0.14,
+        p.z + normal.z * eBushOff,
+        0.78 + rng() * 0.20,
+        0.50 + rng() * 0.16,
+        0.66 + rng() * 0.18
+      );
+    }
+    if (i % 3 === 0) {
+      const eBamOff = centerShift + (0.33 + rng() * 0.07) * rightFactor;
+      queueBambooClump(
+        p.x + normal.x * eBamOff,
+        waterY + 0.19 + rng() * 0.12,
+        p.z + normal.z * eBamOff,
+        0.52 + rng() * 0.20,
+        -normal.x,
+        -normal.z
+      );
     }
   }
 
@@ -1303,23 +1541,23 @@ export function createTiribiRiverSector({
   }
 
   // Low grey concrete bridge railings (square concrete posts + continuous grey concrete top beam)
-  // Positioned strictly outside the ±RUTA_207_HALF_WIDTH asphalt lanes without invading lanes or sidewalks
+  // Positioned strictly outside the ±RUTA_207_HALF_WIDTH asphalt lanes; lowered ~22% for Bici Scout & Scout Cam canyon views
   const bridgeConcreteMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88, metalness: 0.03 });
   const bridgeRailBeamMat = new THREE.MeshStandardMaterial({ color: 0xa8aeb6, roughness: 0.84, metalness: 0.04 });
-  const postGeoBridge = new THREE.BoxGeometry(0.052, 0.11, 0.052);
+  const postGeoBridge = new THREE.BoxGeometry(0.048, 0.076, 0.048);
   const railOffsetX = RUTA_207_HALF_WIDTH + 0.115;
 
   for (const side of [-1, 1]) {
     // Raised grey concrete curb / narrow pedestrian ledge along bridge edge
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.055, deckLen), bridgeConcreteMat);
-    curb.position.set(side * (RUTA_207_HALF_WIDTH + 0.075), 0.025, 0);
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.046, deckLen), bridgeConcreteMat);
+    curb.position.set(side * (RUTA_207_HALF_WIDTH + 0.075), 0.023, 0);
     curb.castShadow = true;
     curb.receiveShadow = true;
     bridgeGroup.add(curb);
 
     // Continuous grey concrete upper beam resting atop the square posts
-    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.046, deckLen), bridgeRailBeamMat);
-    railTop.position.set(side * railOffsetX, 0.165, 0);
+    const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.036, deckLen), bridgeRailBeamMat);
+    railTop.position.set(side * railOffsetX, 0.128, 0);
     railTop.castShadow = true;
     railTop.receiveShadow = true;
     bridgeGroup.add(railTop);
@@ -1327,7 +1565,7 @@ export function createTiribiRiverSector({
     // Evenly spaced square grey concrete posts along both sides of the bridge
     for (let pz = -0.84; pz <= 0.85; pz += 0.336) {
       const post = new THREE.Mesh(postGeoBridge, bridgeConcreteMat);
-      post.position.set(side * railOffsetX, 0.095, pz);
+      post.position.set(side * railOffsetX, 0.078, pz);
       post.castShadow = true;
       post.receiveShadow = true;
       bridgeGroup.add(post);
@@ -2228,13 +2466,13 @@ export function createTiribiRiverSector({
       riverMat.uniforms.uShimmerStrength.value = 0.72;
       nightWindowMat.emissiveIntensity = 2.4;
     } else {
-      riverMat.uniforms.uDeepColor.value.setHex(0x0e5a6d);
-      riverMat.uniforms.uShallowColor.value.setHex(0x2292a4);
-      riverMat.uniforms.uFoamColor.value.setHex(0xe8f8fc);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0x7dd3fc);
-      riverMat.uniforms.uSunGlintColor.value.setHex(0xfff8dc);
+      riverMat.uniforms.uDeepColor.value.setHex(0x16423c);
+      riverMat.uniforms.uShallowColor.value.setHex(0x2d6b63);
+      riverMat.uniforms.uFoamColor.value.setHex(0xd8ebe6);
+      riverMat.uniforms.uSkyReflectColor.value.setHex(0x8ab8c4);
+      riverMat.uniforms.uSunGlintColor.value.setHex(0xfbf4d8);
       riverMat.uniforms.uSunDir.value.set(24, 30, 16).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.95;
+      riverMat.uniforms.uShimmerStrength.value = 0.78;
       nightWindowMat.emissiveIntensity = 0.0;
     }
   }
