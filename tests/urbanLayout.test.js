@@ -11,7 +11,7 @@ import {
   findLargestEastParkCenter,
   pruneAsphaltInvadedLots,
 } from "../src/world/navigation.js";
-import { MINI_PLANCHE, NORTH_PLAYGROUND } from "../src/config/constants.js";
+import { AVATAR_SCALE, MINI_PLANCHE, NORTH_PLAYGROUND } from "../src/config/constants.js";
 import {
   getBoulevardCenterX,
   getRioTiribiCenterZ,
@@ -30,9 +30,10 @@ import {
   isOnRuta207Bridge,
   RUTA_207_BRIDGE_CENTER_X,
   RUTA_207_BRIDGE_CENTER_Z,
+  SAUCITOS_PARK_CENTER,
   TIRIBI_TRIBUTARY_CONFLUENCE,
 } from "../src/world/geometry.js";
-import { createTiribiRiverSector } from "../src/world/tiribiRiverSector.js";
+import { createTiribiRiverSector, SAUCITOS_YELLOW_RAIL_HEIGHT } from "../src/world/tiribiRiverSector.js";
 import { isSafePedestrianPoint } from "../src/world/pedestrians.js";
 import { computeCameraPose } from "../src/world/cameraController.js";
 import {
@@ -981,5 +982,106 @@ test("createTiribiRiverSector builds tributary canyon, instanced bamboo/rocks, g
   const neighborhood = root.getObjectByName("periSurroundingNeighborhood");
   assert.ok(neighborhood);
   assert.equal(neighborhood.children.length, 5, "Only grey warehouse + 4 southern houses should remain after removing 5 invasive houses");
+});
+
+test("Parque Los Saucitos allows free passage from park interior to river overlook while keeping Río Tiribí channel blocked", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.12, 0, 0.1, 1.12, 0, 0, 1.12, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const parkInterior = [SAUCITOS_PARK_CENTER.x, SAUCITOS_PARK_CENTER.z];
+  const parkMidPath = [SAUCITOS_PARK_CENTER.x, SAUCITOS_PARK_CENTER.z + 0.45];
+  const parkOverlookRim = [SAUCITOS_PARK_CENTER.x, getRioTiribiCenterZ(SAUCITOS_PARK_CENTER.x) - 0.80];
+
+  for (const [wx, wz] of [parkInterior, parkMidPath, parkOverlookRim]) {
+    assert.equal(
+      nav.isWalkable(wx, wz),
+      true,
+      `Parque Los Saucitos point (${wx.toFixed(2)}, ${wz.toFixed(2)}) toward river overlook must be walkable`
+    );
+  }
+
+  // Directly south of the park overlook (off the Ruta 207 bridge deck), the Río Tiribí channel must remain blocked
+  const riverSampleX = 4.95;
+  const riverCenterZ = getRioTiribiCenterZ(riverSampleX);
+  assert.equal(
+    nav.isWalkable(riverSampleX, riverCenterZ),
+    false,
+    "Río Tiribí water channel below Parque Los Saucitos must remain blocked"
+  );
+});
+
+test("saucitosYellowPedestrianRail height stays proportional to AVATAR_SCALE (waist height, well below cyclist chest)", () => {
+  const scene = new THREE.Scene();
+  const sidewalkY = 1.148;
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY });
+  const rail = sector.group.getObjectByName("saucitosYellowPedestrianRail");
+  assert.ok(rail, "saucitosYellowPedestrianRail must exist");
+
+  rail.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(rail);
+  const railTopHeightAboveSidewalk = box.max.y - sidewalkY;
+  const maxCalibratedHeight = AVATAR_SCALE * 1.15; // ~0.0667 (waist-height pedestrian rail, well below cyclist chest)
+
+  assert.ok(
+    SAUCITOS_YELLOW_RAIL_HEIGHT <= maxCalibratedHeight,
+    `SAUCITOS_YELLOW_RAIL_HEIGHT (${SAUCITOS_YELLOW_RAIL_HEIGHT}) must be <= ${maxCalibratedHeight.toFixed(4)}`
+  );
+  assert.ok(
+    railTopHeightAboveSidewalk > 0.035 && railTopHeightAboveSidewalk <= maxCalibratedHeight,
+    `Rendered rail height (${railTopHeightAboveSidewalk.toFixed(4)}) must sit in calibrated waist range (0.035..${maxCalibratedHeight.toFixed(4)}]`
+  );
+});
+
+test("Tributary creek and Río Tiribí water meshes face upward (+Y), sit above riverbed, and intersect cleanly at Y-confluence", () => {
+  const scene = new THREE.Scene();
+  const avgRoadY = 1.122;
+  const sidewalkY = 1.148;
+  const sector = createTiribiRiverSector({ scene, avgRoadY, sidewalkY });
+  const root = sector.group;
+
+  const riverWater = root.getObjectByName("rioTiribiWater");
+  const tribWater = root.getObjectByName("tiribiTributaryWater");
+  const tribCanyon = root.getObjectByName("tiribiTributaryCanyon");
+  assert.ok(riverWater && tribWater && tribCanyon);
+
+  const avgNormalY = (mesh) => {
+    const n = mesh.geometry.attributes.normal;
+    let sum = 0;
+    for (let i = 0; i < n.count; i++) sum += n.getY(i);
+    return sum / n.count;
+  };
+
+  assert.ok(avgNormalY(riverWater) > 0.95, `rioTiribiWater normals must face +Y (got ${avgNormalY(riverWater).toFixed(3)})`);
+  assert.ok(avgNormalY(tribWater) > 0.95, `tiribiTributaryWater normals must face +Y (got ${avgNormalY(tribWater).toFixed(3)})`);
+  assert.ok(avgNormalY(tribCanyon) > 0.5, `tiribiTributaryCanyon normals must face upward (got ${avgNormalY(tribCanyon).toFixed(3)})`);
+
+  const riverBox = new THREE.Box3().setFromObject(riverWater);
+  const tribWaterBox = new THREE.Box3().setFromObject(tribWater);
+  const tribCanyonBox = new THREE.Box3().setFromObject(tribCanyon);
+
+  assert.ok(
+    tribWaterBox.min.y > tribCanyonBox.min.y + 0.05,
+    `Tributary water (${tribWaterBox.min.y.toFixed(3)}) must sit clearly above canyon riverbed (${tribCanyonBox.min.y.toFixed(3)})`
+  );
+  const xzIntersects =
+    tribWaterBox.min.x <= riverBox.max.x &&
+    tribWaterBox.max.x >= riverBox.min.x &&
+    tribWaterBox.min.z <= riverBox.max.z &&
+    tribWaterBox.max.z >= riverBox.min.z;
+  assert.ok(
+    xzIntersects && Math.abs(tribWaterBox.min.y - riverBox.min.y) < 0.01,
+    "Tributary water mesh must intersect Río Tiribí water mesh in XZ at matching water elevation at the Y-confluence"
+  );
+  assert.ok(
+    tribWaterBox.containsPoint(new THREE.Vector3(TIRIBI_TRIBUTARY_CONFLUENCE.x, tribWaterBox.min.y, TIRIBI_TRIBUTARY_CONFLUENCE.z + 0.15)),
+    "Tributary water must reach the Y-confluence mouth behind the grey warehouse"
+  );
 });
 

@@ -1136,13 +1136,13 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   }
 
   bool evalIsInTiribiTributaryWater(vec2 p) {
-    if (p.x < -6.6 || p.x > -2.6 || p.y < 11.8 || p.y > 20.2) return false;
-    return evalTiribiTributaryDist(p) <= 0.34;
+    if (p.x < -6.6 || p.x > -2.5 || p.y < 11.8 || p.y > 20.2) return false;
+    return evalTiribiTributaryDist(p) <= 0.42;
   }
 
   bool evalIsInTiribiTributaryBank(vec2 p) {
-    if (p.x < -7.2 || p.x > -2.1 || p.y < 11.4 || p.y > 20.6) return false;
-    return evalTiribiTributaryDist(p) <= 0.78;
+    if (p.x < -7.2 || p.x > -2.0 || p.y < 11.4 || p.y > 20.6) return false;
+    return evalTiribiTributaryDist(p) <= 0.86;
   }
 
   bool evalIsInTiribiWater(vec2 p) {
@@ -1165,9 +1165,9 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   bool evalIsInScoutRiverAccess(vec2 p) {
     float avZ = evalAv68Z(p.x);
     float riverNorth = evalRioTiribiZ(p.x) - 0.56;
-    bool mainTrail = p.x >= -1.78 && p.x <= -1.10 && p.y >= avZ + 0.20 && p.y <= riverNorth + 0.18;
-    bool westParkTrail = p.x >= -10.55 && p.x <= -9.75 && p.y >= 8.70 && p.y <= riverNorth + 0.18;
-    bool saucitosTrail = p.x >= 5.72 && p.x <= 6.32 && p.y >= 11.45 && p.y <= riverNorth + 0.18;
+    bool mainTrail = p.x >= -1.68 && p.x <= -1.12 && p.y >= avZ + 0.24 && p.y <= riverNorth - 0.08;
+    bool westParkTrail = p.x >= -10.55 && p.x <= -9.75 && p.y >= 8.70 && p.y <= riverNorth - 0.08;
+    bool saucitosTrail = p.x >= 5.45 && p.x <= 6.08 && p.y >= 11.45 && p.y <= riverNorth - 0.08;
     return mainTrail || westParkTrail || saucitosTrail;
   }
 
@@ -1374,7 +1374,9 @@ function createFlatDiscMaterial({
           // Lush deep riparian canyon turf & damp riverbank earth
           vec3 ripGrass = evalRealisticGrass(vTerrainWorldPos.xz * 1.15) * vec3(0.76, 0.88, 0.66);
           float earthMottle = smoothstep(0.55, 0.90, tNoise2D(vTerrainWorldPos.xz * 4.5));
-          float bankDist = abs(vTerrainWorldPos.z - evalRioTiribiZ(vTerrainWorldPos.x)) - 0.56;
+          float riverBankDist = abs(vTerrainWorldPos.z - evalRioTiribiZ(vTerrainWorldPos.x)) - 0.56;
+          float tribBankDist = evalTiribiTributaryDist(vTerrainWorldPos.xz) - 0.42;
+          float bankDist = min(riverBankDist, tribBankDist);
           float shoreMud = 1.0 - smoothstep(0.0, 0.26, max(bankDist, 0.0));
           vec3 dampSoil = vec3(0.22, 0.19, 0.13) * (0.92 + tFineGrain * 0.16);
           diffuseColor.rgb = mix(mix(ripGrass, ripGrass * 0.78, earthMottle * 0.45), dampSoil, shoreMud * 0.62);
@@ -1876,10 +1878,15 @@ export function applyTerrainSemanticColoring(
         isInBulevarEndLandmark(cx, cz, 0.10) ||
         isInPeriSanAntonio(cx, cz, 0.12) ||
         isInTiribiClearedZone(cx, cz, 0.14) ||
+        isInTiribiTributaryCorridor(cx, cz, 0.14) ||
         isInTiribiWater(cx, cz, 0.28) ||
+        isInTiribiTributaryWater(cx, cz, 0.22) ||
         isInTiribiWater(worldV0.x, worldV0.z, 0.24) ||
         isInTiribiWater(worldV1.x, worldV1.z, 0.24) ||
-        isInTiribiWater(worldV2.x, worldV2.z, 0.24);
+        isInTiribiWater(worldV2.x, worldV2.z, 0.24) ||
+        isInTiribiTributaryWater(worldV0.x, worldV0.z, 0.20) ||
+        isInTiribiTributaryWater(worldV1.x, worldV1.z, 0.20) ||
+        isInTiribiTributaryWater(worldV2.x, worldV2.z, 0.20);
       const inOriginalParkPlancheBox =
         inPark && cx >= -4.98 && cx <= -4.20 && cz >= -2.26 && cz <= -1.06;
       const isOldParkConeOrWall =

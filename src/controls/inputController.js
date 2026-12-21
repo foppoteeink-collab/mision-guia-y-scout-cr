@@ -4,6 +4,7 @@ import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup
 import { createStrategyCameraController } from "../world/cameraController.js";
 import { applyTimeOfDay, neighborhoodWalkers } from "../world/livingWorld.js";
 import { BOT_COLLISION_RADIUS, resolvePlayerBotCollision } from "../world/pedestrians.js";
+import { isInTiribiWaterwayBlocked } from "../world/geometry.js";
 import { resolvePlayerVehicleCollision } from "../world/trafficPlan.js";
 import { createPathGuide } from "./pathGuide.js";
 import {
@@ -18,8 +19,9 @@ import {
 } from "./pathSteering.js";
 import {
   scene, camera, renderer, camTarget, cameraState, rt, destRing, playerPos, playerGroup,
-  playerMoveTarget, mapCenter, mapSize, peerActors,
+  playerMoveTarget, mapCenter, mapSize, peerActors, nav,
   isWalkable, getWalkableGroundY, findNearestWalkable, findWalkablePath, getPathSurfaceCost,
+  worldToNavGrid, isInAnyPark,
 } from "../state/runtime.js";
 import {
   showMapToast, markersLayer, compassDialEl, sidePanel, sidePanelCloseBtn, togglePanelBtn,
@@ -110,7 +112,36 @@ export function clearActivePath() {
   pathGuide.clear();
 }
 
-export function walkPlayerTo(x, z, sprint = false, { silentSnap = false, resetReroutes = true } = {}) {
+const BLOCKED_BUILDING_TOAST_COOLDOWN_MS = 3500;
+let lastBlockedBuildingToastMs = -Infinity;
+
+export function shouldShowBlockedBuildingToast({
+  fromClickToWalk = false,
+  silentSnap = false,
+  clickedX = 0,
+  clickedZ = 0,
+  snappedX = 0,
+  snappedZ = 0,
+  isSolidBuilding = false,
+  isInWaterway = false,
+  isInPark = false,
+  nowMs = 0,
+  lastToastMs = -Infinity,
+  cooldownMs = BLOCKED_BUILDING_TOAST_COOLDOWN_MS,
+} = {}) {
+  if (!fromClickToWalk || silentSnap) return false;
+  if (isInWaterway || isInPark || !isSolidBuilding) return false;
+  if (Math.hypot(snappedX - clickedX, snappedZ - clickedZ) < 0.14) return false;
+  if (nowMs - lastToastMs < cooldownMs) return false;
+  return true;
+}
+
+export function walkPlayerTo(
+  x,
+  z,
+  sprint = false,
+  { silentSnap = false, resetReroutes = true, fromClickToWalk = false } = {}
+) {
   const mode = getActiveRoutingMode(sprint);
   const steerParams = getRoutingSteeringParams(mode);
   let targetX = x;
@@ -120,7 +151,33 @@ export function walkPlayerTo(x, z, sprint = false, { silentSnap = false, resetRe
     const snapped = findNearestWalkable(targetX, targetZ, 4.5);
     targetX = snapped.x;
     targetZ = snapped.z;
-    if (!silentSnap) {
+    const isInWaterway = isInTiribiWaterwayBlocked(x, z, 0.10);
+    const inPark = Boolean(isInAnyPark && isInAnyPark(x, z));
+    let isSolidBuilding = false;
+    const navData = nav && typeof nav.getNavData === "function" ? nav.getNavData() : null;
+    if (navData?.obstacleGrid && !isInWaterway && !inPark) {
+      const cell = worldToNavGrid(x, z);
+      if (cell && cell.gx >= 1 && cell.gx < NAV_RES - 1 && cell.gz >= 1 && cell.gz < NAV_RES - 1) {
+        isSolidBuilding = navData.obstacleGrid[cell.gz * NAV_RES + cell.gx] === 1;
+      }
+    }
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (
+      shouldShowBlockedBuildingToast({
+        fromClickToWalk,
+        silentSnap,
+        clickedX: x,
+        clickedZ: z,
+        snappedX: targetX,
+        snappedZ: targetZ,
+        isSolidBuilding,
+        isInWaterway,
+        isInPark: inPark,
+        nowMs,
+        lastToastMs: lastBlockedBuildingToastMs,
+      })
+    ) {
+      lastBlockedBuildingToastMs = nowMs;
       showMapToast(
         mode === "bike"
           ? "🚲 Edificio bloqueado — buscando ruta por calle cercana"
@@ -501,7 +558,8 @@ function initStrategyCamera() {
       walkPlayerTo(
         hitPt.x,
         hitPt.z,
-        isDoubleClick || keysDown.has("shift") || rt.isMobileSprintOn
+        isDoubleClick || keysDown.has("shift") || rt.isMobileSprintOn,
+        { fromClickToWalk: true }
       );
     },
   });

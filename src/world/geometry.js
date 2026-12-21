@@ -262,20 +262,20 @@ export function isInScoutRiverAccessTrail(wx, wz, pad = 0) {
   const avZ = getAv68CenterZ(wx);
   const riverNorth = getRioTiribiCenterZ(wx) - RIO_TIRIBI_HALF_WIDTH;
   const mainTrail =
-    wx >= -1.78 - pad &&
-    wx <= -1.10 + pad &&
-    wz >= avZ + 0.20 - pad &&
-    wz <= riverNorth + 0.18 + pad;
+    wx >= -1.68 - pad &&
+    wx <= -1.12 + pad &&
+    wz >= avZ + 0.24 - pad &&
+    wz <= riverNorth - 0.08 + pad;
   const westParkTrail =
     wx >= -10.55 - pad &&
     wx <= -9.75 + pad &&
     wz >= 8.70 - pad &&
-    wz <= riverNorth + 0.18 + pad;
+    wz <= riverNorth - 0.08 + pad;
   const saucitosTrail =
-    wx >= 5.72 - pad &&
-    wx <= 6.32 + pad &&
+    wx >= 5.45 - pad &&
+    wx <= 6.08 + pad &&
     wz >= 11.45 - pad &&
-    wz <= riverNorth + 0.18 + pad;
+    wz <= riverNorth - 0.08 + pad;
   return mainTrail || westParkTrail || saucitosTrail;
 }
 
@@ -581,8 +581,8 @@ export function isOnDiag66Bridge(wx, wz, pad = 0) {
 export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
   if (isOnRuta207Bridge(wx, wz, 0.02) || isOnDiag66Bridge(wx, wz, 0.02)) return false;
   return (
-    isInTiribiWater(wx, wz, 0.24 + pad) ||
-    isInTiribiTributaryWater(wx, wz, 0.20 + pad)
+    isInTiribiWater(wx, wz, 0.14 + pad) ||
+    isInTiribiTributaryWater(wx, wz, 0.16 + pad)
   );
 }
 

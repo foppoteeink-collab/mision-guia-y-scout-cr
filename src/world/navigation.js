@@ -657,6 +657,9 @@ export function createNavigationSystem(options = {}) {
         if (isInAnyNeighborhoodPark(wx, wz)) {
           parkGrid[idx] = 1;
           roadGrid[idx] = 0;
+          if (!isInTiribiWaterwayBlocked(wx, wz, 0)) {
+            obstacleGrid[idx] = 0;
+          }
           continue;
         }
 
