@@ -56,6 +56,7 @@ const TIRIBI_WATER_VERTEX = `
 
 const TIRIBI_WATER_FRAGMENT = `
   uniform float uTime;
+  uniform float uFlowDir;
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
   uniform vec3 uFoamColor;
@@ -85,9 +86,9 @@ const TIRIBI_WATER_FRAGMENT = `
 
   void main() {
     float bankDist = abs(vUv.y - 0.5) * 2.0; // 0 center -> 1 shore
-    float flowU = vUv.x * 20.0 - uTime * 0.85;
+    float flowU = vUv.x * 20.0 - uTime * 0.85 * uFlowDir;
     float ripA = noise2(vec2(flowU * 1.4, vUv.y * 8.5 + uTime * 0.14));
-    float ripB = noise2(vec2(flowU * 2.8 - uTime * 0.25, vUv.y * 15.0 - uTime * 0.11));
+    float ripB = noise2(vec2(flowU * 2.8 - uTime * 0.25 * uFlowDir, vUv.y * 15.0 - uTime * 0.11));
     float ripple = ripA * 0.58 + ripB * 0.42;
 
     float depthMix = smoothstep(0.14, 0.90, bankDist);
@@ -712,46 +713,53 @@ export function createTiribiRiverSector({
   // ------------------------------------------------------------------
   const waterPts = RIO_TIRIBI_POLYLINE.map(([x, z]) => new THREE.Vector3(x, waterY, z));
   const riverCurve = new THREE.CatmullRomCurve3(waterPts);
-  const segsU = 128;
+  const segsU = 144;
   const up = new THREE.Vector3(0, 1, 0);
   const confluenceX = TIRIBI_TRIBUTARY_CONFLUENCE.x;
 
-  // Deterministic organic bank width variation (±15-20%) & subtle waterline sinuosity
-  // Kept strictly inside isInTiribiWaterwayBlocked while breaking up the straight-canal silhouette
+  // Deterministic organic bank width variation (wider pools in curves, narrower runs in straights)
+  // Kept strictly inside isInTiribiWaterwayBlocked while breaking the constant-width ribbon
   const sampleRiverOrganicBank = (u, px) => {
     const distConf = Math.abs(px - confluenceX);
     const distBridge = Math.abs(px - RUTA_207_BRIDGE_CENTER_X);
-    const dampConf = distConf < 0.85 ? THREE.MathUtils.smoothstep(distConf, 0.25, 0.85) : 1.0;
-    const dampBridge = distBridge < 0.85 ? THREE.MathUtils.smoothstep(distBridge, 0.30, 0.85) : 1.0;
+    const dampConf = distConf < 0.85 ? THREE.MathUtils.smoothstep(distConf, 0.22, 0.85) : 1.0;
+    const dampBridge = distBridge < 0.90 ? THREE.MathUtils.smoothstep(distBridge, 0.28, 0.90) : 1.0;
     const damp = dampConf * dampBridge;
+    // Broad natural pool widenings / narrowings synchronized with terrainLoader.js
+    const poolWave = 1.0 + damp * (0.17 * Math.sin(px * 0.52 + 0.9) + 0.08 * Math.cos(u * 17.0 - 0.5));
     const leftFactor =
-      1.0 +
-      damp * (0.135 * Math.sin(u * 23.0 + 0.45) + 0.055 * Math.cos(u * 53.0 - 1.15));
+      poolWave *
+      (1.0 + damp * (0.12 * Math.sin(u * 23.0 + 0.45) + 0.05 * Math.cos(u * 53.0 - 1.15)));
     const rightFactor =
-      1.0 +
-      damp * (0.130 * Math.sin(u * 19.0 + 2.35) + 0.055 * Math.sin(u * 47.0 + 0.85));
+      poolWave *
+      (1.0 + damp * (0.12 * Math.sin(u * 19.0 + 2.35) + 0.05 * Math.sin(u * 47.0 + 0.85)));
     const centerShift =
-      damp * (0.042 * Math.sin(u * 29.0 + 0.7) + 0.018 * Math.cos(u * 61.0 - 0.5));
-    return { leftFactor, rightFactor, centerShift };
+      damp * (0.048 * Math.sin(u * 29.0 + 0.7) + 0.020 * Math.cos(u * 61.0 - 0.5));
+    return {
+      leftFactor: THREE.MathUtils.clamp(leftFactor, 0.76, 1.28),
+      rightFactor: THREE.MathUtils.clamp(rightFactor, 0.76, 1.28),
+      centerShift,
+    };
   };
 
-  // 1a) Sculpted 2-tone natural earthen/mossy canyon trough plunging from sidewalkY down to bedY!
-  //     Lower layer: wet earthy brown / dark volcanic river rock; upper lip: mossy dark-green blending into lawn
+  // 1a) Sculpted 2-tone natural earthen/mossy canyon trough + organic grass-earth lip skirt
+  //     Outer grass skirt sits flush above the terrain cutout (sidewalkY + 0.004 -> sidewalkY - 0.006)
+  //     to hide any geometric terrain discard step along the banks and Y-confluence!
   // Cross-section profile [offsetFromCenter, heightY, r, g, b, isOuterRim, bankJitterScale]
   const profile = [
-    [-0.90, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // Outer north mossy grass blend
-    [-0.68, sidewalkY - 0.016, 0.15, 0.31, 0.12, false, 0.6], // North mossy upper lip
-    [-0.55, sidewalkY - 0.085, 0.18, 0.27, 0.11, false, 1.0], // North earthy-mossy upper slope
-    [-0.45, waterY + 0.20,     0.27, 0.19, 0.11, false, 1.0], // North mid-talud rich brown earth
+    [-1.02, sidewalkY - 0.008, 0.14, 0.35, 0.12, true,  0.0], // Outer north grass skirt tuck
+    [-0.76, sidewalkY + 0.004, 0.15, 0.33, 0.12, true,  0.3], // North raised organic grass-earth lip covering cutout seam
+    [-0.58, sidewalkY - 0.055, 0.18, 0.28, 0.11, false, 0.9], // North mossy upper slope
+    [-0.46, waterY + 0.21,     0.27, 0.19, 0.11, false, 1.0], // North mid-talud rich brown earth
     [-0.36, waterY + 0.04,     0.21, 0.14, 0.09, false, 0.8], // North wet muddy/rocky base
     [-0.22, bedY + 0.02,       0.12, 0.13, 0.09, false, 0.4], // North riverbed cobble shelf
     [ 0.00, bedY,              0.09, 0.11, 0.08, false, 0.0], // Deep riverbed center
     [ 0.22, bedY + 0.02,       0.12, 0.13, 0.09, false, 0.4], // South riverbed cobble shelf
     [ 0.36, waterY + 0.04,     0.21, 0.14, 0.09, false, 0.8], // South wet muddy/rocky base
-    [ 0.45, waterY + 0.20,     0.27, 0.19, 0.11, false, 1.0], // South mid-talud rich brown earth
-    [ 0.55, sidewalkY - 0.085, 0.18, 0.27, 0.11, false, 1.0], // South earthy-mossy upper slope
-    [ 0.68, sidewalkY - 0.016, 0.15, 0.31, 0.12, false, 0.6], // South mossy upper lip
-    [ 0.90, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // Outer south mossy grass blend
+    [ 0.46, waterY + 0.21,     0.27, 0.19, 0.11, false, 1.0], // South mid-talud rich brown earth
+    [ 0.58, sidewalkY - 0.055, 0.18, 0.28, 0.11, false, 0.9], // South mossy upper slope
+    [ 0.76, sidewalkY + 0.004, 0.15, 0.33, 0.12, true,  0.3], // South raised organic grass-earth lip covering cutout seam
+    [ 1.02, sidewalkY - 0.008, 0.14, 0.35, 0.12, true,  0.0], // Outer south grass skirt tuck
   ];
   const profN = profile.length;
   const cPos = new Float32Array((segsU + 1) * profN * 3);
@@ -769,20 +777,28 @@ export function createTiribiRiverSector({
     const mottleB = Math.sin(u * 79.0 + 1.4) * 0.024;
 
     // Smoothly carve open the south canyon wall right at the tributary "Y" confluence
-    // so there is ZERO earthen wall blocking the mouth of the tributary creek!
     const distConfX = Math.abs(p.x - confluenceX);
-    const confOpen = distConfX < 0.62 ? Math.pow(Math.cos((distConfX / 0.62) * Math.PI * 0.5), 1.6) : 0;
+    const confOpen = distConfX < 0.72 ? Math.pow(Math.cos((distConfX / 0.72) * Math.PI * 0.5), 1.5) : 0;
+
+    // Tuck the raised grass skirt cleanly beneath bridge decks & staircase landings
+    const nearRuta207 = Math.abs(p.x - RUTA_207_BRIDGE_CENTER_X) < 0.72;
+    const nearDiag66 = Math.abs(p.x - 10.15) < 0.60;
+    const nearStair =
+      Math.abs(p.x - -1.42) < 0.45 ||
+      Math.abs(p.x - -10.15) < 0.45 ||
+      Math.abs(p.x - 5.68) < 0.45;
+    const skirtDrop = nearRuta207 || nearDiag66 ? 0.042 : nearStair ? 0.012 : 0.0;
 
     for (let pi = 0; pi < profN; pi++) {
       const [off, basePy, r, g, b, isOuterRim, jitterScale] = profile[pi];
       const sideFactor = off < 0 ? leftFactor : off > 0 ? rightFactor : 1.0;
-      // Outer rim never pulls inward (avoids any terrain gap), inner talud & shore undulate organically
-      const effFactor = isOuterRim ? Math.max(1.0, sideFactor) : sideFactor;
+      const rimWave = isOuterRim ? 1.0 + 0.08 * Math.sin(u * 37.0 + (off < 0 ? 0.4 : 2.1)) : 1.0;
+      const effFactor = isOuterRim ? Math.max(1.0, sideFactor) * rimWave : sideFactor;
       const microY =
         jitterScale > 0
-          ? jitterScale * (0.022 * Math.sin(u * 67.0 + pi * 1.7) + 0.014 * Math.cos(u * 113.0 - pi * 2.1))
+          ? jitterScale * (0.020 * Math.sin(u * 67.0 + pi * 1.7) + 0.012 * Math.cos(u * 113.0 - pi * 2.1))
           : 0;
-      let py = basePy + microY;
+      let py = basePy + microY - (isOuterRim ? skirtDrop : 0);
       if (off > 0.20 && confOpen > 0) {
         py = THREE.MathUtils.lerp(py, bedY + 0.01, confOpen);
       }
@@ -830,11 +846,36 @@ export function createTiribiRiverSector({
   root.add(canyonMesh);
 
   // 1b) Animated reflective water ribbon resting DEEP inside the Río Tiribí canyon gorge!
+  //     Helper builds decoupled materials so Río Tiribí flows East -> West (uFlowDir = -1.0)
+  //     while the tributary creek flows South -> North INTO the Y-confluence (uFlowDir = +1.0).
+  const createWaterMaterial = (flowDir) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uFlowDir: { value: flowDir },
+        uDeepColor: { value: new THREE.Color(0x16423c) },
+        uShallowColor: { value: new THREE.Color(0x2d6b63) },
+        uFoamColor: { value: new THREE.Color(0xd8ebe6) },
+        uSkyReflectColor: { value: new THREE.Color(0x8ab8c4) },
+        uSunGlintColor: { value: new THREE.Color(0xfbf4d8) },
+        uSunDir: { value: new THREE.Vector3(24, 30, 16).normalize() },
+        uShimmerStrength: { value: 0.78 },
+      },
+      vertexShader: TIRIBI_WATER_VERTEX,
+      fragmentShader: TIRIBI_WATER_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+  const riverMat = createWaterMaterial(-1.0); // Inverted: flows downstream East -> West
+  const tribWaterMat = createWaterMaterial(1.0); // Flows South -> North into the Y-confluence
+
   const segsV = 6;
   const rPos = new Float32Array((segsU + 1) * (segsV + 1) * 3);
   const rUv = new Float32Array((segsU + 1) * (segsV + 1) * 2);
   const rIdx = [];
-  const baseRiverWaterHalfW = RIO_TIRIBI_HALF_WIDTH - 0.11;
+  const baseRiverWaterHalfW = RIO_TIRIBI_HALF_WIDTH - 0.13;
 
   for (let ui = 0; ui <= segsU; ui++) {
     const u = ui / segsU;
@@ -871,23 +912,6 @@ export function createTiribiRiverSector({
   riverGeo.setIndex(rIdx);
   riverGeo.computeVertexNormals();
 
-  const riverMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(0x16423c) },
-      uShallowColor: { value: new THREE.Color(0x2d6b63) },
-      uFoamColor: { value: new THREE.Color(0xd8ebe6) },
-      uSkyReflectColor: { value: new THREE.Color(0x8ab8c4) },
-      uSunGlintColor: { value: new THREE.Color(0xfbf4d8) },
-      uSunDir: { value: new THREE.Vector3(24, 30, 16).normalize() },
-      uShimmerStrength: { value: 0.78 },
-    },
-    vertexShader: TIRIBI_WATER_VERTEX,
-    fragmentShader: TIRIBI_WATER_FRAGMENT,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
   const riverMesh = new THREE.Mesh(riverGeo, riverMat);
   riverMesh.name = "rioTiribiWater";
   riverMesh.renderOrder = 2;
@@ -897,31 +921,36 @@ export function createTiribiRiverSector({
   //     Flowing from SW/S -> west/NW flank of grey warehouse -> clean "Y" confluence with Río Tiribí
   const tribPts = TIRIBI_TRIBUTARY_POLYLINE.map(([x, z]) => new THREE.Vector3(x, waterY, z));
   const tribCurve = new THREE.CatmullRomCurve3(tribPts);
-  const tribSegsU = 44;
+  const tribSegsU = 52;
 
   const sampleTribOrganicBank = (u) => {
     // Damp organic width variation near the Y-confluence (u > 0.78) so the liquid join stays seamless
     const damp = u > 0.78 ? Math.max(0, 1.0 - (u - 0.78) / 0.18) : 1.0;
+    const poolWave = 1.0 + damp * (0.16 * Math.sin(u * 11.5 + 0.4));
     const leftFactor =
-      1.0 +
-      damp * (0.14 * Math.sin(u * 17.0 + 0.8) + 0.055 * Math.cos(u * 37.0 - 0.6));
+      poolWave *
+      (1.0 + damp * (0.12 * Math.sin(u * 17.0 + 0.8) + 0.05 * Math.cos(u * 37.0 - 0.6)));
     const rightFactor =
-      1.0 +
-      damp * (0.135 * Math.sin(u * 15.0 + 2.6) + 0.055 * Math.sin(u * 33.0 + 1.1));
-    const centerShift = damp * (0.026 * Math.sin(u * 21.0 + 0.3));
-    return { leftFactor, rightFactor, centerShift };
+      poolWave *
+      (1.0 + damp * (0.12 * Math.sin(u * 15.0 + 2.6) + 0.05 * Math.sin(u * 33.0 + 1.1)));
+    const centerShift = damp * (0.030 * Math.sin(u * 21.0 + 0.3));
+    return {
+      leftFactor: THREE.MathUtils.clamp(leftFactor, 0.78, 1.25),
+      rightFactor: THREE.MathUtils.clamp(rightFactor, 0.78, 1.25),
+      centerShift,
+    };
   };
 
   const tribProfile = [
-    [-0.58, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // West mossy grass blend
-    [-0.42, sidewalkY - 0.018, 0.16, 0.30, 0.12, false, 0.6], // West mossy upper lip
-    [-0.31, waterY + 0.18,     0.27, 0.19, 0.11, false, 1.0], // West brown earthen talud
+    [-0.68, sidewalkY - 0.008, 0.14, 0.35, 0.12, true,  0.0], // West grass skirt tuck
+    [-0.48, sidewalkY + 0.004, 0.15, 0.32, 0.12, true,  0.3], // West organic grass-earth lip covering cutout seam
+    [-0.32, waterY + 0.19,     0.27, 0.19, 0.11, false, 1.0], // West brown earthen talud
     [-0.22, waterY + 0.03,     0.20, 0.14, 0.09, false, 0.7], // West wet rocky shore
     [ 0.00, bedY + 0.004,      0.09, 0.11, 0.08, false, 0.0], // Creek riverbed center
     [ 0.22, waterY + 0.03,     0.20, 0.14, 0.09, false, 0.7], // East wet rocky shore
-    [ 0.31, waterY + 0.18,     0.27, 0.19, 0.11, false, 1.0], // East brown earthen talud
-    [ 0.42, sidewalkY - 0.018, 0.16, 0.30, 0.12, false, 0.6], // East mossy upper lip
-    [ 0.58, sidewalkY - 0.010, 0.14, 0.34, 0.12, true,  0.0], // East mossy grass blend
+    [ 0.32, waterY + 0.19,     0.27, 0.19, 0.11, false, 1.0], // East brown earthen talud
+    [ 0.48, sidewalkY + 0.004, 0.15, 0.32, 0.12, true,  0.3], // East organic grass-earth lip covering cutout seam
+    [ 0.68, sidewalkY - 0.008, 0.14, 0.35, 0.12, true,  0.0], // East grass skirt tuck
   ];
   const tribProfN = tribProfile.length;
   const tcPos = new Float32Array((tribSegsU + 1) * tribProfN * 3);
@@ -936,15 +965,15 @@ export function createTiribiRiverSector({
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
     const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u);
     const mottle = Math.sin(u * 28.0) * 0.028 + Math.cos(u * 51.0) * 0.016;
-    // Smoothly drop the tributary rim into Río Tiribí's riverbed at the Y-confluence (u > 0.84)
-    // so there are zero floating walls or seams inside the main river channel!
-    const mouthBlend = u > 0.84 ? Math.min(1, (u - 0.84) / 0.14) : 0;
-    const mouthFlare = 1.0 + mouthBlend * 0.22;
+    // Smoothly drop the tributary rim into Río Tiribí's riverbed at the Y-confluence (u > 0.80)
+    const mouthBlend = u > 0.80 ? Math.min(1, (u - 0.80) / 0.17) : 0;
+    const mouthFlare = 1.0 + mouthBlend * 0.28;
 
     for (let pi = 0; pi < tribProfN; pi++) {
       const [off, basePy, r, g, b, isOuterRim, jitterScale] = tribProfile[pi];
       const sideFactor = off < 0 ? leftFactor : off > 0 ? rightFactor : 1.0;
-      const effFactor = isOuterRim ? Math.max(1.0, sideFactor) : sideFactor;
+      const rimWave = isOuterRim ? 1.0 + 0.08 * Math.sin(u * 29.0 + (off < 0 ? 0.6 : 2.3)) : 1.0;
+      const effFactor = isOuterRim ? Math.max(1.0, sideFactor) * rimWave : sideFactor;
       const microY =
         jitterScale > 0
           ? jitterScale * (1.0 - mouthBlend) * (0.016 * Math.sin(u * 43.0 + pi * 1.9))
@@ -987,7 +1016,7 @@ export function createTiribiRiverSector({
   const twPos = new Float32Array((tribSegsU + 1) * (tribSegsV + 1) * 3);
   const twUv = new Float32Array((tribSegsU + 1) * (tribSegsV + 1) * 2);
   const twIdx = [];
-  const baseTribWaterHalfW = TIRIBI_TRIBUTARY_HALF_WIDTH - 0.03;
+  const baseTribWaterHalfW = TIRIBI_TRIBUTARY_HALF_WIDTH - 0.04;
 
   for (let ui = 0; ui <= tribSegsU; ui++) {
     const u = ui / tribSegsU;
@@ -996,7 +1025,7 @@ export function createTiribiRiverSector({
     const tangent = tribCurve.getTangent(u * 0.985).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
     const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u);
-    const mouthWiden = u > 0.82 ? 1.0 + ((u - 0.82) / 0.18) * 0.42 : 1.0;
+    const mouthWiden = u > 0.80 ? 1.0 + ((u - 0.80) / 0.20) * 0.45 : 1.0;
     const leftHalfW = baseTribWaterHalfW * leftFactor * mouthWiden;
     const rightHalfW = baseTribWaterHalfW * rightFactor * mouthWiden;
 
@@ -1025,17 +1054,16 @@ export function createTiribiRiverSector({
   tribWaterGeo.setAttribute("uv", new THREE.BufferAttribute(twUv, 2));
   tribWaterGeo.setIndex(twIdx);
   tribWaterGeo.computeVertexNormals();
-  const tribWaterMesh = new THREE.Mesh(tribWaterGeo, riverMat);
+  const tribWaterMesh = new THREE.Mesh(tribWaterGeo, tribWaterMat);
   tribWaterMesh.name = "tiribiTributaryWater";
   tribWaterMesh.renderOrder = 1;
   root.add(tribWaterMesh);
 
-  // 1d) Instanced natural stone/grey-brown boulders clustered at the BASE of both taludes
-  //     + a few emergent mid-stream stones with subtle water-ripple foam rings
+  // 1d) Instanced natural stone/grey-brown boulders asymmetrically grouped along the BASE of both taludes
+  //     and outer curves (NO artificial white foam rings and NO center-line row of stones)
   const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.02 });
   const rockGeo = new THREE.DodecahedronGeometry(0.11, 0);
   const rockInstances = [];
-  const foamRingInstances = [];
   const rockDummy = new THREE.Object3D();
   const pushRock = (x, y, z, sx, sy, sz, colHex) => {
     rockDummy.position.set(x, y, z);
@@ -1044,17 +1072,10 @@ export function createTiribiRiverSector({
     rockDummy.updateMatrix();
     rockInstances.push({ matrix: rockDummy.matrix.clone(), color: colHex });
   };
-  const pushFoamRing = (x, z, radX, radZ, rotY) => {
-    rockDummy.position.set(x, waterY + 0.005, z);
-    rockDummy.rotation.set(-Math.PI * 0.5, rotY, 0);
-    rockDummy.scale.set(radX, radZ, 1);
-    rockDummy.updateMatrix();
-    foamRingInstances.push(rockDummy.matrix.clone());
-  };
   const rockPalette = [0x6d665b, 0x5c554a, 0x7a7266, 0x4f4940, 0x645e52, 0x4c5445];
 
   // Río Tiribí clustered shore boulders hugging the organic base of BOTH taludes
-  const riverRockSteps = 74;
+  const riverRockSteps = 76;
   for (let i = 1; i < riverRockSteps; i++) {
     const u = i / riverRockSteps;
     const p = riverCurve.getPoint(u);
@@ -1064,15 +1085,14 @@ export function createTiribiRiverSector({
     const { leftFactor, rightFactor, centerShift } = sampleRiverOrganicBank(u, p.x);
 
     for (const side of [-1, 1]) {
-      if (side === 1 && Math.abs(p.x - confluenceX) < 0.64) continue; // Keep Y-confluence mouth open
-      if (rng() < 0.14) continue;
+      if (side === 1 && Math.abs(p.x - confluenceX) < 0.70) continue; // Keep Y-confluence mouth open
+      if (rng() < 0.16) continue;
       const bankFactor = side < 0 ? leftFactor : rightFactor;
-      const baseOff = centerShift + side * (0.35 * bankFactor + (rng() - 0.35) * 0.09);
-      const along = (rng() - 0.5) * 0.22;
+      const baseOff = centerShift + side * (0.35 * bankFactor + (rng() - 0.35) * 0.10);
+      const along = (rng() - 0.5) * 0.24;
       const cx = p.x + normal.x * baseOff + tangent.x * along;
       const cz = p.z + normal.z * baseOff + tangent.z * along;
-      const mainSc = 0.68 + rng() * 0.88;
-      // Primary boulder anchored right at the water-to-talud seam
+      const mainSc = 0.66 + rng() * 0.90;
       pushRock(
         cx,
         waterY + 0.018 * mainSc,
@@ -1082,15 +1102,14 @@ export function createTiribiRiverSector({
         mainSc * (0.88 + rng() * 0.28),
         rockPalette[Math.floor(rng() * rockPalette.length)]
       );
-      // 1–2 companion stones tucked beside it to break up any straight edge
-      const clusterExtras = 1 + (rng() < 0.58 ? 1 : 0);
+      const clusterExtras = 1 + (rng() < 0.55 ? 1 : 0);
       for (let k = 0; k < clusterExtras; k++) {
-        const subSc = mainSc * (0.42 + rng() * 0.36);
-        const subAlong = (rng() - 0.5) * 0.24;
-        const subOut = side * (0.04 + rng() * 0.09);
+        const subSc = mainSc * (0.40 + rng() * 0.38);
+        const subAlong = (rng() - 0.5) * 0.25;
+        const subOut = side * (0.03 + rng() * 0.10);
         pushRock(
           cx + tangent.x * subAlong + normal.x * subOut,
-          waterY + 0.012 * subSc + Math.max(0, subOut * side) * 0.28,
+          waterY + 0.012 * subSc + Math.max(0, subOut * side) * 0.26,
           cz + tangent.z * subAlong + normal.z * subOut,
           subSc * (1.1 + rng() * 0.35),
           subSc * (0.46 + rng() * 0.25),
@@ -1100,24 +1119,25 @@ export function createTiribiRiverSector({
       }
     }
 
-    // Sparse emergent mid-stream stones with subtle water-ripple foam ring
-    if (rng() < 0.22 && Math.abs(p.x - RUTA_207_BRIDGE_CENTER_X) > 0.55) {
-      const midOff = centerShift + (rng() - 0.5) * 0.28;
-      const mx = p.x + normal.x * midOff;
-      const mz = p.z + normal.z * midOff;
-      const sc = 0.44 + rng() * 0.48;
-      pushRock(mx, waterY - 0.012, mz, sc * 1.24, sc * 0.46, sc * 0.96, rockPalette[Math.floor(rng() * rockPalette.length)]);
-      pushFoamRing(mx, mz, sc * 0.18, sc * 0.14, Math.atan2(tangent.x, tangent.z));
+    // Occasional asymmetric nearshore stone peeking out near curve banks (never a central line)
+    if (rng() < 0.11 && Math.abs(p.x - RUTA_207_BRIDGE_CENTER_X) > 0.65 && Math.abs(p.x - confluenceX) > 0.70) {
+      const biasSide = rng() < 0.5 ? -1 : 1;
+      const bankFactor = biasSide < 0 ? leftFactor : rightFactor;
+      const nearShoreOff = centerShift + biasSide * (0.18 + rng() * 0.14) * bankFactor;
+      const mx = p.x + normal.x * nearShoreOff;
+      const mz = p.z + normal.z * nearShoreOff;
+      const sc = 0.42 + rng() * 0.42;
+      pushRock(mx, waterY - 0.010, mz, sc * 1.25, sc * 0.46, sc * 0.92, rockPalette[Math.floor(rng() * rockPalette.length)]);
     }
   }
 
-  // Tributary creek clustered shore boulders & sparse emergent stones
-  for (let i = 1; i < 26; i++) {
-    const u = i / 26;
-    const p = tribCurve.getPoint(u * 0.93);
-    const tangent = tribCurve.getTangent(u * 0.93).normalize();
+  // Tributary creek clustered shore boulders & occasional nearshore bend stones
+  for (let i = 1; i < 28; i++) {
+    const u = i / 28;
+    const p = tribCurve.getPoint(u * 0.92);
+    const tangent = tribCurve.getTangent(u * 0.92).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
-    const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u * 0.93);
+    const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u * 0.92);
 
     for (const side of [-1, 1]) {
       if (rng() < 0.16) continue;
@@ -1127,7 +1147,7 @@ export function createTiribiRiverSector({
       const cz = p.z + normal.z * baseOff;
       const sc = 0.48 + rng() * 0.64;
       pushRock(cx, waterY + 0.014 * sc, cz, sc * 1.22, sc * 0.56, sc * 0.95, rockPalette[Math.floor(rng() * rockPalette.length)]);
-      if (rng() < 0.65) {
+      if (rng() < 0.62) {
         const subSc = sc * (0.45 + rng() * 0.35);
         const subAlong = (rng() - 0.5) * 0.16;
         pushRock(
@@ -1141,13 +1161,12 @@ export function createTiribiRiverSector({
         );
       }
     }
-    if (rng() < 0.20) {
-      const midOff = centerShift + (rng() - 0.5) * 0.14;
-      const mx = p.x + normal.x * midOff;
-      const mz = p.z + normal.z * midOff;
-      const sc = 0.34 + rng() * 0.36;
-      pushRock(mx, waterY - 0.015, mz, sc * 1.15, sc * 0.42, sc * 0.94, rockPalette[Math.floor(rng() * rockPalette.length)]);
-      pushFoamRing(mx, mz, sc * 0.15, sc * 0.12, Math.atan2(tangent.x, tangent.z));
+    if (rng() < 0.10) {
+      const biasSide = rng() < 0.5 ? -1 : 1;
+      const bankFactor = biasSide < 0 ? leftFactor : rightFactor;
+      const off = centerShift + biasSide * (0.10 + rng() * 0.07) * bankFactor;
+      const sc = 0.32 + rng() * 0.34;
+      pushRock(p.x + normal.x * off, waterY - 0.014, p.z + normal.z * off, sc * 1.15, sc * 0.42, sc * 0.92, rockPalette[Math.floor(rng() * rockPalette.length)]);
     }
   }
 
@@ -1166,25 +1185,6 @@ export function createTiribiRiverSector({
     if (rockInstMesh.instanceColor) rockInstMesh.instanceColor.needsUpdate = true;
     rockInstMesh.computeBoundingSphere();
     root.add(rockInstMesh);
-  }
-  if (foamRingInstances.length > 0) {
-    const foamRingGeo = new THREE.RingGeometry(0.68, 1.0, 14);
-    const foamRingMat = new THREE.MeshBasicMaterial({
-      color: 0xe2f0ec,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const foamRingMesh = new THREE.InstancedMesh(foamRingGeo, foamRingMat, foamRingInstances.length);
-    foamRingMesh.name = "tiribiRockFoamRings";
-    foamRingMesh.renderOrder = 3;
-    for (let i = 0; i < foamRingInstances.length; i++) {
-      foamRingMesh.setMatrixAt(i, foamRingInstances[i]);
-    }
-    foamRingMesh.instanceMatrix.needsUpdate = true;
-    foamRingMesh.computeBoundingSphere();
-    root.add(foamRingMesh);
   }
 
   // ------------------------------------------------------------------
@@ -1445,6 +1445,16 @@ export function createTiribiRiverSector({
         -normal.z
       );
     }
+  }
+
+  // Soften the Y-confluence outer corners with low bank-hugging shrubs masking the terrain transition
+  for (const [cx, cz, sx, sy, sz] of [
+    [confluenceX - 0.68, TIRIBI_TRIBUTARY_CONFLUENCE.z + 0.56, 1.08, 0.54, 0.96],
+    [confluenceX + 0.62, TIRIBI_TRIBUTARY_CONFLUENCE.z + 0.58, 1.02, 0.52, 0.92],
+    [confluenceX - 0.44, TIRIBI_TRIBUTARY_CONFLUENCE.z + 0.96, 0.88, 0.48, 0.82],
+    [confluenceX + 0.46, TIRIBI_TRIBUTARY_CONFLUENCE.z + 0.94, 0.86, 0.46, 0.80],
+  ]) {
+    queueRiparianBush(cx, sidewalkY - 0.03, cz, sx, sy, sz);
   }
 
   // Mount instanced bamboo culms, bamboo foliage, and riparian bushes
@@ -2447,38 +2457,32 @@ export function createTiribiRiverSector({
   if (scene) scene.add(root);
 
   function setTimeOfDay(mode) {
+    const applyWaterColors = (deepHex, shallowHex, foamHex, skyHex, glintHex, sunX, sunY, sunZ, shimmer) => {
+      for (const mat of [riverMat, tribWaterMat]) {
+        mat.uniforms.uDeepColor.value.setHex(deepHex);
+        mat.uniforms.uShallowColor.value.setHex(shallowHex);
+        mat.uniforms.uFoamColor.value.setHex(foamHex);
+        mat.uniforms.uSkyReflectColor.value.setHex(skyHex);
+        mat.uniforms.uSunGlintColor.value.setHex(glintHex);
+        mat.uniforms.uSunDir.value.set(sunX, sunY, sunZ).normalize();
+        mat.uniforms.uShimmerStrength.value = shimmer;
+      }
+    };
     if (mode === "dusk") {
-      riverMat.uniforms.uDeepColor.value.setHex(0x2b2540);
-      riverMat.uniforms.uShallowColor.value.setHex(0xa85f52);
-      riverMat.uniforms.uFoamColor.value.setHex(0xf5c9a8);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0xd48364);
-      riverMat.uniforms.uSunGlintColor.value.setHex(0xffb563);
-      riverMat.uniforms.uSunDir.value.set(-30, 11.5, 19).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.94;
+      applyWaterColors(0x2b2540, 0xa85f52, 0xf5c9a8, 0xd48364, 0xffb563, -30, 11.5, 19, 0.94);
       nightWindowMat.emissiveIntensity = 1.4;
     } else if (mode === "night") {
-      riverMat.uniforms.uDeepColor.value.setHex(0x071124);
-      riverMat.uniforms.uShallowColor.value.setHex(0x142b52);
-      riverMat.uniforms.uFoamColor.value.setHex(0x88b4e8);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0x1f3a66);
-      riverMat.uniforms.uSunGlintColor.value.setHex(0xbcd8ff);
-      riverMat.uniforms.uSunDir.value.set(-18, 28, -20).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.72;
+      applyWaterColors(0x071124, 0x142b52, 0x88b4e8, 0x1f3a66, 0xbcd8ff, -18, 28, -20, 0.72);
       nightWindowMat.emissiveIntensity = 2.4;
     } else {
-      riverMat.uniforms.uDeepColor.value.setHex(0x16423c);
-      riverMat.uniforms.uShallowColor.value.setHex(0x2d6b63);
-      riverMat.uniforms.uFoamColor.value.setHex(0xd8ebe6);
-      riverMat.uniforms.uSkyReflectColor.value.setHex(0x8ab8c4);
-      riverMat.uniforms.uSunGlintColor.value.setHex(0xfbf4d8);
-      riverMat.uniforms.uSunDir.value.set(24, 30, 16).normalize();
-      riverMat.uniforms.uShimmerStrength.value = 0.78;
+      applyWaterColors(0x16423c, 0x2d6b63, 0xd8ebe6, 0x8ab8c4, 0xfbf4d8, 24, 30, 16, 0.78);
       nightWindowMat.emissiveIntensity = 0.0;
     }
   }
 
   function update(elapsed) {
     riverMat.uniforms.uTime.value = elapsed;
+    tribWaterMat.uniforms.uTime.value = elapsed;
   }
 
   return {

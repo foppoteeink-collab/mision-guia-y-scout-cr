@@ -1037,7 +1037,7 @@ const FLAT_TERRAIN_GLSL_COMMON = `
     return 10.04 + ((11.20 - 10.04) / 2.60) * (x - 5.05);
   }
 
-  float evalRioTiribiZ(float x) {
+  float evalRioTiribiBaseZ(float x) {
     if (x <= -15.2) return 9.75 + ((10.15 - 9.75) / 3.60) * (x + 18.8);
     if (x <= -12.0) return 10.15 + ((10.65 - 10.15) / 3.20) * (x + 15.2);
     if (x <= -9.5)  return 10.65 + ((11.15 - 10.65) / 2.50) * (x + 12.0);
@@ -1049,6 +1049,14 @@ const FLAT_TERRAIN_GLSL_COMMON = `
     if (x <= 6.20)  return 12.95 + ((13.45 - 12.95) / 2.35) * (x - 3.85);
     if (x <= 8.60)  return 13.45 + ((14.35 - 13.45) / 2.40) * (x - 6.20);
     return 14.35 + ((15.65 - 14.35) / 3.00) * (x - 8.60);
+  }
+
+  float evalRioTiribiZ(float x) {
+    float dxBridge = x - 5.61;
+    float bridgePin = 1.0 - exp(-(dxBridge * dxBridge) / 2.2);
+    float raw = 0.38 * sin(x * 0.42 + 0.55) + 0.20 * sin(x * 0.89 - 1.10);
+    float shaped = raw < 0.0 ? raw * 0.52 : raw * 1.05;
+    return evalRioTiribiBaseZ(x) + shaped * bridgePin;
   }
 
   bool evalIsInClavelonesPark(vec2 p) {
@@ -1126,29 +1134,37 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   }
 
   float evalTiribiTributaryDist(vec2 p) {
-    float d = evalDistToSeg2D(p, vec2(-5.55, 19.30), vec2(-4.95, 18.25));
-    d = min(d, evalDistToSeg2D(p, vec2(-4.95, 18.25), vec2(-4.52, 17.20)));
-    d = min(d, evalDistToSeg2D(p, vec2(-4.52, 17.20), vec2(-4.22, 15.95)));
-    d = min(d, evalDistToSeg2D(p, vec2(-4.22, 15.95), vec2(-3.96, 14.65)));
-    d = min(d, evalDistToSeg2D(p, vec2(-3.96, 14.65), vec2(-3.76, 13.55)));
-    d = min(d, evalDistToSeg2D(p, vec2(-3.76, 13.55), vec2(-3.60, 12.517)));
+    vec2 confPt = vec2(-3.60, evalRioTiribiZ(-3.60));
+    float d = evalDistToSeg2D(p, vec2(-5.65, 19.35), vec2(-4.62, 18.25));
+    d = min(d, evalDistToSeg2D(p, vec2(-4.62, 18.25), vec2(-4.78, 17.20)));
+    d = min(d, evalDistToSeg2D(p, vec2(-4.78, 17.20), vec2(-4.06, 16.00)));
+    d = min(d, evalDistToSeg2D(p, vec2(-4.06, 16.00), vec2(-4.28, 14.70)));
+    d = min(d, evalDistToSeg2D(p, vec2(-4.28, 14.70), vec2(-3.68, 13.55)));
+    d = min(d, evalDistToSeg2D(p, vec2(-3.68, 13.55), confPt));
     return d;
   }
 
   bool evalIsInTiribiTributaryWater(vec2 p) {
-    if (p.x < -6.6 || p.x > -2.5 || p.y < 11.8 || p.y > 20.2) return false;
-    return evalTiribiTributaryDist(p) <= 0.42;
+    if (p.x < -7.2 || p.x > -2.2 || p.y < 11.2 || p.y > 20.5) return false;
+    float organicEdge = 0.055 * (tNoise2D(p * 2.1) - 0.5);
+    float confDist = length(p - vec2(-3.60, evalRioTiribiZ(-3.60)));
+    float confFlare = confDist < 1.15 ? (1.0 - smoothstep(0.15, 1.15, confDist)) * 0.14 : 0.0;
+    return evalTiribiTributaryDist(p) <= 0.39 + organicEdge + confFlare;
   }
 
   bool evalIsInTiribiTributaryBank(vec2 p) {
-    if (p.x < -7.2 || p.x > -2.0 || p.y < 11.4 || p.y > 20.6) return false;
-    return evalTiribiTributaryDist(p) <= 0.86;
+    if (p.x < -7.6 || p.x > -1.9 || p.y < 10.9 || p.y > 20.8) return false;
+    return evalTiribiTributaryDist(p) <= 0.92;
   }
 
   bool evalIsInTiribiWater(vec2 p) {
     if (p.x < -19.2 || p.x > 12.2) return false;
     float rz = evalRioTiribiZ(p.x);
-    return abs(p.y - rz) <= 0.54;
+    float organicEdge = 0.075 * (tNoise2D(p * 1.85) - 0.5);
+    float poolWiden = 0.07 * sin(p.x * 0.52 + 0.9);
+    float confDist = abs(p.x - -3.60);
+    float confFlare = (p.y > rz && confDist < 0.95) ? (1.0 - smoothstep(0.10, 0.95, confDist)) * 0.16 : 0.0;
+    return abs(p.y - rz) <= 0.54 + poolWiden + organicEdge + confFlare;
   }
 
   bool evalIsInTiribiBank(vec2 p) {
@@ -1198,7 +1214,7 @@ function createFlatDiscMaterial({
     envMapIntensity: 0.14,
   });
   mat.customProgramCacheKey = () =>
-    `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-${isCoarse ? "coarse" : "desk"}-v19`;
+    `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-${isCoarse ? "coarse" : "desk"}-v20`;
 
   const curbCutoff = layerRole === "curbMid" ? -0.22 : layerRole === "curbTop" ? -0.09 : 0.0;
 

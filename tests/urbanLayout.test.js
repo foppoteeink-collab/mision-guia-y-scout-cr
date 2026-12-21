@@ -13,8 +13,10 @@ import {
 } from "../src/world/navigation.js";
 import { AVATAR_SCALE, MINI_PLANCHE, NORTH_PLAYGROUND } from "../src/config/constants.js";
 import {
+  getAv68CenterZ,
   getBoulevardCenterX,
   getRioTiribiCenterZ,
+  getRioTiribiMeanderOffset,
   getRuta207SectorCenterX,
   isInCentralPark,
   getCentralParkSignedDist,
@@ -32,6 +34,7 @@ import {
   RUTA_207_BRIDGE_CENTER_Z,
   SAUCITOS_PARK_CENTER,
   TIRIBI_TRIBUTARY_CONFLUENCE,
+  TIRIBI_TRIBUTARY_POLYLINE,
 } from "../src/world/geometry.js";
 import { createTiribiRiverSector, SAUCITOS_YELLOW_RAIL_HEIGHT } from "../src/world/tiribiRiverSector.js";
 import { isSafePedestrianPoint } from "../src/world/pedestrians.js";
@@ -1083,5 +1086,98 @@ test("Tributary creek and Río Tiribí water meshes face upward (+Y), sit above 
     tribWaterBox.containsPoint(new THREE.Vector3(TIRIBI_TRIBUTARY_CONFLUENCE.x, tribWaterBox.min.y, TIRIBI_TRIBUTARY_CONFLUENCE.z + 0.15)),
     "Tributary water must reach the Y-confluence mouth behind the grey warehouse"
   );
+});
+
+test("Río Tiribí and tributary creek have organic non-linear meanders while preserving Ruta 207 bridge passability and Av. 68 north clearance", () => {
+  // Verify non-linear S-meander amplitude along Río Tiribí
+  let minOffset = Infinity;
+  let maxOffset = -Infinity;
+  for (let wx = -14.0; wx <= 9.0; wx += 0.5) {
+    const off = getRioTiribiMeanderOffset(wx);
+    minOffset = Math.min(minOffset, off);
+    maxOffset = Math.max(maxOffset, off);
+    // Strict north limit: river center must stay well south of Av. 68 across the entire corridor
+    const avZ = getAv68CenterZ(wx);
+    const riverZ = getRioTiribiCenterZ(wx);
+    assert.ok(
+      riverZ - avZ >= 2.0,
+      `Río Tiribí at x=${wx.toFixed(1)} (z=${riverZ.toFixed(2)}) must stay well south of Av. 68 (z=${avZ.toFixed(2)})`
+    );
+  }
+  assert.ok(
+    maxOffset - minOffset >= 0.45,
+    `Río Tiribí must exhibit genuine organic meander range >= 0.45 (got ${(maxOffset - minOffset).toFixed(3)})`
+  );
+
+  // Ruta 207 bridge anchor remains pinned cleanly under the bridge deck
+  const bridgeRiverZ = getRioTiribiCenterZ(RUTA_207_BRIDGE_CENTER_X);
+  assert.ok(
+    Math.abs(bridgeRiverZ - RUTA_207_BRIDGE_CENTER_Z) < 0.08,
+    `Río Tiribí must stay pinned under Ruta 207 bridge (riverZ=${bridgeRiverZ.toFixed(3)}, bridgeZ=${RUTA_207_BRIDGE_CENTER_Z})`
+  );
+
+  // Tributary creek polyline exhibits non-linear S-bends (not a straight chord)
+  const [x0, z0] = TIRIBI_TRIBUTARY_POLYLINE[0];
+  const [x1, z1] = TIRIBI_TRIBUTARY_POLYLINE[TIRIBI_TRIBUTARY_POLYLINE.length - 1];
+  let maxTribDev = 0;
+  for (let i = 1; i < TIRIBI_TRIBUTARY_POLYLINE.length - 1; i++) {
+    const [px, pz] = TIRIBI_TRIBUTARY_POLYLINE[i];
+    const t = (pz - z0) / (z1 - z0);
+    const chordX = x0 + (x1 - x0) * t;
+    maxTribDev = Math.max(maxTribDev, Math.abs(px - chordX));
+  }
+  assert.ok(
+    maxTribDev >= 0.25,
+    `Tributary creek must curve organically away from straight chord (>= 0.25, got ${maxTribDev.toFixed(3)})`
+  );
+
+  // Verify navigation blocks the curved axes while keeping Ruta 207 bridge walkable
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.12, 0, 0.1, 1.12, 0, 0, 1.12, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  for (const wx of [-9.5, -6.8, -1.03, 1.4, 3.2]) {
+    assert.equal(nav.isWalkable(wx, getRioTiribiCenterZ(wx)), false, `Curved Río Tiribí at x=${wx} must be blocked`);
+  }
+  for (const [tx, tz] of TIRIBI_TRIBUTARY_POLYLINE.slice(1, -1)) {
+    assert.equal(nav.isWalkable(tx, tz), false, `Curved tributary waypoint (${tx}, ${tz}) must be blocked`);
+  }
+  assert.equal(nav.isWalkable(RUTA_207_BRIDGE_CENTER_X, RUTA_207_BRIDGE_CENTER_Z), true, "Ruta 207 bridge must remain walkable");
+});
+
+test("Río Tiribí water flow is inverted downstream (East->West), tributary flows into Y-confluence, and artificial foam rings are removed", () => {
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148 });
+  const root = sector.group;
+
+  const riverWater = root.getObjectByName("rioTiribiWater");
+  const tribWater = root.getObjectByName("tiribiTributaryWater");
+  assert.ok(riverWater && tribWater);
+
+  // Separate materials so each waterway controls its own physical flow direction
+  assert.notEqual(riverWater.material, tribWater.material, "Río Tiribí and tributary must use decoupled flow materials");
+  assert.equal(
+    riverWater.material.uniforms.uFlowDir.value,
+    -1.0,
+    "Río Tiribí flow must be inverted (uFlowDir = -1.0: East -> West downstream)"
+  );
+  assert.equal(
+    tribWater.material.uniforms.uFlowDir.value,
+    1.0,
+    "Tributary creek flow must run South -> North into the Y-confluence (uFlowDir = +1.0)"
+  );
+
+  // Verify update(elapsed) animates both decoupled water materials
+  sector.update(4.25);
+  assert.equal(riverWater.material.uniforms.uTime.value, 4.25);
+  assert.equal(tribWater.material.uniforms.uTime.value, 4.25);
+
+  // Artificial circular white rock foam rings must be completely removed
+  assert.equal(root.getObjectByName("tiribiRockFoamRings"), undefined, "Artificial white foam rings must be removed");
 });
 

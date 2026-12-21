@@ -178,9 +178,9 @@ export function getAv68CenterZ(wx) {
 }
 
 // Authentic Río Tiribí winding centerline shifted further south behind Av. 68
-// (gives realistic depth for the thin house row, superhero building, wooded banks, and Peri • San Antonio)
+// Base trend polyline + smooth organic S-meanders pinned under Ruta 207 bridge (x ≈ 5.61, z ≈ 13.33)
 export const RIO_TIRIBI_HALF_WIDTH = 0.56;
-export const RIO_TIRIBI_POLYLINE = [
+const RIO_TIRIBI_BASE_POLYLINE = [
   [-18.8, 9.75],   // West canyon exit beyond rim
   [-15.2, 10.15],
   [-12.0, 10.65],  // Behind west end of Parque Los Clavelones
@@ -195,8 +195,8 @@ export const RIO_TIRIBI_POLYLINE = [
   [11.60, 15.65],
 ];
 
-export function getRioTiribiCenterZ(wx) {
-  const pts = RIO_TIRIBI_POLYLINE;
+function getRioTiribiBaseZ(wx) {
+  const pts = RIO_TIRIBI_BASE_POLYLINE;
   if (wx <= pts[0][0]) {
     const slope = (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]);
     return pts[0][1] + slope * (wx - pts[0][0]);
@@ -212,6 +212,38 @@ export function getRioTiribiCenterZ(wx) {
   const [xb, zb] = pts[pts.length - 1];
   return zb + ((zb - za) / (xb - xa)) * (wx - xb);
 }
+
+/**
+ * Deterministic organic S-meander offset for Río Tiribí (~0.35–0.58 u amplitude).
+ * Smoothly pinned to 0 under the Ruta 207 bridge (x ≈ 5.61) and damped on northward bends
+ * so no meander ever encroaches on Av. 68, south houses, or Parque Los Saucitos.
+ */
+export function getRioTiribiMeanderOffset(wx) {
+  const dxBridge = wx - 5.61;
+  const bridgePin = 1.0 - Math.exp(-(dxBridge * dxBridge) / 2.2);
+  const raw =
+    0.38 * Math.sin(wx * 0.42 + 0.55) +
+    0.20 * Math.sin(wx * 0.89 - 1.10);
+  const shaped = raw < 0 ? raw * 0.52 : raw * 1.05;
+  return shaped * bridgePin;
+}
+
+export function getRioTiribiCenterZ(wx) {
+  return getRioTiribiBaseZ(wx) + getRioTiribiMeanderOffset(wx);
+}
+
+// Dense curved centerline polyline matching getRioTiribiCenterZ(wx) across the full map
+export const RIO_TIRIBI_POLYLINE = (() => {
+  const pts = [];
+  const xStart = -18.8;
+  const xEnd = 11.6;
+  const steps = 40;
+  for (let i = 0; i <= steps; i++) {
+    const x = xStart + ((xEnd - xStart) * i) / steps;
+    pts.push([Number(x.toFixed(3)), Number(getRioTiribiCenterZ(x).toFixed(4))]);
+  }
+  return pts;
+})();
 
 // End-of-Bulevar-C.39 landmark footprint (facing SOUTH down C. 39):
 // Screen-LEFT (+X east): 2-story Super Hungry superhero mural building + blue back fence
@@ -302,19 +334,19 @@ export function isInTiribiWater(wx, wz, pad = 0) {
 }
 
 // Unnamed tributary creek ("Quebrada Afluente") flowing from SW/S behind the grey warehouse
-// (west/NW flank of Impact Global hall contiguous to Peri) into a "Y" confluence with Río Tiribí
+// (west/NW flank of Impact Global hall contiguous to Peri) with natural S-meanders into the "Y" confluence
 export const TIRIBI_TRIBUTARY_HALF_WIDTH = 0.34;
 export const TIRIBI_TRIBUTARY_CONFLUENCE = {
   x: -3.60,
   z: getRioTiribiCenterZ(-3.60),
 };
 export const TIRIBI_TRIBUTARY_POLYLINE = [
-  [-5.55, 19.30], // SW origin near southern map rim
-  [-4.95, 18.25], // SW approach behind southern residential edge
-  [-4.52, 17.20], // Behind SW corner of grey warehouse
-  [-4.22, 15.95], // Directly behind west flank of grey warehouse
-  [-3.96, 14.65], // Behind NW corner of grey warehouse
-  [-3.76, 13.55], // Approaching "Y" confluence
+  [-5.65, 19.35], // SW origin near southern map rim
+  [-4.62, 18.25], // Eastward meander behind southern residential edge
+  [-4.78, 17.20], // Westward S-bend behind SW corner of grey warehouse
+  [-4.06, 16.00], // Eastward bend hugging west flank of grey warehouse (clear of wall)
+  [-4.28, 14.70], // Westward swing behind NW corner of grey warehouse
+  [-3.68, 13.55], // Smooth curve approaching "Y" confluence
   [TIRIBI_TRIBUTARY_CONFLUENCE.x, TIRIBI_TRIBUTARY_CONFLUENCE.z], // Exact "Y" confluence with Río Tiribí
 ];
 
