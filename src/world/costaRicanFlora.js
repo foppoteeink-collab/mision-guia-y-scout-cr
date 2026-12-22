@@ -1321,24 +1321,24 @@ export function buildCostaRicanArboretum({
       (typeof isNearRoad === "function" && isNearRoad(t.x, t.z, 0.48));
     if (!onConcreteSidewalk) continue;
     const pitScale = THREE.MathUtils.clamp((t.scale || 1.0) * 0.92, 0.75, 1.35);
-    const rimW = 0.20 * pitScale;
-    const soilW = 0.155 * pitScale;
+    const rimW = 0.165 * pitScale;
+    const soilW = 0.13 * pitScale;
     alcorqueRims.push({
       x: t.x,
-      y: t.y + 0.004,
+      y: t.y + 0.0018,
       z: t.z,
       sx: rimW,
-      sy: 0.008,
+      sy: 0.0036,
       sz: rimW,
       rotY: -0.23,
-      color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete),
+      color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
     });
     alcorqueSoils.push({
       x: t.x,
-      y: t.y + 0.006,
+      y: t.y + 0.0028,
       z: t.z,
       sx: soilW,
-      sy: 0.006,
+      sy: 0.0024,
       sz: soilW,
       rotY: -0.23,
       color: clampAlbedoHex(WORLD_PALETTE.nature.soil),

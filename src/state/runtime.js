@@ -50,6 +50,7 @@ export const rt = {
   neighborhoodWindowGlassMat: null,
   streetLampBulbMat: null,
   streetLightHaloMat: null,
+  streetLightBulbHaloMat: null,
   streetLightHaloMesh: null,
   streetLightBulbHaloMesh: null,
   selectedEntryAvatar: "scout",

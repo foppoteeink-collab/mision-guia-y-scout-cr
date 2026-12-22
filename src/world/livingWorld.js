@@ -48,6 +48,74 @@ const PARK_LANDMARKS_POI = [
   { x: -2.2, z: -1.2 },   // Fogón Base
 ];
 
+function createCompactBulbHaloGeometry(radius = 0.125) {
+  const r = radius;
+  const positions = new Float32Array([
+    // XY plane
+    -r, -r, 0,  r, -r, 0,  r, r, 0,  -r, r, 0,
+    // ZY plane
+    0, -r, -r,  0, -r, r,  0, r, r,  0, r, -r,
+    // XZ plane
+    -r, 0, -r,  r, 0, -r,  r, 0, r,  -r, 0, r,
+  ]);
+  const uvs = new Float32Array([
+    0, 0,  1, 0,  1, 1,  0, 1,
+    0, 0,  1, 0,  1, 1,  0, 1,
+    0, 0,  1, 0,  1, 1,  0, 1,
+  ]);
+  const indices = [
+    0, 1, 2, 0, 2, 3,
+    4, 5, 6, 4, 6, 7,
+    8, 9, 10, 8, 10, 11,
+  ];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createCompactBulbHaloTexture() {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 60);
+  grad.addColorStop(0.0, "rgba(255, 240, 195, 0.78)");
+  grad.addColorStop(0.18, "rgba(255, 214, 130, 0.38)");
+  grad.addColorStop(0.40, "rgba(255, 185, 88, 0.10)");
+  grad.addColorStop(0.62, "rgba(255, 165, 60, 0.0)");
+  grad.addColorStop(1.0, "rgba(255, 160, 50, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function ensureCompactStreetBulbHalos(mesh) {
+  if (!mesh || mesh.userData?.compactBulbHaloApplied) return;
+  if (!rt.streetLightBulbHaloMat) {
+    rt.streetLightBulbHaloMat = new THREE.MeshBasicMaterial({
+      map: createCompactBulbHaloTexture(),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+  }
+  if (mesh.geometry && typeof mesh.geometry.dispose === "function") {
+    mesh.geometry.dispose();
+  }
+  mesh.geometry = createCompactBulbHaloGeometry(0.125);
+  mesh.material = rt.streetLightBulbHaloMat;
+  mesh.userData = { ...(mesh.userData || {}), compactBulbHaloApplied: true };
+}
+
 export function applyTimeOfDay(mode) {
   const preset = getTimeOfDayPreset(mode);
   rt.timeOfDayMode = preset.mode;
@@ -88,7 +156,11 @@ export function applyTimeOfDay(mode) {
   const showHalos = preset.lampHaloOpacity > 0;
   if (rt.streetLightHaloMat) rt.streetLightHaloMat.opacity = preset.lampHaloOpacity;
   if (rt.streetLightHaloMesh) rt.streetLightHaloMesh.visible = showHalos;
-  if (rt.streetLightBulbHaloMesh) rt.streetLightBulbHaloMesh.visible = showHalos;
+
+  ensureCompactStreetBulbHalos(rt.streetLightBulbHaloMesh);
+  const bulbHaloOpacity = preset.lampBulbHaloOpacity ?? 0;
+  if (rt.streetLightBulbHaloMat) rt.streetLightBulbHaloMat.opacity = bulbHaloOpacity;
+  if (rt.streetLightBulbHaloMesh) rt.streetLightBulbHaloMesh.visible = bulbHaloOpacity > 0;
 
   nightGlowLights.forEach((l) => {
     l.intensity = preset.nightLightIntensity;

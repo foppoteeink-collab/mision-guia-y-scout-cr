@@ -886,13 +886,13 @@ export function createValleCentralHorizon({
 
     const spRoll = rng();
     const species =
-      prof.northWeight > 0.40 && spRoll < 0.48
+      prof.northWeight > 0.45 && spRoll < 0.22
         ? "cipres"
-        : spRoll < 0.56
+        : spRoll < 0.72
         ? "ficus"
-        : spRoll < 0.82
+        : spRoll < 0.84
         ? "cipres"
-        : spRoll < 0.92
+        : spRoll < 0.93
         ? "roble_sabana"
         : "poro";
 
@@ -958,11 +958,22 @@ export function createValleCentralHorizon({
         ? new THREE.InstancedMesh(canopyGeo, canopyMat, broadTrees.length)
         : null;
 
-    const cipresGeo = applyStylizedCanopyShading(new THREE.ConeGeometry(0.13, 0.36, 7), {
-      centerYOffset: -0.10,
-      normalBlend: 0.72,
-      bottomTint: [0.78, 0.82, 0.82],
-      topTint: [1.08, 1.08, 0.94],
+    const cipresBaseGeo = new THREE.DodecahedronGeometry(0.165, 1);
+    const cipresPos = cipresBaseGeo.attributes.position;
+    for (let i = 0; i < cipresPos.count; i++) {
+      const vx = cipresPos.getX(i);
+      const vy = cipresPos.getY(i);
+      const vz = cipresPos.getZ(i);
+      // Soft rounded teardrop silhouette (harmonizes with park canopies instead of sharp cones)
+      const yNorm = THREE.MathUtils.clamp((vy + 0.165) / 0.33, 0, 1);
+      const taper = 1.06 - yNorm * 0.34;
+      cipresPos.setXYZ(i, vx * taper, vy * 1.22, vz * taper);
+    }
+    const cipresGeo = applyStylizedCanopyShading(cipresBaseGeo, {
+      centerYOffset: -0.14,
+      normalBlend: 0.82,
+      bottomTint: [0.82, 0.86, 0.84],
+      topTint: [1.10, 1.10, 0.96],
     });
     const cipresMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -974,7 +985,12 @@ export function createValleCentralHorizon({
       cipresTrees.length > 0
         ? new THREE.InstancedMesh(cipresGeo, cipresMat, cipresTrees.length)
         : null;
-    const cipresHillPalette = [0x3a703a, 0x437a3e, 0x366838].map(clampAlbedoHex);
+    const cipresHillPalette = [
+      WORLD_PALETTE.nature.foliage,
+      0x4d843c,
+      WORLD_PALETTE.nature.grassLight,
+      0x4a7f40,
+    ].map(clampAlbedoHex);
 
     const blossomGeo = applyStylizedCanopyShading(new THREE.DodecahedronGeometry(0.14, 1), {
       centerYOffset: -0.14,
@@ -1027,8 +1043,8 @@ export function createValleCentralHorizon({
       treeShadowMesh.setMatrixAt(i, dummy.matrix);
 
       if (t.species === "cipres" && cipresMesh) {
-        dummy.position.set(t.x, t.y + h * 0.78, t.z);
-        dummy.scale.set(s * 0.86, s * 0.78, s * 0.86);
+        dummy.position.set(t.x, t.y + h * 0.82, t.z);
+        dummy.scale.set(s * 0.94, s * 0.82, s * 0.94);
         dummy.updateMatrix();
         cipresMesh.setMatrixAt(cIdx, dummy.matrix);
         cTmp.setHex(cipresHillPalette[cIdx % cipresHillPalette.length]);
