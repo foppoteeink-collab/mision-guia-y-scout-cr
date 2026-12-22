@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { getContactShadowTexture } from "./artDirection.js";
 
 // Pure deterministic hash noise (0..1) reusable in both browser textures and Node unit tests
 export function deterministicHash2D(ix, iy, seed = 1337) {
@@ -207,19 +208,7 @@ export function getBarkMaps(maxAnisotropy = 4) {
 }
 
 export function getSoftContactShadowTexture() {
-  if (texCache.has("contactShadow")) return texCache.get("contactShadow");
-  const canvas = makeCanvas(64, 64);
-  if (!canvas) return null;
-  const ctx = canvas.getContext("2d");
-  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 31);
-  grad.addColorStop(0, "rgba(8, 13, 23, 0.58)");
-  grad.addColorStop(0.55, "rgba(8, 13, 23, 0.28)");
-  grad.addColorStop(1, "rgba(8, 13, 23, 0.0)");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(canvas);
-  texCache.set("contactShadow", tex);
-  return tex;
+  return getContactShadowTexture();
 }
 
 export function getSoftSparkTexture() {

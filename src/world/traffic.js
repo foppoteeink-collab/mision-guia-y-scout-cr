@@ -42,7 +42,12 @@ import {
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
-import { clampAlbedoHex, getUnifiedGlassMat } from "./artDirection.js";
+import {
+  clampAlbedoHex,
+  getUnifiedGlassMat,
+  getContactShadowPlaneGeo,
+  getContactShadowMaterial,
+} from "./artDirection.js";
 
 // =========================================================================
 // PHASE 3: PARKED CARS (PARK PERIMETER + HOUSE COCHERAS) & LIVE TRAFFIC
@@ -100,6 +105,7 @@ function buildSharedVehicleGeometries() {
     tubeCyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
     helmetSphere: new THREE.SphereGeometry(0.5, 10, 8),
     signPlane: new THREE.PlaneGeometry(1, 1),
+    contactShadowPlane: getContactShadowPlaneGeo(),
   };
 }
 
@@ -154,7 +160,7 @@ function getSharedVehicleMaterials() {
         metalness: 0.1,
       })
     : new THREE.MeshStandardMaterial({
-        color: 0xfde047,
+        color: clampAlbedoHex(0xfde047),
         emissive: 0xf59e0b,
         emissiveIntensity: 0.65,
         roughness: 0.28,
@@ -179,22 +185,24 @@ function getSharedVehicleMaterials() {
       emissiveIntensity: 0.62,
       roughness: 0.25,
     }),
-    taxiRed: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdc2626), roughness: 0.60, metalness: 0.28 }),
+    taxiRed: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdc2626), roughness: 0.40, metalness: 0.16 }),
     taxiYellow: new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(0xfacc15),
       emissive: 0xeab308,
       emissiveIntensity: 0.45,
-      roughness: 0.58,
+      roughness: 0.44,
+      metalness: 0.12,
     }),
-    taxiDoorYellow: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.62, metalness: 0.12 }),
-    busWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.62, metalness: 0.14 }),
-    busGold: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.60, metalness: 0.20 }),
-    busDoor: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.64, metalness: 0.28 }),
+    taxiDoorYellow: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.44, metalness: 0.12 }),
+    busWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.44, metalness: 0.14 }),
+    busGold: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.40, metalness: 0.18 }),
+    busDoor: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.46, metalness: 0.18 }),
     laPeriSign: laPeriSignMat,
-    cargoWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf1f5f9), roughness: 0.66, metalness: 0.12 }),
+    cargoWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf1f5f9), roughness: 0.48, metalness: 0.12 }),
     riderJacket: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.84, metalness: 0.06 }),
-    riderHelmet: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.58, metalness: 0.16 }),
+    riderHelmet: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.40, metalness: 0.16 }),
     chrome: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xe2e8f0), roughness: 0.28, metalness: 0.72 }),
+    contactShadow: getContactShadowMaterial({ opacity: 0.46, polygonOffset: true }),
   };
   return _sharedVehicleMaterials;
 }
@@ -203,7 +211,7 @@ function getCachedPaintMaterial(colorHex) {
   const key = clampAlbedoHex(Number(colorHex) || 0x3b82f6);
   let mat = _paintMaterialCache.get(key);
   if (!mat) {
-    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.62, metalness: 0.28 });
+    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.42, metalness: 0.16 });
     _paintMaterialCache.set(key, mat);
   }
   return mat;
@@ -362,6 +370,7 @@ export function populateParkedVehicles({
   const bumpers = [];
   const accents = [];
   const taxiTriangles = [];
+  const parkedShadows = [];
   const parkedVehicleColliders = [];
 
   parked.forEach((car) => {
@@ -393,6 +402,8 @@ export function populateParkedVehicles({
     });
 
     const baseY = car.y + 0.018 * s;
+    // Ground-contact AO shadow footprint
+    parkedShadows.push({ x: car.x, y: car.y + 0.003, z: car.z, sx: wid * 1.28, sy: 1, sz: len * 1.18, rotY: car.rotY });
     // Lower chassis
     bodies.push({ x: car.x, y: baseY + bodyH * 0.5, z: car.z, sx: wid, sy: bodyH, sz: len, rotY: car.rotY, color: car.color });
 
@@ -469,12 +480,13 @@ export function populateParkedVehicles({
     return mesh;
   }
 
-  const carPaintMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.28 });
+  const carPaintMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.16 });
   const glassMat = new THREE.MeshStandardMaterial({ roughness: 0.20, metalness: 0.55 });
   const wheelMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.05 });
   const rimMat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.65 });
   const bumperMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.12 });
-  const accentMat = new THREE.MeshStandardMaterial({ roughness: 0.60, metalness: 0.15 });
+  const accentMat = new THREE.MeshStandardMaterial({ roughness: 0.46, metalness: 0.14 });
+  const parkedShadowMat = getContactShadowMaterial({ opacity: 0.44, polygonOffset: true });
 
   const parkedVehiclesGroup = new THREE.Group();
   [
@@ -491,6 +503,25 @@ export function populateParkedVehicles({
   ].forEach((m) => {
     if (m) parkedVehiclesGroup.add(m);
   });
+
+  if (parkedShadows.length > 0) {
+    const shadowMesh = new THREE.InstancedMesh(getContactShadowPlaneGeo(), parkedShadowMat, parkedShadows.length);
+    shadowMesh.name = "parkedVehicleContactShadows";
+    shadowMesh.castShadow = false;
+    shadowMesh.receiveShadow = false;
+    shadowMesh.renderOrder = 1;
+    shadowMesh.raycast = () => {};
+    for (let i = 0; i < parkedShadows.length; i++) {
+      const it = parkedShadows[i];
+      mDummy.position.set(it.x, it.y, it.z);
+      mDummy.rotation.set(0, it.rotY, 0);
+      mDummy.scale.set(it.sx, 1, it.sz);
+      mDummy.updateMatrix();
+      shadowMesh.setMatrixAt(i, mDummy.matrix);
+    }
+    shadowMesh.instanceMatrix.needsUpdate = true;
+    parkedVehiclesGroup.add(shadowMesh);
+  }
   if (scene) {
     scene.add(parkedVehiclesGroup);
   }
@@ -681,6 +712,28 @@ export function createTrafficVehicleMesh(kind, colorHex) {
       addWheelWithRim(wx, 0.019, wz, 0.020, 0.038);
     });
   }
+
+  // Cheap shared ground-contact shadow anchored directly under every live vehicle
+  // (sized within the chassis+bumper footprint so OBB visual bounds stay exact)
+  const shadowFootprints = {
+    bus: [0.142, 0.478],
+    truck: [0.132, 0.358],
+    pickup: [0.112, 0.244],
+    suv: [0.110, 0.228],
+    taxi: [0.104, 0.214],
+    moto: [0.048, 0.118],
+    hatchback: [0.100, 0.182],
+  };
+  const [shadowW, shadowL] = shadowFootprints[kind] || [0.104, 0.214];
+  const contactShadow = new THREE.Mesh(geo.contactShadowPlane, mats.contactShadow);
+  contactShadow.name = "vehicleContactShadow";
+  contactShadow.scale.set(shadowW, 1, shadowL);
+  contactShadow.position.set(0, 0.003, 0);
+  contactShadow.castShadow = false;
+  contactShadow.receiveShadow = false;
+  contactShadow.renderOrder = 1;
+  contactShadow.raycast = () => {};
+  g.add(contactShadow);
 
   const vehicleScale = getVehicleScale(kind);
   g.scale.setScalar(vehicleScale);

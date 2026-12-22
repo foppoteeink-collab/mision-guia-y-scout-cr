@@ -4,7 +4,7 @@ import {
   getPackHexColor,
   normalizeAvatarCustomization,
 } from "../gameplay/neighborhoodExploration.js";
-import { clampAlbedoHex } from "./artDirection.js";
+import { clampAlbedoHex, getContactShadowTexture } from "./artDirection.js";
 
 // --- GROUP NECKERCHIEF (PAÑOLETA) UTILITIES ---
 export function getGroupScarfColors(state) {
@@ -62,22 +62,7 @@ function getContactShadowResources() {
     sharedContactShadowGeo = new THREE.CircleGeometry(0.44, 24);
   }
   if (!sharedContactShadowMat) {
-    let shadowTex = null;
-    if (typeof document !== "undefined") {
-      const canvas = document.createElement("canvas");
-      canvas.width = 64;
-      canvas.height = 64;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 31);
-        grad.addColorStop(0, "rgba(8, 13, 23, 0.58)");
-        grad.addColorStop(0.55, "rgba(8, 13, 23, 0.30)");
-        grad.addColorStop(1, "rgba(8, 13, 23, 0.0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 64, 64);
-        shadowTex = new THREE.CanvasTexture(canvas);
-      }
-    }
+    const shadowTex = getContactShadowTexture();
     sharedContactShadowMat = shadowTex
       ? new THREE.MeshBasicMaterial({
           map: shadowTex,

@@ -2,7 +2,12 @@ import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
 import { createSeededRng } from "./geometry.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
-import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
+import {
+  WORLD_PALETTE,
+  clampAlbedoHex,
+  getContactShadowPlaneGeo,
+  getContactShadowMaterial,
+} from "./artDirection.js";
 
 // =========================================================================
 // HORIZONTE DEL VALLE CENTRAL + COLCHÓN DE NUBES 3D + FRONTERA DE PATRULLA
@@ -523,8 +528,8 @@ export function createValleCentralHorizon({
     { ang: -1.18, rMult: 3.72, h: 5.2 },
     { ang: -1.21, rMult: 3.79, h: 4.2 },
   ];
-  const towerSteelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.48, metalness: 0.42 });
-  const towerRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.48, metalness: 0.25 });
+  const towerSteelMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xe2e8f0), roughness: 0.48, metalness: 0.42 });
+  const towerRedMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdc2626), roughness: 0.48, metalness: 0.25 });
 
   chompipeSpots.forEach((sp, idx) => {
     const tx = cx + Math.cos(sp.ang) * (mapRadius * sp.rMult);
@@ -570,7 +575,7 @@ export function createValleCentralHorizon({
   cruzGroup.add(cruzBase);
 
   const cruzMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
+    color: clampAlbedoHex(0xf8fafc),
     emissive: new THREE.Color(0xffe6a3),
     emissiveIntensity: 0.0,
     roughness: 0.32,
@@ -882,6 +887,18 @@ export function createValleCentralHorizon({
         ? new THREE.InstancedMesh(blossomGeo, blossomMat, flowerTrees.length)
         : null;
 
+    const treeShadowMat = getContactShadowMaterial({ opacity: 0.36, polygonOffset: true });
+    const treeShadowMesh = new THREE.InstancedMesh(
+      getContactShadowPlaneGeo(),
+      treeShadowMat,
+      perimeterTrees.length
+    );
+    treeShadowMesh.name = "horizonTreeContactShadows";
+    treeShadowMesh.castShadow = false;
+    treeShadowMesh.receiveShadow = false;
+    treeShadowMesh.renderOrder = 1;
+    treeShadowMesh.raycast = () => {};
+
     const dummy = new THREE.Object3D();
     const cTmp = new THREE.Color();
     let bIdx = 0;
@@ -896,6 +913,14 @@ export function createValleCentralHorizon({
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       trunkMesh.setMatrixAt(i, dummy.matrix);
+
+      // Ground-contact AO shadow anchored at terrain surface (t.y = wy - 0.12)
+      const shadowDiam = s * (t.species === "cipres" ? 0.36 : t.species === "ficus" ? 0.68 : 0.56);
+      dummy.position.set(t.x, t.y + 0.135, t.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(shadowDiam, 1, shadowDiam);
+      dummy.updateMatrix();
+      treeShadowMesh.setMatrixAt(i, dummy.matrix);
 
       if (t.species === "cipres" && cipresMesh) {
         dummy.position.set(t.x, t.y + h * 0.96, t.z);
@@ -930,6 +955,7 @@ export function createValleCentralHorizon({
     });
 
     trunkMesh.instanceMatrix.needsUpdate = true;
+    treeShadowMesh.instanceMatrix.needsUpdate = true;
     if (canopyMesh) {
       canopyMesh.instanceMatrix.needsUpdate = true;
       if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
@@ -940,6 +966,7 @@ export function createValleCentralHorizon({
       if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
     }
 
+    group.add(treeShadowMesh);
     group.add(trunkMesh);
     if (canopyMesh) group.add(canopyMesh);
     if (cipresMesh) group.add(cipresMesh);

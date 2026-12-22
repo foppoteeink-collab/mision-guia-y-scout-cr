@@ -1,27 +1,26 @@
 import * as THREE from "three";
 import { createScoutAvatar, getGroupScarfColors } from "./avatarFactory.js";
 import {
-  getSoftContactShadowTexture,
   getSoftSparkTexture,
   getStoneMasonryMaps,
   getWoodPlankMaps,
 } from "./proceduralTextures.js";
-import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
+import {
+  WORLD_PALETTE,
+  clampAlbedoHex,
+  getContactShadowPlaneGeo,
+  getContactShadowMaterial,
+} from "./artDirection.js";
 
 // --- ZONES & CENTRAL PARK BASE CAMP PROPS (RCT3 Diorama Craftsmanship) ---
 
 function addContactShadow(group, radiusX, radiusZ = radiusX, opacity = 0.42) {
-  const tex = getSoftContactShadowTexture();
-  if (!tex) return null;
-  const mat = new THREE.MeshBasicMaterial({
-    map: tex,
-    transparent: true,
-    opacity,
-    depthWrite: false,
-  });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2), mat);
-  mesh.rotation.x = -Math.PI * 0.5;
+  const mat = getContactShadowMaterial({ opacity, polygonOffset: true });
+  const mesh = new THREE.Mesh(getContactShadowPlaneGeo(), mat);
+  mesh.scale.set(radiusX * 2, 1, radiusZ * 2);
   mesh.position.y = 0.006;
+  mesh.renderOrder = 1;
+  mesh.raycast = () => {};
   group.add(mesh);
   return mesh;
 }

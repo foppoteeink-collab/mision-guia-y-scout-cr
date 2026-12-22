@@ -298,14 +298,14 @@ export function createNorthernPlayground({ scene, getWalkableGroundY }) {
   railE.position.x = padW * 0.5;
   pgGroup.add(railN, railS, railW, railE);
 
-  // Materials palette for joyful Costa Rican playground
-  const redSteel = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.42, metalness: 0.35 });
-  const blueSteel = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.42, metalness: 0.35 });
-  const yellowSlide = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.12 });
-  const greenRoof = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.65, metalness: 0.08 });
-  const purpleSteel = new THREE.MeshStandardMaterial({ color: 0x8b5cf6, roughness: 0.45, metalness: 0.30 });
-  const orangeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45, metalness: 0.15 });
-  const chainMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.4, metalness: 0.7 });
+  // Materials palette for joyful Costa Rican playground (clamped to world albedo band)
+  const redSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xef4444), roughness: 0.42, metalness: 0.35 });
+  const blueSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0284c7), roughness: 0.42, metalness: 0.35 });
+  const yellowSlide = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.35, metalness: 0.12 });
+  const greenRoof = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x10b981), roughness: 0.65, metalness: 0.08 });
+  const purpleSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x8b5cf6), roughness: 0.45, metalness: 0.30 });
+  const orangeMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf97316), roughness: 0.45, metalness: 0.15 });
+  const chainMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdbeafe), roughness: 0.4, metalness: 0.7 });
 
   // 2) Double Swing Set (Hamacas) on West Zone
   const swingFrame = new THREE.Group();

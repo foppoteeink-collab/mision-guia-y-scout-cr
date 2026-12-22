@@ -19,6 +19,63 @@ export const ROUGHNESS = Object.freeze({
   glass: 0.20,
 });
 
+/**
+ * Subtle per-surface roughness variation within the stylized matte band [0.88, 0.95].
+ * Differentiates warm stucco, stone/concrete, corrugated zinc vs clay tile roofs,
+ * and worn asphalt vs brushed sidewalks without losing diorama cohesion.
+ */
+export const SURFACE_ROUGHNESS = Object.freeze({
+  walls: Object.freeze({
+    cream: 0.93,
+    sand: 0.93,
+    ochre: 0.91,
+    peach: 0.93,
+    mint: 0.91,
+    sky: 0.91,
+    stone: 0.95,
+    slate: 0.94,
+  }),
+  roofs: Object.freeze({
+    terracotta: 0.94, // porous clay tile
+    brick: 0.94,
+    zinc: 0.88,       // corrugated metal zinc (paired with subtle metalness)
+    olive: 0.91,      // painted corrugated / fiber-cement
+    brown: 0.91,
+    graphite: 0.90,   // architectural dark metal / membrane
+  }),
+  roads: Object.freeze({
+    asphalt: 0.89,    // worn bitumen
+    asphaltLot: 0.91, // coarser parking lot aggregate
+    curb: 0.94,       // brushed matte concrete
+    sidewalk: 0.94,   // brushed matte concrete
+    lineYellow: 0.88, // thermoplastic road paint
+    lineWhite: 0.88,
+  }),
+});
+
+/**
+ * Resolves a surface-specific roughness value within the category's matte band [0.88, 0.95].
+ * Falls back to ROUGHNESS defaults when `key` is a raw hex or unmapped key.
+ */
+export function getSurfaceRoughness(category, key, override) {
+  if (typeof override === "number" && Number.isFinite(override)) {
+    return clampRough(override, 0.88, 0.95);
+  }
+  const group = SURFACE_ROUGHNESS[category];
+  if (group && typeof key === "string" && key in group) {
+    return clampRough(group[key], 0.88, 0.95);
+  }
+  const fallback =
+    category === "walls"
+      ? ROUGHNESS.stucco
+      : category === "roofs"
+        ? ROUGHNESS.roof
+        : category === "roads"
+          ? ROUGHNESS.road
+          : ROUGHNESS.stucco;
+  return clampRough(fallback, 0.88, 0.95);
+}
+
 export const WORLD_PALETTE = Object.freeze({
   walls: Object.freeze({
     cream: 0xded8ce,
@@ -143,6 +200,7 @@ export function clampAlbedoHex(hex, maxHex = MAX_ALBEDO_HEX, minHex = MIN_ALBEDO
 // ---------- Singleton caches ----------
 const materialCache = new Map();
 const geometryCache = new Map();
+const textureCache = new Map();
 
 function cachedMaterial(key, factory) {
   let mat = materialCache.get(key);
@@ -174,17 +232,18 @@ const clampRough = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 /** Matte stucco / wood walls. `key` = walls palette key or raw hex. roughness clamped to [0.88, 0.95]. */
 export function getUnifiedWallMat(key = "cream", options = {}) {
   const hex = clampAlbedoHex(resolveHex("walls", key));
-  const rough = clampRough(options.roughness ?? ROUGHNESS.stucco, 0.88, 0.95);
+  const rough = getSurfaceRoughness("walls", key, options.roughness);
   return cachedMaterial(`wall:${hex}:${rough}`, () =>
     new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0.0 })
   );
 }
 
-/** Matte roofs. `key` = roofs palette key or raw hex. roughness clamped to [0.88, 0.95]; low metalness for zinc. */
+/** Matte roofs. `key` = roofs palette key or raw hex. roughness clamped to [0.88, 0.95]; low metalness for zinc/graphite. */
 export function getUnifiedRoofMat(key = "terracotta", options = {}) {
   const hex = clampAlbedoHex(resolveHex("roofs", key));
-  const rough = clampRough(options.roughness ?? ROUGHNESS.roof, 0.88, 0.95);
-  const metal = clampRough(options.metalness ?? (key === "zinc" ? 0.12 : 0.0), 0, 0.15);
+  const rough = getSurfaceRoughness("roofs", key, options.roughness);
+  const defaultMetal = key === "zinc" ? 0.12 : key === "graphite" ? 0.06 : 0.0;
+  const metal = clampRough(options.metalness ?? defaultMetal, 0, 0.15);
   return cachedMaterial(`roof:${hex}:${rough}:${metal}`, () =>
     new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: metal })
   );
@@ -231,9 +290,78 @@ export function getUnifiedGlassMat(tone = "day") {
 /** Slate asphalt / curb / sidewalk / road paint. `key` = roads palette key or raw hex. Never pure black. */
 export function getUnifiedRoadMat(key = "asphalt", options = {}) {
   const hex = clampAlbedoHex(resolveHex("roads", key));
-  const rough = clampRough(options.roughness ?? ROUGHNESS.road, 0.88, 0.95);
+  const rough = getSurfaceRoughness("roads", key, options.roughness);
   return cachedMaterial(`road:${hex}:${rough}`, () =>
     new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0.0 })
+  );
+}
+
+// ---------- Shared Contact Shadow Texture, Geometry & Material ----------
+/**
+ * Single shared 64x64 soft radial contact-shadow CanvasTexture for the entire scene
+ * (buildings, vehicles, trees, camp props, avatars). Node-safe: returns null when
+ * `document` or 2D canvas context is unavailable.
+ */
+export function getContactShadowTexture() {
+  if (textureCache.has("contactShadow")) return textureCache.get("contactShadow");
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, 64, 64);
+  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 31);
+  grad.addColorStop(0, "rgba(10, 15, 25, 0.68)");
+  grad.addColorStop(0.55, "rgba(10, 15, 25, 0.34)");
+  grad.addColorStop(1, "rgba(10, 15, 25, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  textureCache.set("contactShadow", tex);
+  return tex;
+}
+
+/** Shared horizontal 1x1 unit plane (Y-up) for instanced or scaled contact shadows. */
+export function getContactShadowPlaneGeo() {
+  return cachedGeometry("unitFloorPlane", () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5));
+}
+
+/**
+ * Shared cached contact-shadow MeshBasicMaterial using the single VRAM texture.
+ * Falls back cleanly to a subtle dark translucent material in headless Node environments.
+ */
+export function getContactShadowMaterial(options = {}) {
+  const opacity = Number(clampRough(options.opacity ?? 0.42, 0.05, 0.95).toFixed(2));
+  const polygonOffset = options.polygonOffset !== false;
+  const tex = getContactShadowTexture();
+  const key = `contactShadowMat:${tex ? "tex" : "flat"}:${opacity}:${polygonOffset ? 1 : 0}`;
+  return cachedMaterial(key, () =>
+    tex
+      ? new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          polygonOffset,
+          polygonOffsetFactor: polygonOffset ? -2 : 0,
+          polygonOffsetUnits: polygonOffset ? -2 : 0,
+        })
+      : new THREE.MeshBasicMaterial({
+          color: WORLD_PALETTE.plinths.shadowSkirt,
+          transparent: true,
+          opacity: Number((opacity * 0.55).toFixed(2)),
+          depthWrite: false,
+          polygonOffset,
+          polygonOffsetFactor: polygonOffset ? -2 : 0,
+          polygonOffsetUnits: polygonOffset ? -2 : 0,
+        })
   );
 }
 
@@ -303,10 +431,12 @@ export function createContactPlinth(width, depth, height = 0.03, options = {}) {
   return group;
 }
 
-/** Disposes every cached material/geometry (tests / hot reload only). */
+/** Disposes every cached material/geometry/texture (tests / hot reload only). */
 export function disposeArtDirectionCaches() {
   materialCache.forEach((m) => m.dispose());
   geometryCache.forEach((g) => g.dispose());
+  textureCache.forEach((t) => t.dispose());
   materialCache.clear();
   geometryCache.clear();
+  textureCache.clear();
 }

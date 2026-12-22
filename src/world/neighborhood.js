@@ -17,7 +17,13 @@ import {
   isOnBoulevard,
 } from "./geometry.js";
 import { UNIFORM_SIDEWALK_WIDTH } from "./vectorSidewalks.js";
-import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
+import {
+  WORLD_PALETTE,
+  clampAlbedoHex,
+  getContactShadowTexture,
+  getContactShadowPlaneGeo,
+  getContactShadowMaterial,
+} from "./artDirection.js";
 
 export function createWallPlasterTexture() {
   const canvas = document.createElement("canvas");
@@ -119,32 +125,7 @@ export function createGarageDoorTexture() {
 }
 
 export function createContactShadowTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext("2d");
-
-  ctx.clearRect(0, 0, 64, 64);
-  // Soft rectangular ambient-occlusion shadow apron anchoring buildings onto sidewalks & lawns
-  for (let y = 0; y < 64; y++) {
-    for (let x = 0; x < 64; x++) {
-      const nx = Math.abs((x + 0.5) / 32 - 1);
-      const ny = Math.abs((y + 0.5) / 32 - 1);
-      const d = Math.max(nx, ny);
-      const corner = Math.hypot(Math.max(0, nx - 0.68), Math.max(0, ny - 0.68));
-      const edgeDist = Math.max(d, 0.68 + corner);
-      const alpha = edgeDist >= 1.0 ? 0 : Math.pow(1 - Math.max(0, (edgeDist - 0.66) / 0.34), 1.75);
-      if (alpha > 0.01) {
-        ctx.fillStyle = `rgba(12, 18, 28, ${(alpha * 0.78).toFixed(3)})`;
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
+  return getContactShadowTexture();
 }
 
 export function createGableRoofGeometry() {
@@ -1528,14 +1509,13 @@ export function populateNeighborhoodBuildings({
   const wallTex = createWallPlasterTexture();
   const roofTex = createRoofCorrugatedTexture();
   const garageTex = createGarageDoorTexture();
-  const contactShadowTex = createContactShadowTexture();
 
   const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   const gableGeo = createGableRoofGeometry();
   const shedGeo = createShedRoofGeometry();
   const hipGeo = createHipRoofGeometry();
   const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
-  const shadowPlaneGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5);
+  const shadowPlaneGeo = getContactShadowPlaneGeo();
 
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
   const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.88, metalness: 0.04, envMapIntensity: 0.15 });
@@ -1554,15 +1534,7 @@ export function populateNeighborhoodBuildings({
   });
   const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04, envMapIntensity: 0.16 });
   const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.88, metalness: 0.10, envMapIntensity: 0.18 });
-  const contactShadowMat = new THREE.MeshBasicMaterial({
-    map: contactShadowTex,
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
+  const contactShadowMat = getContactShadowMaterial({ opacity: 0.36, polygonOffset: true });
 
   const neighborhoodGroup = new THREE.Group();
   const meshes = [

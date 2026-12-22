@@ -48,12 +48,15 @@ import {
 import { getBarkMaps } from "./proceduralTextures.js";
 import {
   WORLD_PALETTE,
+  clampAlbedoHex,
   getUnifiedWallMat,
   getUnifiedRoofMat,
   getUnifiedAccentMat,
   getUnifiedGlassMat,
   getUnifiedRoadMat,
   createContactPlinth,
+  getContactShadowPlaneGeo,
+  getContactShadowMaterial,
 } from "./artDirection.js";
 
 // =========================================================================
@@ -669,9 +672,22 @@ function buildSimpleParkedCar(colorHex, baseY, x, z, rotY) {
   const car = new THREE.Group();
   car.position.set(x, baseY, z);
   car.rotation.y = rotY;
-  const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.35 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.6 });
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(colorHex), roughness: 0.42, metalness: 0.16 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.2, metalness: 0.25 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.9 });
+
+  const shadow = new THREE.Mesh(
+    getContactShadowPlaneGeo(),
+    getContactShadowMaterial({ opacity: 0.44, polygonOffset: true })
+  );
+  shadow.name = "simpleCarContactShadow";
+  shadow.scale.set(0.52, 1, 0.27);
+  shadow.position.y = 0.003;
+  shadow.castShadow = false;
+  shadow.receiveShadow = false;
+  shadow.renderOrder = 1;
+  shadow.raycast = () => {};
+  car.add(shadow);
 
   const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.11, 0.20), bodyMat);
   chassis.position.y = 0.085;
