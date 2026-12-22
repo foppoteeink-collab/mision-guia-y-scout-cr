@@ -431,7 +431,9 @@ export function classifyTerrainSurfaceType({
  * - Keeps the outer dark diorama plaque rim, the Church, and compact GLB buildings intact!
  */
 export function shouldStripGlbTriangle({
+  cx = 0,
   cy,
+  cz = 0,
   triMaxY = cy,
   triSpanXZ = 0,
   triAreaXZ = 0,
@@ -449,6 +451,8 @@ export function shouldStripGlbTriangle({
   if (isOldParkConeOrWall || isBlvdEncroachingWedge) return true;
   // Strip 100% of the old low-poly GLB church mesh AND its stray street-level ground slabs
   if (isChurchZone && (cy >= 0.72 || triMaxY >= 1.05)) return true;
+  // Hard strip for any residual GLB building triangles over Río Tiribí between Vía 207 and Diagonal 66
+  if (cx >= 5.2 && cx <= 11.4 && cz >= 12.2 && cz <= 16.5 && (cy >= 0.72 || triMaxY >= 1.05)) return true;
   if (isTreeTrunkFacet) return true;
   if (cy > OBSTACLE_HEIGHT_THRESHOLD) {
     const isSlopedCanopy = worldUpDot > 0.12 && worldUpDot < 0.84;
