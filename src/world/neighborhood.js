@@ -1080,6 +1080,51 @@ export function populateNeighborhoodBuildings({
     garageDoorBoxes.push({ x: gPos.x, y: baseY + h * 0.5, z: gPos.z, sx: w, sy: h, sz: 0.016, rotY: b.facingRotY, color });
   }
 
+  // Push 2-3 small irregular overlapping foliage puffs (shared geometry, varied green/scale) instead of 1 smooth ball
+  function pushShrubCluster(cx, cy, cz, sx, sy, sz, seed, { puffs = 3, baseColor = null, flowerColor = null } = {}) {
+    const baseIdx = Math.floor(seed * shrubColors.length) % shrubColors.length;
+    const count = Math.max(2, Math.min(3, puffs));
+    const offsets = [
+      { dx: -0.24, dy: -0.06, dz: 0.14, rx: 0.78, ry: 0.84, rz: 0.76, cOff: 0 },
+      { dx: 0.22, dy: 0.08, dz: -0.10, rx: 0.68, ry: 0.74, rz: 0.72, cOff: 1 },
+      { dx: -0.04, dy: 0.14, dz: -0.18, rx: 0.58, ry: 0.66, rz: 0.62, cOff: 2 },
+    ];
+    const ang = seed * Math.PI * 2;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    for (let i = 0; i < count; i++) {
+      const o = offsets[i];
+      const ox = (o.dx * ca - o.dz * sa) * sx;
+      const oz = (o.dx * sa + o.dz * ca) * sz;
+      const col =
+        i === 0 && baseColor !== null
+          ? clampAlbedoHex(baseColor)
+          : shrubColors[(baseIdx + o.cOff) % shrubColors.length];
+      foliageSpheres.push({
+        x: cx + ox,
+        y: cy + o.dy * sy,
+        z: cz + oz,
+        sx: sx * o.rx,
+        sy: sy * o.ry,
+        sz: sz * o.rz,
+        rotY: ang + i * 1.35,
+        color: col,
+      });
+    }
+    if (flowerColor !== null) {
+      foliageSpheres.push({
+        x: cx + 0.14 * sx * ca,
+        y: cy + 0.34 * sy,
+        z: cz + 0.14 * sz * sa,
+        sx: sx * 0.42,
+        sy: sy * 0.36,
+        sz: sz * 0.42,
+        rotY: ang + 0.7,
+        color: clampAlbedoHex(flowerColor),
+      });
+    }
+  }
+
   buildings.forEach((b) => {
     const wallColor =
       b.type === "apartamentos"
@@ -1150,15 +1195,15 @@ export function populateNeighborhoodBuildings({
         pushSideWindow(b, b.fw * 0.5, winY, 0, sWinW, winH, 1, frameColor, glassColor);
         pushSideWindow(b, -b.fw * 0.5, winY, 0, sWinW, winH, -1, frameColor, glassColor);
       }
-      // Front facade terracotta planter box + flowering shrub when sidewalk clearance permits
+      // Front facade terracotta planter box + organic clustered shrub when sidewalk clearance permits
       if (!b.tightFront) {
         const pSign = b.seed > 0.5 ? 1 : -1;
         const pPos = localToWorld(b, pSign * b.fw * 0.24, frontZ + 0.032);
         trimBoxes.push({ x: pPos.x, y: b.y + 0.022, z: pPos.z, sx: Math.min(0.16, b.fw * 0.36), sy: 0.044, sz: 0.048, rotY: b.facingRotY, color: 0x9c553b });
-        foliageSpheres.push({ x: pPos.x, y: b.y + 0.062, z: pPos.z, sx: 0.078, sy: 0.065, sz: 0.072, rotY: 0, color: shrubColors[Math.floor(b.seed2 * shrubColors.length)] });
-        if (b.seed2 > 0.45) {
-          foliageSpheres.push({ x: pPos.x, y: b.y + 0.088, z: pPos.z, sx: 0.045, sy: 0.036, sz: 0.045, rotY: 0, color: flowerColors[Math.floor(b.seed * flowerColors.length)] });
-        }
+        pushShrubCluster(pPos.x, b.y + 0.058, pPos.z, 0.082, 0.066, 0.072, b.seed2, {
+          puffs: 3,
+          flowerColor: b.seed2 > 0.45 ? flowerColors[Math.floor(b.seed * flowerColors.length)] : null,
+        });
       }
     } else if (b.type === "casa_jardin") {
       // Set back from street with front lawn, low tapia/verja, walkway, door, windows & garden shrubs/flowers
@@ -1202,29 +1247,23 @@ export function populateNeighborhoodBuildings({
       trimBoxes.push({ x: sTapL.x, y: b.y + 0.05, z: sTapL.z, sx: 0.028, sy: 0.10, sz: gardenDepth, rotY: b.facingRotY, color: tapiaColor });
       trimBoxes.push({ x: sTapR.x, y: b.y + 0.05, z: sTapR.z, sx: 0.028, sy: 0.10, sz: gardenDepth, rotY: b.facingRotY, color: tapiaColor });
 
-      // Front garden shrubs, flowers & occasional small ornamental yard tree on wider lots
+      // Front garden shrubs, flowers & occasional small ornamental yard bush cluster on wider lots
       const shL = localToWorld(b, -b.fw * 0.31, gardenOffZ);
       const shR = localToWorld(b, b.fw * 0.31, gardenOffZ);
       const isWideYard = b.fw > 0.68;
-      foliageSpheres.push({
-        x: shL.x,
-        y: b.y + (isWideYard ? 0.11 : 0.065),
-        z: shL.z,
-        sx: isWideYard ? 0.145 : 0.095,
-        sy: isWideYard ? 0.155 : 0.085,
-        sz: isWideYard ? 0.145 : 0.095,
-        rotY: 0,
-        color: shrubColors[Math.floor(b.seed * shrubColors.length)],
-      });
-      foliageSpheres.push({
-        x: shR.x,
-        y: b.y + 0.06,
-        z: shR.z,
-        sx: 0.09,
-        sy: 0.075,
-        sz: 0.09,
-        rotY: 0,
-        color: b.seed2 > 0.40 ? flowerColors[Math.floor(b.seed2 * flowerColors.length)] : shrubColors[0],
+      pushShrubCluster(
+        shL.x,
+        b.y + (isWideYard ? 0.10 : 0.062),
+        shL.z,
+        isWideYard ? 0.14 : 0.095,
+        isWideYard ? 0.145 : 0.082,
+        isWideYard ? 0.14 : 0.095,
+        b.seed,
+        { puffs: 3 }
+      );
+      pushShrubCluster(shR.x, b.y + 0.058, shR.z, 0.09, 0.074, 0.09, b.seed2, {
+        puffs: 2,
+        flowerColor: b.seed2 > 0.40 ? flowerColors[Math.floor(b.seed2 * flowerColors.length)] : null,
       });
     } else if (b.type === "casa_cochera") {
       // House with covered front carport / cochera, side boundary tapias, metallic garage door, entry door & window
@@ -1315,35 +1354,38 @@ export function populateNeighborhoodBuildings({
       if (!b.tightFront) {
         const p2Pos = localToWorld(b, b.fw * 0.24, frontZ + 0.030);
         trimBoxes.push({ x: p2Pos.x, y: b.y + 0.022, z: p2Pos.z, sx: Math.min(0.15, b.fw * 0.32), sy: 0.044, sz: 0.046, rotY: b.facingRotY, color: 0x9c553b });
-        foliageSpheres.push({ x: p2Pos.x, y: b.y + 0.062, z: p2Pos.z, sx: 0.076, sy: 0.062, sz: 0.068, rotY: 0, color: shrubColors[Math.floor(b.seed * shrubColors.length)] });
+        pushShrubCluster(p2Pos.x, b.y + 0.058, p2Pos.z, 0.078, 0.062, 0.070, b.seed, { puffs: 3 });
       }
     } else if (b.type === "comercio") {
       // Pulpería / Soda / Panadería / Floristería with signboard, colorful awning, display window & door
       wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
       flatSlabs.push({ x: b.x, y: b.y + b.h + 0.018, z: b.z, sx: b.fw * 1.03, sy: 0.036, sz: b.fd * 1.03, rotY: b.facingRotY, color: flatRoofColors[0] });
 
-      const signColor =
+      // Desaturated barrio-integrated commercial signboards & awnings (clamped to world albedo band)
+      const signColor = clampAlbedoHex(
         b.shopKind === "pulperia"
-          ? 0xdc2626
+          ? 0xa83b36
           : b.shopKind === "soda"
-            ? 0xd97706
+            ? 0xc27c32
             : b.shopKind === "panaderia"
-              ? 0x9a3412
-              : 0x059669;
+              ? 0x8c4428
+              : 0x3a7a5c
+      );
       const signPos = localToWorld(b, 0, b.fd * 0.5 - 0.015);
       trimBoxes.push({ x: signPos.x, y: b.y + b.h + 0.065, z: signPos.z, sx: b.fw * 1.01, sy: 0.09, sz: 0.038, rotY: b.facingRotY, color: signColor });
 
       // Front storefront awning facing the street (pulled tight if curb is right outside)
-      const awningColor =
+      const awningColor = clampAlbedoHex(
         b.shopKind === "pulperia"
           ? b.seed > 0.5
-            ? 0x2563eb
-            : 0xdc2626
+            ? 0x3d638a
+            : 0xad423d
           : b.shopKind === "soda"
-            ? 0xea580c
+            ? 0xc76e38
             : b.shopKind === "panaderia"
-              ? 0xb45309
-              : 0xdb2777;
+              ? 0x9e5d2a
+              : 0xa85572
+      );
       const awDepth = b.tightFront ? 0.068 : 0.12;
       const awOff = b.tightFront ? 0.026 : 0.05;
       const awPos = localToWorld(b, 0, b.fd * 0.5 + awOff);
@@ -1360,13 +1402,19 @@ export function populateNeighborhoodBuildings({
         pushSideWindow(b, -b.fw * 0.5, b.y + b.h * 0.38, 0, b.fd * 0.44, b.h * 0.34, -1, 0xe8edf2, 0x1e4068);
       }
 
-      // Floristería gets vibrant front flower planters kept cleanly inside curb line
+      // Floristería gets clustered front flower planters kept cleanly inside curb line
       if (b.shopKind === "floristeria") {
         const planterOff = b.tightFront ? 0.024 : 0.04;
         const fl1 = localToWorld(b, -b.fw * 0.3, b.fd * 0.5 + planterOff);
         const fl2 = localToWorld(b, b.fw * 0.3, b.fd * 0.5 + planterOff);
-        foliageSpheres.push({ x: fl1.x, y: b.y + 0.05, z: fl1.z, sx: 0.075, sy: 0.07, sz: 0.075, rotY: 0, color: 0xd41c44 });
-        foliageSpheres.push({ x: fl2.x, y: b.y + 0.05, z: fl2.z, sx: 0.075, sy: 0.07, sz: 0.075, rotY: 0, color: 0xd98a09 });
+        pushShrubCluster(fl1.x, b.y + 0.048, fl1.z, 0.076, 0.068, 0.074, b.seed, {
+          puffs: 2,
+          flowerColor: 0xb34758,
+        });
+        pushShrubCluster(fl2.x, b.y + 0.048, fl2.z, 0.076, 0.068, 0.074, b.seed2, {
+          puffs: 2,
+          flowerColor: 0xc98b32,
+        });
       }
     } else if (b.type === "apartamentos") {
       // 2-3 story apartment building with floor bands, parapet, rooftop box & ordered window grid
@@ -1408,12 +1456,12 @@ export function populateNeighborhoodBuildings({
       const rtPos = localToWorld(b, (b.seed - 0.5) * b.fw * 0.35, -b.fd * 0.15);
       trimBoxes.push({ x: rtPos.x, y: b.y + b.h + 0.085, z: rtPos.z, sx: b.fw * 0.28, sy: 0.12, sz: b.fd * 0.28, rotY: b.facingRotY, color: 0xe3d6c3 });
       const rGardenPos = localToWorld(b, -(b.seed - 0.5) * b.fw * 0.30, b.fd * 0.18);
-      foliageSpheres.push({ x: rGardenPos.x, y: b.y + b.h + 0.065, z: rGardenPos.z, sx: 0.12, sy: 0.08, sz: 0.12, rotY: 0, color: shrubColors[Math.floor(b.seed2 * shrubColors.length)] });
+      pushShrubCluster(rGardenPos.x, b.y + b.h + 0.062, rGardenPos.z, 0.12, 0.08, 0.12, b.seed2, { puffs: 3 });
       if (!b.tightFront) {
-        [-0.24, 0.24].forEach((fx) => {
+        [-0.24, 0.24].forEach((fx, fi) => {
           const ep = localToWorld(b, fx * b.fw, frontZ + 0.032);
           trimBoxes.push({ x: ep.x, y: b.y + 0.024, z: ep.z, sx: 0.08, sy: 0.048, sz: 0.052, rotY: b.facingRotY, color: 0x9c553b });
-          foliageSpheres.push({ x: ep.x, y: b.y + 0.068, z: ep.z, sx: 0.072, sy: 0.068, sz: 0.072, rotY: 0, color: shrubColors[0] });
+          pushShrubCluster(ep.x, b.y + 0.064, ep.z, 0.074, 0.066, 0.072, (b.seed + fi * 0.37) % 1, { puffs: 3 });
         });
       }
     }
@@ -1469,16 +1517,7 @@ export function populateNeighborhoodBuildings({
       });
     }
     if (p.hasTree) {
-      foliageSpheres.push({
-        x: p.x,
-        y: p.y + 0.14,
-        z: p.z,
-        sx: 0.18,
-        sy: 0.17,
-        sz: 0.18,
-        rotY: 0,
-        color: shrubColors[Math.floor(p.seed * shrubColors.length)],
-      });
+      pushShrubCluster(p.x, p.y + 0.135, p.z, 0.18, 0.165, 0.18, p.seed, { puffs: 3 });
     }
   });
 
@@ -1517,8 +1556,16 @@ export function populateNeighborhoodBuildings({
   const hipGeo = createHipRoofGeometry();
   const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
   {
-    shrubGeo.computeVertexNormals();
     const sPos = shrubGeo.attributes.position;
+    for (let i = 0; i < sPos.count; i++) {
+      const vx = sPos.getX(i);
+      const vy = sPos.getY(i);
+      const vz = sPos.getZ(i);
+      const bump = 1.0 + 0.11 * Math.sin(vx * 7.4 + vy * 5.2) * Math.cos(vz * 6.8 - vy * 4.1);
+      sPos.setXYZ(i, vx * bump, vy * bump, vz * bump);
+    }
+    sPos.needsUpdate = true;
+    shrubGeo.computeVertexNormals();
     const sNorm = shrubGeo.attributes.normal;
     const sCols = new Float32Array(sPos.count * 3);
     for (let i = 0; i < sPos.count; i++) {

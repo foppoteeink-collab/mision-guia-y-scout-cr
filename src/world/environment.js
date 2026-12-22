@@ -516,13 +516,14 @@ export function createParkFountainAndFlora({
       bumpScale: 0.01,
       roughness: 0.9,
     });
-    const bushGeo = new THREE.DodecahedronGeometry(0.125, 1);
-    const bushMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.foliage), roughness: 0.9 });
-    const bloomGeo = new THREE.DodecahedronGeometry(0.038, 0);
+    const bushGeo = new THREE.DodecahedronGeometry(0.105, 1);
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+    const bloomGeo = new THREE.DodecahedronGeometry(0.036, 0);
     const bloomMat = new THREE.MeshStandardMaterial({ roughness: 0.88 });
 
+    const puffsPerBed = 3;
     const borderInst = new THREE.InstancedMesh(borderGeo, borderMat, validBeds.length);
-    const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, validBeds.length);
+    const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, validBeds.length * puffsPerBed);
     const bloomsPerBed = 5;
     const bloomInst = new THREE.InstancedMesh(
       bloomGeo,
@@ -532,23 +533,49 @@ export function createParkFountainAndFlora({
     borderInst.receiveShadow = true;
     bushInst.castShadow = true;
 
-    const palette = [0xf43f5e, 0xfacc15, 0xec4899, 0xf97316, 0xa855f7, 0xfef08a];
+    const bushGreens = [
+      WORLD_PALETTE.nature.grassDark,
+      WORLD_PALETTE.nature.foliage,
+      WORLD_PALETTE.nature.grassLight,
+    ];
+    const puffLayouts = [
+      { dx: -0.042, dy: 0.045, dz: 0.022, sx: 0.92, sy: 0.54, sz: 0.80 },
+      { dx: 0.044, dy: 0.052, dz: -0.018, sx: 0.80, sy: 0.50, sz: 0.74 },
+      { dx: -0.006, dy: 0.058, dz: -0.034, sx: 0.68, sy: 0.46, sz: 0.66 },
+    ];
+    const palette = [0xc95264, 0xd4ad42, 0xb85f83, 0xc97336, 0x8a64b3, 0xd9cb6a];
     const dummy = new THREE.Object3D();
     const cTmp = new THREE.Color();
+    let bushIdx = 0;
     let blIdx = 0;
 
     validBeds.forEach((b, i) => {
       const gy = getWalkableGroundY(b.x, b.z);
+      const bedRot = rng() * Math.PI;
+      const cR = Math.cos(bedRot);
+      const sR = Math.sin(bedRot);
       dummy.position.set(b.x, gy + 0.014, b.z);
-      dummy.rotation.set(0, rng() * Math.PI, 0);
+      dummy.rotation.set(0, bedRot, 0);
       dummy.scale.set(1.15, 1, 0.92);
       dummy.updateMatrix();
       borderInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(b.x, gy + 0.048, b.z);
-      dummy.scale.set(1.05, 0.56, 0.85);
-      dummy.updateMatrix();
-      bushInst.setMatrixAt(i, dummy.matrix);
+      for (let p = 0; p < puffsPerBed; p++) {
+        const pl = puffLayouts[p];
+        const jScale = 0.88 + rng() * 0.24;
+        dummy.position.set(
+          b.x + pl.dx * cR - pl.dz * sR,
+          gy + pl.dy,
+          b.z + pl.dx * sR + pl.dz * cR
+        );
+        dummy.rotation.set(0, bedRot + p * 1.4, 0);
+        dummy.scale.set(pl.sx * jScale, pl.sy * jScale, pl.sz * jScale);
+        dummy.updateMatrix();
+        bushInst.setMatrixAt(bushIdx, dummy.matrix);
+        cTmp.setHex(clampAlbedoHex(bushGreens[(i + p) % bushGreens.length]));
+        bushInst.setColorAt(bushIdx, cTmp);
+        bushIdx++;
+      }
 
       const bedColor = palette[i % palette.length];
       const altColor = palette[(i + 2) % palette.length];
@@ -571,6 +598,7 @@ export function createParkFountainAndFlora({
 
     borderInst.instanceMatrix.needsUpdate = true;
     bushInst.instanceMatrix.needsUpdate = true;
+    if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
     bloomInst.instanceMatrix.needsUpdate = true;
     if (bloomInst.instanceColor) bloomInst.instanceColor.needsUpdate = true;
 

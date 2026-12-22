@@ -5,6 +5,7 @@ import {
   applyGroupScarfColorsToAllAvatars,
   createDestRing,
   rebuildPlayerAvatar,
+  setAvatarTimeOfDay,
 } from "../world/avatarFactory.js";
 import { syncCampUpgrades as syncCampUpgradesModule } from "../world/campProps.js";
 import { session, state } from "./groupStore.js";
@@ -185,6 +186,7 @@ export function rebuildLocalPlayerAvatar() {
     if (rt.playerAvatarMesh.userData.bikeGroup) {
       rt.playerAvatarMesh.userData.bikeGroup.visible = Boolean(rt.bikeActive);
     }
+    setAvatarTimeOfDay(rt.playerAvatarMesh, rt.timeOfDayMode || "day");
   }
 }
 

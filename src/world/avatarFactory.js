@@ -114,7 +114,12 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   const skinColor = clampAlbedoHex(0xf1c27d);
   const hairColor = clampAlbedoHex(0x3b2314);
 
-  const uniformMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.86 });
+  const uniformMat = new THREE.MeshStandardMaterial({
+    color: officialBlue,
+    emissive: officialBlue,
+    emissiveIntensity: 0,
+    roughness: 0.86,
+  });
   const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.84 });
   const legMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(isGuia ? 0x334155 : navyPants),
@@ -581,9 +586,21 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     upperBody.add(compass);
   }
 
-  // --- STYLIZED SCOUT BACKPACK (MOCHILA) WITH SHOULDER STRAPS ---
+  // --- STYLIZED SCOUT BACKPACK (MOCHILA) WITH SHOULDER STRAPS + REFLECTIVE SAFETY STRIP ---
   const packColorHex = clampAlbedoHex(getPackHexColor(custom.packColor, avatarType));
-  const packMat = new THREE.MeshStandardMaterial({ color: packColorHex, roughness: 0.88 });
+  const packMat = new THREE.MeshStandardMaterial({
+    color: packColorHex,
+    emissive: packColorHex,
+    emissiveIntensity: 0,
+    roughness: 0.88,
+  });
+  const packReflectorMat = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(0xdbeafe),
+    emissive: 0xbae6fd,
+    emissiveIntensity: 0,
+    roughness: 0.42,
+    metalness: 0.18,
+  });
   const strapMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1f2937), roughness: 0.88 });
 
   const packBodyGeo = getSharedGeometry("pack_body", () => {
@@ -600,6 +617,9 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     const geo = new THREE.CapsuleGeometry(0.082, 0.06, 4, 10);
     geo.scale(1.35, 0.85, 0.55);
     return geo;
+  });
+  const packReflectorGeo = getSharedGeometry("pack_reflector_strip", () => {
+    return new THREE.BoxGeometry(0.24, 0.036, 0.024);
   });
   const strapGeo = getSharedGeometry("pack_strap", () => {
     const geo = new THREE.TorusGeometry(0.17, 0.02, 6, 14, Math.PI * 1.15);
@@ -622,6 +642,11 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   const packPocket = new THREE.Mesh(packPocketGeo, packMat);
   packPocket.position.set(0, -0.055, -0.09);
   packGroup.add(packPocket);
+
+  // Subtle horizontal reflective safety strip on backpack back (boosted in dusk/night for mobile readability)
+  const packReflector = new THREE.Mesh(packReflectorGeo, packReflectorMat);
+  packReflector.position.set(0, 0.085, -0.102);
+  packGroup.add(packReflector);
   upperBody.add(packGroup);
 
   const strapX = isGuia ? 0.132 : 0.148;
@@ -806,8 +831,15 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   }
 
   // --- HEADGEAR (GORRA / SAFARI / BOINA GUÍA / SOMBRERO SCOUT) ---
+  let headgearAccentMat = null;
   if (custom.headgear === "gorra") {
-    const capMat = new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.62 });
+    const capMat = new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(branchAccentHex),
+      emissive: clampAlbedoHex(branchAccentHex),
+      emissiveIntensity: 0,
+      roughness: 0.62,
+    });
+    headgearAccentMat = capMat;
     const domeGeo = getSharedGeometry("hat_cap_dome", () => {
       return new THREE.SphereGeometry(0.208, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
     });
@@ -850,7 +882,12 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     crown.castShadow = true;
     const band = new THREE.Mesh(
       bandGeo,
-      new THREE.MeshStandardMaterial({ color: branchAccentHex, roughness: 0.5 })
+      (headgearAccentMat = new THREE.MeshStandardMaterial({
+        color: clampAlbedoHex(branchAccentHex),
+        emissive: clampAlbedoHex(branchAccentHex),
+        emissiveIntensity: 0,
+        roughness: 0.5,
+      }))
     );
     band.position.y = 0.355;
     headGroup.add(brim, crown, band);
@@ -872,7 +909,13 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
 
     const emblem = new THREE.Mesh(
       emblemGeo,
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.5, roughness: 0.3 })
+      (headgearAccentMat = new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xfacc15,
+        emissiveIntensity: 0,
+        metalness: 0.5,
+        roughness: 0.3,
+      }))
     );
     emblem.position.set(0.02, 0.34, 0.19);
     headGroup.add(emblem);
@@ -894,12 +937,15 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     const crown = new THREE.Mesh(crownGeo, hatMat);
     crown.position.y = 0.425;
     crown.castShadow = true;
+    const hatBandColor = isDirigente ? 0xfbbf24 : officialBlue;
     const hatBand = new THREE.Mesh(
       bandGeo,
-      new THREE.MeshStandardMaterial({
-        color: isDirigente ? 0xfbbf24 : officialBlue,
+      (headgearAccentMat = new THREE.MeshStandardMaterial({
+        color: hatBandColor,
+        emissive: hatBandColor,
+        emissiveIntensity: 0,
         roughness: 0.5,
-      })
+      }))
     );
     hatBand.position.y = 0.355;
     headGroup.add(brim, crown, hatBand);
@@ -977,8 +1023,42 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     bikeTurnRate: 0,
     bikeActive: false,
     bikeSpeed: 0,
+    lowLightAccents: {
+      packMat,
+      packReflectorMat,
+      uniformMat,
+      headgearAccentMat,
+      bikeHeadlampMat: bikeGroup?.userData?.headlampMat || null,
+      bikeTailLampMat: bikeGroup?.userData?.tailLampMat || null,
+    },
   };
   return g;
+}
+
+export function setAvatarTimeOfDay(avatar, mode = "day") {
+  const accents = avatar?.userData?.lowLightAccents;
+  if (!accents) return;
+  const isNight = mode === "night";
+  const isDusk = mode === "dusk";
+
+  if (accents.packReflectorMat) {
+    accents.packReflectorMat.emissiveIntensity = isNight ? 1.05 : isDusk ? 0.55 : 0;
+  }
+  if (accents.packMat) {
+    accents.packMat.emissiveIntensity = isNight ? 0.18 : isDusk ? 0.10 : 0;
+  }
+  if (accents.uniformMat) {
+    accents.uniformMat.emissiveIntensity = isNight ? 0.12 : isDusk ? 0.06 : 0;
+  }
+  if (accents.headgearAccentMat) {
+    accents.headgearAccentMat.emissiveIntensity = isNight ? 0.42 : isDusk ? 0.22 : 0;
+  }
+  if (accents.bikeHeadlampMat) {
+    accents.bikeHeadlampMat.emissiveIntensity = isNight ? 2.35 : isDusk ? 1.35 : 0.15;
+  }
+  if (accents.bikeTailLampMat) {
+    accents.bikeTailLampMat.emissiveIntensity = isNight ? 2.25 : isDusk ? 1.25 : 0.15;
+  }
 }
 
 // --- PROCEDURAL LOW-POLY SCOUT BIKE (NO EXTERNAL .GLB) ---
@@ -990,13 +1070,6 @@ export function createScoutBikeMesh() {
   const rimMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xcbd5e1), metalness: 0.55, roughness: 0.58 });
   const frameMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x15803d), roughness: 0.60, metalness: 0.22 });
   const darkMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.84 });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: clampAlbedoHex(0xfacc15),
-    emissive: 0xb45309,
-    emissiveIntensity: 0.22,
-    roughness: 0.56,
-    metalness: 0.4,
-  });
 
   const tireGeo = getSharedGeometry("bike_tire", () => {
     const geo = new THREE.TorusGeometry(wheelRadius, 0.052, 7, 16);
@@ -1106,13 +1179,34 @@ export function createScoutBikeMesh() {
   gripR.position.set(0.24, 0.80, 0.25);
   bike.add(gripL, gripR);
 
-  // Small golden scout headlamp
+  // Compact white front headlamp + red rear taillight (emissive boosted in dusk/night)
+  const headlampMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    emissive: 0xfff8e7,
+    emissiveIntensity: 0.15,
+    roughness: 0.32,
+    metalness: 0.15,
+  });
+  const tailLampMat = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(0xdc2626),
+    emissive: 0xff2d2d,
+    emissiveIntensity: 0.15,
+    roughness: 0.36,
+    metalness: 0.12,
+  });
   const lampGeo = getSharedGeometry("bike_lamp", () => {
     return new THREE.SphereGeometry(0.042, 8, 8);
   });
-  const lamp = new THREE.Mesh(lampGeo, accentMat);
+  const lamp = new THREE.Mesh(lampGeo, headlampMat);
   lamp.position.set(0, 0.74, 0.32);
   bike.add(lamp);
+
+  const tailLampGeo = getSharedGeometry("bike_taillamp", () => {
+    return new THREE.BoxGeometry(0.052, 0.032, 0.030);
+  });
+  const tailLamp = new THREE.Mesh(tailLampGeo, tailLampMat);
+  tailLamp.position.set(0, 0.67, -0.255);
+  bike.add(tailLamp);
 
   // Saddle & post
   addTube(seatTop, [0, 0.70, -0.16], 0.022, rimMat);
@@ -1143,6 +1237,9 @@ export function createScoutBikeMesh() {
     wheelRadius,
     handlebar,
     lamp,
+    tailLamp,
+    headlampMat,
+    tailLampMat,
     saddle,
   };
   return bike;
