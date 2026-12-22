@@ -6,6 +6,7 @@ import {
   createSeededRng,
 } from "./geometry.js";
 import { animateScoutAvatar, setAvatarTimeOfDay } from "./avatarFactory.js";
+import { setTrafficTimeOfDay } from "./traffic.js";
 import { setParkFountainTimeOfDay } from "./environment.js";
 import { createHeroNativeTree } from "./costaRicanFlora.js";
 import { buildRuta207CorridorGroup, getRuta207SlopeFactor } from "./ruta207Corridor.js";
@@ -179,6 +180,7 @@ export function applyTimeOfDay(mode) {
     rt.valleHorizon.setTimeOfDay(preset.mode);
   }
   setParkFountainTimeOfDay(preset.mode);
+  setTrafficTimeOfDay(preset.mode);
   if (rt.playerAvatarMesh) {
     setAvatarTimeOfDay(rt.playerAvatarMesh, preset.mode);
   }

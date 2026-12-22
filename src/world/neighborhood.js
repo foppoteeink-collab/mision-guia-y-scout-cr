@@ -24,79 +24,17 @@ import {
   getContactShadowPlaneGeo,
   getContactShadowMaterial,
 } from "./artDirection.js";
+import {
+  getRoofCorrugatedMaps,
+  getStuccoFacadeMaps,
+} from "./proceduralTextures.js";
 
 export function createWallPlasterTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext("2d");
-
-  // Clean neutral alabaster stucco base so InstancedMesh instanceColor delivers crisp, vibrant Costa Rican tones without beige muddiness
-  ctx.fillStyle = "#f4f3f0";
-  ctx.fillRect(0, 0, 128, 128);
-
-  // Subtle Costa Rican stucco / repello plaster grain
-  for (let y = 0; y < 128; y += 2) {
-    for (let x = 0; x < 128; x += 2) {
-      const n = ((x * 37 + y * 91) ^ (x * 13)) & 15;
-      if (n < 4) {
-        ctx.fillStyle = "rgba(0,0,0,0.045)";
-        ctx.fillRect(x, y, 2, 2);
-      } else if (n > 13) {
-        ctx.fillStyle = "rgba(255,255,255,0.035)";
-        ctx.fillRect(x, y, 2, 2);
-      }
-    }
-  }
-
-  // Subtle ambient occlusion band right below the roof eaves (top 10%)
-  const topGrad = ctx.createLinearGradient(0, 0, 0, 14);
-  topGrad.addColorStop(0, "rgba(15, 18, 24, 0.22)");
-  topGrad.addColorStop(1, "rgba(15, 18, 24, 0)");
-  ctx.fillStyle = topGrad;
-  ctx.fillRect(0, 0, 128, 14);
-
-  // Architectural concrete bottom plinth (zócalo) along bottom 16% of wall
-  ctx.fillStyle = "#ceccc7";
-  ctx.fillRect(0, 108, 128, 20);
-  ctx.fillStyle = "rgba(0,0,0,0.16)";
-  ctx.fillRect(0, 107, 128, 2);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
+  return getStuccoFacadeMaps().map;
 }
 
 export function createRoofCorrugatedTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext("2d");
-
-  ctx.fillStyle = "#d4cfc8";
-  ctx.fillRect(0, 0, 128, 128);
-
-  // Crisp corrugated zinc / tile ribs running down the roof slope
-  for (let x = 0; x < 128; x += 8) {
-    ctx.fillStyle = "rgba(0,0,0,0.22)";
-    ctx.fillRect(x, 0, 2, 128);
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
-    ctx.fillRect(x + 2, 0, 2, 128);
-  }
-  // Horizontal sheet/tile overlap lines
-  for (let y = 0; y < 128; y += 24) {
-    ctx.fillStyle = "rgba(0,0,0,0.12)";
-    ctx.fillRect(0, y, 128, 2);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
-  return tex;
+  return getRoofCorrugatedMaps().map;
 }
 
 export function createGarageDoorTexture() {
@@ -1033,6 +971,35 @@ export function populateNeighborhoodBuildings({
     };
   }
 
+  function pushPlinthBase(b, cx, cz, sx, sz, baseY, color = WORLD_PALETTE.plinths.darkConcrete) {
+    const plinthH = 0.042;
+    trimBoxes.push({
+      x: cx,
+      y: baseY + plinthH * 0.5,
+      z: cz,
+      sx: sx + 0.016,
+      sy: plinthH,
+      sz: sz + 0.016,
+      rotY: b.facingRotY,
+      color,
+    });
+  }
+
+  function pushRoofCornice(b, cx, cz, topY, sx, sz, color = WORLD_PALETTE.plinths.concrete, isFlat = false) {
+    const corniceH = isFlat ? 0.024 : 0.020;
+    const overhang = isFlat ? 1.055 : 1.046;
+    trimBoxes.push({
+      x: cx,
+      y: topY - (isFlat ? 0.002 : 0.008),
+      z: cz,
+      sx: sx * overhang,
+      sy: corniceH,
+      sz: sz * overhang,
+      rotY: b.facingRotY,
+      color,
+    });
+  }
+
   function pushRoof(b, cx, cz, baseY, sx, sz, roofH, style, color) {
     if (style === "gable") {
       gableRoofs.push({ x: cx, y: baseY, z: cz, sx, sy: roofH, sz, rotY: b.facingRotY, color });
@@ -1147,6 +1114,8 @@ export function populateNeighborhoodBuildings({
     const glassColor = windowGlassColors[Math.floor(b.seed2 * windowGlassColors.length)];
     const frameColor = windowFrameColors[Math.floor(b.seed * windowFrameColors.length)];
     const garageColor = garageColors[Math.floor(b.seed2 * garageColors.length)];
+    const plinthColor = b.seed > 0.5 ? WORLD_PALETTE.plinths.darkConcrete : 0x555c65;
+    const corniceColor = b.seed2 > 0.5 ? WORLD_PALETTE.plinths.concrete : WORLD_PALETTE.walls.cream;
 
     // Ground contact AO apron anchoring every procedural building cleanly onto the sidewalk/lawn
     contactShadows.push({
@@ -1160,8 +1129,10 @@ export function populateNeighborhoodBuildings({
     });
 
     if (b.type === "casa_clasica") {
-      // 1-story Costa Rican house with pitched/sloped/hip roof + door & framed windows
+      // 1-story Costa Rican house with pitched/sloped/hip roof + plinth base, eave cornice, door & framed windows
       wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      pushPlinthBase(b, b.x, b.z, b.fw, b.fd, b.y, plinthColor);
+      pushRoofCornice(b, b.x, b.z, b.y + b.h, b.fw, b.fd, corniceColor, false);
       const roofH = b.roofStyle === "shed" ? 0.11 + b.seed * 0.04 : 0.13 + b.seed * 0.05;
       pushRoof(b, b.x, b.z, b.y + b.h, b.fw, b.fd, roofH, b.roofStyle, roofColor);
 
@@ -1214,8 +1185,10 @@ export function populateNeighborhoodBuildings({
       const hPos = localToWorld(b, 0, houseOffZ);
       const gPos = localToWorld(b, 0, gardenOffZ);
 
-      // House body + pitched roof
+      // House body + plinth base, eave cornice & pitched roof
       wallBoxes.push({ x: hPos.x, y: b.y + b.h * 0.5, z: hPos.z, sx: b.fw, sy: b.h, sz: houseDepth, rotY: b.facingRotY, color: wallColor });
+      pushPlinthBase(b, hPos.x, hPos.z, b.fw, houseDepth, b.y, plinthColor);
+      pushRoofCornice(b, hPos.x, hPos.z, b.y + b.h, b.fw, houseDepth, corniceColor, false);
       pushRoof(b, hPos.x, hPos.z, b.y + b.h, b.fw, houseDepth, 0.12 + b.seed * 0.04, b.roofStyle, roofColor);
 
       // Centered front door (aligned to stone walkway!) + symmetric left & right windows
@@ -1275,8 +1248,10 @@ export function populateNeighborhoodBuildings({
       const cPos = localToWorld(b, 0, carOffZ);
       b.carportPos = { x: cPos.x, y: b.y + 0.02, z: cPos.z, w: b.fw * 0.62, d: carDepth };
 
-      // Main house body + roof
+      // Main house body + plinth base, eave cornice & roof
       wallBoxes.push({ x: hPos.x, y: b.y + b.h * 0.5, z: hPos.z, sx: b.fw, sy: b.h, sz: houseDepth, rotY: b.facingRotY, color: wallColor });
+      pushPlinthBase(b, hPos.x, hPos.z, b.fw, houseDepth, b.y, plinthColor);
+      pushRoofCornice(b, hPos.x, hPos.z, b.y + b.h, b.fw, houseDepth, corniceColor, false);
       pushRoof(b, hPos.x, hPos.z, b.y + b.h, b.fw, houseDepth, 0.12, b.roofStyle, roofColor);
 
       // Concrete driveway slab + low side boundary tapias
@@ -1308,8 +1283,9 @@ export function populateNeighborhoodBuildings({
       // 2-story house with stepped/recessed upper floor, balcony & windows on both levels
       const h1 = b.h * 0.52;
       const h2 = b.h * 0.48;
-      // Ground floor
+      // Ground floor + plinth base
       wallBoxes.push({ x: b.x, y: b.y + h1 * 0.5, z: b.z, sx: b.fw, sy: h1, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      pushPlinthBase(b, b.x, b.z, b.fw, b.fd, b.y, plinthColor);
       // Floor slab molding between 1st and 2nd level
       trimBoxes.push({ x: b.x, y: b.y + h1 + 0.012, z: b.z, sx: b.fw * 1.03, sy: 0.026, sz: b.fd * 1.03, rotY: b.facingRotY, color: 0xd6cfc2 });
 
@@ -1331,6 +1307,7 @@ export function populateNeighborhoodBuildings({
 
       const upperWallColor = b.seed > 0.45 ? twoStoryUpperWalls[Math.floor(b.seed2 * twoStoryUpperWalls.length)] : wallColor;
       wallBoxes.push({ x: p2.x, y: b.y + h1 + h2 * 0.5, z: p2.z, sx: w2, sy: h2, sz: d2, rotY: b.facingRotY, color: upperWallColor });
+      pushRoofCornice(b, p2.x, p2.z, b.y + h1 + h2, w2, d2, corniceColor, false);
       pushRoof(b, p2.x, p2.z, b.y + h1 + h2, w2, d2, 0.11, b.roofStyle, roofColor);
 
       // Second floor windows (front + side windows so upper volume never looks blank)
@@ -1357,8 +1334,10 @@ export function populateNeighborhoodBuildings({
         pushShrubCluster(p2Pos.x, b.y + 0.058, p2Pos.z, 0.078, 0.062, 0.070, b.seed, { puffs: 3 });
       }
     } else if (b.type === "comercio") {
-      // Pulpería / Soda / Panadería / Floristería with signboard, colorful awning, display window & door
+      // Pulpería / Soda / Panadería / Floristería with plinth, cornice, signboard, colorful awning, display window & door
       wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      pushPlinthBase(b, b.x, b.z, b.fw, b.fd, b.y, plinthColor);
+      pushRoofCornice(b, b.x, b.z, b.y + b.h, b.fw, b.fd, corniceColor, true);
       flatSlabs.push({ x: b.x, y: b.y + b.h + 0.018, z: b.z, sx: b.fw * 1.03, sy: 0.036, sz: b.fd * 1.03, rotY: b.facingRotY, color: flatRoofColors[0] });
 
       // Desaturated barrio-integrated commercial signboards & awnings (clamped to world albedo band)
@@ -1417,16 +1396,20 @@ export function populateNeighborhoodBuildings({
         });
       }
     } else if (b.type === "apartamentos") {
-      // 2-3 story apartment building with floor bands, parapet, rooftop box & ordered window grid
+      // 2-3 story apartment building with plinth, cornice, floor bands, parapet, rooftop box & ordered window grid
       wallBoxes.push({ x: b.x, y: b.y + b.h * 0.5, z: b.z, sx: b.fw, sy: b.h, sz: b.fd, rotY: b.facingRotY, color: wallColor });
+      pushPlinthBase(b, b.x, b.z, b.fw, b.fd, b.y, plinthColor);
+      pushRoofCornice(b, b.x, b.z, b.y + b.h, b.fw, b.fd, WORLD_PALETTE.plinths.concrete, true);
       const flatColor = flatRoofColors[Math.floor(b.seed2 * flatRoofColors.length)];
       flatSlabs.push({ x: b.x, y: b.y + b.h + 0.015, z: b.z, sx: b.fw * 0.98, sy: 0.03, sz: b.fd * 0.98, rotY: b.facingRotY, color: flatColor });
 
-      // Raised parapet walls along front & back edges
+      // Raised parapet walls + coping caps along front & back edges
       const pF = localToWorld(b, 0, b.fd * 0.5 - 0.02);
       const pB = localToWorld(b, 0, -b.fd * 0.5 + 0.02);
       trimBoxes.push({ x: pF.x, y: b.y + b.h + 0.045, z: pF.z, sx: b.fw, sy: 0.065, sz: 0.035, rotY: b.facingRotY, color: wallColor });
       trimBoxes.push({ x: pB.x, y: b.y + b.h + 0.045, z: pB.z, sx: b.fw, sy: 0.065, sz: 0.035, rotY: b.facingRotY, color: wallColor });
+      trimBoxes.push({ x: pF.x, y: b.y + b.h + 0.082, z: pF.z, sx: b.fw * 1.03, sy: 0.014, sz: 0.048, rotY: b.facingRotY, color: plinthColor });
+      trimBoxes.push({ x: pB.x, y: b.y + b.h + 0.082, z: pB.z, sx: b.fw * 1.03, sy: 0.014, sz: 0.048, rotY: b.facingRotY, color: plinthColor });
 
       // Horizontal floor slab bands (1/3 and 2/3 height)
       trimBoxes.push({ x: b.x, y: b.y + b.h * 0.34, z: b.z, sx: b.fw * 1.025, sy: 0.028, sz: b.fd * 1.025, rotY: b.facingRotY, color: 0xcbd5e1 });
@@ -1545,9 +1528,11 @@ export function populateNeighborhoodBuildings({
     return mesh;
   }
 
-  // Procedural Canvas textures (Option C1)
-  const wallTex = createWallPlasterTexture();
-  const roofTex = createRoofCorrugatedTexture();
+  // Shared procedural Canvas textures from proceduralTextures.js (Option C1 + Prompt E, zero VRAM duplication)
+  const stuccoMaps = getStuccoFacadeMaps();
+  const roofMaps = getRoofCorrugatedMaps();
+  const wallTex = stuccoMaps.map;
+  const roofTex = roofMaps.map;
   const garageTex = createGarageDoorTexture();
 
   const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -1589,9 +1574,29 @@ export function populateNeighborhoodBuildings({
   }
   const shadowPlaneGeo = getContactShadowPlaneGeo();
 
-  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
-  const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.88, metalness: 0.04, envMapIntensity: 0.15 });
-  const flatRoofMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02, envMapIntensity: 0.14 });
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: wallTex,
+    bumpMap: stuccoMaps.bumpMap || null,
+    bumpScale: stuccoMaps.bumpMap ? 0.0045 : 0,
+    roughness: 0.90,
+    metalness: 0.02,
+    envMapIntensity: 0.15,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    map: roofTex,
+    bumpMap: roofMaps.bumpMap || null,
+    bumpScale: roofMaps.bumpMap ? 0.007 : 0,
+    roughness: 0.88,
+    metalness: 0.04,
+    envMapIntensity: 0.15,
+  });
+  const flatRoofMat = new THREE.MeshStandardMaterial({
+    bumpMap: stuccoMaps.bumpMap || null,
+    bumpScale: stuccoMaps.bumpMap ? 0.003 : 0,
+    roughness: 0.92,
+    metalness: 0.02,
+    envMapIntensity: 0.14,
+  });
   const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.03, envMapIntensity: 0.15 });
   const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02, envMapIntensity: 0.16 });
   const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02, envMapIntensity: 0.12 });

@@ -391,6 +391,137 @@ export const sharedVehicleGeometries = buildSharedVehicleGeometries();
 
 let _sharedVehicleMaterials = null;
 const _paintMaterialCache = new Map();
+let _headlightBeamGeo = null;
+let _headlightBeamMat = null;
+let _activeHeadlightBeamMesh = null;
+let _trafficTimeOfDay = "day";
+const _beamDummy = new THREE.Object3D();
+
+function getHeadlightBeamGeometry() {
+  if (_headlightBeamGeo) return _headlightBeamGeo;
+  // Flat trapezoidal cone lying on Y=0 extending along +Z (origin at z=0, far edge at z=1)
+  const positions = new Float32Array([
+    -0.16, 0, 0,
+    -0.52, 0, 1,
+     0.52, 0, 1,
+    -0.16, 0, 0,
+     0.52, 0, 1,
+     0.16, 0, 0,
+  ]);
+  const uvs = new Float32Array([
+    0.34, 0,
+    0.00, 1,
+    1.00, 1,
+    0.34, 0,
+    1.00, 1,
+    0.66, 0,
+  ]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  _headlightBeamGeo = geo;
+  return geo;
+}
+
+function createHeadlightBeamTexture() {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  // Radial warm-white cone starting near the headlamp (top-center y=10) fading softly outward
+  const grad = ctx.createRadialGradient(64, 14, 3, 64, 62, 62);
+  grad.addColorStop(0.0, "rgba(255, 248, 224, 0.92)");
+  grad.addColorStop(0.28, "rgba(255, 238, 186, 0.50)");
+  grad.addColorStop(0.65, "rgba(255, 226, 152, 0.14)");
+  grad.addColorStop(1.0, "rgba(255, 218, 132, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getHeadlightBeamMaterial() {
+  if (_headlightBeamMat) return _headlightBeamMat;
+  const beamTex = createHeadlightBeamTexture();
+  _headlightBeamMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    color: 0xfff4d2,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  return _headlightBeamMat;
+}
+
+function getHeadlightBeamProfile(kind) {
+  if (kind === "bus") {
+    return { frontZ: 0.242, lateralX: 0.050, width: 0.22, length: 0.58, splay: 0.06 };
+  }
+  if (kind === "truck") {
+    return { frontZ: 0.181, lateralX: 0.038, width: 0.19, length: 0.48, splay: 0.06 };
+  }
+  if (kind === "pickup" || kind === "suv") {
+    return { frontZ: 0.120, lateralX: 0.035, width: 0.17, length: 0.42, splay: 0.06 };
+  }
+  if (kind === "moto") {
+    return { frontZ: 0.060, lateralX: 0.004, width: 0.11, length: 0.30, splay: 0.02 };
+  }
+  return { frontZ: 0.104, lateralX: 0.032, width: 0.16, length: 0.38, splay: 0.05 };
+}
+
+function writeVehicleHeadlightBeamMatrices(beamMesh, beamBaseIndex, x, y, z, rotY, kind, vehicleScale) {
+  if (!beamMesh) return;
+  const prof = getHeadlightBeamProfile(kind);
+  const s = vehicleScale || 1;
+  const cR = Math.cos(rotY);
+  const sR = Math.sin(rotY);
+  const fz = prof.frontZ * s;
+  const lx = prof.lateralX * s;
+  const bw = prof.width * s;
+  const bl = prof.length * s;
+  const beamY = y + 0.0055;
+
+  for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+    const sign = sideIdx === 0 ? -1 : 1;
+    const ox = sign * lx;
+    const wx = x + ox * cR + fz * sR;
+    const wz = z - ox * sR + fz * cR;
+    _beamDummy.position.set(wx, beamY, wz);
+    _beamDummy.rotation.set(0, rotY + sign * prof.splay, 0);
+    _beamDummy.scale.set(bw, 1, bl);
+    _beamDummy.updateMatrix();
+    beamMesh.setMatrixAt(beamBaseIndex + sideIdx, _beamDummy.matrix);
+  }
+}
+
+export function setTrafficTimeOfDay(mode = "day") {
+  _trafficTimeOfDay = mode === "night" || mode === "dusk" ? mode : "day";
+  const isNight = _trafficTimeOfDay === "night";
+  const isDusk = _trafficTimeOfDay === "dusk";
+  const visible = isNight || isDusk;
+  const mat = getHeadlightBeamMaterial();
+  mat.opacity = isNight ? 0.46 : isDusk ? 0.28 : 0;
+  if (_activeHeadlightBeamMesh) {
+    _activeHeadlightBeamMesh.visible = visible;
+  }
+}
 
 function createLaPeriSignTexture() {
   if (typeof document === "undefined" || typeof document.createElement !== "function") {
@@ -1477,12 +1608,57 @@ export function initTrafficVehicles({
     });
   }
 
+  const headlightBeamMesh =
+    trafficVehicles.length > 0
+      ? new THREE.InstancedMesh(
+          getHeadlightBeamGeometry(),
+          getHeadlightBeamMaterial(),
+          trafficVehicles.length * 2
+        )
+      : null;
+
+  if (headlightBeamMesh) {
+    headlightBeamMesh.name = "trafficHeadlightBeams";
+    headlightBeamMesh.castShadow = false;
+    headlightBeamMesh.receiveShadow = false;
+    headlightBeamMesh.renderOrder = 2;
+    headlightBeamMesh.frustumCulled = false;
+    headlightBeamMesh.raycast = () => {};
+    for (let i = 0; i < trafficVehicles.length; i++) {
+      const tv = trafficVehicles[i];
+      tv._beamMesh = headlightBeamMesh;
+      tv._beamBaseIndex = i * 2;
+      writeVehicleHeadlightBeamMatrices(
+        headlightBeamMesh,
+        tv._beamBaseIndex,
+        tv.posX,
+        1.122,
+        tv.posZ,
+        tv.rotY,
+        tv.kind,
+        tv.vehicleScale
+      );
+    }
+    headlightBeamMesh.instanceMatrix.needsUpdate = true;
+    _activeHeadlightBeamMesh = headlightBeamMesh;
+    setTrafficTimeOfDay(_trafficTimeOfDay);
+    trafficGroup.add(headlightBeamMesh);
+  }
+
   if (scene) {
     scene.add(trafficGroup);
   }
 
   const trafficVehicleColliders = trafficVehicles.map((v) => v.collider);
-  return { trafficGroup, trafficLanes, trafficVehicles, trafficVehicleColliders, roadGraph };
+  return {
+    trafficGroup,
+    trafficLanes,
+    trafficVehicles,
+    trafficVehicleColliders,
+    roadGraph,
+    headlightBeamMesh,
+    setTimeOfDay: setTrafficTimeOfDay,
+  };
 }
 
 export function sampleLanePoint(lane, dist) {
@@ -1726,6 +1902,23 @@ export function updateTrafficVehicles(
     v.mesh.scale.setScalar(v.vehicleScale || getVehicleScale(v.kind));
     v.mesh.position.set(drawX, roadY + 0.002, drawZ);
     v.mesh.rotation.y = v.rotY;
+
+    if (v._beamMesh) {
+      writeVehicleHeadlightBeamMatrices(
+        v._beamMesh,
+        v._beamBaseIndex,
+        drawX,
+        roadY,
+        drawZ,
+        v.rotY,
+        v.kind,
+        v.vehicleScale || getVehicleScale(v.kind)
+      );
+    }
+  }
+  const sharedBeamMesh = trafficVehicles[0]?._beamMesh;
+  if (sharedBeamMesh) {
+    sharedBeamMesh.instanceMatrix.needsUpdate = true;
   }
 }
 

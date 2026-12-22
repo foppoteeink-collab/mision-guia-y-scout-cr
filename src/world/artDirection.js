@@ -1,4 +1,9 @@
 import * as THREE from "three";
+import {
+  getAsphaltDetailMaps,
+  getRoofCorrugatedMaps,
+  getStuccoFacadeMaps,
+} from "./proceduralTextures.js";
 
 // =========================================================================
 // ART DIRECTION — "Diorama Tico Profesional" (Hybrid A + B + D + 10% C)
@@ -233,8 +238,18 @@ const clampRough = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export function getUnifiedWallMat(key = "cream", options = {}) {
   const hex = clampAlbedoHex(resolveHex("walls", key));
   const rough = getSurfaceRoughness("walls", key, options.roughness);
-  return cachedMaterial(`wall:${hex}:${rough}`, () =>
-    new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0.0 })
+  const useTex = options.textured !== false;
+  const maps = useTex ? getStuccoFacadeMaps() : { map: null, bumpMap: null };
+  const texTag = maps.map ? "stucco" : "flat";
+  return cachedMaterial(`wall:${hex}:${rough}:${texTag}`, () =>
+    new THREE.MeshStandardMaterial({
+      color: hex,
+      map: maps.map || null,
+      bumpMap: maps.bumpMap || null,
+      bumpScale: maps.bumpMap ? 0.0045 : 0,
+      roughness: rough,
+      metalness: 0.0,
+    })
   );
 }
 
@@ -244,8 +259,18 @@ export function getUnifiedRoofMat(key = "terracotta", options = {}) {
   const rough = getSurfaceRoughness("roofs", key, options.roughness);
   const defaultMetal = key === "zinc" ? 0.12 : key === "graphite" ? 0.06 : 0.0;
   const metal = clampRough(options.metalness ?? defaultMetal, 0, 0.15);
-  return cachedMaterial(`roof:${hex}:${rough}:${metal}`, () =>
-    new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: metal })
+  const useTex = options.textured !== false;
+  const maps = useTex ? getRoofCorrugatedMaps() : { map: null, bumpMap: null };
+  const texTag = maps.map ? "roof" : "flat";
+  return cachedMaterial(`roof:${hex}:${rough}:${metal}:${texTag}`, () =>
+    new THREE.MeshStandardMaterial({
+      color: hex,
+      map: maps.map || null,
+      bumpMap: maps.bumpMap || null,
+      bumpScale: maps.bumpMap ? 0.007 : 0,
+      roughness: rough,
+      metalness: metal,
+    })
   );
 }
 
@@ -291,8 +316,18 @@ export function getUnifiedGlassMat(tone = "day") {
 export function getUnifiedRoadMat(key = "asphalt", options = {}) {
   const hex = clampAlbedoHex(resolveHex("roads", key));
   const rough = getSurfaceRoughness("roads", key, options.roughness);
-  return cachedMaterial(`road:${hex}:${rough}`, () =>
-    new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0.0 })
+  const isAsphalt = key === "asphalt" || key === "asphaltLot";
+  const maps = isAsphalt && options.textured !== false ? getAsphaltDetailMaps() : { map: null, bumpMap: null };
+  const texTag = maps.map ? "asphalt" : "flat";
+  return cachedMaterial(`road:${hex}:${rough}:${texTag}`, () =>
+    new THREE.MeshStandardMaterial({
+      color: hex,
+      map: maps.map || null,
+      bumpMap: maps.bumpMap || null,
+      bumpScale: maps.bumpMap ? 0.004 : 0,
+      roughness: rough,
+      metalness: 0.0,
+    })
   );
 }
 

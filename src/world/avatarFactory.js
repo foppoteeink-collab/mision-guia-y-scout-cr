@@ -951,6 +951,18 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     headGroup.add(brim, crown, hatBand);
   }
 
+  const hatReflectorGeo = getSharedGeometry("hat_reflector_patch", () => {
+    return new THREE.BoxGeometry(0.088, 0.024, 0.018);
+  });
+  // Subtle rear reflective safety patch on hat/cap/beret for low-light third-person silhouette readability
+  const hatReflector = new THREE.Mesh(hatReflectorGeo, packReflectorMat);
+  hatReflector.position.set(
+    0,
+    custom.headgear === "gorra" ? 0.295 : 0.352,
+    custom.headgear === "gorra" ? -0.205 : -0.214
+  );
+  headGroup.add(hatReflector);
+
   // Semitransparent circular contact shadow pinned right above the ground (y = 0.015, depthWrite: false)
   const shadowRes = getContactShadowResources();
   const contactShadow = new THREE.Mesh(shadowRes.geo, shadowRes.mat);
@@ -1042,22 +1054,22 @@ export function setAvatarTimeOfDay(avatar, mode = "day") {
   const isDusk = mode === "dusk";
 
   if (accents.packReflectorMat) {
-    accents.packReflectorMat.emissiveIntensity = isNight ? 1.05 : isDusk ? 0.55 : 0;
+    accents.packReflectorMat.emissiveIntensity = isNight ? 1.35 : isDusk ? 0.68 : 0;
   }
   if (accents.packMat) {
-    accents.packMat.emissiveIntensity = isNight ? 0.18 : isDusk ? 0.10 : 0;
+    accents.packMat.emissiveIntensity = isNight ? 0.20 : isDusk ? 0.10 : 0;
   }
   if (accents.uniformMat) {
-    accents.uniformMat.emissiveIntensity = isNight ? 0.12 : isDusk ? 0.06 : 0;
+    accents.uniformMat.emissiveIntensity = isNight ? 0.16 : isDusk ? 0.07 : 0;
   }
   if (accents.headgearAccentMat) {
-    accents.headgearAccentMat.emissiveIntensity = isNight ? 0.42 : isDusk ? 0.22 : 0;
+    accents.headgearAccentMat.emissiveIntensity = isNight ? 0.52 : isDusk ? 0.25 : 0;
   }
   if (accents.bikeHeadlampMat) {
-    accents.bikeHeadlampMat.emissiveIntensity = isNight ? 2.35 : isDusk ? 1.35 : 0.15;
+    accents.bikeHeadlampMat.emissiveIntensity = isNight ? 2.45 : isDusk ? 1.40 : 0.15;
   }
   if (accents.bikeTailLampMat) {
-    accents.bikeTailLampMat.emissiveIntensity = isNight ? 2.25 : isDusk ? 1.25 : 0.15;
+    accents.bikeTailLampMat.emissiveIntensity = isNight ? 2.85 : isDusk ? 1.55 : 0.18;
   }
 }
 
@@ -1188,10 +1200,10 @@ export function createScoutBikeMesh() {
     metalness: 0.15,
   });
   const tailLampMat = new THREE.MeshStandardMaterial({
-    color: clampAlbedoHex(0xdc2626),
-    emissive: 0xff2d2d,
-    emissiveIntensity: 0.15,
-    roughness: 0.36,
+    color: clampAlbedoHex(0xef4444),
+    emissive: 0xff2222,
+    emissiveIntensity: 0.18,
+    roughness: 0.30,
     metalness: 0.12,
   });
   const lampGeo = getSharedGeometry("bike_lamp", () => {
@@ -1202,7 +1214,7 @@ export function createScoutBikeMesh() {
   bike.add(lamp);
 
   const tailLampGeo = getSharedGeometry("bike_taillamp", () => {
-    return new THREE.BoxGeometry(0.052, 0.032, 0.030);
+    return new THREE.BoxGeometry(0.064, 0.036, 0.032);
   });
   const tailLamp = new THREE.Mesh(tailLampGeo, tailLampMat);
   tailLamp.position.set(0, 0.67, -0.255);
