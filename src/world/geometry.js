@@ -389,10 +389,26 @@ export function isPointInObb2D(wx, wz, box, pad = 0) {
   return Math.abs(lx) <= box.halfW + pad && Math.abs(lz) <= box.halfD + pad;
 }
 
+export const SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
+  // Caseta blanca de seguridad centered in Peri access (leaving two wide entry/exit lanes clear)
+  Object.freeze({ id: "peri_security_booth", kind: "booth", levels: 1, x: 2.38, z: 15.72, halfW: 0.11, halfD: 0.11, rotY: -0.768 }),
+  // Corral exclusivo de motos (fenced moto bay in NE parking corner, clear of Acuario & kiosk)
+  Object.freeze({ id: "peri_moto_corral", kind: "corral", levels: 1, x: 2.74, z: 14.96, halfW: 0.14, halfD: 0.16, rotY: 0 }),
+  // Southern boundary closure volume: Oficinas Centrales de Súper Baterías (west of Ruta 207)
+  Object.freeze({ id: "super_baterias_south_cap", kind: "building", levels: 1, x: -0.15, z: 17.78, halfW: 0.62, halfD: 0.26, rotY: 0 }),
+  // East Ruta 207 frontage: Restaurante Chino "El Mundo Feliz" (contiguous to Río Tiribí bridge south head)
+  Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.02, z: 15.38, halfW: 0.34, halfD: 0.56, rotY: -0.765 }),
+  // East Ruta 207 frontage: Centro comercial pequeño frente al Peri (Óptica, Fotocopias, Salón de Belleza)
+  Object.freeze({ id: "east_mini_plaza", kind: "building", levels: 1, x: 4.04, z: 16.40, halfW: 0.29, halfD: 0.72, rotY: -0.765 }),
+]);
+
 export function isInSouthCommercialSolidWall(wx, wz, pad = 0) {
-  if (wx < -3.80 - pad || wx > 3.85 + pad || wz < 14.05 - pad || wz > 17.85 + pad) return false;
+  if (wx < -4.10 - pad || wx > 6.20 + pad || wz < 13.90 - pad || wz > 18.60 + pad) return false;
   for (let i = 0; i < SOUTH_COMMERCIAL_SOLID_COLLIDERS.length; i++) {
     if (isPointInObb2D(wx, wz, SOUTH_COMMERCIAL_SOLID_COLLIDERS[i], pad)) return true;
+  }
+  for (let i = 0; i < SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.length; i++) {
+    if (isPointInObb2D(wx, wz, SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS[i], pad)) return true;
   }
   return false;
 }
