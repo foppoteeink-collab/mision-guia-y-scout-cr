@@ -2790,11 +2790,18 @@ export function createTiribiRiverSector({
   midLevelBand.position.set(mainX, sidewalkY + 0.40, mainZ);
   periAnchor.add(midLevelBand);
 
-  const mainFascia = new THREE.Mesh(sharedUnitBox, periFasciaMat);
-  mainFascia.scale.set(mainW + 0.06, 0.095, mainD + 0.06);
+  const mainFascia = new THREE.Mesh(sharedUnitBox, periSlateWallMat);
+  mainFascia.scale.set(mainW + 0.06, 0.085, mainD + 0.06);
   mainFascia.position.set(mainX, sidewalkY + mainH - 0.01, mainZ);
   mainFascia.castShadow = true;
   periAnchor.add(mainFascia);
+
+  // Bright matte zinc roof deck cap so Peri does not read as a giant black slab from aerial view
+  const mainRoofDeck = new THREE.Mesh(sharedUnitBox, periWhiteRoofMat);
+  mainRoofDeck.scale.set(mainW - 0.04, 0.020, mainD - 0.04);
+  mainRoofDeck.position.set(mainX, sidewalkY + mainH + 0.036, mainZ);
+  mainRoofDeck.receiveShadow = true;
+  periAnchor.add(mainRoofDeck);
 
   // Upper 2nd-level ribbon windows along east face (flanking central volume)
   periAnchor.add(
@@ -2964,10 +2971,16 @@ export function createTiribiRiverSector({
   wingBody.receiveShadow = true;
   wingGroup.add(wingBody);
 
-  const wingFascia = new THREE.Mesh(sharedUnitBox, periFasciaMat);
-  wingFascia.scale.set(wingW + 0.04, 0.08, wingD + 0.04);
+  // Wing roofline light zinc deck cap + perimeter slate fascia
+  const wingFascia = new THREE.Mesh(sharedUnitBox, periSlateWallMat);
+  wingFascia.scale.set(wingW + 0.04, 0.07, wingD + 0.04);
   wingFascia.position.set(wingX, sidewalkY + wingH - 0.01, wingZ);
   wingGroup.add(wingFascia);
+  const wingRoofCap = new THREE.Mesh(sharedUnitBox, periWhiteRoofMat);
+  wingRoofCap.scale.set(wingW - 0.04, 0.018, wingD - 0.04);
+  wingRoofCap.position.set(wingX, sidewalkY + wingH + 0.03, wingZ);
+  wingRoofCap.receiveShadow = true;
+  wingGroup.add(wingRoofCap);
 
   // Full covered corridor roof slab + green instanced columns framing the L-wing walkway
   const corridorZ = wingZ + wingD * 0.5 + 0.17;
@@ -3066,25 +3079,9 @@ export function createTiribiRiverSector({
     wingGroup.add(tWindow);
   }
 
-  // Pequeña isleta verde frontal frente al ala lateral norte (libre de puertas y carriles)
+  // Open parking bay — green island removed to maximize player navigation & breathing room
   const northGreenIsland = new THREE.Group();
   northGreenIsland.name = "sanAntonioFrontGreenIsland";
-  const islCurb = new THREE.Mesh(sharedUnitBox, periCurbMat);
-  islCurb.scale.set(0.62, 0.036, 0.18);
-  islCurb.position.set(1.52, sidewalkY + 0.018, 15.52);
-  islCurb.receiveShadow = true;
-  northGreenIsland.add(islCurb);
-  const islGrass = new THREE.Mesh(sharedUnitBox, periTopiaryFoliageMat);
-  islGrass.scale.set(0.56, 0.042, 0.13);
-  islGrass.position.set(1.52, sidewalkY + 0.022, 15.52);
-  northGreenIsland.add(islGrass);
-  for (const bx of [1.34, 1.52, 1.70]) {
-    const shrub = new THREE.Mesh(sharedUnitBox, periTopiaryFoliageMat);
-    shrub.scale.set(0.095, 0.085, 0.095);
-    shrub.position.set(bx, sidewalkY + 0.075, 15.52);
-    shrub.castShadow = true;
-    northGreenIsland.add(shrub);
-  }
   wingGroup.add(northGreenIsland);
   periGroup.add(wingGroup);
 
@@ -3243,11 +3240,10 @@ export function createTiribiRiverSector({
   securityBooth.add(boothArm);
   periGroup.add(securityBooth);
 
-  // Postes metálicos negros de doble luminaria en el parqueo (InstancedMesh)
+  // Postes metálicos negros de doble luminaria ubicados en el borde exterior (parqueo despejado)
   const lotLightSpots = [
-    { x: 1.52, z: 15.52, ry: 0 },
-    { x: 1.54, z: 16.42, ry: 0 },
-    { x: 2.28, z: 16.18, ry: -0.76 },
+    { x: 0.92, z: 15.32, ry: 0 },
+    { x: 1.98, z: 16.46, ry: -0.76 },
   ];
   periGroup.add(
     buildBoxInstancedMesh(
@@ -3341,17 +3337,8 @@ export function createTiribiRiverSector({
       false
     )
   );
+  // Parked cars removed from Peri parking lot to keep the compact lot open and playable
   periGroup.add(motoCorral);
-
-  const lotCars = [
-    [0xb53c38, 1.24, 16.12, 0.0],
-    [0xd6d2c8, 1.58, 16.12, 0.0],
-    [0x357da6, 1.92, 16.08, 0.0],
-    [0xd4ad42, 1.24, 16.82, 0.0],
-  ];
-  for (const [col, cx, cz, ry] of lotCars) {
-    periGroup.add(buildSimpleParkedCar(col, sidewalkY, cx, cz, ry));
-  }
 
   // Baranda perimetral metálica rojo óxido/terracota sobre cordón de concreto (InstancedMesh barrotes)
   const fenceGroup = new THREE.Group();
@@ -3890,16 +3877,8 @@ export function createTiribiRiverSector({
 
   frontHousesGroup.add(impactGlobal);
 
-  // Compact residential fringe south of Impact Global & Peri (strictly west of Ruta 207 and east of tributary creek)
-  const southFringeHouses = [
-    [-3.05, 17.95, 0.78, 0.62, 0.36, "cream", "olive", -0.15],
-    [-2.10, 18.05, 0.85, 0.65, 0.40, "sand", "brown", -0.15],
-    [-1.05, 18.20, 0.78, 0.64, 0.38, "ochre", "brick", -0.14],
-    [-0.35, 18.62, 0.72, 0.60, 0.36, "mint", "terracotta", -0.14],
-  ];
-  for (const [hx, hz, hw, hd, hh, wallKey, roofKey, rotY] of southFringeHouses) {
-    buildCostaRicanHouse(frontHousesGroup, hx, hz, sidewalkY, hw, hd, hh, wallKey, roofKey, rotY);
-  }
+  // South fringe houses removed to give Peri San Antonio & Impact Global clean open breathing room
+  const southFringeHouses = [];
   root.add(frontHousesGroup);
 
   // Calle Damas pedestrian corridor separating Impact Global & Peri San Antonio (connects to Pasarela Scout)
@@ -3930,15 +3909,15 @@ export function createTiribiRiverSector({
   const eastCommercialGroup = new THREE.Group();
   eastCommercialGroup.name = "ruta207EastCommercialFrontage";
 
-  // 5f-1) Restaurante Chino "El Mundo Feliz" en (5.02, 15.38), rotY = -0.765
+  // 5f-1) Restaurante Chino "El Mundo Feliz" en (5.00, 15.26), rotY = -0.765
   //       Local -X apunta hacia Ruta 207 (frente al acceso del Peri), local -Z hacia el cabezal del puente
   const mundoFeliz = new THREE.Group();
   mundoFeliz.name = "elMundoFelizRestaurant";
-  mundoFeliz.position.set(5.02, sidewalkY, 15.38);
+  mundoFeliz.position.set(5.00, sidewalkY, 15.26);
   mundoFeliz.rotation.y = r207SouthAngle;
 
-  const mfW = 0.68; // profundidad desde Ruta 207
-  const mfD = 1.12; // frente a lo largo de Ruta 207
+  const mfW = 0.62; // profundidad desde Ruta 207
+  const mfD = 1.04; // frente a lo largo de Ruta 207
   const mfH = 0.40;
   const mfBrickTex = createBrickFacadeTexture();
   const mfBrickMat = new THREE.MeshStandardMaterial({
@@ -4077,17 +4056,17 @@ export function createTiribiRiverSector({
 
   eastCommercialGroup.add(mundoFeliz);
 
-  // 5f-2) Centro comercial pequeño frente al Peri (contiguo al sur de El Mundo Feliz: (4.04, 16.40), rotY = -0.765)
-  //       Plaza baja de 1 nivel con parqueo frontal directo y 3 locales diferenciados:
+  // 5f-2) Centro comercial pequeño frente al Peri (contiguo al sur de El Mundo Feliz: (3.74, 16.64), rotY = -0.765)
+  //       Más grande y ancho que El Mundo Feliz, con parqueo frontal directo y 3 locales diferenciados:
   //       1. Óptica (clara, vitrina amplia) | 2. Fotocopias/Impresiones (enrejada) | 3. Salón de belleza (esquinero curvo oscuro)
   const eastPlaza = new THREE.Group();
   eastPlaza.name = "eastMiniCommercialPlaza";
-  eastPlaza.position.set(4.04, sidewalkY, 16.40);
+  eastPlaza.position.set(3.74, sidewalkY, 16.64);
   eastPlaza.rotation.y = r207SouthAngle;
 
-  const epW = 0.58;
-  const epD = 1.44;
-  const epH = 0.38;
+  const epW = 0.68;
+  const epD = 1.76;
+  const epH = 0.40;
   const epFrontX = -epW * 0.5;
 
   const epPlinth = createContactPlinth(epW + 0.04, epD + 0.04, 0.026, {
@@ -4096,21 +4075,21 @@ export function createTiribiRiverSector({
   });
   eastPlaza.add(epPlinth);
 
-  // Locales 1 (Óptica, lz in [-0.72, -0.24]) y 2 (Fotocopias, lz in [-0.24, +0.24]): bloque claro
+  // Locales 1 (Óptica, lz in [-0.88, -0.30]) y 2 (Fotocopias, lz in [-0.30, +0.28]): bloque claro
   const epLightBody = new THREE.Mesh(sharedUnitBox, periWallMat);
-  epLightBody.scale.set(epW, epH, 0.96);
-  epLightBody.position.set(0, epH * 0.5, -0.24);
+  epLightBody.scale.set(epW, epH, 1.16);
+  epLightBody.position.set(0, epH * 0.5, -0.30);
   epLightBody.castShadow = true;
   epLightBody.receiveShadow = true;
   eastPlaza.add(epLightBody);
 
-  // Local 3 (Salón de belleza / corte de cabello, esquinero sur lz in [+0.24, +0.72]): perfil curvo y acabado oscuro
+  // Local 3 (Salón de belleza / corte de cabello, esquinero sur lz in [+0.28, +0.88]): perfil curvo y acabado oscuro
   const salonShape = new THREE.Shape();
   const sX0 = -epW * 0.5;
   const sX1 = epW * 0.5;
-  const sYTop = -0.24; // z = +0.24
-  const sYBot = -0.72; // z = +0.72 (south corner facing Ruta 207)
-  const sRad = 0.22;
+  const sYTop = -0.28; // z = +0.28
+  const sYBot = -0.88; // z = +0.88 (south corner facing Ruta 207)
+  const sRad = 0.24;
   salonShape.moveTo(sX0, sYTop);
   salonShape.lineTo(sX1, sYTop);
   salonShape.lineTo(sX1, sYBot);
@@ -4127,8 +4106,8 @@ export function createTiribiRiverSector({
 
   // Common low flat roofline & parapet trim
   const epRoof = new THREE.Mesh(sharedUnitBox, periWhiteRoofMat);
-  epRoof.scale.set(epW + 0.04, 0.036, 0.98);
-  epRoof.position.set(0, epH + 0.018, -0.24);
+  epRoof.scale.set(epW + 0.04, 0.036, 1.18);
+  epRoof.position.set(0, epH + 0.018, -0.30);
   epRoof.castShadow = true;
   eastPlaza.add(epRoof);
   const salonRoof = new THREE.Mesh(
@@ -4138,10 +4117,10 @@ export function createTiribiRiverSector({
   salonRoof.position.y = epH;
   eastPlaza.add(salonRoof);
 
-  // 1) ÓPTICA (lz = -0.48): fachada clara, vitrina amplia + rótulo "ÓPTICA"
+  // 1) ÓPTICA (lz = -0.59): fachada clara, vitrina amplia + rótulo "ÓPTICA"
   const opticaWin = new THREE.Mesh(sharedUnitBox, periGlassMat);
-  opticaWin.scale.set(0.028, 0.21, 0.36);
-  opticaWin.position.set(epFrontX - 0.008, 0.13, -0.48);
+  opticaWin.scale.set(0.028, 0.22, 0.44);
+  opticaWin.position.set(epFrontX - 0.008, 0.135, -0.59);
   eastPlaza.add(opticaWin);
   const opticaSignTex = createSignTexture("ÓPTICA", "LENTES Y SALUD VISUAL", hexToCss(0x357da6), hexToCss(0xded8ce), hexToCss(0xded8ce));
   const opticaSign = new THREE.Mesh(
@@ -4149,18 +4128,18 @@ export function createTiribiRiverSector({
     getUnifiedAccentMat("acuarioBlue", { map: opticaSignTex || null })
   );
   opticaSign.name = "eastPlazaOpticaSign";
-  opticaSign.scale.set(0.026, 0.11, 0.42);
-  opticaSign.position.set(epFrontX - 0.022, 0.31, -0.48);
+  opticaSign.scale.set(0.026, 0.115, 0.50);
+  opticaSign.position.set(epFrontX - 0.022, 0.32, -0.59);
   eastPlaza.add(opticaSign);
 
-  // 2) CENTRO DE FOTOCOPIADO (lz = 0.0): vitrina/puerta enrejada + rótulo "FOTOCOPIAS / IMPRESIONES"
+  // 2) CENTRO DE FOTOCOPIADO (lz = -0.01): vitrina/puerta enrejada + rótulo "FOTOCOPIAS / IMPRESIONES"
   const fotoWin = new THREE.Mesh(sharedUnitBox, periGlassMat);
-  fotoWin.scale.set(0.028, 0.21, 0.34);
-  fotoWin.position.set(epFrontX - 0.008, 0.13, 0.0);
+  fotoWin.scale.set(0.028, 0.22, 0.42);
+  fotoWin.position.set(epFrontX - 0.008, 0.135, -0.01);
   eastPlaza.add(fotoWin);
   const fotoGrilleBars = [];
-  for (let fz = -0.15; fz <= 0.16; fz += 0.05) {
-    fotoGrilleBars.push({ x: epFrontX - 0.022, y: 0.13, z: fz, sx: 0.010, sy: 0.21, sz: 0.010 });
+  for (let fz = -0.20; fz <= 0.19; fz += 0.052) {
+    fotoGrilleBars.push({ x: epFrontX - 0.022, y: 0.135, z: fz, sx: 0.010, sy: 0.22, sz: 0.010 });
   }
   eastPlaza.add(buildBoxInstancedMesh("eastPlazaFotocopiasGrille", periDarkPoleMat, fotoGrilleBars, false, false));
   const fotoSignTex = createSignTexture("FOTOCOPIAS", "IMPRESIONES", hexToCss(0x25384f), hexToCss(0xded8ce), hexToCss(0xd4ad42));
@@ -4169,14 +4148,14 @@ export function createTiribiRiverSector({
     getUnifiedAccentMat("impactNavy", { map: fotoSignTex || null })
   );
   fotoSign.name = "eastPlazaFotocopiasSign";
-  fotoSign.scale.set(0.026, 0.11, 0.42);
-  fotoSign.position.set(epFrontX - 0.022, 0.31, 0.0);
+  fotoSign.scale.set(0.026, 0.115, 0.50);
+  fotoSign.position.set(epFrontX - 0.022, 0.32, -0.01);
   eastPlaza.add(fotoSign);
 
-  // 3) SALÓN DE BELLEZA / CORTE DE CABELLO (lz = +0.46): perfil curvo oscuro + vitrina + rótulo
+  // 3) SALÓN DE BELLEZA / CORTE DE CABELLO (lz = +0.56): perfil curvo oscuro + vitrina + rótulo
   const salonWin = new THREE.Mesh(sharedUnitBox, periGlassMat);
-  salonWin.scale.set(0.028, 0.20, 0.28);
-  salonWin.position.set(epFrontX - 0.008, 0.13, 0.42);
+  salonWin.scale.set(0.028, 0.21, 0.36);
+  salonWin.position.set(epFrontX - 0.008, 0.135, 0.52);
   eastPlaza.add(salonWin);
   const salonSignTex = createSignTexture("SALÓN DE BELLEZA", "CORTE DE CABELLO", hexToCss(0x1f252d), hexToCss(0xd4ad42), hexToCss(0xb85f83));
   const salonSign = new THREE.Mesh(
@@ -4184,14 +4163,14 @@ export function createTiribiRiverSector({
     getUnifiedAccentMat("signFrame", { map: salonSignTex || null })
   );
   salonSign.name = "eastPlazaSalonSign";
-  salonSign.scale.set(0.026, 0.11, 0.40);
-  salonSign.position.set(epFrontX - 0.022, 0.31, 0.44);
+  salonSign.scale.set(0.026, 0.115, 0.48);
+  salonSign.position.set(epFrontX - 0.022, 0.32, 0.54);
   eastPlaza.add(salonSign);
 
   // Parqueo frontal directo en concreto/asfalto (sin invadir el carril vehicular de Ruta 207)
   const epParking = new THREE.Mesh(sharedUnitBox, periLotAsphaltMat);
   epParking.name = "eastPlazaParkingBay";
-  epParking.scale.set(0.36, 0.012, epD + 0.04);
+  epParking.scale.set(0.38, 0.012, epD + 0.04);
   epParking.position.set(epFrontX - 0.20, 0.006, 0);
   epParking.receiveShadow = true;
   eastPlaza.add(epParking);
@@ -4200,11 +4179,11 @@ export function createTiribiRiverSector({
     buildBoxInstancedMesh(
       "eastPlazaParkingLines",
       periLineWhiteMat,
-      [-0.64, -0.32, 0.0, 0.32, 0.64].map((lz) => ({
+      [-0.78, -0.39, 0.0, 0.39, 0.78].map((lz) => ({
         x: epFrontX - 0.20,
         y: 0.014,
         z: lz,
-        sx: 0.30,
+        sx: 0.32,
         sy: 0.005,
         sz: 0.022,
       })),
@@ -4215,14 +4194,14 @@ export function createTiribiRiverSector({
   eastCommercialGroup.add(eastPlaza);
   root.add(eastCommercialGroup);
 
-  // Houses aligned behind the east commercial frontage, strictly east of Ruta 207 and south of Río Tiribí talud
+  // Houses aligned well behind the east commercial frontage (clear of Ruta 207, El Mundo Feliz, East Mini Plaza & Tiribí talud)
   const east207HousesGroup = new THREE.Group();
   east207HousesGroup.name = "ruta207EastSouthHouses";
   const east207HouseSpecs = [
-    [5.92, 16.08, 0.72, 0.60, 0.38, "cream", "terracotta"],
-    [5.22, 16.84, 0.74, 0.60, 0.36, "peach", "brown"],
-    [4.52, 17.60, 0.72, 0.60, 0.40, "sky", "brick"],
-    [3.82, 18.36, 0.72, 0.58, 0.36, "mint", "olive"],
+    [6.42, 16.22, 0.72, 0.60, 0.38, "cream", "terracotta"],
+    [5.64, 17.06, 0.74, 0.60, 0.36, "peach", "brown"],
+    [4.86, 17.90, 0.72, 0.60, 0.40, "sky", "brick"],
+    [4.08, 18.74, 0.72, 0.58, 0.36, "mint", "olive"],
   ];
   for (const [hx, hz, hw, hd, hh, wallKey, roofKey] of east207HouseSpecs) {
     buildCostaRicanHouse(east207HousesGroup, hx, hz, sidewalkY, hw, hd, hh, wallKey, roofKey, r207SouthAngle);

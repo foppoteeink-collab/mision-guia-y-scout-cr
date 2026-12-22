@@ -996,10 +996,10 @@ test("createTiribiRiverSector builds tributary canyon, instanced bamboo/rocks, g
   assert.ok(root.getObjectByName("ruta207Bridge"), "Ruta 207 bridge group must exist");
   assert.ok(root.getObjectByName("saucitosYellowPedestrianRail"), "Parque Los Saucitos yellow tubular rail must exist");
 
-  // 5 invasive houses behind/west of grey warehouse & on river bank removed -> 5 structures remain (1 grey warehouse + 4 southern houses)
+  // 5 invasive houses behind/west of grey warehouse & on river bank + 4 cramped south fringe houses removed -> Impact Global remains
   const neighborhood = root.getObjectByName("periSurroundingNeighborhood");
   assert.ok(neighborhood);
-  assert.equal(neighborhood.children.length, 5, "Only grey warehouse + 4 southern houses should remain after removing 5 invasive houses");
+  assert.equal(neighborhood.children.length, 1, "Only Impact Global church should remain in periSurroundingNeighborhood after clearing cramped south fringe houses");
 });
 
 test("Parque Los Saucitos allows free passage from park interior to river overlook while keeping Río Tiribí channel blocked", () => {

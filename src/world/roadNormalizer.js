@@ -1290,10 +1290,12 @@ export function normalizeUrbanRoadNetwork(
             distToSeg(wx, wz, c45aStartX, c45aStartZ, c45aDx, c45aDz, c45aInvLenSq),
             distToSeg(wx, wz, c47StartX, c47StartZ, c47Dx, c47Dz, c47InvLenSq)
           ) - roadHalfWidth;
-        if (wx >= 2.2) {
-          // Dedicated uniform arterial highway width for Vía 207 / Ruta Nacional Secundaria 207
+        if (wx >= -2.6 && wz >= -8.0) {
+          // Dedicated uniform arterial highway width for Vía 207 / Ruta Nacional Secundaria 207 all the way to the south rim
           const r207Sdf = distToPolySegs(wx, wz, r207PolySegs) - RUTA_207_HALF_WIDTH;
           if (r207Sdf < minChurchRoad) minChurchRoad = r207Sdf;
+        }
+        if (wx >= 2.2) {
           const eastResSdf =
             Math.min(
               distToPolySegs(wx, wz, diag66PolySegs),

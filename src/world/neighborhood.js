@@ -6,6 +6,7 @@ import {
   isInBulevarEndLandmark,
   isInChurchLot,
   isInClavelonesPark,
+  isInEastSouthCommercialFrontage,
   isInMiniPlanche,
   isInOkayamaNorthRow,
   isInPeriSanAntonio,
@@ -282,6 +283,10 @@ export function populateNeighborhoodBuildings({
       isInAnyNeighborhoodPark(px, pz) ||
       isInOkayamaNorthRow(px, pz, 0.06) ||
       isInRuta207WestMaleza(px, pz, 0.06) ||
+      isInTiribiClearedZone(px, pz, 0.14) ||
+      isInTiribiRiverCorridor(px, pz, 0.14) ||
+      isInPeriSanAntonio(px, pz, 0.16) ||
+      isInEastSouthCommercialFrontage(px, pz, 0.14) ||
       isOnBoulevard(px, pz, blvdClearHalf) ||
       isInMiniPlanche(px, pz, 0.35) ||
       isInChurchAtrium(px, pz)
@@ -340,7 +345,17 @@ export function populateNeighborhoodBuildings({
       return isRotatedRectClear(
         (px, pz) => {
           if (Math.hypot(px - mapCenter.x, pz - mapCenter.z) > maxR) return false;
-          if (isInAnyPark(px, pz) || isInAnyNeighborhoodPark(px, pz) || isOnBoulevard(px, pz, 0.64 + roadMargin) || isInMiniPlanche(px, pz, 0.35) || isInChurchAtrium(px, pz)) return false;
+          if (
+            isInAnyPark(px, pz) ||
+            isInAnyNeighborhoodPark(px, pz) ||
+            isInTiribiClearedZone(px, pz, 0.14) ||
+            isInTiribiRiverCorridor(px, pz, 0.14) ||
+            isInPeriSanAntonio(px, pz, 0.16) ||
+            isInEastSouthCommercialFrontage(px, pz, 0.14) ||
+            isOnBoulevard(px, pz, 0.64 + roadMargin) ||
+            isInMiniPlanche(px, pz, 0.35) ||
+            isInChurchAtrium(px, pz)
+          ) return false;
           if (sampleCurbSignedDist(px, pz) < roadMargin) return false;
           const { gx, gz } = worldToNavGrid(px, pz);
           if (gx < 1 || gx >= NAV_RES - 1 || gz < 1 || gz >= NAV_RES - 1) return false;

@@ -397,10 +397,20 @@ export const SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
   // Southern boundary closure volume: Oficinas Centrales de Súper Baterías (west of Ruta 207)
   Object.freeze({ id: "super_baterias_south_cap", kind: "building", levels: 1, x: -0.15, z: 17.78, halfW: 0.62, halfD: 0.26, rotY: 0 }),
   // East Ruta 207 frontage: Restaurante Chino "El Mundo Feliz" (contiguous to Río Tiribí bridge south head)
-  Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.02, z: 15.38, halfW: 0.34, halfD: 0.56, rotY: -0.765 }),
-  // East Ruta 207 frontage: Centro comercial pequeño frente al Peri (Óptica, Fotocopias, Salón de Belleza)
-  Object.freeze({ id: "east_mini_plaza", kind: "building", levels: 1, x: 4.04, z: 16.40, halfW: 0.29, halfD: 0.72, rotY: -0.765 }),
+  Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.00, z: 15.26, halfW: 0.31, halfD: 0.52, rotY: -0.765 }),
+  // East Ruta 207 frontage: Centro comercial pequeño frente al Peri (clearly larger than El Mundo Feliz)
+  Object.freeze({ id: "east_mini_plaza", kind: "building", levels: 1, x: 3.74, z: 16.64, halfW: 0.34, halfD: 0.88, rotY: -0.765 }),
 ]);
+
+/** Keepout footprint for El Mundo Feliz + East Mini Plaza + their front parking aprons (blocks neighborhood.js overlaps) */
+export function isInEastSouthCommercialFrontage(wx, wz, pad = 0) {
+  for (let i = 0; i < SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.length; i++) {
+    const b = SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS[i];
+    if (b.id !== "el_mundo_feliz" && b.id !== "east_mini_plaza") continue;
+    if (isPointInObb2D(wx, wz, { ...b, halfW: b.halfW + 0.42, halfD: b.halfD + 0.22 }, pad)) return true;
+  }
+  return false;
+}
 
 export function isInSouthCommercialSolidWall(wx, wz, pad = 0) {
   if (wx < -4.10 - pad || wx > 6.20 + pad || wz < 13.90 - pad || wz > 18.60 + pad) return false;
@@ -483,8 +493,8 @@ export function isInTiribiClearedZone(wx, wz, pad = 0) {
   const r207X = getRuta207SectorCenterX(wz);
   const diag66X = getDiag66CenterX(wz);
   // Extra-clean bank clearance between Vía 207 and Diagonal 66 so zero houses sit on the river or either talud
-  const between207AndDiag66 = wx >= r207X - 0.30 - pad && wx <= diag66X + 0.85 + pad;
-  const bankClearPad = between207AndDiag66 ? 0.96 : 0.68;
+  const between207AndDiag66 = wx >= r207X - 0.30 - pad && wx <= diag66X + 0.95 + pad;
+  const bankClearPad = between207AndDiag66 ? 1.18 : 0.74;
   if (Math.abs(wz - riverZ) <= RIO_TIRIBI_HALF_WIDTH + bankClearPad + pad) return true;
   // Never clear houses east of Ruta 207 outside the river canyon itself
   if (wz < 12.2 && wx > r207X - 0.35) return false;
@@ -616,7 +626,10 @@ export const RUTA_207_POLYLINE = [
   [8.72, 10.08],
   [7.65, 11.20],
   [5.40, 13.55],  // Continuous SW extension toward Av. 68 / Tiribí
-  [3.00, 16.05],
+  [3.00, 16.05],  // Fronting Peri San Antonio & East Mini Plaza
+  [1.08, 18.05],  // Past Súper Baterías south cap
+  [-0.84, 20.05], // Continuous to southern map rim (r > 20)
+  [-1.80, 21.05],
 ];
 
 export function getRuta207SectorCenterX(wz) {
