@@ -58,6 +58,11 @@ import {
   getContactShadowPlaneGeo,
   getContactShadowMaterial,
 } from "./artDirection.js";
+import {
+  sharedVehicleGeometries,
+  getSharedVehicleMaterialsCache,
+  getCachedPaintMaterial,
+} from "./traffic.js";
 
 // =========================================================================
 // SUNKEN RÍO TIRIBÍ CANYON, CORREDOR BIOLÓGICO, END-OF-BULEVAR C. 39 PLAZA
@@ -676,9 +681,10 @@ function buildSimpleParkedCar(colorHex, baseY, x, z, rotY) {
   const car = new THREE.Group();
   car.position.set(x, baseY, z);
   car.rotation.y = rotY;
-  const bodyMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(colorHex), roughness: 0.42, metalness: 0.16 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.2, metalness: 0.25 });
-  const wheelMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.9 });
+
+  const geo = sharedVehicleGeometries;
+  const mats = getSharedVehicleMaterialsCache();
+  const bodyMat = getCachedPaintMaterial(colorHex);
 
   const shadow = new THREE.Mesh(
     getContactShadowPlaneGeo(),
@@ -693,22 +699,50 @@ function buildSimpleParkedCar(colorHex, baseY, x, z, rotY) {
   shadow.raycast = () => {};
   car.add(shadow);
 
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.11, 0.20), bodyMat);
-  chassis.position.y = 0.085;
-  chassis.castShadow = true;
-  car.add(chassis);
+  // Align shared +Z-forward vehicle geometries with tiribiRiverSector's +X-forward parking lot cars
+  const bodyGroup = new THREE.Group();
+  bodyGroup.rotation.y = Math.PI * 0.5;
+  car.add(bodyGroup);
 
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.085, 0.18), glassMat);
-  cabin.position.set(-0.02, 0.175, 0);
-  cabin.castShadow = true;
-  car.add(cabin);
+  const addPart = (geometry, sx, sy, sz, px, py, pz, mat, cast = true) => {
+    const m = new THREE.Mesh(geometry, mat);
+    m.scale.set(sx, sy, sz);
+    m.position.set(px, py, pz);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    bodyGroup.add(m);
+    return m;
+  };
 
-  for (const wx of [-0.13, 0.13]) {
-    for (const wz of [-0.095, 0.095]) {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.03, 10), wheelMat);
-      w.rotation.x = Math.PI * 0.5;
-      w.position.set(wx, 0.04, wz);
-      car.add(w);
+  // Beveled sedan silhouette (matches original 0.42 length x 0.20 width x ~0.21 height)
+  addPart(geo.chassisSedan, 0.20, 0.092, 0.42, 0, 0.084, 0, bodyMat, true);
+  addPart(geo.cabinSedan, 0.172, 0.084, 0.232, 0, 0.164, -0.02, bodyMat, true);
+  // Differentiated dark window surround, slate-blue glass & B-pillar
+  addPart(geo.cabinSedan, 0.176, 0.056, 0.234, 0, 0.160, -0.02, mats.windowFrame, false);
+  addPart(geo.cabinSedan, 0.179, 0.048, 0.230, 0, 0.160, -0.02, mats.glass, false);
+  addPart(geo.unitBox, 0.181, 0.052, 0.013, 0, 0.161, -0.010, mats.windowFrame, false);
+  // Side mirrors
+  addPart(geo.unitBox, 0.018, 0.014, 0.022, -0.102, 0.132, 0.058, mats.windowFrame, false);
+  addPart(geo.unitBox, 0.018, 0.014, 0.022, 0.102, 0.132, 0.058, mats.windowFrame, false);
+  // Molded front & rear bumpers, dark grille & plates
+  addPart(geo.bumperBar, 0.204, 0.028, 0.028, 0, 0.050, 0.212, mats.bumper, false);
+  addPart(geo.bumperBar, 0.204, 0.028, 0.028, 0, 0.050, -0.212, mats.bumper, false);
+  addPart(geo.unitBox, 0.080, 0.026, 0.014, 0, 0.090, 0.210, mats.grille, false);
+  addPart(geo.unitBox, 0.046, 0.015, 0.008, 0, 0.050, 0.222, mats.plate, false);
+  addPart(geo.unitBox, 0.046, 0.015, 0.008, 0, 0.054, -0.222, mats.plate, false);
+  // Recessed headlights & taillights
+  for (const sx of [-0.064, 0.064]) {
+    addPart(geo.unitBox, 0.046, 0.024, 0.012, sx, 0.090, 0.209, mats.grille, false);
+    addPart(geo.unitBox, 0.038, 0.018, 0.010, sx, 0.090, 0.213, mats.headlight, false);
+    addPart(geo.unitBox, 0.046, 0.024, 0.012, sx, 0.090, -0.209, mats.grille, false);
+    addPart(geo.unitBox, 0.038, 0.018, 0.010, sx, 0.090, -0.213, mats.taillight, false);
+  }
+  // 4 volumetric wheels with recessed metallic rims & dark wheel arches
+  for (const wz of [-0.13, 0.13]) {
+    for (const wx of [-0.095, 0.095]) {
+      addPart(geo.wheelCyl, 0.042, 0.080, 0.080, wx, 0.040, wz, mats.tire, false);
+      addPart(geo.rimCyl, 0.042, 0.080, 0.080, wx, 0.040, wz, mats.rim, false);
+      addPart(geo.wheelArch, 0.020, 0.045, 0.094, wx + Math.sign(wx) * 0.006, 0.062, wz, mats.windowFrame, false);
     }
   }
   return car;
