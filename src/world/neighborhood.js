@@ -1108,6 +1108,7 @@ export function populateNeighborhoodBuildings({
   }
 
   buildings.forEach((b) => {
+    if (isInTiribiClearedZone(b.x, b.z, 0.28) || isInTiribiRiverCorridor(b.x, b.z, 0.28)) return;
     const wallColor =
       b.type === "apartamentos"
         ? aptWalls[Math.floor(b.seed * aptWalls.length)]
