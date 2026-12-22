@@ -1277,7 +1277,15 @@ export function normalizeUrbanRoadNetwork(
         }
       }
 
-      // Analytical ruler-straight Iglesia / Av. 66 / Calle 47 / Av. 62 / Av. 62A / smooth Vía 207 / continuous Diag. 66 / C. 49 / C. 49A / Av. 68A grid
+      // Dedicated uniform arterial highway width for Vía 207 / Ruta Nacional Secundaria 207 all the way to the south rim
+      if (wx >= -2.6 && wz >= -8.0 && wz <= 21.0) {
+        const r207Sdf = distToPolySegs(wx, wz, r207PolySegs) - RUTA_207_HALF_WIDTH;
+        if (r207Sdf < roadSdfWorld) {
+          roadSdfWorld = r207Sdf;
+        }
+      }
+
+      // Analytical ruler-straight Iglesia / Av. 66 / Calle 47 / Av. 62 / Av. 62A / continuous Diag. 66 / C. 49 / C. 49A / Av. 68A grid
       if (inChurchSectorZ && wx >= 0.0) {
         let minChurchRoad =
           Math.min(
@@ -1290,11 +1298,6 @@ export function normalizeUrbanRoadNetwork(
             distToSeg(wx, wz, c45aStartX, c45aStartZ, c45aDx, c45aDz, c45aInvLenSq),
             distToSeg(wx, wz, c47StartX, c47StartZ, c47Dx, c47Dz, c47InvLenSq)
           ) - roadHalfWidth;
-        if (wx >= -2.6 && wz >= -8.0) {
-          // Dedicated uniform arterial highway width for Vía 207 / Ruta Nacional Secundaria 207 all the way to the south rim
-          const r207Sdf = distToPolySegs(wx, wz, r207PolySegs) - RUTA_207_HALF_WIDTH;
-          if (r207Sdf < minChurchRoad) minChurchRoad = r207Sdf;
-        }
         if (wx >= 2.2) {
           const eastResSdf =
             Math.min(

@@ -1896,16 +1896,16 @@ export function applyTerrainSemanticColoring(
         isInWestPocketParks(cx, cz, 0.08) ||
         isInBulevarEndLandmark(cx, cz, 0.10) ||
         isInPeriSanAntonio(cx, cz, 0.12) ||
-        isInTiribiClearedZone(cx, cz, 0.16) ||
-        isInTiribiClearedZone(worldV0.x, worldV0.z, 0.12) ||
-        isInTiribiClearedZone(worldV1.x, worldV1.z, 0.12) ||
-        isInTiribiClearedZone(worldV2.x, worldV2.z, 0.12) ||
-        isInTiribiTributaryCorridor(cx, cz, 0.14) ||
-        isInTiribiWater(cx, cz, 0.28) ||
-        isInTiribiTributaryWater(cx, cz, 0.22) ||
-        isInTiribiWater(worldV0.x, worldV0.z, 0.24) ||
-        isInTiribiWater(worldV1.x, worldV1.z, 0.24) ||
-        isInTiribiWater(worldV2.x, worldV2.z, 0.24) ||
+        isInTiribiClearedZone(cx, cz, 0.30) ||
+        isInTiribiClearedZone(worldV0.x, worldV0.z, 0.24) ||
+        isInTiribiClearedZone(worldV1.x, worldV1.z, 0.24) ||
+        isInTiribiClearedZone(worldV2.x, worldV2.z, 0.24) ||
+        isInTiribiTributaryCorridor(cx, cz, 0.18) ||
+        isInTiribiWater(cx, cz, 0.38) ||
+        isInTiribiTributaryWater(cx, cz, 0.24) ||
+        isInTiribiWater(worldV0.x, worldV0.z, 0.32) ||
+        isInTiribiWater(worldV1.x, worldV1.z, 0.32) ||
+        isInTiribiWater(worldV2.x, worldV2.z, 0.32) ||
         isInTiribiTributaryWater(worldV0.x, worldV0.z, 0.20) ||
         isInTiribiTributaryWater(worldV1.x, worldV1.z, 0.20) ||
         isInTiribiTributaryWater(worldV2.x, worldV2.z, 0.20);

@@ -2763,10 +2763,10 @@ export function createTiribiRiverSector({
   periAnchor.userData.levels = 1; // kept for layout collider compatibility
   periAnchor.userData.visualLevels = 2;
   const mainW = 1.50;
-  const mainD = 2.50;
+  const mainD = 3.10; // Expanded southward into yellow-marked space
   const mainH = 0.80; // 2-level structural volume
   const mainX = -0.15;
-  const mainZ = 16.10;
+  const mainZ = 16.40;
 
   const periPlinth = createContactPlinth(mainW + 0.06, mainD + 0.06, 0.036, {
     colorKey: "concrete",
@@ -3569,10 +3569,10 @@ export function createTiribiRiverSector({
   igRoof.receiveShadow = true;
   impactGlobal.add(igRoof);
 
-  // Anexo izquierdo (facing east facade -> south wing, +Z in [0.68, 1.325]): 1 nivel con vitrinas + "Héroes de la Fe"
-  const igLeftH = 0.40;
-  const igLeftD = 0.64;
-  const igLeftZ = 1.00;
+  // Anexo izquierdo (facing east facade -> south wing, +Z): expanded southward into orange-marked space
+  const igLeftH = 0.44;
+  const igLeftD = 1.16;
+  const igLeftZ = 1.26;
   const igLeftWing = new THREE.Mesh(sharedUnitBox, igPanelMat);
   igLeftWing.name = "impactGlobalLeftAnnex";
   igLeftWing.scale.set(igW * 0.94, igLeftH, igLeftD);
