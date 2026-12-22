@@ -130,7 +130,11 @@ const TIRIBI_WATER_FRAGMENT = `
     float foamLine = smoothstep(0.72, 0.95, bankDist + (ripple - 0.5) * 0.20);
     float currentRibbon = smoothstep(0.66, 0.88, noise2(vec2(flowU * 2.4, vUv.y * 16.0)));
     float centerStreak = currentRibbon * (1.0 - smoothstep(0.55, 0.92, bankDist));
-    col = mix(col, uFoamColor, foamLine * 0.52 + centerStreak * 0.26);
+    col = mix(col, uFoamColor, foamLine * 0.38 + centerStreak * 0.24);
+
+    // Subtle dark wet-shore anchor band along waterline (zero depth buffer)
+    float wetShoreBand = smoothstep(0.74, 0.96, bankDist);
+    col = mix(col, uDeepColor * 0.52, wetShoreBand * 0.45);
 
     float edgeAlpha = 1.0 - smoothstep(0.86, 1.0, bankDist);
     gl_FragColor = vec4(col, 0.94 * edgeAlpha);
@@ -826,7 +830,11 @@ export function createTiribiRiverSector({
 
   const concreteMat = new THREE.MeshStandardMaterial({ color: 0xc2beb4, roughness: 0.90, metalness: 0.02 });
   const darkConcreteMat = new THREE.MeshStandardMaterial({ color: 0x6f6e67, roughness: 0.94, metalness: 0.02 });
-  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.86, metalness: 0.04 });
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(WORLD_PALETTE.roads.asphalt),
+    roughness: 0.89,
+    metalness: 0.0,
+  });
   const postMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.45, metalness: 0.65 });
   const yellowCurbMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.48, metalness: 0.08 });
   const yellowRailMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35, metalness: 0.25 });
@@ -885,11 +893,11 @@ export function createTiribiRiverSector({
     [-0.76, sidewalkY + 0.004, 0.15, 0.33, 0.12, true,  0.3], // North raised organic grass-earth lip covering cutout seam
     [-0.58, sidewalkY - 0.055, 0.18, 0.28, 0.11, false, 0.9], // North mossy upper slope
     [-0.46, waterY + 0.21,     0.27, 0.19, 0.11, false, 1.0], // North mid-talud rich brown earth
-    [-0.36, waterY + 0.04,     0.21, 0.14, 0.09, false, 0.8], // North wet muddy/rocky base
+    [-0.36, waterY + 0.04,     0.11, 0.09, 0.065, false, 0.8], // North dark wet-shore anchor band
     [-0.22, bedY + 0.02,       0.12, 0.13, 0.09, false, 0.4], // North riverbed cobble shelf
     [ 0.00, bedY,              0.09, 0.11, 0.08, false, 0.0], // Deep riverbed center
     [ 0.22, bedY + 0.02,       0.12, 0.13, 0.09, false, 0.4], // South riverbed cobble shelf
-    [ 0.36, waterY + 0.04,     0.21, 0.14, 0.09, false, 0.8], // South wet muddy/rocky base
+    [ 0.36, waterY + 0.04,     0.11, 0.09, 0.065, false, 0.8], // South dark wet-shore anchor band
     [ 0.46, waterY + 0.21,     0.27, 0.19, 0.11, false, 1.0], // South mid-talud rich brown earth
     [ 0.58, sidewalkY - 0.055, 0.18, 0.28, 0.11, false, 0.9], // South mossy upper slope
     [ 0.76, sidewalkY + 0.004, 0.15, 0.33, 0.12, true,  0.3], // South raised organic grass-earth lip covering cutout seam
@@ -1080,9 +1088,9 @@ export function createTiribiRiverSector({
     [-0.68, sidewalkY - 0.008, 0.14, 0.35, 0.12, true,  0.0], // West grass skirt tuck
     [-0.48, sidewalkY + 0.004, 0.15, 0.32, 0.12, true,  0.3], // West organic grass-earth lip covering cutout seam
     [-0.32, waterY + 0.19,     0.27, 0.19, 0.11, false, 1.0], // West brown earthen talud
-    [-0.22, waterY + 0.03,     0.20, 0.14, 0.09, false, 0.7], // West wet rocky shore
+    [-0.22, waterY + 0.03,     0.11, 0.09, 0.065, false, 0.7], // West dark wet-shore anchor band
     [ 0.00, bedY + 0.004,      0.09, 0.11, 0.08, false, 0.0], // Creek riverbed center
-    [ 0.22, waterY + 0.03,     0.20, 0.14, 0.09, false, 0.7], // East wet rocky shore
+    [ 0.22, waterY + 0.03,     0.11, 0.09, 0.065, false, 0.7], // East dark wet-shore anchor band
     [ 0.32, waterY + 0.19,     0.27, 0.19, 0.11, false, 1.0], // East brown earthen talud
     [ 0.48, sidewalkY + 0.004, 0.15, 0.32, 0.12, true,  0.3], // East organic grass-earth lip covering cutout seam
     [ 0.68, sidewalkY - 0.008, 0.14, 0.35, 0.12, true,  0.0], // East grass skirt tuck

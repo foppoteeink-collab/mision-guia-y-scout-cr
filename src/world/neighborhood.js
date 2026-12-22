@@ -987,15 +987,16 @@ export function populateNeighborhoodBuildings({
     WORLD_PALETTE.roofs.graphite,
   ];
   const windowGlassColors = [
-    WORLD_PALETTE.glass.day,
-    WORLD_PALETTE.glass.night,
+    0x4f7189,
+    0x5c8098,
+    0x45637a,
+    0x678ba2,
   ];
   const windowFrameColors = [
     WORLD_PALETTE.walls.cream,
     WORLD_PALETTE.walls.stone,
     WORLD_PALETTE.roofs.graphite,
     WORLD_PALETTE.plinths.darkConcrete,
-    WORLD_PALETTE.camp.wood,
   ];
   const garageColors = [
     WORLD_PALETTE.roads.sidewalk,
@@ -1045,19 +1046,19 @@ export function populateNeighborhoodBuildings({
   }
 
   // Push a 3D framed window flush on a facade (localZ is the outer wall face; dirSign = +1 front, -1 back)
-  function pushWindow(b, lx, ly, localZ, w, h, dirSign = 1, frameColor = 0xf8fafc, glassColor = 0x1e3a5f) {
+  function pushWindow(b, lx, ly, localZ, w, h, dirSign = 1, frameColor = 0xdad6ce, glassColor = 0x5c8098) {
     const fPos = localToWorld(b, lx, localZ + dirSign * 0.008);
     const gPos = localToWorld(b, lx, localZ + dirSign * 0.013);
-    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.018, sy: h + 0.018, sz: 0.014, rotY: b.facingRotY, color: frameColor });
+    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.022, sy: h + 0.022, sz: 0.016, rotY: b.facingRotY, color: frameColor });
     windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.010, rotY: b.facingRotY, color: glassColor });
   }
 
   // Push a 3D framed window on a side wall (localX is side wall face; sideSign = +1 right, -1 left)
-  function pushSideWindow(b, localX, ly, lz, w, h, sideSign = 1, frameColor = 0xf8fafc, glassColor = 0x1e3a5f) {
+  function pushSideWindow(b, localX, ly, lz, w, h, sideSign = 1, frameColor = 0xdad6ce, glassColor = 0x5c8098) {
     const fPos = localToWorld(b, localX + sideSign * 0.008, lz);
     const gPos = localToWorld(b, localX + sideSign * 0.013, lz);
     const rot = b.facingRotY + Math.PI * 0.5;
-    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.016, sy: h + 0.016, sz: 0.014, rotY: rot, color: frameColor });
+    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.020, sy: h + 0.020, sz: 0.016, rotY: rot, color: frameColor });
     windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.010, rotY: rot, color: glassColor });
   }
 
@@ -1515,6 +1516,30 @@ export function populateNeighborhoodBuildings({
   const shedGeo = createShedRoofGeometry();
   const hipGeo = createHipRoofGeometry();
   const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
+  {
+    shrubGeo.computeVertexNormals();
+    const sPos = shrubGeo.attributes.position;
+    const sNorm = shrubGeo.attributes.normal;
+    const sCols = new Float32Array(sPos.count * 3);
+    for (let i = 0; i < sPos.count; i++) {
+      const x = sPos.getX(i);
+      const y = sPos.getY(i);
+      const z = sPos.getZ(i);
+      const sLen = Math.hypot(x, y + 0.12, z) || 1;
+      const nx = sNorm.getX(i) * 0.22 + (x / sLen) * 0.78;
+      const ny = sNorm.getY(i) * 0.22 + ((y + 0.12) / sLen) * 0.78;
+      const nz = sNorm.getZ(i) * 0.22 + (z / sLen) * 0.78;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      sNorm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
+      const t = THREE.MathUtils.clamp((y + 0.5) / 1.0, 0, 1);
+      const s = t * t * (3 - 2 * t);
+      sCols[i * 3] = 0.72 + 0.38 * s;
+      sCols[i * 3 + 1] = 0.78 + 0.32 * s;
+      sCols[i * 3 + 2] = 0.80 + 0.14 * s;
+    }
+    sNorm.needsUpdate = true;
+    shrubGeo.setAttribute("color", new THREE.BufferAttribute(sCols, 3));
+  }
   const shadowPlaneGeo = getContactShadowPlaneGeo();
 
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
@@ -1523,12 +1548,12 @@ export function populateNeighborhoodBuildings({
   const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.03, envMapIntensity: 0.15 });
   const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02, envMapIntensity: 0.16 });
   const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02, envMapIntensity: 0.12 });
-  const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
+  const foliageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
   const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04, envMapIntensity: 0.18 });
   const windowGlassMat = new THREE.MeshStandardMaterial({
-    roughness: 0.20,
-    metalness: 0.50,
-    envMapIntensity: 1.0,
+    roughness: 0.22,
+    metalness: 0.35,
+    envMapIntensity: 0.85,
     emissive: new THREE.Color(0x000000),
     emissiveIntensity: 0,
   });

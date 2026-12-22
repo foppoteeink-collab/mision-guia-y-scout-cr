@@ -68,6 +68,80 @@ function angleDiff(a, b) {
   return d;
 }
 
+function createSoftCrossHaloTexture() {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 1, size * 0.5, size * 0.5, size * 0.48);
+  grad.addColorStop(0.0, "rgba(255, 240, 190, 0.58)");
+  grad.addColorStop(0.32, "rgba(255, 224, 152, 0.24)");
+  grad.addColorStop(0.68, "rgba(255, 200, 120, 0.06)");
+  grad.addColorStop(1.0, "rgba(255, 190, 110, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function applyStylizedCanopyShading(
+  geo,
+  {
+    centerYOffset = -0.15,
+    normalBlend = 0.78,
+    bottomTint = [0.72, 0.78, 0.80],
+    topTint = [1.10, 1.09, 0.94],
+  } = {}
+) {
+  geo.computeVertexNormals();
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const spanY = Math.max(1e-4, maxY - minY);
+  const centerY = minY + spanY * (0.5 + centerYOffset);
+  const colors = new Float32Array(pos.count * 3);
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+
+    const sx = x;
+    const sy = y - centerY;
+    const sz = z;
+    const sLen = Math.hypot(sx, sy, sz) || 1;
+    const bx = norm.getX(i) * (1 - normalBlend) + (sx / sLen) * normalBlend;
+    const by = norm.getY(i) * (1 - normalBlend) + (sy / sLen) * normalBlend;
+    const bz = norm.getZ(i) * (1 - normalBlend) + (sz / sLen) * normalBlend;
+    const bLen = Math.hypot(bx, by, bz) || 1;
+    norm.setXYZ(i, bx / bLen, by / bLen, bz / bLen);
+
+    const t = THREE.MathUtils.clamp((y - minY) / spanY, 0, 1);
+    const s = t * t * (3 - 2 * t);
+    colors[i * 3] = bottomTint[0] + (topTint[0] - bottomTint[0]) * s;
+    colors[i * 3 + 1] = bottomTint[1] + (topTint[1] - bottomTint[1]) * s;
+    colors[i * 3 + 2] = bottomTint[2] + (topTint[2] - bottomTint[2]) * s;
+  }
+  norm.needsUpdate = true;
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
 // Soft radial mist shader backing the permanent 3D cloud-puff border ring
 const horizonMistVertexShader = `
   varying vec2 vWorldOffset;
@@ -587,16 +661,18 @@ export function createValleCentralHorizon({
   cruzArm.position.y = 0.72 + 3.65;
   cruzGroup.add(cruzPost, cruzArm);
 
+  const cruzHaloTex = createSoftCrossHaloTexture();
   const cruzHaloMat = new THREE.MeshBasicMaterial({
-    color: 0xfff0be,
+    color: 0xffe8b0,
+    map: cruzHaloTex,
     transparent: true,
     opacity: 0.0,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-  const cruzHalo = new THREE.Mesh(new THREE.CircleGeometry(3.4, 24), cruzHaloMat);
-  cruzHalo.position.set(0, 0.72 + 3.4, 0.22);
+  const cruzHalo = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), cruzHaloMat);
+  cruzHalo.position.set(0, 0.72 + 3.65, -0.06);
   cruzHalo.visible = false;
   cruzGroup.add(cruzHalo);
   group.add(cruzGroup);
@@ -866,22 +942,50 @@ export function createValleCentralHorizon({
       (t) => t.species === "roble_sabana" || t.species === "poro"
     );
 
-    const canopyGeo = new THREE.DodecahedronGeometry(0.22, 0);
-    const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
+    const canopyGeo = applyStylizedCanopyShading(new THREE.DodecahedronGeometry(0.22, 1), {
+      centerYOffset: -0.18,
+      normalBlend: 0.80,
+      bottomTint: [0.72, 0.78, 0.80],
+      topTint: [1.10, 1.09, 0.94],
+    });
+    const canopyMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
     const canopyMesh =
       broadTrees.length > 0
         ? new THREE.InstancedMesh(canopyGeo, canopyMat, broadTrees.length)
         : null;
 
-    const cipresGeo = new THREE.ConeGeometry(0.14, 0.48, 7);
-    const cipresMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.grassDark), roughness: 0.93 });
+    const cipresGeo = applyStylizedCanopyShading(new THREE.ConeGeometry(0.13, 0.36, 7), {
+      centerYOffset: -0.10,
+      normalBlend: 0.72,
+      bottomTint: [0.78, 0.82, 0.82],
+      topTint: [1.08, 1.08, 0.94],
+    });
+    const cipresMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.93,
+      metalness: 0.02,
+    });
     const cipresMesh =
       cipresTrees.length > 0
         ? new THREE.InstancedMesh(cipresGeo, cipresMat, cipresTrees.length)
         : null;
+    const cipresHillPalette = [0x3a703a, 0x437a3e, 0x366838].map(clampAlbedoHex);
 
-    const blossomGeo = new THREE.DodecahedronGeometry(0.14, 0);
-    const blossomMat = new THREE.MeshStandardMaterial({ roughness: 0.92 });
+    const blossomGeo = applyStylizedCanopyShading(new THREE.DodecahedronGeometry(0.14, 1), {
+      centerYOffset: -0.14,
+      normalBlend: 0.82,
+      bottomTint: [0.80, 0.82, 0.84],
+      topTint: [1.08, 1.06, 0.98],
+    });
+    const blossomMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+    });
     const blossomMesh =
       flowerTrees.length > 0
         ? new THREE.InstancedMesh(blossomGeo, blossomMat, flowerTrees.length)
@@ -923,10 +1027,13 @@ export function createValleCentralHorizon({
       treeShadowMesh.setMatrixAt(i, dummy.matrix);
 
       if (t.species === "cipres" && cipresMesh) {
-        dummy.position.set(t.x, t.y + h * 0.96, t.z);
-        dummy.scale.set(s, s * 1.16, s);
+        dummy.position.set(t.x, t.y + h * 0.78, t.z);
+        dummy.scale.set(s * 0.86, s * 0.78, s * 0.86);
         dummy.updateMatrix();
-        cipresMesh.setMatrixAt(cIdx++, dummy.matrix);
+        cipresMesh.setMatrixAt(cIdx, dummy.matrix);
+        cTmp.setHex(cipresHillPalette[cIdx % cipresHillPalette.length]);
+        cipresMesh.setColorAt(cIdx, cTmp);
+        cIdx++;
       } else if (canopyMesh) {
         const widen = t.species === "ficus" ? 1.38 : 1.12;
         dummy.position.set(t.x, t.y + h + 0.08 * s, t.z);
@@ -960,7 +1067,10 @@ export function createValleCentralHorizon({
       canopyMesh.instanceMatrix.needsUpdate = true;
       if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
     }
-    if (cipresMesh) cipresMesh.instanceMatrix.needsUpdate = true;
+    if (cipresMesh) {
+      cipresMesh.instanceMatrix.needsUpdate = true;
+      if (cipresMesh.instanceColor) cipresMesh.instanceColor.needsUpdate = true;
+    }
     if (blossomMesh) {
       blossomMesh.instanceMatrix.needsUpdate = true;
       if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
@@ -1397,8 +1507,8 @@ export function createValleCentralHorizon({
       cityLightsMat.uniforms.uOpacity.value = 0.85;
       if (frontierLanternMat) frontierLanternMat.emissiveIntensity = 2.0;
       cruzMat.emissiveIntensity = 2.4;
-      cruzHalo.visible = true;
-      cruzHaloMat.opacity = 0.45;
+      cruzHalo.visible = Boolean(cruzHaloTex);
+      cruzHaloMat.opacity = cruzHaloTex ? 0.24 : 0.0;
     } else if (mode === "night") {
       if (mistMaterials[0]) {
         mistMaterials[0].uniforms.uColorLight.value.setHex(0x162645);
@@ -1425,9 +1535,9 @@ export function createValleCentralHorizon({
       cityLightsPoints.visible = true;
       cityLightsMat.uniforms.uOpacity.value = 1.0;
       if (frontierLanternMat) frontierLanternMat.emissiveIntensity = 3.1;
-      cruzMat.emissiveIntensity = 3.8;
-      cruzHalo.visible = true;
-      cruzHaloMat.opacity = 0.72;
+      cruzMat.emissiveIntensity = 3.6;
+      cruzHalo.visible = Boolean(cruzHaloTex);
+      cruzHaloMat.opacity = cruzHaloTex ? 0.36 : 0.0;
     } else {
       if (mistMaterials[0]) {
         mistMaterials[0].uniforms.uColorLight.value.setHex(0xe9f3fa);

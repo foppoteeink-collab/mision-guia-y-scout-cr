@@ -101,7 +101,7 @@ test("lightingPresets maintain cinematic Key-to-Fill contrast and restrained stu
   assert.ok(dusk.sunIntensity / dusk.hemiIntensity >= 3.0, "Dusk sunset sun must contrast warm/cool fill");
   assert.ok(day.environmentIntensity <= 0.25 && dusk.environmentIntensity <= 0.20);
   assert.ok(night.environmentIntensity <= 0.10);
-  assert.ok(day.toneMappingExposure <= 0.90 && dusk.toneMappingExposure < day.toneMappingExposure);
+  assert.ok(day.toneMappingExposure <= 1.05 && dusk.toneMappingExposure < day.toneMappingExposure);
   assert.ok(night.toneMappingExposure < dusk.toneMappingExposure);
 
   assert.equal(day.lampHaloOpacity, 0);

@@ -4,7 +4,7 @@
 // on both desktop and mobile without extra fragment-shader directional lights.
 
 export const MOBILE_HEMI_MULTIPLIER = 1.45;
-export const MOBILE_AMBIENT_INTENSITY = 0.08;
+export const MOBILE_AMBIENT_INTENSITY = 0.13;
 
 export const TIME_OF_DAY_PRESETS = {
   day: {
@@ -13,14 +13,14 @@ export const TIME_OF_DAY_PRESETS = {
     fogHex: 0xb4d8ee,
     fogDensity: 0.0036,
     environmentIntensity: 0.18,
-    hemiSkyHex: 0x7db9f0,
-    hemiGroundHex: 0x5e4938,
-    hemiIntensity: 0.54,
+    hemiSkyHex: 0x93c8f8,
+    hemiGroundHex: 0x6c5746,
+    hemiIntensity: 0.70,
     mobileAmbientIntensity: MOBILE_AMBIENT_INTENSITY,
     sunHex: 0xffe7b8,
-    sunIntensity: 1.88,
+    sunIntensity: 2.10,
     sunPosition: [26, 26, 16],
-    toneMappingExposure: 0.89,
+    toneMappingExposure: 1.00,
     windowEmissiveHex: 0x000000,
     windowEmissiveIntensity: 0,
     lampBulbEmissiveIntensity: 0.35,
@@ -39,12 +39,12 @@ export const TIME_OF_DAY_PRESETS = {
     environmentIntensity: 0.14,
     hemiSkyHex: 0x8fa4d4,
     hemiGroundHex: 0x4a3438,
-    hemiIntensity: 0.44,
-    mobileAmbientIntensity: 0.06,
+    hemiIntensity: 0.50,
+    mobileAmbientIntensity: 0.12,
     sunHex: 0xff8e42,
     sunIntensity: 1.52,
     sunPosition: [-30, 11.5, 19],
-    toneMappingExposure: 0.85,
+    toneMappingExposure: 0.90,
     windowEmissiveHex: 0xffa73b,
     windowEmissiveIntensity: 0.96,
     lampBulbEmissiveIntensity: 2.3,
@@ -63,12 +63,12 @@ export const TIME_OF_DAY_PRESETS = {
     environmentIntensity: 0.08,
     hemiSkyHex: 0x3c5f99,
     hemiGroundHex: 0x1b2233,
-    hemiIntensity: 0.30,
-    mobileAmbientIntensity: 0.04,
+    hemiIntensity: 0.38,
+    mobileAmbientIntensity: 0.10,
     sunHex: 0x88bbf5,
     sunIntensity: 0.56,
     sunPosition: [-18, 28, -20],
-    toneMappingExposure: 0.80,
+    toneMappingExposure: 0.84,
     windowEmissiveHex: 0xffc259,
     windowEmissiveIntensity: 1.55,
     lampBulbEmissiveIntensity: 3.1,

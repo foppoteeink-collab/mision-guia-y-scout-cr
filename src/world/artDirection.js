@@ -106,8 +106,8 @@ export const WORLD_PALETTE = Object.freeze({
     awningOrange: 0xdd7a2e,
   }),
   roads: Object.freeze({
-    asphalt: 0x2e353e,
-    asphaltLot: 0x343b44,
+    asphalt: 0x434c56,
+    asphaltLot: 0x49525c,
     curb: 0xa49f95,
     sidewalk: 0xbdb8ae,
     lineYellow: 0xe0b73a,
@@ -127,7 +127,7 @@ export const WORLD_PALETTE = Object.freeze({
     shadowSkirt: 0x10141a,
   }),
   glass: Object.freeze({
-    day: 0x7fb4c9,
+    day: 0x5c8098,
     night: 0xf2d58a,
   }),
   camp: Object.freeze({

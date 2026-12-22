@@ -25,6 +25,7 @@ import {
   isPointOnParkWalkway,
 } from "./geometry.js";
 import { getBarkMaps, getSoftContactShadowTexture } from "./proceduralTextures.js";
+import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 // =========================================================================
 // NATIVE COSTA RICAN BOTANICAL CATALOG (8 SPECIES WITH DISTINCT SILHOUETTES)
@@ -517,6 +518,60 @@ export function createFlaredTrunkGeometry() {
   return geo;
 }
 
+/**
+ * Applies stylized spherical outward normals + vertical vertex-color gradient
+ * (cooler/darker base -> warmer sunlit crown) directly onto a canopy geometry
+ * without alphaTest or onBeforeCompile.
+ */
+export function applyStylizedCanopyShading(
+  geo,
+  {
+    centerYOffset = -0.18,
+    normalBlend = 0.78,
+    bottomTint = [0.70, 0.76, 0.78],
+    topTint = [1.12, 1.10, 0.94],
+  } = {}
+) {
+  geo.computeVertexNormals();
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const spanY = Math.max(1e-4, maxY - minY);
+  const centerY = minY + spanY * (0.5 + centerYOffset);
+  const colors = new Float32Array(pos.count * 3);
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+
+    const sx = x;
+    const sy = y - centerY;
+    const sz = z;
+    const sLen = Math.hypot(sx, sy, sz) || 1;
+    const bx = norm.getX(i) * (1 - normalBlend) + (sx / sLen) * normalBlend;
+    const by = norm.getY(i) * (1 - normalBlend) + (sy / sLen) * normalBlend;
+    const bz = norm.getZ(i) * (1 - normalBlend) + (sz / sLen) * normalBlend;
+    const bLen = Math.hypot(bx, by, bz) || 1;
+    norm.setXYZ(i, bx / bLen, by / bLen, bz / bLen);
+
+    const t = THREE.MathUtils.clamp((y - minY) / spanY, 0, 1);
+    const s = t * t * (3 - 2 * t);
+    colors[i * 3] = bottomTint[0] + (topTint[0] - bottomTint[0]) * s;
+    colors[i * 3 + 1] = bottomTint[1] + (topTint[1] - bottomTint[1]) * s;
+    colors[i * 3 + 2] = bottomTint[2] + (topTint[2] - bottomTint[2]) * s;
+  }
+  norm.needsUpdate = true;
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
 // Sculpted tufted tropical canopy clump (not a geometric soccer ball!)
 export function createOrganicCanopyGeometry(radius = 0.145) {
   const geo = new THREE.IcosahedronGeometry(radius, 1);
@@ -533,8 +588,12 @@ export function createOrganicCanopyGeometry(radius = 0.145) {
     const flatBottom = ny < -0.25 ? 0.78 : 1.0;
     pos.setXYZ(i, x * lobe, y * lobe * flatBottom, z * lobe);
   }
-  geo.computeVertexNormals();
-  return geo;
+  return applyStylizedCanopyShading(geo, {
+    centerYOffset: -0.18,
+    normalBlend: 0.80,
+    bottomTint: [0.70, 0.76, 0.78],
+    topTint: [1.12, 1.10, 0.94],
+  });
 }
 
 // Wide flat-topped scalloped umbrella dome for Costa Rica's National Tree (Guanacaste)
@@ -552,8 +611,12 @@ export function createUmbrellaCanopyGeometry() {
     const ny = y < 0 ? y * 0.42 : y * 0.85;
     pos.setXYZ(i, x * scallop, ny + radial * 0.05, z * scallop);
   }
-  geo.computeVertexNormals();
-  return geo;
+  return applyStylizedCanopyShading(geo, {
+    centerYOffset: -0.22,
+    normalBlend: 0.82,
+    bottomTint: [0.68, 0.75, 0.76],
+    topTint: [1.14, 1.12, 0.94],
+  });
 }
 
 // Gracefully arching 3D feathered palm frond radiating from the crownshaft (+Z outward)
@@ -643,9 +706,11 @@ export function createHeroNativeTree(speciesId, scale = 1.0, rotY = 0) {
   }
 
   const addFoliageList = (list, geo, roughness = 0.82, doubleSide = false) => {
+    const hasVertexColors = Boolean(geo.attributes?.color);
     list.forEach((p) => {
       const mat = new THREE.MeshStandardMaterial({
         color: p.color,
+        vertexColors: hasVertexColors,
         map: leafMaps.map || null,
         bumpMap: leafMaps.bumpMap || null,
         bumpScale: 0.010,
@@ -1173,6 +1238,7 @@ export function buildCostaRicanArboretum({
 
   // 4) Sculpted organic broadleaf clumps (Higuerón + flowering trees under-foliage)
   const canopyMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
     map: leafMaps.map || null,
     bumpMap: leafMaps.bumpMap || null,
     bumpScale: 0.011,
@@ -1185,6 +1251,7 @@ export function buildCostaRicanArboretum({
 
   // 5) Guanacaste wide scalloped umbrella canopy pads
   const umbrellaMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
     map: leafMaps.map || null,
     bumpMap: leafMaps.bumpMap || null,
     bumpScale: 0.012,
@@ -1197,6 +1264,7 @@ export function buildCostaRicanArboretum({
 
   // 6) Vibrant Costa Rican flowering blossom clouds (Roble pink, Corteza gold, Jacaranda violet, Poró orange)
   const blossomMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
     map: leafMaps.map || null,
     bumpMap: leafMaps.bumpMap || null,
     bumpScale: 0.009,
@@ -1222,6 +1290,7 @@ export function buildCostaRicanArboretum({
 
   // 8) 4-tier sculpted Ciprés conifer spires
   const cipresMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
     map: leafMaps.map || null,
     bumpMap: leafMaps.bumpMap || null,
     bumpScale: 0.010,
@@ -1230,7 +1299,56 @@ export function buildCostaRicanArboretum({
     envMapIntensity: 0.14,
   });
   if (typeof applyWindFn === "function") applyWindFn(cipresMat, 0.010);
-  const cipresMesh = bakeInstanced(allConifers, new THREE.ConeGeometry(0.118, 0.24, 8), cipresMat, true, true);
+  const coniferGeo = applyStylizedCanopyShading(new THREE.ConeGeometry(0.118, 0.24, 8), {
+    centerYOffset: -0.10,
+    normalBlend: 0.70,
+    bottomTint: [0.76, 0.82, 0.82],
+    topTint: [1.08, 1.08, 0.94],
+  });
+  const cipresMesh = bakeInstanced(allConifers, coniferGeo, cipresMat, true, true);
+
+  // 8a) Grounded sidewalk/plaza tree pits (alcorques con tierra + borde de concreto)
+  //     Anchors palms and sidewalk-adjacent trees visually onto concrete without floating trunks
+  const alcorqueRims = [];
+  const alcorqueSoils = [];
+  for (let i = 0; i < trees.length; i++) {
+    const t = trees[i];
+    // Skip Boulevard C. 39 median trees (already planted inside yellow-curbed grass islands)
+    if (Math.abs(t.x - getBoulevardCenterX(t.z)) < 0.72) continue;
+    const onConcreteSidewalk =
+      !isInAnyPark(t.x, t.z) ||
+      t.species === "palma_real" ||
+      (typeof isNearRoad === "function" && isNearRoad(t.x, t.z, 0.48));
+    if (!onConcreteSidewalk) continue;
+    const pitScale = THREE.MathUtils.clamp((t.scale || 1.0) * 0.92, 0.75, 1.35);
+    const rimW = 0.20 * pitScale;
+    const soilW = 0.155 * pitScale;
+    alcorqueRims.push({
+      x: t.x,
+      y: t.y + 0.004,
+      z: t.z,
+      sx: rimW,
+      sy: 0.008,
+      sz: rimW,
+      rotY: -0.23,
+      color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete),
+    });
+    alcorqueSoils.push({
+      x: t.x,
+      y: t.y + 0.006,
+      z: t.z,
+      sx: soilW,
+      sy: 0.006,
+      sz: soilW,
+      rotY: -0.23,
+      color: clampAlbedoHex(WORLD_PALETTE.nature.soil),
+    });
+  }
+  const alcorqueBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const alcorqueRimMat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.0 });
+  const alcorqueSoilMat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0.0 });
+  const alcorqueRimMesh = bakeInstanced(alcorqueRims, alcorqueBoxGeo, alcorqueRimMat, false, true);
+  const alcorqueSoilMesh = bakeInstanced(alcorqueSoils, alcorqueBoxGeo, alcorqueSoilMat, false, true);
 
   // 8b) Rounded yellow-curbed grass median islands replace the old flat grey tree-pit cylinders
   const blvdTreeCurbMesh = blvdMedianGroup.children.length > 0 ? blvdMedianGroup : null;
@@ -1253,6 +1371,8 @@ export function buildCostaRicanArboretum({
 
   const created = [
     treeShadowMesh,
+    alcorqueRimMesh,
+    alcorqueSoilMesh,
     trunkMesh,
     branchMesh,
     canopyMesh,

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CENTRAL_PARK_BOUNDS, NAV_RES, ROAD_MIN_Y } from "../config/constants.js";
+import { CENTRAL_PARK_BOUNDS, NAV_RES } from "../config/constants.js";
 import {
   AV66_WEST_SLOPE,
   AV66_EAST_SLOPE,
@@ -43,6 +43,7 @@ import {
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
 import {
+  WORLD_PALETTE,
   clampAlbedoHex,
   getUnifiedGlassMat,
   getContactShadowPlaneGeo,
@@ -1404,8 +1405,7 @@ export function populateStreetDetails({
   const isInAnyPark = isInAnyParkOpt || (nav && nav.isInAnyPark) || ((x, z) => isInCentralPark(x, z));
   const getWalkableGroundY = getWalkableGroundYOpt || nav.getWalkableGroundY;
 
-  const asphaltRibbons = []; // smooth matte asphalt overlays bridging street dips
-  const markings = [];       // dashed lane lines & white zebra crosswalks (flat on asphalt)
+  const markings = [];       // dashed lane lines & white zebra crosswalks (flush on asphalt)
   const poles = [];          // bus-stop posts & park bench iron frames
   const canopies = [];       // bus stop roofs
   const benchesWood = [];    // slatted cedar park benches & shelter seats
@@ -1446,84 +1446,14 @@ export function populateStreetDetails({
     return isRoadCell(wx, wz) && !isObstacleCell(wx, wz);
   }
 
-  // 0) Continuous smooth asphalt road ribbons along secondary neighborhood streets (Boulevard is seamlessly shader-leveled)
-  trafficLanes.forEach((lane) => {
-    if (lane.isMain || lane.totalLen < 2.0) return;
-    const segStep = 0.30;
-    const maxHalfW = lane.isMain ? 0.22 : 0.28;
-    for (let d0 = 0; d0 < lane.totalLen - 0.08; d0 += segStep) {
-      const d1 = Math.min(lane.totalLen, d0 + segStep);
-      const p0 = sampleLanePoint(lane, d0);
-      const p1 = sampleLanePoint(lane, d1);
-      const mx = (p0.x + p1.x) * 0.5;
-      const mz = (p0.z + p1.z) * 0.5;
-      const dx = p1.x - p0.x;
-      const dz = p1.z - p0.z;
-      const segLen = Math.hypot(dx, dz);
-      if (segLen < 0.05) continue;
-      if (!isStrictAsphalt(mx, mz)) continue;
-      // Keep the shader-leveled Av. 66 corridor completely free of crooked grid-scanned asphalt patches
-      if (mx >= -11.8 && mx <= 0.65 && Math.abs(mz - getAv66WestCenterZ(mx)) < 0.48) continue;
-      if (mx >= 0.65 && mx <= RUTA_207_AV66_X + 0.3 && Math.abs(mz - getAv66EastCenterZ(mx)) < 0.48) continue;
-
-      let rcx = mx;
-      let rcz = mz;
-      let width = 0.42;
-      if (!lane.isMain) {
-        const tx = dx / segLen;
-        const tz = dz / segLen;
-        const nx = -tz;
-        const nz = tx;
-
-        let posD = 0;
-        while (posD + 0.03 <= maxHalfW && isStrictAsphalt(mx + nx * (posD + 0.03), mz + nz * (posD + 0.03))) {
-          posD += 0.03;
-        }
-        let negD = 0;
-        while (negD + 0.03 <= maxHalfW && isStrictAsphalt(mx - nx * (negD + 0.03), mz - nz * (negD + 0.03))) {
-          negD += 0.03;
-        }
-        const span = posD + negD;
-        if (span < 0.16) continue;
-
-        const latShift = (posD - negD) * 0.5;
-        rcx = mx + nx * latShift;
-        rcz = mz + nz * latShift;
-        width = Math.min(0.48, span * 0.86);
-      }
-      const rotY = Math.atan2(dx, dz);
-
-      const hw = width * 0.46;
-      const hl = segLen * 0.42;
-      const cR = Math.cos(rotY);
-      const sR = Math.sin(rotY);
-      const cornersOk = [
-        [hw, hl], [-hw, hl], [hw, -hl], [-hw, -hl],
-      ].every(([lx, lz]) => {
-        const wx = rcx + lx * cR + lz * sR;
-        const wz = rcz - lx * sR + lz * cR;
-        return !isObstacleCell(wx, wz) && !isParkCell(wx, wz);
-      });
-      if (!cornersOk) continue;
-
-      const gy = getWalkableGroundY(rcx, rcz);
-      const ribbonY = THREE.MathUtils.clamp(gy + 0.0014, ROAD_MIN_Y, avgRoadY + 0.005);
-      asphaltRibbons.push({
-        x: rcx,
-        y: ribbonY,
-        z: rcz,
-        sx: width,
-        sy: 0.003,
-        sz: segLen + 0.045,
-        rotY,
-        color: 0x282f38,
-      });
-    }
-  });
+  // 0) Legacy stepped asphaltRibbons removed: flatBaseRoadDisc already provides a seamless
+  //    continuous asphalt surface at avgRoadY without overlapping dark boxes or stepped seams.
 
   // 1) Lane markings:
-  //    - Bulevar C. 39 divided carriageways (one-way each side of the median): crisp white directional arrows!
-  //    - Neighborhood streets: white dashed centerlines
+  //    - Bulevar C. 39 divided carriageways (one-way each side of the median): flush white directional arrows
+  //    - Neighborhood streets: flush white dashed centerlines
+  const lineWhiteHex = clampAlbedoHex(WORLD_PALETTE.roads.lineWhite);
+  const lineDashHex = clampAlbedoHex(0xd2cec5);
   trafficLanes.forEach((lane) => {
     if (lane.totalLen < 4.0) return;
     const isBlvd = lane.isMain;
@@ -1534,7 +1464,7 @@ export function populateStreetDetails({
         const p = sampleLanePoint(lane, d);
         if (!isStrictAsphalt(p.x, p.z)) continue;
         const gy = getWalkableGroundY(p.x, p.z);
-        const markY = THREE.MathUtils.clamp(gy + 0.0046, avgRoadY + 0.003, avgRoadY + 0.008);
+        const markY = THREE.MathUtils.clamp(gy + 0.0012, avgRoadY + 0.0008, avgRoadY + 0.0022);
         const fwdX = Math.sin(p.rotY);
         const fwdZ = Math.cos(p.rotY);
         const rightX = Math.cos(p.rotY);
@@ -1544,11 +1474,11 @@ export function populateStreetDetails({
           x: p.x,
           y: markY,
           z: p.z,
-          sx: 0.030,
-          sy: 0.0025,
+          sx: 0.028,
+          sy: 1,
           sz: 0.24,
           rotY: p.rotY,
-          color: 0xf8fafc,
+          color: lineWhiteHex,
         });
         // Two chevron wings forming a crisp forward arrowhead
         for (const side of [-1, 1]) {
@@ -1556,11 +1486,11 @@ export function populateStreetDetails({
             x: p.x + fwdX * 0.115 + rightX * (side * 0.044),
             y: markY,
             z: p.z + fwdZ * 0.115 + rightZ * (side * 0.044),
-            sx: 0.028,
-            sy: 0.0025,
+            sx: 0.026,
+            sy: 1,
             sz: 0.125,
             rotY: p.rotY - side * 0.68,
-            color: 0xf8fafc,
+            color: lineWhiteHex,
           });
         }
       }
@@ -1575,16 +1505,16 @@ export function populateStreetDetails({
         if (p.x >= -10.8 && p.x <= 7.8 && Math.abs(p.z - getAv68CenterZ(p.x)) < 0.50) continue;
 
         const gy = getWalkableGroundY(p.x, p.z);
-        const markY = THREE.MathUtils.clamp(gy + 0.0044, avgRoadY + 0.003, avgRoadY + 0.008);
+        const markY = THREE.MathUtils.clamp(gy + 0.0012, avgRoadY + 0.0008, avgRoadY + 0.0022);
         markings.push({
           x: p.x,
           y: markY,
           z: p.z,
           sx: 0.018,
-          sy: 0.0025,
+          sy: 1,
           sz: 0.24,
           rotY: p.rotY,
-          color: 0xe2e8f0,
+          color: lineDashHex,
         });
       }
     }
@@ -1607,7 +1537,7 @@ export function populateStreetDetails({
         const p = sampleLanePoint(lane, d);
         if (!isStrictAsphalt(p.x, p.z) || !isClearOfBlvdCrossings(p.x, p.z)) continue;
         const gy = getWalkableGroundY(p.x, p.z);
-        const zebraY = THREE.MathUtils.clamp(gy + 0.0052, avgRoadY + 0.004, avgRoadY + 0.009);
+        const zebraY = THREE.MathUtils.clamp(gy + 0.0014, avgRoadY + 0.0010, avgRoadY + 0.0024);
         const cR = Math.cos(p.rotY);
         const sR = Math.sin(p.rotY);
         for (let b = -1.5; b <= 1.5; b += 1.0) {
@@ -1616,11 +1546,11 @@ export function populateStreetDetails({
             x: p.x + lx * cR,
             y: zebraY,
             z: p.z - lx * sR,
-            sx: 0.036,
-            sy: 0.0025,
+            sx: 0.034,
+            sy: 1,
             sz: 0.22,
             rotY: p.rotY,
-            color: 0xf8fafc,
+            color: lineWhiteHex,
           });
         }
       }
@@ -1647,16 +1577,16 @@ export function populateStreetDetails({
         if (Math.abs(wx - getRuta207SectorCenterX(wz)) < 0.48) continue;
       }
       const gy = getWalkableGroundY(wx, wz);
-      const markY = THREE.MathUtils.clamp(gy + 0.0046, avgRoadY + 0.003, avgRoadY + 0.008);
+      const markY = THREE.MathUtils.clamp(gy + 0.0012, avgRoadY + 0.0008, avgRoadY + 0.0022);
       markings.push({
         x: wx,
         y: markY,
         z: wz,
         sx: 0.020,
-        sy: 0.0025,
+        sy: 1,
         sz: 0.26,
         rotY,
-        color: 0xe2e8f0,
+        color: lineDashHex,
       });
     }
   };
@@ -1691,16 +1621,16 @@ export function populateStreetDetails({
         continue;
       }
       const gy = getWalkableGroundY(wx, wz);
-      const markY = THREE.MathUtils.clamp(gy + 0.0046, avgRoadY + 0.003, avgRoadY + 0.008);
+      const markY = THREE.MathUtils.clamp(gy + 0.0012, avgRoadY + 0.0008, avgRoadY + 0.0022);
       markings.push({
         x: wx,
         y: markY,
         z: wz,
         sx: 0.020,
-        sy: 0.0025,
+        sy: 1,
         sz: 0.26,
         rotY,
-        color: 0xe2e8f0,
+        color: lineDashHex,
       });
     }
   }
@@ -2198,6 +2128,7 @@ export function populateStreetDetails({
   mDummy.rotation.order = "YXZ";
   const cTmp = new THREE.Color();
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const markPlaneGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5);
   const mastGeo = new THREE.CylinderGeometry(0.55, 1.0, 1, 8);
   const baseGeo = new THREE.CylinderGeometry(0.82, 1.0, 1, 8);
   const globeGeo = new THREE.SphereGeometry(0.5, 10, 10);
@@ -2226,23 +2157,13 @@ export function populateStreetDetails({
 
   const stoneMaps = getStoneMasonryMaps();
   const woodMaps = getWoodPlankMaps();
-  const asphaltMat = new THREE.MeshStandardMaterial({
-    roughness: 0.92,
-    metalness: 0.02,
+  const markMat = new THREE.MeshStandardMaterial({
+    roughness: 0.88,
+    metalness: 0.0,
     envMapIntensity: 0.12,
-    bumpMap: stoneMaps?.bumpMap || null,
-    bumpScale: 0.003,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
-  });
-  const markMat = new THREE.MeshStandardMaterial({
-    roughness: 0.86,
-    metalness: 0.02,
-    envMapIntensity: 0.14,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
   });
   const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.48, metalness: 0.50, envMapIntensity: 0.30 });
   const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.65, metalness: 0.12, envMapIntensity: 0.20 });
@@ -2266,8 +2187,7 @@ export function populateStreetDetails({
 
   const streetDetailsGroup = new THREE.Group();
   [
-    makeInst(asphaltRibbons, boxGeo, asphaltMat, false, true),
-    makeInst(markings, boxGeo, markMat, false, true),
+    makeInst(markings, markPlaneGeo, markMat, false, true),
     makeInst(poles, boxGeo, poleMat, true, true),
     makeInst(canopies, boxGeo, canopyMat, true, true),
     makeInst(benchesWood, boxGeo, woodInstMat, true, true),
