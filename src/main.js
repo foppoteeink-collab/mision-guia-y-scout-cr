@@ -11,6 +11,7 @@ import {
 } from "./data/worldData.js";
 import { playClickPop, playSuccessFanfare } from "./audio/soundEngine.js";
 import { createSceneSetup, ISO_HORIZ_DIST, ISO_HEIGHT } from "./world/sceneSetup.js";
+import { getTimeOfDayPreset } from "./world/lightingPresets.js";
 import { createScoutAvatar, animateScoutAvatar } from "./world/avatarFactory.js";
 import {
   createNavigationSystem,
@@ -586,18 +587,12 @@ export function enterMinigameArena(bounds = {}, cameraPreset = {}) {
   rt.inMinigameArena = true;
   document.body.classList.add("in-minigame-arena");
 
-  // Coherent Parque El Bosque sky & soft horizon fog (eliminates any black void)
-  const tod = rt.timeOfDayMode || "day";
-  if (tod === "night") {
-    scene.background = new THREE.Color(0x183040);
-    scene.fog = new THREE.Fog(0x1d394a, 22, 58);
-  } else if (tod === "dusk") {
-    scene.background = new THREE.Color(0xdfa37e);
-    scene.fog = new THREE.Fog(0xd8a386, 24, 60);
-  } else {
-    scene.background = new THREE.Color(0x95dfea);
-    scene.fog = new THREE.Fog(0xb2ebd9, 26, 66);
-  }
+  // Coherent Parque El Bosque sky & seamless horizon fog (single source of truth from lightingPresets)
+  const todPreset = getTimeOfDayPreset(rt.timeOfDayMode || "day");
+  scene.background = new THREE.Color(todPreset.backgroundHex);
+  const arenaFogNear = todPreset.mode === "night" ? 22 : todPreset.mode === "dusk" ? 24 : 26;
+  const arenaFogFar = todPreset.mode === "night" ? 58 : todPreset.mode === "dusk" ? 60 : 66;
+  scene.fog = new THREE.Fog(todPreset.fogHex, arenaFogNear, arenaFogFar);
 
   // Proportionally scale player avatar for the 14×8 court (~0.45 base scale, ~5× overworld)
   if (typeof cameraPreset.targetAvatarScale === "number" && cameraPreset.targetAvatarScale > 0) {

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { DEFAULT_GROUND_Y } from "../config/constants.js";
 
-import { getTimeOfDayPreset } from "./lightingPresets.js";
+import { getTimeOfDayPreset, MOBILE_HEMI_MULTIPLIER } from "./lightingPresets.js";
 
 // Closer default isometric camera zoom + rotatable azimuth (World -Z = True North!)
 export const DEFAULT_AZIMUTH = Math.atan2(9.5, 11.0); // ~40.8 deg -> North = upper-right, East = lower-right, South = lower-left, West = upper-left
@@ -143,18 +143,19 @@ export function createSceneSetup({
     canvasContainer.appendChild(renderer.domElement);
   }
 
-  // High-contrast Key-to-Fill rig: firm warm sunlight vs deep cool sky/ground bounce
+  // High-contrast Key-to-Fill rig: warm sunlight vs cool sky / earthy ground bounce (single DirectionalLight)
   const hemiLight = new THREE.HemisphereLight(
     dayPreset.hemiSkyHex,
     dayPreset.hemiGroundHex,
-    isCoarsePointer ? dayPreset.hemiIntensity * 2.0 : dayPreset.hemiIntensity
+    isCoarsePointer ? dayPreset.hemiIntensity * MOBILE_HEMI_MULTIPLIER : dayPreset.hemiIntensity
   );
   scene.add(hemiLight);
 
-  // Compensate for disabled RoomEnvironment IBL on mobile without affecting desktop lighting
+  // Subtle cool shadow-floor lift on mobile (replaces flat 0.22 wash while preserving 3D volume)
   let ambientLight = null;
   if (isCoarsePointer) {
-    ambientLight = new THREE.AmbientLight(0xeef6ff, 0.22);
+    ambientLight = new THREE.AmbientLight(dayPreset.hemiSkyHex, dayPreset.mobileAmbientIntensity);
+    ambientLight.name = "mobileAmbientFill";
     scene.add(ambientLight);
   }
 

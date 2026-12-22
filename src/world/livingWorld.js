@@ -11,7 +11,7 @@ import { createHeroNativeTree } from "./costaRicanFlora.js";
 import { buildRuta207CorridorGroup, getRuta207SlopeFactor } from "./ruta207Corridor.js";
 import { buildEastOkayamaDistrictGroup } from "./eastOkayamaDistrict.js";
 import { getSoftContactShadowTexture } from "./proceduralTextures.js";
-import { getTimeOfDayPreset } from "./lightingPresets.js";
+import { getTimeOfDayPreset, MOBILE_HEMI_MULTIPLIER } from "./lightingPresets.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
 import {
   scene, renderer, hemiLight, sunLight, rt, nav, zoneWorldPositions, peerActors,
@@ -59,9 +59,18 @@ export function applyTimeOfDay(mode) {
   }
   scene.environmentIntensity = preset.environmentIntensity;
 
+  const isCoarsePointer = isCoarsePointerDevice();
   hemiLight.color.setHex(preset.hemiSkyHex);
   hemiLight.groundColor.setHex(preset.hemiGroundHex);
-  hemiLight.intensity = preset.hemiIntensity;
+  hemiLight.intensity = isCoarsePointer
+    ? preset.hemiIntensity * MOBILE_HEMI_MULTIPLIER
+    : preset.hemiIntensity;
+
+  const mobileAmbient = isCoarsePointer ? scene.getObjectByName("mobileAmbientFill") : null;
+  if (mobileAmbient) {
+    mobileAmbient.color.setHex(preset.hemiSkyHex);
+    mobileAmbient.intensity = preset.mobileAmbientIntensity;
+  }
 
   sunLight.color.setHex(preset.sunHex);
   sunLight.intensity = preset.sunIntensity;
