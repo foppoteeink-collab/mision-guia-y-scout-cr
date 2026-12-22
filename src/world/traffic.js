@@ -409,12 +409,12 @@ function getHeadlightBeamGeometry() {
      0.16, 0, 0,
   ]);
   const uvs = new Float32Array([
-    0.34, 0,
-    0.00, 1,
-    1.00, 1,
-    0.34, 0,
-    1.00, 1,
-    0.66, 0,
+    0.34, 1,
+    0.00, 0,
+    1.00, 0,
+    0.34, 1,
+    1.00, 0,
+    0.66, 1,
   ]);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
