@@ -8,6 +8,7 @@ import {
 } from "./geometry.js";
 import { getStoneMasonryMaps } from "./proceduralTextures.js";
 import { buildCostaRicanArboretum } from "./costaRicanFlora.js";
+import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 const FOUNTAIN_CENTER = { x: -2.95, z: -2.85 };
 const windUniforms = { uWindTime: { value: 0 } };
@@ -170,10 +171,10 @@ export function createMiniPlancheCourt({ scene, getWalkableGroundY }) {
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(MINI_PLANCHE.w, 0.016, MINI_PLANCHE.d),
     new THREE.MeshStandardMaterial({
-      color: 0x7b8590,
+      color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
       bumpMap: stoneMaps.bumpMap || null,
       bumpScale: 0.007,
-      roughness: 0.88,
+      roughness: 0.9,
       metalness: 0.04,
     })
   );
@@ -273,7 +274,7 @@ export function createNorthernPlayground({ scene, getWalkableGroundY }) {
   const pad = new THREE.Mesh(
     new THREE.BoxGeometry(padW, 0.014, padD),
     new THREE.MeshStandardMaterial({
-      color: 0xd6a674,
+      color: clampAlbedoHex(WORLD_PALETTE.nature.soil),
       bumpMap: stoneMaps.bumpMap || null,
       bumpScale: 0.006,
       roughness: 0.92,
@@ -284,7 +285,7 @@ export function createNorthernPlayground({ scene, getWalkableGroundY }) {
   pad.receiveShadow = true;
   pgGroup.add(pad);
 
-  const timberMat = new THREE.MeshStandardMaterial({ color: 0x7c4f2b, roughness: 0.88 });
+  const timberMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.9 });
   const railH = 0.028;
   const railT = 0.036;
   const railN = new THREE.Mesh(new THREE.BoxGeometry(padW + railT, railH, railT), timberMat);
@@ -456,7 +457,7 @@ export function createNorthernPlayground({ scene, getWalkableGroundY }) {
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.012), timberMat);
     back.position.set(0, 0.068, -0.024);
     const legGeoB = new THREE.BoxGeometry(0.018, 0.042, 0.048);
-    const legMatB = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+    const legMatB = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete), roughness: 0.88 });
     const legL = new THREE.Mesh(legGeoB, legMatB);
     legL.position.set(-0.072, 0.021, 0);
     const legR = legL.clone();
@@ -510,15 +511,15 @@ export function createParkFountainAndFlora({
   if (validBeds.length > 0) {
     const borderGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.032, 10);
     const borderMat = new THREE.MeshStandardMaterial({
-      color: 0x6b7280,
+      color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
       bumpMap: stoneMaps.bumpMap || null,
       bumpScale: 0.01,
       roughness: 0.9,
     });
     const bushGeo = new THREE.DodecahedronGeometry(0.125, 1);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x2d7a36, roughness: 0.86 });
+    const bushMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.foliage), roughness: 0.9 });
     const bloomGeo = new THREE.DodecahedronGeometry(0.038, 0);
-    const bloomMat = new THREE.MeshStandardMaterial({ roughness: 0.6 });
+    const bloomMat = new THREE.MeshStandardMaterial({ roughness: 0.88 });
 
     const borderInst = new THREE.InstancedMesh(borderGeo, borderMat, validBeds.length);
     const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, validBeds.length);
@@ -562,7 +563,7 @@ export function createParkFountainAndFlora({
         dummy.scale.setScalar(0.85 + rng() * 0.45);
         dummy.updateMatrix();
         bloomInst.setMatrixAt(blIdx, dummy.matrix);
-        cTmp.setHex(k % 2 === 0 ? bedColor : altColor);
+        cTmp.setHex(clampAlbedoHex(k % 2 === 0 ? bedColor : altColor));
         bloomInst.setColorAt(blIdx, cTmp);
         blIdx++;
       }
@@ -592,7 +593,7 @@ export function setParkFountainTimeOfDay(mode) {
     parkFountainState.rippleMat.opacity = 0.6;
   } else {
     parkFountainState.fLight.intensity = 0;
-    parkFountainState.waterMat.color.setHex(0x2694b8);
+    parkFountainState.waterMat.color.setHex(clampAlbedoHex(WORLD_PALETTE.nature.water));
     parkFountainState.rippleMat.opacity = 0.55;
   }
 }

@@ -4,6 +4,7 @@ import {
   getPackHexColor,
   normalizeAvatarCustomization,
 } from "../gameplay/neighborhoodExploration.js";
+import { clampAlbedoHex } from "./artDirection.js";
 
 // --- GROUP NECKERCHIEF (PAÑOLETA) UTILITIES ---
 export function getGroupScarfColors(state) {
@@ -17,10 +18,10 @@ export function getGroupScarfColors(state) {
 export function updateAvatarScarf(avatar, primary, border) {
   if (!avatar || !avatar.userData) return;
   if (avatar.userData.scarf && avatar.userData.scarf.material) {
-    avatar.userData.scarf.material.color.set(primary);
+    avatar.userData.scarf.material.color.setHex(clampAlbedoHex(primary));
   }
   if (avatar.userData.scarfBorder && avatar.userData.scarfBorder.material) {
-    avatar.userData.scarfBorder.material.color.set(border);
+    avatar.userData.scarfBorder.material.color.setHex(clampAlbedoHex(border));
   }
 }
 
@@ -122,21 +123,21 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   g.add(riderRig);
 
   // Palette (Official Guías y Scouts de Costa Rica institutional blue #0033A0)
-  const officialBlue = 0x0033a0;
-  const guideLightGray = 0xd1d5db;
-  const navyPants = 0x1e293b;
-  const skinColor = 0xf1c27d;
-  const hairColor = 0x3b2314;
+  const officialBlue = clampAlbedoHex(0x0033a0);
+  const guideLightGray = clampAlbedoHex(0xd1d5db);
+  const navyPants = clampAlbedoHex(0x1e293b);
+  const skinColor = clampAlbedoHex(0xf1c27d);
+  const hairColor = clampAlbedoHex(0x3b2314);
 
-  const uniformMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.72 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.68 });
+  const uniformMat = new THREE.MeshStandardMaterial({ color: officialBlue, roughness: 0.86 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.84 });
   const legMat = new THREE.MeshStandardMaterial({
-    color: isGuia ? 0x334155 : navyPants,
-    roughness: 0.84,
+    color: clampAlbedoHex(isGuia ? 0x334155 : navyPants),
+    roughness: 0.88,
   });
-  const bootMat = new THREE.MeshStandardMaterial({ color: 0x2b1d14, roughness: 0.78 });
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.92 });
-  const sockMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x2b1d14), roughness: 0.86 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.90 });
+  const sockMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xe2e8f0), roughness: 0.88 });
 
   // --- PELVIS / SHORTS / CULOTTE ---
   const pelvisGeo = getSharedGeometry(isGuia ? "pelvis_guia" : "pelvis_scout", () => {
@@ -331,12 +332,12 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
     });
     const collarTrim = new THREE.Mesh(
       collarTrimGeo,
-      new THREE.MeshStandardMaterial({ color: guideLightGray, roughness: 0.7 })
+      new THREE.MeshStandardMaterial({ color: guideLightGray, roughness: 0.86 })
     );
     collarTrim.position.set(0, 0.54, 0.01);
     upperBody.add(collarTrim);
   } else {
-    const pocketMat = new THREE.MeshStandardMaterial({ color: 0x00267a, roughness: 0.75 });
+    const pocketMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x00267a), roughness: 0.86 });
     const pocketGeo = getSharedGeometry("scout_pocket", () => {
       return new THREE.CapsuleGeometry(0.045, 0.036, 4, 8);
     });
@@ -596,9 +597,9 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   }
 
   // --- STYLIZED SCOUT BACKPACK (MOCHILA) WITH SHOULDER STRAPS ---
-  const packColorHex = getPackHexColor(custom.packColor, avatarType);
-  const packMat = new THREE.MeshStandardMaterial({ color: packColorHex, roughness: 0.84 });
-  const strapMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.85 });
+  const packColorHex = clampAlbedoHex(getPackHexColor(custom.packColor, avatarType));
+  const packMat = new THREE.MeshStandardMaterial({ color: packColorHex, roughness: 0.88 });
+  const strapMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1f2937), roughness: 0.88 });
 
   const packBodyGeo = getSharedGeometry("pack_body", () => {
     const geo = new THREE.CapsuleGeometry(0.15, 0.18, 6, 12);
@@ -648,8 +649,8 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   upperBody.add(strapL, strapR);
 
   // --- OFFICIAL GROUP NECKERCHIEF (PAÑOLETA TRIANGULAR + BORDE DINÁMICO + WOGGLE) ---
-  const scarfPrimaryMat = new THREE.MeshStandardMaterial({ color: scarfPrimaryColor, roughness: 0.55 });
-  const scarfBorderMat = new THREE.MeshStandardMaterial({ color: scarfBorderColor, roughness: 0.55 });
+  const scarfPrimaryMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(scarfPrimaryColor), roughness: 0.84 });
+  const scarfBorderMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(scarfBorderColor), roughness: 0.84 });
 
   const scarfBorderGeo = getSharedGeometry("scarf_border", () => {
     const geo = new THREE.ConeGeometry(0.31, 0.35, 4);
@@ -759,7 +760,7 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   }
 
   // Light expressive eyebrows (+Z)
-  const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.84 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.88 });
   const browGeo = getSharedGeometry("avatar_brow", () => {
     const geo = new THREE.CapsuleGeometry(0.009, 0.036, 4, 6);
     geo.rotateZ(Math.PI / 2);
@@ -1000,15 +1001,15 @@ export function createScoutBikeMesh() {
   const bike = new THREE.Group();
   const wheelRadius = 0.28;
 
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.55, roughness: 0.35 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.48, metalness: 0.22 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.92 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xcbd5e1), metalness: 0.55, roughness: 0.58 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x15803d), roughness: 0.60, metalness: 0.22 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.84 });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: 0xfacc15,
+    color: clampAlbedoHex(0xfacc15),
     emissive: 0xb45309,
     emissiveIntensity: 0.22,
-    roughness: 0.35,
+    roughness: 0.56,
     metalness: 0.4,
   });
 

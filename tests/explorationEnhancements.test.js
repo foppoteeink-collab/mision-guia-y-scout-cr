@@ -295,7 +295,7 @@ test("Articulated stylized avatar exposes 2-segment knee/elbow joints, keeps +Z 
     remotePlayers: [{ mesh: guia }],
   });
   assert.equal(scoutA.userData.scarf.material.color.getHexString(), "2563eb");
-  assert.equal(scoutB.userData.scarfBorder.material.color.getHexString(), "ffffff");
+  assert.equal(scoutB.userData.scarfBorder.material.color.getHexString(), "d9d9d9");
   assert.equal(guia.userData.scarf.material.color.getHexString(), "2563eb");
 });
 

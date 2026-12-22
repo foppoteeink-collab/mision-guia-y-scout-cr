@@ -42,6 +42,7 @@ import {
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
+import { clampAlbedoHex, getUnifiedGlassMat } from "./artDirection.js";
 
 // =========================================================================
 // PHASE 3: PARKED CARS (PARK PERIMETER + HOUSE COCHERAS) & LIVE TRAFFIC
@@ -161,48 +162,48 @@ function getSharedVehicleMaterials() {
       });
 
   _sharedVehicleMaterials = {
-    glass: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.58 }),
-    tire: new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88, metalness: 0.06 }),
-    rim: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.30, metalness: 0.68 }),
-    bumper: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.68, metalness: 0.16 }),
-    bedLiner: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.90, metalness: 0.05 }),
+    glass: getUnifiedGlassMat("day"),
+    tire: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x18181b), roughness: 0.92, metalness: 0.05 }),
+    rim: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xcbd5e1), roughness: 0.30, metalness: 0.68 }),
+    bumper: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x334155), roughness: 0.90, metalness: 0.12 }),
+    bedLiner: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.92, metalness: 0.05 }),
     headlight: new THREE.MeshStandardMaterial({
-      color: 0xfef9c3,
+      color: clampAlbedoHex(0xfef9c3),
       emissive: 0xfef08a,
       emissiveIntensity: 0.72,
       roughness: 0.2,
     }),
     taillight: new THREE.MeshStandardMaterial({
-      color: 0xef4444,
+      color: clampAlbedoHex(0xef4444),
       emissive: 0xdc2626,
       emissiveIntensity: 0.62,
       roughness: 0.25,
     }),
-    taxiRed: new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.30, metalness: 0.34 }),
+    taxiRed: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdc2626), roughness: 0.60, metalness: 0.28 }),
     taxiYellow: new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
+      color: clampAlbedoHex(0xfacc15),
       emissive: 0xeab308,
       emissiveIntensity: 0.45,
-      roughness: 0.28,
+      roughness: 0.58,
     }),
-    taxiDoorYellow: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.34, metalness: 0.12 }),
-    busWhite: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.34, metalness: 0.16 }),
-    busGold: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.32, metalness: 0.22 }),
-    busDoor: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.28, metalness: 0.35 }),
+    taxiDoorYellow: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.62, metalness: 0.12 }),
+    busWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.62, metalness: 0.14 }),
+    busGold: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.60, metalness: 0.20 }),
+    busDoor: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.64, metalness: 0.28 }),
     laPeriSign: laPeriSignMat,
-    cargoWhite: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.48, metalness: 0.12 }),
-    riderJacket: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.08 }),
-    riderHelmet: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, metalness: 0.18 }),
-    chrome: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.78 }),
+    cargoWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf1f5f9), roughness: 0.66, metalness: 0.12 }),
+    riderJacket: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.84, metalness: 0.06 }),
+    riderHelmet: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.58, metalness: 0.16 }),
+    chrome: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xe2e8f0), roughness: 0.28, metalness: 0.72 }),
   };
   return _sharedVehicleMaterials;
 }
 
 function getCachedPaintMaterial(colorHex) {
-  const key = Number(colorHex) || 0x3b82f6;
+  const key = clampAlbedoHex(Number(colorHex) || 0x3b82f6);
   let mat = _paintMaterialCache.get(key);
   if (!mat) {
-    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.32, metalness: 0.34 });
+    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.62, metalness: 0.28 });
     _paintMaterialCache.set(key, mat);
   }
   return mat;
@@ -460,7 +461,7 @@ export function populateParkedVehicles({
       mDummy.scale.set(it.sx, it.sy, it.sz);
       mDummy.updateMatrix();
       mesh.setMatrixAt(i, mDummy.matrix);
-      cTmp.setHex(it.color);
+      cTmp.setHex(clampAlbedoHex(it.color));
       mesh.setColorAt(i, cTmp);
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -468,12 +469,12 @@ export function populateParkedVehicles({
     return mesh;
   }
 
-  const carPaintMat = new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.32 });
-  const glassMat = new THREE.MeshStandardMaterial({ roughness: 0.15, metalness: 0.55 });
-  const wheelMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.05 });
+  const carPaintMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.28 });
+  const glassMat = new THREE.MeshStandardMaterial({ roughness: 0.20, metalness: 0.55 });
+  const wheelMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.05 });
   const rimMat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.65 });
-  const bumperMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.16 });
-  const accentMat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.15 });
+  const bumperMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.12 });
+  const accentMat = new THREE.MeshStandardMaterial({ roughness: 0.60, metalness: 0.15 });
 
   const parkedVehiclesGroup = new THREE.Group();
   [

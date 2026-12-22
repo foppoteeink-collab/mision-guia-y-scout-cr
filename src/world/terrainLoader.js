@@ -41,6 +41,7 @@ import {
   normalizeUrbanRoadNetwork,
   UNIFORM_RESIDENTIAL_ROAD_HALF_WIDTH,
 } from "./roadNormalizer.js";
+import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 const isCoarsePointerDevice = () =>
   typeof window !== "undefined" &&
@@ -808,6 +809,7 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   uniform vec3 uGrassDryCol;
   uniform vec3 uGrassSoilCol;
   uniform vec3 uAsphaltCol;
+  uniform vec3 uAsphaltLotCol;
   uniform vec3 uOuterGrassCol;
   varying vec3 vTerrainWorldPos;
 
@@ -1209,12 +1211,12 @@ function createFlatDiscMaterial({
     color: 0xffffff,
     bumpMap: isCoarse ? null : (stoneMaps?.bumpMap || null),
     bumpScale: layerRole === "base" ? 0.0025 : 0.0038,
-    roughness: layerRole === "base" ? 0.78 : 0.86,
-    metalness: 0.02,
-    envMapIntensity: 0.14,
+    roughness: layerRole === "base" ? 0.92 : 0.94,
+    metalness: 0.0,
+    envMapIntensity: 0.12,
   });
   mat.customProgramCacheKey = () =>
-    `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-${isCoarse ? "coarse" : "desk"}-v20`;
+    `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-${isCoarse ? "coarse" : "desk"}-v21`;
 
   const curbCutoff = layerRole === "curbMid" ? -0.22 : layerRole === "curbTop" ? -0.09 : 0.0;
 
@@ -1225,14 +1227,15 @@ function createFlatDiscMaterial({
     };
     shader.uniforms.uMapCenter = { value: new THREE.Vector2(mapCenter.x, mapCenter.z) };
     shader.uniforms.uMapRadius = { value: mapRadius };
-    shader.uniforms.uSidewalkCol = { value: new THREE.Color(0xc0bcb3) };
-    shader.uniforms.uCurbCol = { value: new THREE.Color(0x9a968e) };
-    shader.uniforms.uGrassColA = { value: new THREE.Color(0x1f5623) };
-    shader.uniforms.uGrassColB = { value: new THREE.Color(0x3f8432) };
-    shader.uniforms.uGrassDryCol = { value: new THREE.Color(0x6b9438) };
-    shader.uniforms.uGrassSoilCol = { value: new THREE.Color(0x1e3018) };
-    shader.uniforms.uAsphaltCol = { value: new THREE.Color(0x282f38) };
-    shader.uniforms.uOuterGrassCol = { value: new THREE.Color(0x3a6d37) };
+    shader.uniforms.uSidewalkCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roads.sidewalk)) };
+    shader.uniforms.uCurbCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roads.curb)) };
+    shader.uniforms.uGrassColA = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark)) };
+    shader.uniforms.uGrassColB = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassLight)) };
+    shader.uniforms.uGrassDryCol = { value: new THREE.Color(clampAlbedoHex(0x6b9438)) };
+    shader.uniforms.uGrassSoilCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.soil)) };
+    shader.uniforms.uAsphaltCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roads.asphalt)) };
+    shader.uniforms.uAsphaltLotCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roads.asphaltLot)) };
+    shader.uniforms.uOuterGrassCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.foliage)) };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1279,7 +1282,7 @@ function createFlatDiscMaterial({
       `;
       roughChunk = `
         float rDistCenter = length(vTerrainWorldPos.xz - uMapCenter);
-        roughnessFactor = mix(0.78, 0.92, smoothstep(uMapRadius * 0.935, uMapRadius * 0.962, rDistCenter));
+        roughnessFactor = mix(0.91, 0.95, smoothstep(uMapRadius * 0.935, uMapRadius * 0.962, rDistCenter));
       `;
     } else if (layerRole === "curbWall") {
       // Real 3D extruded vertical beveled concrete curb wall (zero discard, crisp MSAA edges!)
@@ -1295,7 +1298,7 @@ function createFlatDiscMaterial({
         float rimBlend = smoothstep(uMapRadius * 0.940, uMapRadius * 0.958, tDistCenter);
         diffuseColor.rgb = mix(wallCol, uOuterGrassCol * 0.92, rimBlend);
       `;
-      roughChunk = `roughnessFactor = 0.88;`;
+      roughChunk = `roughnessFactor = 0.93;`;
     } else if (layerRole === "curbMid" || layerRole === "curbTop") {
       colorChunk = `
         vec2 tMaskUv = clamp((vTerrainWorldPos.xz - uMapRect.xy) / uMapRect.zw, 0.0, 1.0);
@@ -1313,7 +1316,7 @@ function createFlatDiscMaterial({
         float tFineGrain = tNoise2D(vTerrainWorldPos.xz * 24.0);
         diffuseColor.rgb = uCurbCol * (0.90 + tFineGrain * 0.14);
       `;
-      roughChunk = `roughnessFactor = 0.88;`;
+      roughChunk = `roughnessFactor = 0.93;`;
     } else {
       // Top raised urban sidewalk / lot slab / Parque El Bosque (vectorTop uses true 3D polygon edges with zero discard!)
       const discardGuard =
@@ -1375,7 +1378,7 @@ function createFlatDiscMaterial({
 
         if (inPeriLot) {
           // Clean commercial parking-lot asphalt slab for Peri • San Antonio
-          diffuseColor.rgb = uAsphaltCol * (1.06 + tFineGrain * 0.16);
+          diffuseColor.rgb = uAsphaltLotCol * (0.94 + tFineGrain * 0.12);
         } else if (inScoutAccess && !inTiribiWater) {
           // Warm packed gravel / stone stepping trail down through the muralla verde to Río Tiribí
           vec3 gravelBase = vec3(0.62, 0.56, 0.44) * (0.90 + tFineGrain * 0.22);
@@ -1481,21 +1484,21 @@ function createFlatDiscMaterial({
           : 0.0;
         float rBehindSw = ${useExactCurbSdf ? `smoothstep(${swW} - 0.008, ${swW} + 0.012, rCurbDist)` : "0.0"};
         float rYardGrass = rBehindSw * (1.0 - smoothstep(0.28, 0.62, rMask.b));
-        float rGrassVar = 0.88 + tNoise2D(vTerrainWorldPos.xz * 12.0) * 0.10;
+        float rGrassVar = 0.92 + tNoise2D(vTerrainWorldPos.xz * 12.0) * 0.03;
         if (rCentral) {
           float rdWalk = evalParkWalkwayDist(vTerrainWorldPos.xz);
           float rdParkEdge = ${useExactCurbSdf ? "rCurbDist" : "evalCentralParkEdgeDist(vTerrainWorldPos.xz)"};
-          roughnessFactor = (rdWalk <= 0.14 || rdParkEdge <= ${swW}) ? 0.85 : rGrassVar;
+          roughnessFactor = (rdWalk <= 0.14 || rdParkEdge <= ${swW}) ? 0.91 : rGrassVar;
         } else if (rDistCenter > uMapRadius * 0.945) {
           roughnessFactor = rGrassVar;
         } else {
-          roughnessFactor = mix(0.85, rGrassVar, max(rOuterParkBlend, rYardGrass));
+          roughnessFactor = mix(0.91, rGrassVar, max(rOuterParkBlend, rYardGrass));
         }
       `;
     }
 
     if (isCoarse) {
-      roughChunk = `roughnessFactor = 0.88;`;
+      roughChunk = `roughnessFactor = 0.93;`;
     }
 
     const commonGlsl = isCoarse
@@ -1637,14 +1640,14 @@ export function applyTerrainSemanticColoring(
   obj,
   { mapCenter, mapSize, isInAnyPark, pointInTri2D, parkGrid, roadGrid, recoveredLotGrid = null, obstacleGrid = null }
 ) {
-  const cPlaque = new THREE.Color(0x262d33);
-  const cUrbanOuter = new THREE.Color(0x417440);
-  const cWall = new THREE.Color(0xe3ded5);
-  const cRoofTerracotta = new THREE.Color(0x9e3d24);
-  const cRoofBrick = new THREE.Color(0x822f21);
-  const cRoofGreen = new THREE.Color(0x275d42);
-  const cRoofBrown = new THREE.Color(0x6e442b);
-  const cRoofOchre = new THREE.Color(0x9c6533);
+  const cPlaque = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete));
+  const cUrbanOuter = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark));
+  const cWall = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.cream));
+  const cRoofTerracotta = new THREE.Color(clampAlbedoHex(0x9e3d24));
+  const cRoofBrick = new THREE.Color(clampAlbedoHex(0x822f21));
+  const cRoofGreen = new THREE.Color(clampAlbedoHex(0x275d42));
+  const cRoofBrown = new THREE.Color(clampAlbedoHex(0x6e442b));
+  const cRoofOchre = new THREE.Color(clampAlbedoHex(0x9c6533));
   const tmp = new THREE.Color();
   const stoneMaps = getStoneMasonryMaps();
 
@@ -2103,9 +2106,9 @@ export function applyTerrainSemanticColoring(
       vertexColors: true,
       bumpMap: stoneMaps.bumpMap || null,
       bumpScale: 0.004,
-      roughness: 0.86,
-      metalness: 0.03,
-      envMapIntensity: 0.16,
+      roughness: 0.92,
+      metalness: 0.01,
+      envMapIntensity: 0.13,
     });
     // Release the original GLTF material(s); textures are left alone (shared/cached elsewhere)
     if (Array.isArray(prevMaterial)) {

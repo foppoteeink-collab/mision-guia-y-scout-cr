@@ -6,6 +6,7 @@ import {
   getStoneMasonryMaps,
   getWoodPlankMaps,
 } from "./proceduralTextures.js";
+import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 // --- ZONES & CENTRAL PARK BASE CAMP PROPS (RCT3 Diorama Craftsmanship) ---
 
@@ -34,9 +35,9 @@ export function buildCampfireBaseProp() {
 
   // 1) Ring of 10 river stones with stone bump texture
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x788292,
-    roughness: 0.9,
-    metalness: 0.05,
+    color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
+    roughness: 0.92,
+    metalness: 0.04,
     bumpMap: stoneMaps?.bumpMap || null,
     bumpScale: 0.014,
   });
@@ -55,10 +56,10 @@ export function buildCampfireBaseProp() {
 
   // 2) Glowing ember & ash pit bed
   const ashMat = new THREE.MeshStandardMaterial({
-    color: 0x1f2428,
-    emissive: 0xd93800,
+    color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete),
+    emissive: WORLD_PALETTE.camp.fire,
     emissiveIntensity: 0.75,
-    roughness: 0.95,
+    roughness: 0.94,
   });
   const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.16, 0.022, 12), ashMat);
   emberBed.position.y = 0.014;
@@ -67,7 +68,7 @@ export function buildCampfireBaseProp() {
 
   // 3) Pyramid of 4 crossed firewood logs with wood grain bump
   const logMat = new THREE.MeshStandardMaterial({
-    color: 0x6b3e26,
+    color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
     roughness: 0.92,
     bumpMap: woodMaps?.bumpMap || null,
     bumpScale: 0.012,
@@ -88,8 +89,8 @@ export function buildCampfireBaseProp() {
   const outerFlame = new THREE.Mesh(
     new THREE.ConeGeometry(0.115, 0.28, 8),
     new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      emissive: 0xea580c,
+      color: WORLD_PALETTE.camp.fire,
+      emissive: WORLD_PALETTE.camp.fire,
       emissiveIntensity: 1.55,
       roughness: 0.4,
     })
@@ -137,7 +138,7 @@ export function buildCampfireBaseProp() {
   poleBase.position.set(-0.34, 0.02, -0.22);
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.014, 0.018, 0.76, 8),
-    new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.78, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.008 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.9, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.008 })
   );
   pole.position.set(-0.34, 0.38, -0.22);
   pole.castShadow = true;
@@ -148,7 +149,7 @@ export function buildCampfireBaseProp() {
   finial.position.set(-0.34, 0.77, -0.22);
   const flag = new THREE.Mesh(
     new THREE.PlaneGeometry(0.3, 0.16),
-    new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.65, side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.foliage), roughness: 0.9, side: THREE.DoubleSide })
   );
   flag.position.set(-0.19, 0.65, -0.22);
   g.add(poleBase, pole, finial, flag);
@@ -184,18 +185,18 @@ function createScoutWaypointTotem(zoneId) {
   const stoneMaps = getStoneMasonryMaps();
   const woodMaps = getWoodPlankMaps();
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    roughness: 0.85,
+    color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
+    roughness: 0.9,
     bumpMap: stoneMaps?.bumpMap || null,
     bumpScale: 0.01,
   });
   const woodMat = new THREE.MeshStandardMaterial({
-    color: 0x7c4a26,
-    roughness: 0.84,
+    color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
+    roughness: 0.9,
     bumpMap: woodMaps?.bumpMap || null,
     bumpScale: 0.01,
   });
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.55 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete), roughness: 0.5, metalness: 0.55 });
 
   // Stone base plinth + carved post + lantern cage
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.045, 6), stoneMat);
@@ -281,18 +282,18 @@ export function createZoneMarkers({
     propGroup.position.set(walkablePos.x + 0.16, walkablePos.y, walkablePos.z - 0.14);
     const staff = new THREE.Mesh(
       new THREE.CylinderGeometry(0.012, 0.015, 0.42, 6),
-      new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.85, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.008 })
+      new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.9, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.008 })
     );
     staff.position.y = 0.21;
     staff.castShadow = true;
-    const flagCol = zone.id === "fogon" ? 0xf97316 : 0x22c55e;
+    const flagCol = zone.id === "fogon" ? WORLD_PALETTE.camp.fire : WORLD_PALETTE.camp.scarf;
     const pennant = new THREE.Mesh(
       new THREE.ConeGeometry(0.11, 0.26, 4),
       new THREE.MeshStandardMaterial({
-        color: flagCol,
-        emissive: zone.id === "fogon" ? 0xea580c : 0x15803d,
+        color: clampAlbedoHex(flagCol),
+        emissive: zone.id === "fogon" ? WORLD_PALETTE.camp.fire : WORLD_PALETTE.nature.foliage,
         emissiveIntensity: 0.55,
-        roughness: 0.45,
+        roughness: 0.88,
       })
     );
     pennant.position.set(0.06, 0.34, 0);
@@ -339,7 +340,7 @@ function createAFrameTent(canvasHex, trimHex, woodMaps) {
   // Ground moisture tarp
   const tarp = new THREE.Mesh(
     new THREE.BoxGeometry(0.32, 0.01, 0.36),
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete), roughness: 0.92 })
   );
   tarp.position.y = 0.005;
   tarp.receiveShadow = true;
@@ -359,7 +360,7 @@ function createAFrameTent(canvasHex, trimHex, woodMaps) {
   tentGeo.translate(0, 0.008, -0.16);
   const tentMesh = new THREE.Mesh(
     tentGeo,
-    new THREE.MeshStandardMaterial({ color: canvasHex, roughness: 0.85 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(canvasHex), roughness: 0.92 })
   );
   tentMesh.castShadow = true;
   tentMesh.receiveShadow = true;
@@ -374,14 +375,14 @@ function createAFrameTent(canvasHex, trimHex, woodMaps) {
   const doorGeo = new THREE.ShapeGeometry(doorShape);
   const door = new THREE.Mesh(
     doorGeo,
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95, side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.plinths.shadowSkirt), roughness: 0.94, side: THREE.DoubleSide })
   );
   door.position.set(0, 0.008, 0.162);
   tent.add(door);
 
   // Rolled-back front canopy flaps in trim color
   const flapGeo = new THREE.BoxGeometry(0.025, 0.17, 0.02);
-  const flapMat = new THREE.MeshStandardMaterial({ color: trimHex, roughness: 0.82 });
+  const flapMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(trimHex), roughness: 0.9 });
   const flapL = new THREE.Mesh(flapGeo, flapMat);
   flapL.position.set(-0.056, 0.095, 0.165);
   flapL.rotation.z = -0.34;
@@ -392,8 +393,8 @@ function createAFrameTent(canvasHex, trimHex, woodMaps) {
 
   // Wooden ridge pole + front/rear upright poles
   const poleMat = new THREE.MeshStandardMaterial({
-    color: 0x7c4a26,
-    roughness: 0.85,
+    color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
+    roughness: 0.9,
     bumpMap: woodMaps?.bumpMap || null,
     bumpScale: 0.008,
   });
@@ -449,15 +450,15 @@ export function createCampUpgrades({
   addContactShadow(gateGroup, 0.38, 0.18, 0.36);
 
   const logMat = new THREE.MeshStandardMaterial({
-    color: 0x7c4a26,
-    roughness: 0.88,
+    color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
+    roughness: 0.9,
     bumpMap: woodMaps?.bumpMap || null,
     bumpScale: 0.012,
   });
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xd6b888, roughness: 0.92 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.rope), roughness: 0.94 });
   const stonePadMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    roughness: 0.88,
+    color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
+    roughness: 0.9,
     bumpMap: stoneMaps?.bumpMap || null,
     bumpScale: 0.01,
   });
@@ -495,13 +496,13 @@ export function createCampUpgrades({
   crossBeam.rotation.z = Math.PI / 2;
   crossBeam.position.set(0, 0.41, 0);
   crossBeam.castShadow = true;
-  const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.028, 0.075), new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.72 }));
+  const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.028, 0.075), new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.foliage), roughness: 0.9 }));
   ridgeCap.position.set(0, 0.445, 0);
   ridgeCap.castShadow = true;
 
   const banner = new THREE.Mesh(
     new THREE.BoxGeometry(0.38, 0.105, 0.018),
-    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.scarf), roughness: 0.9 })
   );
   banner.position.set(0, 0.325, 0.018);
   banner.castShadow = true;
@@ -514,10 +515,10 @@ export function createCampUpgrades({
   const tentPos = findNearestWalkable(bx - 0.65, bz + 0.35, 2.0);
   const tentsGroup = new THREE.Group();
   tentsGroup.position.copy(tentPos);
-  const tent1 = createAFrameTent(0x16a34a, 0xfacc15, woodMaps);
+  const tent1 = createAFrameTent(WORLD_PALETTE.camp.canvas, WORLD_PALETTE.camp.scarf, woodMaps);
   tent1.position.set(-0.2, 0, 0.05);
   tent1.rotation.y = 0.35;
-  const tent2 = createAFrameTent(0xd97706, 0x1e40af, woodMaps);
+  const tent2 = createAFrameTent(WORLD_PALETTE.camp.rope, WORLD_PALETTE.nature.grassDark, woodMaps);
   tent2.position.set(0.21, 0, -0.09);
   tent2.rotation.y = -0.28;
   tentsGroup.add(tent1, tent2);
@@ -548,7 +549,7 @@ export function createCampUpgrades({
   });
   const shelterRoof = new THREE.Mesh(
     new THREE.BoxGeometry(0.44, 0.02, 0.21),
-    new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.01 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.9, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.01 })
   );
   shelterRoof.position.set(0, 0.245, -0.005);
   shelterRoof.rotation.x = 0.16;

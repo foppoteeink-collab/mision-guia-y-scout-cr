@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
 import { createSeededRng } from "./geometry.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
+import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 // =========================================================================
 // HORIZONTE DEL VALLE CENTRAL + COLCHÓN DE NUBES 3D + FRONTERA DE PATRULLA
@@ -387,22 +388,22 @@ export function createValleCentralHorizon({
   const colors = new Float32Array(vertCount * 3);
   const indices = [];
 
-  // Match El Bosque outer lawn green (0x3a6d37) seamlessly at the rim
-  const cElBosqueMatch = new THREE.Color(0x3a6d37);
-  const cParkLush = new THREE.Color(0x2f6e33);
-  const cCanyonDeep = new THREE.Color(0x164220);
-  const cRiverBank = new THREE.Color(0x245628);
+  // Match El Bosque outer lawn green seamlessly at the rim
+  const cElBosqueMatch = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassLight));
+  const cParkLush = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.foliage));
+  const cCanyonDeep = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark));
+  const cRiverBank = new THREE.Color(clampAlbedoHex(0x245628));
 
-  // Cardinal Costa Rican verdant palettes (zero rock, always lush green)
-  const cBarvaCloudForest = new THREE.Color(0x174b25);
-  const cBarvaCanopy = new THREE.Color(0x215c2d);
-  const cCartagoPasture = new THREE.Color(0x478f38);
-  const cCartagoCrop = new THREE.Color(0x317230);
-  const cEscazuGreen = new THREE.Color(0x28672b);
-  const cEscazuOlive = new THREE.Color(0x4c8536);
-  const cSouthMeadow = new THREE.Color(0x3c7f38);
-  const cSummitHaze = new THREE.Color(0x2f6b4b);
-  const cFarGreenHorizon = new THREE.Color(0x4a7d66);
+  // Cardinal Costa Rican verdant palettes (desaturated & clamped)
+  const cBarvaCloudForest = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark));
+  const cBarvaCanopy = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.foliage));
+  const cCartagoPasture = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassLight));
+  const cCartagoCrop = new THREE.Color(clampAlbedoHex(0x317230));
+  const cEscazuGreen = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.foliage));
+  const cEscazuOlive = new THREE.Color(clampAlbedoHex(0x4c8536));
+  const cSouthMeadow = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassLight));
+  const cSummitHaze = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.slate));
+  const cFarGreenHorizon = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.slate));
   const tmpCol = new THREE.Color();
   const cardCol = new THREE.Color();
 
@@ -506,7 +507,7 @@ export function createValleCentralHorizon({
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.93,
+    roughness: 0.94,
     metalness: 0.02,
     envMapIntensity: 0.14,
   });
@@ -563,7 +564,7 @@ export function createValleCentralHorizon({
   cruzGroup.position.set(cruzX, cruzY, cruzZ);
   cruzGroup.rotation.y = Math.atan2(cx - cruzX, cz - cruzZ);
 
-  const cruzBaseMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88 });
+  const cruzBaseMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.roofs.graphite), roughness: 0.92 });
   const cruzBase = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.85, 1.45), cruzBaseMat);
   cruzBase.position.y = 0.35;
   cruzGroup.add(cruzBase);
@@ -657,12 +658,12 @@ export function createValleCentralHorizon({
   let distantWindowMesh = null;
   if (distantHouses.length > 0) {
     const wallGeo = new THREE.BoxGeometry(1, 1, 1);
-    const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02, envMapIntensity: 0.14 });
+    const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02, envMapIntensity: 0.14 });
     const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, distantHouses.length);
 
     const roofGeo = new THREE.ConeGeometry(0.76, 0.44, 4);
     roofGeo.rotateY(Math.PI * 0.25);
-    const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04, envMapIntensity: 0.14 });
+    const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02, envMapIntensity: 0.14 });
     const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, distantHouses.length);
 
     const winGeo = new THREE.BoxGeometry(0.76, 0.28, 1.04);
@@ -676,8 +677,22 @@ export function createValleCentralHorizon({
     winMesh.visible = false;
     distantWindowMesh = winMesh;
 
-    const wallPalette = [0xd6cfc4, 0xcbd5db, 0xd9cbb8, 0xcad5c5, 0xd8d3ca, 0xdccfc6];
-    const roofPalette = [0x9c3f28, 0x2b5c43, 0x52616e, 0x863a28, 0x385e49, 0x6b4a38];
+    const wallPalette = [
+      WORLD_PALETTE.walls.cream,
+      WORLD_PALETTE.walls.slate,
+      WORLD_PALETTE.walls.sand,
+      WORLD_PALETTE.walls.mint,
+      WORLD_PALETTE.walls.stone,
+      WORLD_PALETTE.walls.peach,
+    ].map(clampAlbedoHex);
+    const roofPalette = [
+      WORLD_PALETTE.roofs.terracotta,
+      WORLD_PALETTE.roofs.olive,
+      WORLD_PALETTE.roofs.graphite,
+      WORLD_PALETTE.roofs.brick,
+      WORLD_PALETTE.roofs.zinc,
+      WORLD_PALETTE.roofs.brown,
+    ].map(clampAlbedoHex);
 
     const dummy = new THREE.Object3D();
     const cTmp = new THREE.Color();
@@ -812,11 +827,15 @@ export function createValleCentralHorizon({
 
   if (rimShrubs.length > 0) {
     const shrubGeo = new THREE.DodecahedronGeometry(0.42, 0);
-    const shrubMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
+    const shrubMat = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0.02 });
     const shrubMesh = new THREE.InstancedMesh(shrubGeo, shrubMat, rimShrubs.length);
     const sDummy = new THREE.Object3D();
     const sCol = new THREE.Color();
-    const shrubPalette = [0x2a6933, 0x357a3c, 0x245c2c, 0x3f8443];
+    const shrubPalette = [
+      WORLD_PALETTE.nature.grassDark,
+      WORLD_PALETTE.nature.foliage,
+      WORLD_PALETTE.nature.grassLight,
+    ].map(clampAlbedoHex);
     rimShrubs.forEach((sh, i) => {
       sDummy.position.set(sh.x, sh.y, sh.z);
       sDummy.rotation.set(0, sh.rotY, 0);
@@ -833,7 +852,7 @@ export function createValleCentralHorizon({
 
   if (perimeterTrees.length > 0) {
     const trunkGeo = new THREE.CylinderGeometry(0.025, 0.044, 0.36, 6);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x624632, roughness: 0.94 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.bark), roughness: 0.94 });
     const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, perimeterTrees.length);
 
     const broadTrees = perimeterTrees.filter((t) => t.species !== "cipres");
@@ -843,21 +862,21 @@ export function createValleCentralHorizon({
     );
 
     const canopyGeo = new THREE.DodecahedronGeometry(0.22, 0);
-    const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02 });
+    const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
     const canopyMesh =
       broadTrees.length > 0
         ? new THREE.InstancedMesh(canopyGeo, canopyMat, broadTrees.length)
         : null;
 
     const cipresGeo = new THREE.ConeGeometry(0.14, 0.48, 7);
-    const cipresMat = new THREE.MeshStandardMaterial({ color: 0x1a4f2b, roughness: 0.9 });
+    const cipresMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.grassDark), roughness: 0.93 });
     const cipresMesh =
       cipresTrees.length > 0
         ? new THREE.InstancedMesh(cipresGeo, cipresMat, cipresTrees.length)
         : null;
 
     const blossomGeo = new THREE.DodecahedronGeometry(0.14, 0);
-    const blossomMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
+    const blossomMat = new THREE.MeshStandardMaterial({ roughness: 0.92 });
     const blossomMesh =
       flowerTrees.length > 0
         ? new THREE.InstancedMesh(blossomGeo, blossomMat, flowerTrees.length)
@@ -890,9 +909,9 @@ export function createValleCentralHorizon({
         dummy.updateMatrix();
         canopyMesh.setMatrixAt(bIdx, dummy.matrix);
 
-        if (t.species === "ficus") cTmp.setHex(rng() > 0.4 ? 0x1e5929 : 0x2a6d34);
-        else if (t.species === "roble_sabana") cTmp.setHex(0x3a8343);
-        else cTmp.setHex(0x307237);
+        if (t.species === "ficus") cTmp.setHex(clampAlbedoHex(rng() > 0.4 ? WORLD_PALETTE.nature.grassDark : WORLD_PALETTE.nature.foliage));
+        else if (t.species === "roble_sabana") cTmp.setHex(clampAlbedoHex(WORLD_PALETTE.nature.grassLight));
+        else cTmp.setHex(clampAlbedoHex(WORLD_PALETTE.nature.foliage));
         canopyMesh.setColorAt(bIdx, cTmp);
         bIdx++;
 
@@ -902,7 +921,7 @@ export function createValleCentralHorizon({
           dummy.updateMatrix();
           blossomMesh.setMatrixAt(fIdx, dummy.matrix);
           cTmp.setHex(
-            t.species === "roble_sabana" ? (rng() > 0.28 ? 0xf472b6 : 0xfce7f3) : 0xf97316
+            clampAlbedoHex(t.species === "roble_sabana" ? (rng() > 0.28 ? 0xf472b6 : 0xfce7f3) : 0xf97316)
           );
           blossomMesh.setColorAt(fIdx, cTmp);
           fIdx++;
@@ -1207,13 +1226,13 @@ export function createValleCentralHorizon({
 
     if (exitSpots.length > 0) {
       const count = exitSpots.length;
-      const branchPennantColors = [0xfacc15, 0x22c55e, 0x3b82f6, 0xef4444];
-      const woodMat = new THREE.MeshStandardMaterial({ color: 0x6f4726, roughness: 0.92 });
-      const lashingMat = new THREE.MeshStandardMaterial({ color: 0xd6c39c, roughness: 0.95 });
-      const plaqueMat = new THREE.MeshStandardMaterial({ color: 0xdeb887, roughness: 0.88 });
+      const branchPennantColors = [0xfacc15, 0x22c55e, 0x3b82f6, 0xef4444].map(clampAlbedoHex);
+      const woodMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.92 });
+      const lashingMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.rope), roughness: 0.94 });
+      const plaqueMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.canvas), roughness: 0.92 });
       const flagMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.72,
+        roughness: 0.92,
         side: THREE.DoubleSide,
       });
       frontierLanternMat = new THREE.MeshStandardMaterial({

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { WORLD_PALETTE, clampAlbedoHex } from "../../world/artDirection.js";
 
 export const ARGOLLA_COURT = {
   width: 14,
@@ -185,7 +186,7 @@ export function buildArgollaInstancedArena() {
   // 1) Broad Parque El Bosque green lawn (~52×52 active park + 120×120 outer meadow so zero black void exists)
   const outerMeadow = new THREE.Mesh(
     new THREE.PlaneGeometry(120, 120),
-    new THREE.MeshStandardMaterial({ color: 0x3f7b3a, roughness: 0.96, metalness: 0.0 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.grassDark), roughness: 0.94, metalness: 0.0 })
   );
   outerMeadow.rotation.x = -Math.PI / 2;
   outerMeadow.position.y = -0.065;
@@ -195,7 +196,7 @@ export function buildArgollaInstancedArena() {
     new THREE.PlaneGeometry(52, 52),
     new THREE.MeshStandardMaterial({
       map: getParkLawnTexture(),
-      roughness: 0.94,
+      roughness: 0.92,
       metalness: 0.0,
     })
   );
@@ -205,7 +206,7 @@ export function buildArgollaInstancedArena() {
 
   // Soft green Parque El Bosque rolling hills ring on the distant perimeter
   const hillGeo = new THREE.SphereGeometry(7.5, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x3a7338, roughness: 0.95 });
+  const hillMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x3a7338), roughness: 0.94 });
   const hillCount = 14;
   const instancedHills = new THREE.InstancedMesh(hillGeo, hillMat, hillCount);
   for (let i = 0; i < hillCount; i++) {
@@ -229,7 +230,7 @@ export function buildArgollaInstancedArena() {
   ];
   const pathUnitGeo = new THREE.PlaneGeometry(1, 1);
   pathUnitGeo.rotateX(-Math.PI / 2);
-  const pathMat = new THREE.MeshStandardMaterial({ color: 0xc5beb0, roughness: 0.9 });
+  const pathMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xc5beb0), roughness: 0.92 });
   const instancedPaths = new THREE.InstancedMesh(pathUnitGeo, pathMat, pathDefs.length);
   pathDefs.forEach((pd, i) => {
     dummy.position.set(pd.x, -0.032, pd.z);
@@ -244,17 +245,17 @@ export function buildArgollaInstancedArena() {
   // 3) Concrete planché surround apron (also acts as raycast floor target)
   const apronMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(W + 3.4, D + 3.2),
-    new THREE.MeshStandardMaterial({ color: 0x9aa29f, roughness: 0.88, metalness: 0.02 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x9aa29f), roughness: 0.92, metalness: 0.02 })
   );
   apronMesh.rotation.x = -Math.PI / 2;
   apronMesh.position.y = -0.02;
   arenaGroup.add(apronMesh);
 
   // 4) Main 14×8 Planché de El Bosque weathered concrete court slab (top surface at y = 0)
-  const courtSideMat = new THREE.MeshStandardMaterial({ color: 0x7c8683, roughness: 0.88 });
+  const courtSideMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x7c8683), roughness: 0.92 });
   const courtTopMat = new THREE.MeshStandardMaterial({
     map: getWeatheredPlancheTexture(),
-    roughness: 0.84,
+    roughness: 0.88,
     metalness: 0.02,
   });
   const courtSlab = new THREE.Mesh(
@@ -326,7 +327,7 @@ export function buildArgollaInstancedArena() {
   arenaGroup.add(instancedRails);
 
   // Low concrete park curb along entire court apron edge
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0xb4bcb8, roughness: 0.85 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.roads.curb), roughness: 0.92 });
   const curbDefs = [
     { x: 0, z: -(HD + 0.14), sx: W + 0.36, sy: 0.1, sz: 0.12 },
     { x: 0, z: HD + 0.14, sx: W + 0.36, sy: 0.1, sz: 0.12 },
@@ -351,8 +352,8 @@ export function buildArgollaInstancedArena() {
     { x: -2.4, z: HD + 0.95 },
     { x: 2.4, z: HD + 0.95 },
   ];
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x8d5524, roughness: 0.78 });
-  const concreteBenchMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.90 });
+  const concreteBenchMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x9ca3af), roughness: 0.92 });
   const instancedSeats = new THREE.InstancedMesh(new THREE.BoxGeometry(2.5, 0.08, 0.48), woodMat, benchSpecs.length);
   const instancedBacks = new THREE.InstancedMesh(new THREE.BoxGeometry(2.5, 0.26, 0.07), woodMat, benchSpecs.length);
   const instancedLegs = new THREE.InstancedMesh(
@@ -414,11 +415,11 @@ export function buildArgollaInstancedArena() {
   ];
 
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 1.55, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.bark), roughness: 0.92 });
   const crownLowerGeo = new THREE.IcosahedronGeometry(1.18, 1);
-  const crownLowerMat = new THREE.MeshStandardMaterial({ color: 0x2f7032, roughness: 0.86 });
+  const crownLowerMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x2f7032), roughness: 0.90 });
   const crownTopGeo = new THREE.IcosahedronGeometry(0.88, 1);
-  const crownTopMat = new THREE.MeshStandardMaterial({ color: 0x458b3d, roughness: 0.84 });
+  const crownTopMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.foliage), roughness: 0.88 });
 
   const trunksMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpots.length);
   const crownsLowerMesh = new THREE.InstancedMesh(crownLowerGeo, crownLowerMat, treeSpots.length);
@@ -459,7 +460,7 @@ export function buildArgollaInstancedArena() {
     { x: 10.6, z: 5.4, s: 0.9 },
   ];
   const bushGeo = new THREE.IcosahedronGeometry(0.55, 1);
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0x3b7d36, roughness: 0.88 });
+  const bushMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x3b7d36), roughness: 0.90 });
   const instancedBushes = new THREE.InstancedMesh(bushGeo, bushMat, bushSpots.length);
   bushSpots.forEach((bs, i) => {
     dummy.position.set(bs.x, 0.28 * bs.s, bs.z);

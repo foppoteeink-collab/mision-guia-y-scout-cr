@@ -17,6 +17,7 @@ import {
   isOnBoulevard,
 } from "./geometry.js";
 import { UNIFORM_SIDEWALK_WIDTH } from "./vectorSidewalks.js";
+import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 export function createWallPlasterTexture() {
   const canvas = document.createElement("canvas");
@@ -934,32 +935,94 @@ export function populateNeighborhoodBuildings({
     };
   }
 
-  // Authentic vibrant Costa Rican neighborhood facade & roofscape palettes (crisp whites, coastal blues, colonial mints, ochres, terracotta blush — breaking monochrome beige)
+  // Authentic vibrant Costa Rican neighborhood facade & roofscape palettes sourced from WORLD_PALETTE
   const houseWalls = [
-    0xf2f0eb, // crisp lime white
-    0xb7d4e8, // coastal sky blue
-    0xb8dac6, // colonial mint
-    0xead18a, // sunlit Costa Rican ochre
-    0xe7b9a0, // warm apricot terracotta
-    0xcac4e0, // soft lavender mist
-    0xe8bfb6, // coral cream
-    0xc3d6bd, // tropical sage
-    0xebe4d6, // warm colonial ivory
-    0xc4dce0, // seafoam aqua
+    WORLD_PALETTE.walls.cream,
+    WORLD_PALETTE.walls.sky,
+    WORLD_PALETTE.walls.mint,
+    WORLD_PALETTE.walls.ochre,
+    WORLD_PALETTE.walls.peach,
+    WORLD_PALETTE.walls.stone,
+    WORLD_PALETTE.walls.sand,
+    WORLD_PALETTE.walls.slate,
   ];
-  const twoStoryWalls = [0xf0eee8, 0xbcd4e4, 0xbed9c8, 0xe8cc90, 0xe4beb0, 0xcdc8df];
-  const twoStoryUpperWalls = [0xf4f2ed, 0xd1e2ee, 0xd0e3d6, 0xf0deb2, 0xeed4c8];
-  const aptWalls = [0xebe9e4, 0xc8d7e4, 0xc9dcd3, 0xe7d3be];
-  // Authentic warm Costa Rican roofs: terracotta clay, brick red, colonial ochre, forest green & cacao brown (zero cold gray!)
-  const roofPalette = [0xa84129, 0x913521, 0xb84e30, 0x7c2920, 0x9e632f, 0x875229, 0x6b432b, 0x255c41, 0x94592c];
-  const flatRoofColors = [0xa45b3e, 0x946a4d, 0x844e37];
-  const tapiaColors = [0xe8e5df, 0xd8d5ce, 0xedeae3];
-  const shrubColors = [0x266b2a, 0x317a37, 0x38853c, 0x225e33];
-  const flowerColors = [0xd41c44, 0xd98a09, 0xd9418a, 0xe06714, 0x9448db];
-  const doorColors = [0x6b3e26, 0x5c3317, 0x2b4c6f, 0x7c2d12, 0x2f5a44, 0x475569, 0x8a4b2a];
-  const windowGlassColors = [0x1c3557, 0x203f61, 0x244669, 0x18304d];
-  const windowFrameColors = [0xe8edf2, 0xdde3ea, 0x334155, 0x57534e, 0x78350f];
-  const garageColors = [0xcfd7e0, 0xb9c4cf, 0xc7c0b3, 0x8894a1, 0x5e6b78];
+  const twoStoryWalls = [
+    WORLD_PALETTE.walls.cream,
+    WORLD_PALETTE.walls.sky,
+    WORLD_PALETTE.walls.mint,
+    WORLD_PALETTE.walls.ochre,
+    WORLD_PALETTE.walls.peach,
+    WORLD_PALETTE.walls.sand,
+  ];
+  const twoStoryUpperWalls = [
+    WORLD_PALETTE.walls.cream,
+    WORLD_PALETTE.walls.sky,
+    WORLD_PALETTE.walls.mint,
+    WORLD_PALETTE.walls.sand,
+    WORLD_PALETTE.walls.peach,
+  ];
+  const aptWalls = [
+    WORLD_PALETTE.walls.stone,
+    WORLD_PALETTE.walls.sky,
+    WORLD_PALETTE.walls.mint,
+    WORLD_PALETTE.walls.sand,
+  ];
+  // Authentic warm Costa Rican roofs sourced from WORLD_PALETTE
+  const roofPalette = [
+    WORLD_PALETTE.roofs.terracotta,
+    WORLD_PALETTE.roofs.brick,
+    WORLD_PALETTE.roofs.brown,
+    WORLD_PALETTE.roofs.olive,
+    WORLD_PALETTE.roofs.zinc,
+    WORLD_PALETTE.roofs.graphite,
+  ];
+  const flatRoofColors = [
+    WORLD_PALETTE.roofs.terracotta,
+    WORLD_PALETTE.roofs.brown,
+    WORLD_PALETTE.roofs.graphite,
+  ];
+  const tapiaColors = [
+    WORLD_PALETTE.plinths.concrete,
+    WORLD_PALETTE.walls.stone,
+    WORLD_PALETTE.walls.cream,
+  ];
+  const shrubColors = [
+    WORLD_PALETTE.nature.grassDark,
+    WORLD_PALETTE.nature.foliage,
+    WORLD_PALETTE.nature.grassLight,
+  ];
+  const flowerColors = [
+    WORLD_PALETTE.commercialAccents.periRed,
+    WORLD_PALETTE.commercialAccents.sodaYellow,
+    WORLD_PALETTE.commercialAccents.popsPink,
+    WORLD_PALETTE.commercialAccents.awningOrange,
+  ];
+  const doorColors = [
+    WORLD_PALETTE.camp.wood,
+    WORLD_PALETTE.roofs.brown,
+    WORLD_PALETTE.commercialAccents.impactNavy,
+    WORLD_PALETTE.roofs.brick,
+    WORLD_PALETTE.nature.grassDark,
+    WORLD_PALETTE.roofs.graphite,
+  ];
+  const windowGlassColors = [
+    WORLD_PALETTE.glass.day,
+    WORLD_PALETTE.glass.night,
+  ];
+  const windowFrameColors = [
+    WORLD_PALETTE.walls.cream,
+    WORLD_PALETTE.walls.stone,
+    WORLD_PALETTE.roofs.graphite,
+    WORLD_PALETTE.plinths.darkConcrete,
+    WORLD_PALETTE.camp.wood,
+  ];
+  const garageColors = [
+    WORLD_PALETTE.roads.sidewalk,
+    WORLD_PALETTE.plinths.concrete,
+    WORLD_PALETTE.roofs.zinc,
+    WORLD_PALETTE.roads.curb,
+    WORLD_PALETTE.roofs.graphite,
+  ];
 
   // Collect instanced element descriptors so every archetype renders in minimal draw calls
   const wallBoxes = [];       // { x, y, z, sx, sy, sz, rotY, color }
@@ -1453,7 +1516,7 @@ export function populateNeighborhoodBuildings({
       mDummy.scale.set(it.sx, it.sy, it.sz);
       mDummy.updateMatrix();
       mesh.setMatrixAt(i, mDummy.matrix);
-      cTmp.setHex(it.color);
+      cTmp.setHex(clampAlbedoHex(it.color));
       mesh.setColorAt(i, cTmp);
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -1474,23 +1537,23 @@ export function populateNeighborhoodBuildings({
   const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
   const shadowPlaneGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI * 0.5);
 
-  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.15 });
-  const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.80, metalness: 0.05, envMapIntensity: 0.15 });
-  const flatRoofMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.03, envMapIntensity: 0.14 });
-  const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05, envMapIntensity: 0.15 });
-  const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.04, envMapIntensity: 0.18 });
-  const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0.02, envMapIntensity: 0.12 });
-  const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02, envMapIntensity: 0.15 });
-  const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.06, envMapIntensity: 0.22 });
+  const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
+  const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.88, metalness: 0.04, envMapIntensity: 0.15 });
+  const flatRoofMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02, envMapIntensity: 0.14 });
+  const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.03, envMapIntensity: 0.15 });
+  const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02, envMapIntensity: 0.16 });
+  const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02, envMapIntensity: 0.12 });
+  const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
+  const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04, envMapIntensity: 0.18 });
   const windowGlassMat = new THREE.MeshStandardMaterial({
-    roughness: 0.16,
-    metalness: 0.55,
-    envMapIntensity: 1.15,
+    roughness: 0.20,
+    metalness: 0.50,
+    envMapIntensity: 1.0,
     emissive: new THREE.Color(0x000000),
     emissiveIntensity: 0,
   });
-  const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.05, envMapIntensity: 0.18 });
-  const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.62, metalness: 0.18, envMapIntensity: 0.22 });
+  const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04, envMapIntensity: 0.16 });
+  const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.88, metalness: 0.10, envMapIntensity: 0.18 });
   const contactShadowMat = new THREE.MeshBasicMaterial({
     map: contactShadowTex,
     transparent: true,
