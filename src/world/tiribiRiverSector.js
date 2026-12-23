@@ -31,6 +31,8 @@ import {
   getRuta207SectorCenterX,
   isInTiribiTributaryWater,
   isOnDiag66Bridge,
+  isOnAv11TributaryBridge,
+  AV11_TRIBUTARY_BRIDGE,
   isOnRuta207Bridge,
 } from "./geometry.js";
 
@@ -1832,6 +1834,9 @@ export function createTiribiRiverSector({
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
     const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u);
 
+    // Keep the Av. 11 bridge deck, sidewalks and approaches clear of zacate/bamboo/shrubs
+    if (isOnAv11TributaryBridge(p.x, p.z, 0.62)) continue;
+
     // Dense giant grass wall on BOTH west and east tributary taludes
     const wGrassOff = centerShift - (0.32 + rng() * 0.08) * leftFactor;
     queueGiantGrassCluster(p.x + normal.x * wGrassOff, waterY + 0.18, p.z + normal.z * wGrassOff, 1.15 + rng() * 0.30, 5);
@@ -2144,6 +2149,66 @@ export function createTiribiRiverSector({
     diagBridgeGroup.add(parapet);
   }
   root.add(diagBridgeGroup);
+
+  // ------------------------------------------------------------------
+  // 3b-2) AV. 11 SOUTH BRIDGE OVER THE TRIBUTARY CREEK (asphalt deck + raised sidewalks + solid parapets)
+  // ------------------------------------------------------------------
+  const av11B = AV11_TRIBUTARY_BRIDGE;
+  const av11BridgeGroup = new THREE.Group();
+  av11BridgeGroup.name = "av11TributaryBridge";
+  av11BridgeGroup.position.set(av11B.x, avgRoadY, av11B.z);
+  av11BridgeGroup.rotation.y = av11B.rotY;
+  const av11Len = av11B.length;
+  const av11RoadHW = av11B.roadHalfWidth;
+  const av11SwW = av11B.sidewalkWidth;
+  const av11SwH = sidewalkY - avgRoadY;
+  const av11Deck = new THREE.Mesh(new THREE.BoxGeometry(av11RoadHW * 2, 0.082, av11Len), asphaltMat);
+  av11Deck.name = "av11BridgeAsphaltDeck";
+  av11Deck.position.y = -0.041;
+  av11Deck.castShadow = true;
+  av11Deck.receiveShadow = true;
+  av11BridgeGroup.add(av11Deck);
+  const av11SwMat = getUnifiedRoadMat("sidewalk");
+  const av11Parapet = bridgeRailBeamMat;
+  for (const pz of [-av11Len * 0.30, av11Len * 0.30]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(av11B.deckHalfWidth * 1.8, pierH, 0.18), darkConcreteMat);
+    pier.position.set(0, -pierH * 0.5 - 0.04, pz);
+    pier.castShadow = true;
+    av11BridgeGroup.add(pier);
+  }
+  for (const side of [-1, 1]) {
+    // Elevated pedestrian sidewalk slab flush with sidewalkY
+    const sw = new THREE.Mesh(new THREE.BoxGeometry(av11SwW, av11SwH + 0.082, av11Len), av11SwMat);
+    sw.name = side < 0 ? "av11BridgeWestSidewalk" : "av11BridgeEastSidewalk";
+    sw.position.set(side * (av11RoadHW + av11SwW * 0.5), (av11SwH - 0.082) * 0.5, 0);
+    sw.castShadow = true;
+    sw.receiveShadow = true;
+    av11BridgeGroup.add(sw);
+    // Concrete curb between roadway and sidewalk
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.03, av11SwH + 0.004, av11Len), bridgeConcreteMat);
+    curb.position.set(side * (av11RoadHW + 0.015), (av11SwH + 0.004) * 0.5 - 0.002, 0);
+    curb.receiveShadow = true;
+    av11BridgeGroup.add(curb);
+    // Solid grey concrete parapet (pretil macizo) on the outer edge
+    const parX = av11RoadHW + av11SwW + 0.03;
+    const par = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.118, av11Len), av11Parapet);
+    par.name = side < 0 ? "av11BridgeWestParapet" : "av11BridgeEastParapet";
+    par.position.set(side * parX, av11SwH + 0.059, 0);
+    par.castShadow = true;
+    par.receiveShadow = true;
+    av11BridgeGroup.add(par);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.024, av11Len + 0.02), bridgeConcreteMat);
+    cap.position.set(side * parX, av11SwH + 0.13, 0);
+    cap.castShadow = true;
+    av11BridgeGroup.add(cap);
+    for (const pz of [-av11Len * 0.49, av11Len * 0.49]) {
+      const endBlock = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.16, 0.10), bridgeConcreteMat);
+      endBlock.position.set(side * parX, av11SwH + 0.08, pz);
+      endBlock.castShadow = true;
+      av11BridgeGroup.add(endBlock);
+    }
+  }
+  root.add(av11BridgeGroup);
 
   // ------------------------------------------------------------------
   // 3c) West Pedestrian Bridge, Scout Footbridge & SW Corredor Biológico
@@ -3744,21 +3809,8 @@ export function createTiribiRiverSector({
   const southFringeHouses = [];
   root.add(frontHousesGroup);
 
-  // Calle Damas pedestrian corridor separating Impact Global & Peri San Antonio (connects to Pasarela Scout)
-  const calleDamasGroup = new THREE.Group();
-  calleDamasGroup.name = "calleDamasWalkway";
-  const damasWalk = new THREE.Mesh(sharedUnitBox, periSidewalkMat);
-  damasWalk.scale.set(0.46, 0.016, 3.20);
-  damasWalk.position.set(-1.26, sidewalkY + 0.004, 15.95);
-  damasWalk.receiveShadow = true;
-  calleDamasGroup.add(damasWalk);
-  // North pedestrian connector from Calle Damas west along Impact Global's north edge to Pasarela Scout
-  const damasNorthLink = new THREE.Mesh(sharedUnitBox, periSidewalkMat);
-  damasNorthLink.scale.set(2.35, 0.016, 0.38);
-  damasNorthLink.position.set(-2.38, sidewalkY + 0.004, 14.12);
-  damasNorthLink.receiveShadow = true;
-  calleDamasGroup.add(damasNorthLink);
-  root.add(calleDamasGroup);
+  // Calle Damas: provisional pedestrian slab removed (South Phase 2) — roadNormalizer + vectorSidewalks
+  // now generate the asphalt roadway and native 3D sidewalks between Impact Global & Peri San Antonio.
 
   // 5f) Frente comercial este de Ruta 207 (cruzando el puente):
   //     - Restaurante Chino "El Mundo Feliz" (inmediatamente contiguo al cabezal sur del puente)

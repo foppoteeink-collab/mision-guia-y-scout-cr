@@ -37,7 +37,9 @@ import {
   isInTiribiTributaryWater,
   isInTiribiWaterwayBlocked,
   isOnDiag66Bridge,
-  isOnRuta207Bridge,
+  isOnAv11TributaryBridge,
+  AV11_TRIBUTARY_BRIDGE,
+  AV11_SOUTH_POLYLINE,  isOnRuta207Bridge,
   isOnScoutTributaryFootbridge,
   isOnWestPedestrianBridge,
   RIO_TIRIBI_HALF_WIDTH,
@@ -1161,6 +1163,7 @@ test("Río Tiribí and tributary creek have organic non-linear meanders while pr
     assert.equal(nav.isWalkable(wx, getRioTiribiCenterZ(wx)), false, `Curved Río Tiribí at x=${wx} must be blocked`);
   }
   for (const [tx, tz] of TIRIBI_TRIBUTARY_POLYLINE.slice(1, -1)) {
+    if (isOnAv11TributaryBridge(tx, tz)) continue; // Av. 11 bridge deck spans the creek here (South Phase 2)
     assert.equal(nav.isWalkable(tx, tz), false, `Curved tributary waypoint (${tx}, ${tz}) must be blocked`);
   }
   assert.equal(nav.isWalkable(RUTA_207_BRIDGE_CENTER_X, RUTA_207_BRIDGE_CENTER_Z), true, "Ruta 207 bridge must remain walkable");
@@ -1304,7 +1307,27 @@ test("South Phase 2: solid walls block movement, COMMERCIAL_DOOR_TRIGGERS & pede
   assert.equal(sector.group.getObjectByName("westPedestrianBridge"), undefined, "West pedestrian bridge must be removed");
   assert.equal(sector.group.getObjectByName("scoutTributaryFootbridge"), undefined, "Scout tributary footbridge must be removed");
   assert.equal(sector.group.getObjectByName("swBiologicalCorridor"), undefined, "SW biological corridor must be removed");
-  assert.ok(sector.group.getObjectByName("calleDamasWalkway"), "Calle Damas walkway must exist");
+  assert.equal(sector.group.getObjectByName("calleDamasWalkway"), undefined, "Provisional Calle Damas slab must be removed (native 3D sidewalks)");
+  assert.ok(sector.group.getObjectByName("av11TributaryBridge"), "Av. 11 tributary bridge must exist");
+
+  // South Phase 2: Av. 11 bridge deck, both elevated sidewalks walkable; adjacent creek water still blocked
+  {
+    const b = AV11_TRIBUTARY_BRIDGE;
+    const nx = -b.axisZ;
+    const nz = b.axisX;
+    for (const off of [0, 0.35, -0.35]) {
+      const px = b.x + nx * off;
+      const pz = b.z + nz * off;
+      assert.equal(isOnAv11TributaryBridge(px, pz), true, `Bridge point offset ${off} must be on deck`);
+      assert.equal(isInTiribiWaterwayBlocked(px, pz), false, `Bridge offset ${off} must not be blocked`);
+      assert.equal(nav.isWalkable(px, pz), true, `Bridge offset ${off} must be walkable`);
+    }
+    assert.equal(isInTiribiWaterwayBlocked(-4.78, 17.20), true, "Adjacent tributary water must stay blocked");
+    assert.equal(nav.isWalkable(-4.78, 17.20), false, "Adjacent tributary water must not be walkable");
+    for (const [x, z] of AV11_SOUTH_POLYLINE) {
+      assert.ok(Math.hypot(x, z) <= 19.25 + 1e-9, `Av. 11 vertex (${x}, ${z}) must stay within r <= 19.25`);
+    }
+  }
 
   // 1) Solid walls (Peri, L-wing, kiosk, totem, closed fence spans, Impact Global) -> isWalkable === false
   for (const box of SOUTH_COMMERCIAL_SOLID_COLLIDERS) {

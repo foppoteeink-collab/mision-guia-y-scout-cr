@@ -3,6 +3,9 @@ import {
   BOULEVARD_END_Z,
   RUTA_207_AV66_X,
   RUTA_207_HALF_WIDTH,
+  SOUTH_PHASE2_POLYLINES,
+  SOUTH_STREET_HALF_WIDTH,
+  getPolylineDistance,
   getAv62ACenterZ,
   getAv62CenterZ,
   getAv66AEastCenterZ,
@@ -1061,7 +1064,13 @@ export function buildVectorSidewalkGeometry(
     if (wx >= 8.6 && wx <= 16.6 && Math.abs(wz - getAv62ACenterZ(wx)) < 0.42) return true;
     if (wx >= -10.85 && wx <= 7.85 && Math.abs(wz - getAv68CenterZ(wx)) < 0.42) return true;
     if (wx >= -2.15 && wx <= 0.15 && wz >= 9.0 && wz <= 11.45 && Math.abs(getBulevarEndPlazaSignedDist(wx, wz)) < 0.35) return true;
-    if (wz >= -7.8 && wz <= 16.5 && Math.abs(wx - getRuta207SectorCenterX(wz)) < RUTA_207_HALF_WIDTH + 0.16) return true;
+    if (wz >= -7.8 && wz <= 20.5 && Math.abs(wx - getRuta207SectorCenterX(wz)) < RUTA_207_HALF_WIDTH + 0.16) return true;
+    // South Phase 2: Calle Damas, Av. 11 (Opción A), Los Dorados streets keep exact analytical curves
+    if (wx >= -11.9 && wx <= 1.3 && wz >= 13.3 && wz <= 19.7) {
+      for (const poly of SOUTH_PHASE2_POLYLINES) {
+        if (getPolylineDistance(wx, wz, poly) < SOUTH_STREET_HALF_WIDTH + 0.22 + 0.12) return true;
+      }
+    }
     return false;
   };
 

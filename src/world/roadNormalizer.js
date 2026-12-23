@@ -32,6 +32,13 @@ import {
   RUTA_207_AV66_Z,
   RUTA_207_HALF_WIDTH,
   RUTA_207_POLYLINE,
+  CALLE_DAMAS_POLYLINE,
+  AV11_SOUTH_POLYLINE,
+  LOS_DORADOS_NORTH_POLYLINE,
+  LOS_DORADOS_MID_POLYLINE,
+  LOS_DORADOS_MID_EAST_POLYLINE,
+  isOnAv11TributaryBridge,
+  isInTiribiTributaryWater,
   getAv60EastCenterZ,
   getAv62CenterZ,
   getAv62ACenterZ,
@@ -760,6 +767,14 @@ export function normalizeUrbanRoadNetwork(
 
   const r207PolySegs = buildPolySegs(RUTA_207_POLYLINE);
   const diag66PolySegs = buildPolySegs(DIAG_66_POLYLINE);
+  const southPhase2PolySegs = [
+    buildPolySegs(CALLE_DAMAS_POLYLINE),
+    buildPolySegs(AV11_SOUTH_POLYLINE),
+    buildPolySegs(LOS_DORADOS_NORTH_POLYLINE),
+    buildPolySegs(LOS_DORADOS_MID_POLYLINE),
+    buildPolySegs(LOS_DORADOS_MID_EAST_POLYLINE),
+  ];
+  const damasPolySegs = southPhase2PolySegs[0];
   const av56NePolySegs = buildPolySegs(AV56_NE_POLYLINE);
   const av58NePolySegs = buildPolySegs(AV58_NE_POLYLINE);
   const av58aNePolySegs = buildPolySegs(AV58A_NE_POLYLINE);
@@ -1323,6 +1338,21 @@ export function normalizeUrbanRoadNetwork(
         }
       }
 
+      // South Phase 2: Calle Damas, Avenida 11 (Opción A), Los Dorados North & Mid streets (uniform 0.49 width)
+      let onDamasCore = false;
+      if (wx >= -11.8 && wx <= 1.2 && wz >= 13.4 && wz <= 19.6) {
+        let southSdf = 1e9;
+        for (let sp = 0; sp < southPhase2PolySegs.length; sp++) {
+          const d = distToPolySegs(wx, wz, southPhase2PolySegs[sp]) - roadHalfWidth;
+          if (d < southSdf) southSdf = d;
+        }
+        if (southSdf < roadSdfWorld) {
+          roadSdfWorld = southSdf;
+        }
+        onDamasCore = distToPolySegs(wx, wz, damasPolySegs) <= roadHalfWidth + 0.02;
+      }
+      const onAv11Bridge = isOnAv11TributaryBridge(wx, wz, 0.0);
+
       // Strict analytical protection for Parque El Bosque
       const parkSigned = getCentralParkSignedDist(wx, wz);
       if (parkSigned > -0.02) {
@@ -1354,7 +1384,8 @@ export function normalizeUrbanRoadNetwork(
         isInAv66bPocketPark(wx, wz, 0.0) ||
         isInWestPocketParks(wx, wz, 0.0) ||
         isInBulevarEndLandmark(wx, wz, 0.0) ||
-        isInPeriSanAntonio(wx, wz, 0.0) ||
+        (!onDamasCore && isInPeriSanAntonio(wx, wz, 0.0)) ||
+        (!onAv11Bridge && isInTiribiTributaryWater(wx, wz, 0.0)) ||
         isInDiag66MedianIsland(wx, wz, 0.0) ||
         isInRuta207WestMaleza(wx, wz, 0.0) ||
         (!onRuta207Bridge && !onDiag66Bridge && (isInTiribiRiverCorridor(wx, wz, 0.0) || isInTiribiWater(wx, wz, 0.08)));

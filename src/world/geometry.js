@@ -718,6 +718,103 @@ export function isOnDiag66Bridge(wx, wz, pad = 0) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// South Phase 2: Calle Damas, Avenida 11 (Opción A, strictly inside r <= 19.25),
+// Los Dorados internal streets & the new Av. 11 bridge over the tributary creek
+// ---------------------------------------------------------------------------
+export const SOUTH_STREET_HALF_WIDTH = 0.245;
+export const SOUTH_STREET_SIDEWALK_WIDTH = 0.22;
+
+export const CALLE_DAMAS_POLYLINE = [
+  [-1.22, 14.10], // North end, just south of Río Tiribí bank (between Impact Global and Peri)
+  [-1.26, 16.40],
+  [-1.30, 18.70], // T-junction with Avenida 11
+];
+
+export const AV11_SOUTH_POLYLINE = [
+  [0.75, 18.40],
+  [-0.40, 18.68],
+  [-1.30, 18.75],
+  [-2.80, 18.88],
+  [-4.70, 18.45], // Bridge over the tributary creek
+  [-7.60, 17.50],
+  [-10.40, 15.85],
+];
+
+export const LOS_DORADOS_NORTH_POLYLINE = [
+  [-11.20, 13.85],
+  [-5.65, 14.95],
+  [-5.55, 18.15], // T-junction with Avenida 11
+];
+
+export const LOS_DORADOS_MID_POLYLINE = [
+  [-8.35, 14.55], // Branches off Los Dorados North
+  [-8.40, 15.85],
+  [-8.40, 17.03], // T-junction with Avenida 11
+];
+
+// East-west branch of the mid street splitting the inner blocks (joins the north street's southern leg)
+export const LOS_DORADOS_MID_EAST_POLYLINE = [
+  [-8.40, 15.85],
+  [-5.60, 16.30],
+];
+
+export const SOUTH_PHASE2_POLYLINES = Object.freeze([
+  CALLE_DAMAS_POLYLINE,
+  AV11_SOUTH_POLYLINE,
+  LOS_DORADOS_NORTH_POLYLINE,
+  LOS_DORADOS_MID_POLYLINE,
+  LOS_DORADOS_MID_EAST_POLYLINE,
+]);
+
+export function getPolylineDistance(wx, wz, pts) {
+  let minD = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const d = distToSegment2D(wx, wz, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+export function getAv11CenterZ(wx) {
+  const pts = AV11_SOUTH_POLYLINE;
+  if (wx >= pts[0][0]) return pts[0][1];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, z0] = pts[i];
+    const [x1, z1] = pts[i + 1];
+    if (wx >= x1) return z0 + ((z1 - z0) / (x1 - x0)) * (wx - x0);
+  }
+  return pts[pts.length - 1][1];
+}
+
+// Av. 11 bridge over the tributary creek: deck = asphalt (±0.245) + raised sidewalks (0.22) + parapets
+const AV11_BRIDGE_AXIS = (() => {
+  const dx = -7.60 - -2.80;
+  const dz = 17.50 - 18.88;
+  const len = Math.hypot(dx, dz);
+  return { ux: dx / len, uz: dz / len };
+})();
+export const AV11_TRIBUTARY_BRIDGE = Object.freeze({
+  x: -4.70,
+  z: 18.45,
+  length: 1.80,
+  roadHalfWidth: SOUTH_STREET_HALF_WIDTH,
+  sidewalkWidth: SOUTH_STREET_SIDEWALK_WIDTH,
+  deckHalfWidth: SOUTH_STREET_HALF_WIDTH + SOUTH_STREET_SIDEWALK_WIDTH + 0.06,
+  axisX: AV11_BRIDGE_AXIS.ux,
+  axisZ: AV11_BRIDGE_AXIS.uz,
+  rotY: Math.atan2(AV11_BRIDGE_AXIS.ux, AV11_BRIDGE_AXIS.uz),
+});
+
+export function isOnAv11TributaryBridge(wx, wz, pad = 0) {
+  const b = AV11_TRIBUTARY_BRIDGE;
+  const dx = wx - b.x;
+  const dz = wz - b.z;
+  const along = dx * b.axisX + dz * b.axisZ;
+  const lateral = -dx * b.axisZ + dz * b.axisX;
+  return Math.abs(along) <= b.length * 0.5 + pad && Math.abs(lateral) <= b.deckHalfWidth + pad;
+}
+
 // Removed in South Phase 1 (kept as disabled exports for import compatibility)
 export const WEST_PEDESTRIAN_BRIDGE = Object.freeze({
   x: -10.55,
@@ -767,6 +864,7 @@ export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
   if (
     isOnRuta207Bridge(wx, wz, 0.02) ||
     isOnDiag66Bridge(wx, wz, 0.02) ||
+    isOnAv11TributaryBridge(wx, wz, 0.02) ||
     isOnTiribiCorridorAccessPoint(wx, wz, 0)
   ) {
     return false;

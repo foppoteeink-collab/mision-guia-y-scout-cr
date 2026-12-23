@@ -18,6 +18,7 @@ import {
   isInTiribiWaterwayBlocked,
   isOnBoulevard,
   isOnDiag66Bridge,
+  isOnAv11TributaryBridge,
   isOnRuta207Bridge,
   isOnScoutTributaryFootbridge,
   isOnWestPedestrianBridge,
@@ -670,7 +671,7 @@ export function createNavigationSystem(options = {}) {
 
         // Strict waterway blocking: Río Tiribí + taludes + tributary creek + Y-confluence
         // while keeping Ruta 207 bridge, Diag. 66 concrete bridge, West Pedestrian Bridge & Scout Footbridge traversable
-        if (isOnRuta207Bridge(wx, wz, 0) || isOnDiag66Bridge(wx, wz, 0)) {
+        if (isOnRuta207Bridge(wx, wz, 0) || isOnDiag66Bridge(wx, wz, 0) || isOnAv11TributaryBridge(wx, wz, 0)) {
           obstacleGrid[idx] = 0;
           parkGrid[idx] = 0;
           roadGrid[idx] = 1;
