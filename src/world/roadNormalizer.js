@@ -1338,13 +1338,16 @@ export function normalizeUrbanRoadNetwork(
 
       // South Phase 2: Calle Damas, Avenida 11 (Opción A), Los Dorados North & Mid streets (uniform 0.49 width)
       let onDamasCore = false;
-      if (wx >= -11.8 && wx <= 1.2 && wz >= 13.4 && wz <= 19.6) {
+      if (wx >= -12.2 && wx <= 1.2 && wz >= 12.8 && wz <= 19.6) {
         let southSdf = 1e9;
         for (let sp = 0; sp < southPhase2PolySegs.length; sp++) {
           const d = distToPolySegs(wx, wz, southPhase2PolySegs[sp]) - roadHalfWidth;
           if (d < southSdf) southSdf = d;
         }
-        if (southSdf < roadSdfWorld) {
+        if (wx <= -4.4) {
+          // Replace legacy GLB road blobs inside Los Dorados so no lateral bulge or fused mini-islands survive
+          roadSdfWorld = southSdf;
+        } else if (southSdf < roadSdfWorld) {
           roadSdfWorld = southSdf;
         }
         onDamasCore = distToPolySegs(wx, wz, damasPolySegs) <= roadHalfWidth + 0.02;

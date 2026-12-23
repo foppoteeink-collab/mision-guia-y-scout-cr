@@ -1384,10 +1384,16 @@ export function createTiribiRiverSector({
           : 0;
       const py = THREE.MathUtils.lerp(basePy + microY, bedY + 0.005, mouthBlend);
       const scaledOff = centerShift + off * effFactor * mouthFlare;
+      const vx = p.x + normal.x * scaledOff;
+      const vz = p.z + normal.z * scaledOff;
+      // Tuck tributary bank lips cleanly below av11TributaryBridge deck so zero grass strips pierce asphalt or sidewalks
+      const finalPy = isOnAv11TributaryBridge(vx, vz, 0.26)
+        ? Math.min(py, avgRoadY - 0.12)
+        : py;
       const idx = ui * tribProfN + pi;
-      tcPos[idx * 3] = p.x + normal.x * scaledOff;
-      tcPos[idx * 3 + 1] = py;
-      tcPos[idx * 3 + 2] = p.z + normal.z * scaledOff;
+      tcPos[idx * 3] = vx;
+      tcPos[idx * 3 + 1] = finalPy;
+      tcPos[idx * 3 + 2] = vz;
       tcUv[idx * 2] = u * 0.4;
       tcUv[idx * 2 + 1] = pi / (tribProfN - 1);
       tcCol[idx * 3] = Math.max(0, r + mottle * 0.6);

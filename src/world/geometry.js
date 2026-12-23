@@ -743,15 +743,17 @@ export const AV11_SOUTH_POLYLINE = [
 ];
 
 export const LOS_DORADOS_NORTH_POLYLINE = [
-  [-11.20, 13.85],
-  [-5.65, 14.95],
-  [-5.55, 18.15], // T-junction with Avenida 11
+  [-11.80, 13.25], // Runs just below the top lime-green strip
+  [-8.95, 13.45],
+  [-6.35, 14.10], // Clears the red (Salón Comunal) & yellow (Parque Los Dorados) spaces north of it
+  [-6.35, 15.80], // West edge of the big right lime-green polygon
+  [-6.35, 17.91], // T-junction with Avenida 11
 ];
 
 export const LOS_DORADOS_MID_POLYLINE = [
-  [-8.20, 14.45], // Branches off Los Dorados North
-  [-8.20, 15.85],
-  [-8.20, 17.18], // T-junction with Avenida 11
+  [-11.20, 14.85], // Single thin intermediate street separating western blocks
+  [-8.80, 15.25],
+  [-6.35, 15.80], // T-junction with Los Dorados North
 ];
 
 export const SOUTH_PHASE2_POLYLINES = Object.freeze([
