@@ -47,6 +47,7 @@ import {
   SAUCITOS_PARK_CENTER,
   SCOUT_TRIBUTARY_FOOTBRIDGE,
   SOUTH_COMMERCIAL_SOLID_COLLIDERS,
+  TIRIBI_CORRIDOR_ACCESS_POINTS,
   TIRIBI_TRIBUTARY_CONFLUENCE,
   TIRIBI_TRIBUTARY_POLYLINE,
   WEST_PEDESTRIAN_BRIDGE,
@@ -1300,9 +1301,9 @@ test("South Phase 2: solid walls block movement, COMMERCIAL_DOOR_TRIGGERS & pede
 
   const scene = new THREE.Scene();
   const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148, nav });
-  assert.ok(sector.group.getObjectByName("westPedestrianBridge"), "West pedestrian bridge must exist");
-  assert.ok(sector.group.getObjectByName("scoutTributaryFootbridge"), "Scout tributary footbridge must exist");
-  assert.ok(sector.group.getObjectByName("swBiologicalCorridor"), "SW biological corridor must exist");
+  assert.equal(sector.group.getObjectByName("westPedestrianBridge"), undefined, "West pedestrian bridge must be removed");
+  assert.equal(sector.group.getObjectByName("scoutTributaryFootbridge"), undefined, "Scout tributary footbridge must be removed");
+  assert.equal(sector.group.getObjectByName("swBiologicalCorridor"), undefined, "SW biological corridor must be removed");
   assert.ok(sector.group.getObjectByName("calleDamasWalkway"), "Calle Damas walkway must exist");
 
   // 1) Solid walls (Peri, L-wing, kiosk, totem, closed fence spans, Impact Global) -> isWalkable === false
@@ -1332,30 +1333,39 @@ test("South Phase 2: solid walls block movement, COMMERCIAL_DOOR_TRIGGERS & pede
     );
   }
 
-  // 3) Hybrid pedestrian bridges are walkable ONLY on their decks while adjacent river/creek water stays blocked
-  assert.equal(isOnWestPedestrianBridge(WEST_PEDESTRIAN_BRIDGE.x, WEST_PEDESTRIAN_BRIDGE.z), true);
+  // 3) Former pedestrian bridges are removed (water returns isWalkable === false) and exact 3 corridor access points are walkable
+  assert.equal(isOnWestPedestrianBridge(WEST_PEDESTRIAN_BRIDGE.x, WEST_PEDESTRIAN_BRIDGE.z), false);
   assert.equal(
     nav.isWalkable(WEST_PEDESTRIAN_BRIDGE.x, WEST_PEDESTRIAN_BRIDGE.z),
-    true,
-    "West pedestrian bridge deck must be walkable"
+    false,
+    "Water at former west pedestrian bridge must return isWalkable === false"
   );
   assert.equal(
     nav.isWalkable(WEST_PEDESTRIAN_BRIDGE.x + 0.95, getRioTiribiCenterZ(WEST_PEDESTRIAN_BRIDGE.x + 0.95)),
     false,
-    "Río Tiribí water immediately beside west pedestrian bridge must remain blocked"
+    "Río Tiribí water immediately beside former west pedestrian bridge must remain blocked"
   );
 
-  assert.equal(isOnScoutTributaryFootbridge(SCOUT_TRIBUTARY_FOOTBRIDGE.x, SCOUT_TRIBUTARY_FOOTBRIDGE.z), true);
+  assert.equal(isOnScoutTributaryFootbridge(SCOUT_TRIBUTARY_FOOTBRIDGE.x, SCOUT_TRIBUTARY_FOOTBRIDGE.z), false);
   assert.equal(
     nav.isWalkable(SCOUT_TRIBUTARY_FOOTBRIDGE.x, SCOUT_TRIBUTARY_FOOTBRIDGE.z),
-    true,
-    "Scout tributary footbridge deck must be walkable"
+    false,
+    "Water at former Scout tributary footbridge must return isWalkable === false"
   );
   assert.equal(
     nav.isWalkable(-4.06, 16.00),
     false,
-    "Tributary creek water away from Pasarela Scout must remain blocked"
+    "Tributary creek water away from former Pasarela Scout must remain blocked"
   );
+
+  assert.equal(TIRIBI_CORRIDOR_ACCESS_POINTS.length, 3, "Must define exactly 3 Tiribí corridor access points");
+  for (const pt of TIRIBI_CORRIDOR_ACCESS_POINTS) {
+    assert.equal(
+      nav.isWalkable(pt.x, pt.z),
+      true,
+      `Corridor access point ${pt.id} at (${pt.x}, ${pt.z}) must be walkable`
+    );
+  }
 
   // 4) South boundary arc gives real walkable margin south of Peri/Impact Global without shifting Av. 68 or Saucitos
   const southMarginR = getPlayableBoundaryRadius(-1.5, 19.8, mapCenter, 21, 0.92);

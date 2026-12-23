@@ -18,13 +18,12 @@ import {
   RUTA_207_BRIDGE_LENGTH,
   RUTA_207_HALF_WIDTH,
   SAUCITOS_PARK_CENTER,
-  SCOUT_TRIBUTARY_FOOTBRIDGE,
   SOUTH_COMMERCIAL_SOLID_COLLIDERS,
   SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS,
+  TIRIBI_CORRIDOR_ACCESS_POINTS,
   TIRIBI_TRIBUTARY_CONFLUENCE,
   TIRIBI_TRIBUTARY_HALF_WIDTH,
   TIRIBI_TRIBUTARY_POLYLINE,
-  WEST_PEDESTRIAN_BRIDGE,
   createSeededRng,
   getAv68CenterZ,
   getDiag66CenterX,
@@ -33,8 +32,6 @@ import {
   isInTiribiTributaryWater,
   isOnDiag66Bridge,
   isOnRuta207Bridge,
-  isOnScoutTributaryFootbridge,
-  isOnWestPedestrianBridge,
 } from "./geometry.js";
 
 export { COMMERCIAL_DOOR_TRIGGERS };
@@ -1188,12 +1185,11 @@ export function createTiribiRiverSector({
     // Tuck the raised grass skirt cleanly beneath bridge decks & staircase landings
     const nearRuta207 = Math.abs(p.x - RUTA_207_BRIDGE_CENTER_X) < 0.72;
     const nearDiag66 = Math.abs(p.x - DIAG_66_BRIDGE_CENTER_X) < 0.62;
-    const nearWestBridge = Math.abs(p.x - WEST_PEDESTRIAN_BRIDGE.x) < 0.42;
     const nearStair =
       Math.abs(p.x - -1.42) < 0.45 ||
       Math.abs(p.x - -10.15) < 0.45 ||
       Math.abs(p.x - 5.68) < 0.45;
-    const skirtDrop = nearRuta207 || nearDiag66 || nearWestBridge ? 0.042 : nearStair ? 0.012 : 0.0;
+    const skirtDrop = nearRuta207 || nearDiag66 ? 0.042 : nearStair ? 0.012 : 0.0;
 
     for (let pi = 0; pi < profN; pi++) {
       const [off, basePy, r, g, b, isOuterRim, jitterScale] = profile[pi];
@@ -1728,20 +1724,21 @@ export function createTiribiRiverSector({
   // Outer gallery trees along the Río Tiribí rim (spaced back so central water strip stays crystal clear)
   for (let wx = -16.6; wx <= 10.6; wx += 0.96) {
     const rz = getRioTiribiCenterZ(wx);
+    const nearAccessPt = (px, pz) =>
+      TIRIBI_CORRIDOR_ACCESS_POINTS.some((pt) => Math.hypot(px - pt.x, pz - pt.z) < 0.50);
     const inNorthGap =
       Math.abs(wx - -1.42) < 0.78 ||
       Math.abs(wx - -10.15) < 0.72 ||
-      Math.abs(wx - WEST_PEDESTRIAN_BRIDGE.x) < 0.65 ||
       Math.abs(wx - confluenceX) < 0.72 ||
       Math.abs(wx - DIAG_66_BRIDGE_CENTER_X) < 0.75 ||
       (wx > 4.9 && wx < 6.55);
     if (!inNorthGap) {
       const txN = wx + (rng() - 0.5) * 0.24;
-      const tzN = rz - RIO_TIRIBI_HALF_WIDTH - 0.44 - rng() * 0.22;
+      const tzN = rz - RIO_TIRIBI_HALF_WIDTH - 0.28 - rng() * 0.14;
       if (
         !isOnRuta207Bridge(txN, tzN, 0.42) &&
         !isOnDiag66Bridge(txN, tzN, 0.40) &&
-        !isOnWestPedestrianBridge(txN, tzN, 0.36)
+        !nearAccessPt(txN, tzN)
       ) {
         const spN = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
         queueCanyonTree(spN, 0.82 + rng() * 0.22, rng() * Math.PI * 2, txN, sidewalkY - 0.01, tzN);
@@ -1751,34 +1748,18 @@ export function createTiribiRiverSector({
     const inSouthMouthGap = Math.abs(wx - confluenceX) < 0.92;
     const onBridgeGap =
       (wx > 4.35 && wx < 6.65) ||
-      Math.abs(wx - DIAG_66_BRIDGE_CENTER_X) < 0.78 ||
-      Math.abs(wx - WEST_PEDESTRIAN_BRIDGE.x) < 0.68;
+      Math.abs(wx - DIAG_66_BRIDGE_CENTER_X) < 0.78;
     if (!onBridgeGap && !inSouthMouthGap) {
       const txS = wx + (rng() - 0.5) * 0.26;
-      const tzS = rz + RIO_TIRIBI_HALF_WIDTH + 0.44 + rng() * 0.24;
+      const tzS = rz + RIO_TIRIBI_HALF_WIDTH + 0.28 + rng() * 0.14;
       if (
         !isOnRuta207Bridge(txS, tzS, 0.44) &&
         !isOnDiag66Bridge(txS, tzS, 0.40) &&
-        !isOnWestPedestrianBridge(txS, tzS, 0.38) &&
-        !isInTiribiTributaryWater(txS, tzS, 0.38)
+        !isInTiribiTributaryWater(txS, tzS, 0.38) &&
+        !nearAccessPt(txS, tzS)
       ) {
         const spS = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
         queueCanyonTree(spS, 0.86 + rng() * 0.24, rng() * Math.PI * 2, txS, sidewalkY - 0.01, tzS);
-      }
-
-      // Compact second biological corridor canopy row hugging the outer south rim
-      if ((wx < -2.2 || wx > 5.0) && rng() > 0.36) {
-        const txS2 = wx + (rng() - 0.5) * 0.34;
-        const tzS2 = rz + RIO_TIRIBI_HALF_WIDTH + 0.76 + rng() * 0.24;
-        if (
-          !isOnRuta207Bridge(txS2, tzS2, 0.45) &&
-          !isOnDiag66Bridge(txS2, tzS2, 0.40) &&
-          !isOnWestPedestrianBridge(txS2, tzS2, 0.42) &&
-          !isInTiribiTributaryWater(txS2, tzS2, 0.42)
-        ) {
-          const spS2 = corridorSpecies[Math.floor(rng() * corridorSpecies.length)];
-          queueCanyonTree(spS2, 0.88 + rng() * 0.24, rng() * Math.PI * 2, txS2, sidewalkY - 0.01, tzS2);
-        }
       }
     }
   }
@@ -1847,7 +1828,6 @@ export function createTiribiRiverSector({
   for (let i = 1; i <= 14; i++) {
     const u = (i / 15.5) * 0.88;
     const p = tribCurve.getPoint(u);
-    if (isOnScoutTributaryFootbridge(p.x, p.z, 0.32)) continue;
     const tangent = tribCurve.getTangent(u).normalize();
     const normal = new THREE.Vector3().crossVectors(tangent, up).normalize();
     const { leftFactor, rightFactor, centerShift } = sampleTribOrganicBank(u);
@@ -2166,126 +2146,9 @@ export function createTiribiRiverSector({
   root.add(diagBridgeGroup);
 
   // ------------------------------------------------------------------
-  // 3c) HYBRID PEDESTRIAN CIRCUIT (OPTION C — ZERO DEAD ENDS):
-  //     - West Pedestrian Bridge (Parque Clavelones -> SW Corredor Biológico)
-  //     - SW Corredor Biológico trail + 2 canyon overlooks (70% green)
-  //     - Rustic Scout Footbridge ("Pasarela Scout") over tributary creek -> Impact Global / Calle Damas
+  // 3c) West Pedestrian Bridge, Scout Footbridge & SW Corredor Biológico
+  //     removed in South Phase 1.
   // ------------------------------------------------------------------
-  const timberDeckMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.88, metalness: 0.03 });
-  const timberPostMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1d, roughness: 0.90, metalness: 0.04 });
-  const ropeRailMat = new THREE.MeshStandardMaterial({ color: 0xd6c39c, roughness: 0.92, metalness: 0.02 });
-  const bioTrailMat = new THREE.MeshStandardMaterial({ color: 0xa39376, roughness: 0.95, metalness: 0.01 });
-
-  // West Pedestrian Bridge over Río Tiribí
-  const westBridgeGroup = new THREE.Group();
-  westBridgeGroup.name = "westPedestrianBridge";
-  westBridgeGroup.position.set(WEST_PEDESTRIAN_BRIDGE.x, sidewalkY, WEST_PEDESTRIAN_BRIDGE.z);
-  const wbW = WEST_PEDESTRIAN_BRIDGE.halfWidth * 2;
-  const wbL = WEST_PEDESTRIAN_BRIDGE.halfLength * 2;
-  const wbDeck = new THREE.Mesh(new THREE.BoxGeometry(wbW, 0.055, wbL), timberDeckMat);
-  wbDeck.position.y = -0.022;
-  wbDeck.castShadow = true;
-  wbDeck.receiveShadow = true;
-  westBridgeGroup.add(wbDeck);
-  for (const pz of [-wbL * 0.36, wbL * 0.36]) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(wbW * 0.85, pierH, 0.12), darkConcreteMat);
-    pier.position.set(0, -pierH * 0.5 - 0.02, pz);
-    westBridgeGroup.add(pier);
-  }
-  const wbPostGeo = new THREE.BoxGeometry(0.028, 0.095, 0.028);
-  for (const side of [-1, 1]) {
-    const rx = side * (WEST_PEDESTRIAN_BRIDGE.halfWidth - 0.02);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.020, wbL), timberPostMat);
-    rail.position.set(rx, 0.088, 0);
-    westBridgeGroup.add(rail);
-    const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.014, wbL), ropeRailMat);
-    midRail.position.set(rx, 0.050, 0);
-    westBridgeGroup.add(midRail);
-    for (let pz = -wbL * 0.45; pz <= wbL * 0.46; pz += 0.32) {
-      const p = new THREE.Mesh(wbPostGeo, timberPostMat);
-      p.position.set(rx, 0.048, pz);
-      westBridgeGroup.add(p);
-    }
-  }
-  root.add(westBridgeGroup);
-
-  // Rustic Scout Footbridge ("Pasarela Scout") over the tributary creek -> Impact Global / Calle Damas
-  const scoutBridgeGroup = new THREE.Group();
-  scoutBridgeGroup.name = "scoutTributaryFootbridge";
-  scoutBridgeGroup.position.set(SCOUT_TRIBUTARY_FOOTBRIDGE.x, sidewalkY, SCOUT_TRIBUTARY_FOOTBRIDGE.z);
-  const sbL = SCOUT_TRIBUTARY_FOOTBRIDGE.halfLength * 2; // along X
-  const sbW = SCOUT_TRIBUTARY_FOOTBRIDGE.halfWidth * 2;  // along Z
-  const sbDeck = new THREE.Mesh(new THREE.BoxGeometry(sbL, 0.05, sbW), timberDeckMat);
-  sbDeck.position.y = -0.020;
-  sbDeck.castShadow = true;
-  sbDeck.receiveShadow = true;
-  scoutBridgeGroup.add(sbDeck);
-  for (const px of [-sbL * 0.34, sbL * 0.34]) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.10, pierH, sbW * 0.85), timberPostMat);
-    pier.position.set(px, -pierH * 0.5 - 0.02, 0);
-    scoutBridgeGroup.add(pier);
-  }
-  for (const side of [-1, 1]) {
-    const rz = side * (SCOUT_TRIBUTARY_FOOTBRIDGE.halfWidth - 0.02);
-    const topRope = new THREE.Mesh(new THREE.BoxGeometry(sbL, 0.018, 0.018), ropeRailMat);
-    topRope.position.set(0, 0.082, rz);
-    scoutBridgeGroup.add(topRope);
-    const lowRope = new THREE.Mesh(new THREE.BoxGeometry(sbL, 0.014, 0.014), ropeRailMat);
-    lowRope.position.set(0, 0.046, rz);
-    scoutBridgeGroup.add(lowRope);
-    for (let px = -sbL * 0.45; px <= sbL * 0.46; px += 0.28) {
-      const p = new THREE.Mesh(wbPostGeo, timberPostMat);
-      p.position.set(px, 0.046, rz);
-      scoutBridgeGroup.add(p);
-    }
-  }
-  root.add(scoutBridgeGroup);
-
-  // SW Corredor Biológico: ecological trail + 2 canyon overlooks (70% green wooded corridor)
-  const swBioGroup = new THREE.Group();
-  swBioGroup.name = "swBiologicalCorridor";
-  const swTrailPts = [
-    [WEST_PEDESTRIAN_BRIDGE.x, WEST_PEDESTRIAN_BRIDGE.z + WEST_PEDESTRIAN_BRIDGE.halfLength + 0.06],
-    [-9.20, 12.95],
-    [-7.65, 13.68],
-    [-6.15, 14.08],
-    [SCOUT_TRIBUTARY_FOOTBRIDGE.x - SCOUT_TRIBUTARY_FOOTBRIDGE.halfLength - 0.04, SCOUT_TRIBUTARY_FOOTBRIDGE.z],
-  ];
-  for (let i = 0; i < swTrailPts.length - 1; i++) {
-    const [x0, z0] = swTrailPts[i];
-    const [x1, z1] = swTrailPts[i + 1];
-    const segLen = Math.hypot(x1 - x0, z1 - z0);
-    const seg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.016, segLen + 0.14), bioTrailMat);
-    seg.position.set((x0 + x1) * 0.5, sidewalkY + 0.004, (z0 + z1) * 0.5);
-    seg.rotation.y = Math.atan2(x1 - x0, z1 - z0);
-    seg.receiveShadow = true;
-    swBioGroup.add(seg);
-  }
-  // Two rustic timber miradores overlooking the Río Tiribí gorge
-  for (const [mx, mz] of [
-    [-7.65, 13.30],
-    [-5.85, 13.92],
-  ]) {
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.035, 0.36), timberDeckMat);
-    deck.position.set(mx, sidewalkY + 0.018, mz);
-    deck.castShadow = true;
-    deck.receiveShadow = true;
-    swBioGroup.add(deck);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.020, 0.024), timberPostMat);
-    rail.position.set(mx, sidewalkY + 0.095, mz - 0.16);
-    swBioGroup.add(rail);
-  }
-  // Lush SW corridor trees keeping >=70% green canopy
-  for (const [tx, tz, sp, sc] of [
-    [-10.45, 13.45, "guanacaste", 1.05],
-    [-8.85, 14.45, "higueron", 0.98],
-    [-7.10, 15.10, "roble_sabana", 0.96],
-    [-6.15, 15.65, "palma_real", 0.94],
-    [-9.60, 15.30, "higueron", 1.02],
-  ]) {
-    queueCanyonTree(sp, sc, rng() * Math.PI * 2, tx, sidewalkY - 0.01, tz);
-  }
-  root.add(swBioGroup);
 
   // ------------------------------------------------------------------
   // 4) END-OF-BULEVAR C. 39 DEAD-END ENTRANCE TO RÍO TIRIBÍ
@@ -3892,7 +3755,7 @@ export function createTiribiRiverSector({
   // North pedestrian connector from Calle Damas west along Impact Global's north edge to Pasarela Scout
   const damasNorthLink = new THREE.Mesh(sharedUnitBox, periSidewalkMat);
   damasNorthLink.scale.set(2.35, 0.016, 0.38);
-  damasNorthLink.position.set(-2.38, sidewalkY + 0.004, SCOUT_TRIBUTARY_FOOTBRIDGE.z);
+  damasNorthLink.position.set(-2.38, sidewalkY + 0.004, 14.12);
   damasNorthLink.receiveShadow = true;
   calleDamasGroup.add(damasNorthLink);
   root.add(calleDamasGroup);

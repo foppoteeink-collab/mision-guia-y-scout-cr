@@ -563,8 +563,8 @@ describe("Phase 2 — Uniform Urban Road Normalizer", () => {
     } = await import("../src/world/geometry.js");
 
     const rzMid = getRioTiribiCenterZ(-5.0);
-    assert.equal(isInTiribiRiverCorridor(-5.0, rzMid + RIO_TIRIBI_HALF_WIDTH + 0.55), true, "Tightened south riparian bank remains inside corridor");
-    assert.equal(isInTiribiRiverCorridor(-5.0, rzMid + RIO_TIRIBI_HALF_WIDTH + 1.45), false, "Southern corridor must stop ~0.92u beyond water edge without spilling south");
+    assert.equal(isInTiribiRiverCorridor(-5.0, rzMid + RIO_TIRIBI_HALF_WIDTH + 0.40), true, "Narrowed south riparian bank remains inside corridor");
+    assert.equal(isInTiribiRiverCorridor(-5.0, rzMid + RIO_TIRIBI_HALF_WIDTH + 0.55), false, "Southern corridor must stop ~0.48u beyond water edge without spilling into Los Dorados");
 
     assert.equal(isInArpozaPark(ARPOZA_PARK_CENTER.x, ARPOZA_PARK_CENTER.z), true, "Parque Arpoza center must register inside park");
     assert.equal(isInAnyNeighborhoodPark(ARPOZA_PARK_CENTER.x, ARPOZA_PARK_CENTER.z), true, "Parque Arpoza must be protected");

@@ -467,19 +467,18 @@ export function isInTiribiTributaryCorridor(wx, wz, pad = 0) {
   return getTiribiTributaryDistance(wx, wz) <= TIRIBI_TRIBUTARY_HALF_WIDTH + 0.44 + pad;
 }
 
-// Compact riparian canyon / Corredor Biológico wooded green bank area behind thin Av. 68 house row
-// Tightened south rim (~0.92 world units beyond water edge) preserves neighboring terrain outside the gorge!
+// Narrow biological corridor strictly hugging the Río Tiribí banks without invading Los Dorados or Parque Los Dorados
 export function isInTiribiRiverCorridor(wx, wz, pad = 0) {
   if (wx < -19.2 - pad || wx > 11.8 + pad) return false;
   const rz = getRioTiribiCenterZ(wx);
-  if (wz < rz - RIO_TIRIBI_HALF_WIDTH - 0.42 - pad) return false;
-  if (wz > rz + RIO_TIRIBI_HALF_WIDTH + 0.92 + pad) return false;
+  if (wz < rz - RIO_TIRIBI_HALF_WIDTH - 0.34 - pad) return false;
+  if (wz > rz + RIO_TIRIBI_HALF_WIDTH + 0.48 + pad) return false;
   const r207X = getRuta207SectorCenterX(wz);
   const diag66X = getDiag66CenterX(wz);
   const between207AndDiag66 = wx >= r207X - 0.30 && wx <= diag66X + 0.55;
   if (!between207AndDiag66) {
     if (wx > r207X - 0.32 && wz < rz - RIO_TIRIBI_HALF_WIDTH - 0.12) return false;
-    if (wx > r207X + 0.42 && wz > rz + RIO_TIRIBI_HALF_WIDTH + 0.58 + pad) return false;
+    if (wx > r207X + 0.42 && wz > rz + RIO_TIRIBI_HALF_WIDTH + 0.44 + pad) return false;
   }
   return true;
 }
@@ -494,13 +493,13 @@ export function isInTiribiClearedZone(wx, wz, pad = 0) {
   const diag66X = getDiag66CenterX(wz);
   // Extra-clean bank clearance between Vía 207 and Diagonal 66 so zero houses sit on the river or either talud
   const between207AndDiag66 = wx >= r207X - 0.30 - pad && wx <= diag66X + 0.95 + pad;
-  const bankClearPad = between207AndDiag66 ? 1.18 : 0.74;
+  const bankClearPad = between207AndDiag66 ? 1.18 : wz < riverZ ? 0.74 : 0.48;
   if (Math.abs(wz - riverZ) <= RIO_TIRIBI_HALF_WIDTH + bankClearPad + pad) return true;
   // Never clear houses east of Ruta 207 outside the river canyon itself
   if (wz < 12.2 && wx > r207X - 0.35) return false;
   if (wz >= 12.2 && wx > r207X + 0.42) return false;
   const thinRowSouthLimit = Math.min(avZ + 1.48, riverZ - RIO_TIRIBI_HALF_WIDTH - 0.24);
-  return wz >= thinRowSouthLimit - pad;
+  return wz >= thinRowSouthLimit - pad && wz <= riverZ + RIO_TIRIBI_HALF_WIDTH + bankClearPad + pad;
 }
 
 // Parque Los Clavelones (west end of Av. 68, absorbing the former C. 35 south dead-end stub, backing onto Río Tiribí)
@@ -719,8 +718,7 @@ export function isOnDiag66Bridge(wx, wz, pad = 0) {
   );
 }
 
-// Hybrid Pedestrian Circuit (Option C — zero dead-ends):
-// 1) West pedestrian bridge connecting Parque Clavelones / north bank -> SW Corredor Biológico
+// Removed in South Phase 1 (kept as disabled exports for import compatibility)
 export const WEST_PEDESTRIAN_BRIDGE = Object.freeze({
   x: -10.55,
   z: Number(getRioTiribiCenterZ(-10.55).toFixed(3)),
@@ -729,41 +727,47 @@ export const WEST_PEDESTRIAN_BRIDGE = Object.freeze({
   rotY: 0,
 });
 
-export function isOnWestPedestrianBridge(wx, wz, pad = 0) {
-  return (
-    Math.abs(wx - WEST_PEDESTRIAN_BRIDGE.x) <= WEST_PEDESTRIAN_BRIDGE.halfWidth + pad &&
-    Math.abs(wz - WEST_PEDESTRIAN_BRIDGE.z) <= WEST_PEDESTRIAN_BRIDGE.halfLength + pad
-  );
+export function isOnWestPedestrianBridge() {
+  return false;
 }
 
-// 2) Rustic Scout footbridge ("Pasarela Scout") crossing the tributary creek -> Impact Global / Calle Damas
 export const SCOUT_TRIBUTARY_FOOTBRIDGE = Object.freeze({
   x: -3.98,
   z: 14.12,
-  halfLength: 0.78, // spans along X from -4.76 to -3.20 across creek
-  halfWidth: 0.24,  // spans along Z from 13.88 to 14.36 (clear of tributary test waypoints)
+  halfLength: 0.78,
+  halfWidth: 0.24,
   rotY: 0,
 });
 
-export function isOnScoutTributaryFootbridge(wx, wz, pad = 0) {
-  return (
-    Math.abs(wx - SCOUT_TRIBUTARY_FOOTBRIDGE.x) <= SCOUT_TRIBUTARY_FOOTBRIDGE.halfLength + pad &&
-    Math.abs(wz - SCOUT_TRIBUTARY_FOOTBRIDGE.z) <= SCOUT_TRIBUTARY_FOOTBRIDGE.halfWidth + pad
-  );
+export function isOnScoutTributaryFootbridge() {
+  return false;
+}
+
+// Exactly 3 walkable access points along the narrow Río Tiribí Biological Corridor
+export const TIRIBI_CORRIDOR_ACCESS_POINTS = Object.freeze([
+  Object.freeze({ id: "west_parque_los_dorados", x: -4.85, z: 13.05, radius: 0.20 }),
+  Object.freeze({ id: "center_calle_damas", x: -1.26, z: 13.75, radius: 0.20 }),
+  Object.freeze({ id: "east_via_207_saucitos", x: 5.68, z: 12.15, radius: 0.20 }),
+]);
+
+export function isOnTiribiCorridorAccessPoint(wx, wz, pad = 0) {
+  for (const pt of TIRIBI_CORRIDOR_ACCESS_POINTS) {
+    if (Math.hypot(wx - pt.x, wz - pt.z) <= pt.radius + pad) return true;
+  }
+  return false;
 }
 
 /**
  * Strict navigation blocker for BOTH waterways:
  * - Full Río Tiribí channel + canyon taludes
  * - Full tributary creek behind Impact Global + taludes + "Y" confluence
- * - Leaves Ruta 207 bridge, Diag. 66 concrete bridge, West Pedestrian Bridge & Scout Footbridge 100% passable.
+ * - Leaves Ruta 207 bridge, Diag. 66 concrete bridge, and the 3 Tiribí corridor access points passable.
  */
 export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
   if (
     isOnRuta207Bridge(wx, wz, 0.02) ||
     isOnDiag66Bridge(wx, wz, 0.02) ||
-    isOnWestPedestrianBridge(wx, wz, 0.02) ||
-    isOnScoutTributaryFootbridge(wx, wz, 0.02)
+    isOnTiribiCorridorAccessPoint(wx, wz, 0)
   ) {
     return false;
   }
