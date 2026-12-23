@@ -738,8 +738,8 @@ export const AV11_SOUTH_POLYLINE = [
   [-2.80, 18.88],
   [-4.70, 18.45], // Bridge over the tributary creek
   [-7.60, 17.50],
-  [-9.20, 16.85], // rounded SW curve hugging the perimeter arc (r <= 19.25)
-  [-10.40, 16.00],
+  [-9.00, 16.90], // rounded SW curve hugging the perimeter arc (r <= 19.25)
+  [-9.90, 16.40], // shortened tip, closes parallel to the perimeter
 ];
 
 export const LOS_DORADOS_NORTH_POLYLINE = [
@@ -749,9 +749,9 @@ export const LOS_DORADOS_NORTH_POLYLINE = [
 ];
 
 export const LOS_DORADOS_MID_POLYLINE = [
-  [-8.35, 14.55], // Branches off Los Dorados North
-  [-8.40, 15.85],
-  [-8.40, 17.03], // T-junction with Avenida 11
+  [-8.20, 14.45], // Branches off Los Dorados North
+  [-8.20, 15.85],
+  [-8.20, 17.18], // T-junction with Avenida 11
 ];
 
 export const SOUTH_PHASE2_POLYLINES = Object.freeze([
