@@ -538,11 +538,11 @@ test("computeCameraPose calculates centered Call of Duty / PUBG chase view with 
   // Camera should be directly behind (+Z) and centered (X = player.x)
   assert.ok(pose.camZ > 0.45 && pose.camZ < 0.65, `Camera must sit close behind player, got ${pose.camZ}`);
   assert.ok(Math.abs(pose.camX - player.x) < 0.01, `Camera must be centered directly behind player, got ${pose.camX}`);
-  assert.ok(pose.camY > player.y + 0.14 && pose.camY < player.y + 0.23, `Camera elevation must match eye level, got ${pose.camY}`);
+  assert.ok(pose.camY > player.y + 0.16 && pose.camY < player.y + 0.25, `Camera elevation must match eye level, got ${pose.camY}`);
 
   // Look target must look far forward down the street (-Z) along horizon level
   assert.ok(pose.lookZ < -3.0, `Look target must project far down street ahead, got ${pose.lookZ}`);
-  assert.ok(Math.abs(pose.lookY - (player.y + 0.155)) < 0.01, `Sightline must remain level with street horizon`);
+  assert.ok(Math.abs(pose.lookY - (player.y + 0.19)) < 0.01, `Sightline must remain level with street horizon`);
 });
 
 test("getBoulevardCenterX is strictly C1-continuous across wz = -4 and all spline knots without street kinks", () => {

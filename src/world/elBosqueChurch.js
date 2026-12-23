@@ -574,7 +574,7 @@ function buildPerimeterWallAndFence(localCorners, { slateWallMat, wallCapMat, ir
  */
 export function createElBosqueChurchComplex({
   scene = null,
-  sidewalkY = 1.148,
+  sidewalkY = 1.136,
   getWalkableGroundY = null,
   nav = null,
 } = {}) {

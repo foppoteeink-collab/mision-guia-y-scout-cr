@@ -4,7 +4,9 @@ export const CLIENT_ID = `sc_${Math.random().toString(36).slice(2, 10)}`;
 
 // --- WORLD & REAL-SCALE CONSTANTS (~700m x 700m = 42 world units -> 1 unit ≈ 16.67 m) ---
 export const MAP_WORLD_SIZE = 42;
-export const AVATAR_SCALE = 0.058; // Balanced human proportion (~1.55m youth scout vs scaled vehicles, houses & trees)
+export const AVATAR_SCALE = 0.072; // Balanced human proportion (~1.24× legibility vs houses, curbs & vehicles)
+export const CURB_HEIGHT = 0.014; // Realistic ~20-23cm curb (~12% of avatar height, down from 0.026)
+export const DEFAULT_SIDEWALK_Y = 1.136; // avgRoadY (1.122) + CURB_HEIGHT (0.014)
 export const WALK_SPEED = 0.38; // Relaxed natural neighborhood walk
 export const SPRINT_SPEED = 0.65; // Gentle trot/sprint
 export const BIKE_SPEED = 0.98; // Scout Bike exploration speed (faster than trot, slower than cars)

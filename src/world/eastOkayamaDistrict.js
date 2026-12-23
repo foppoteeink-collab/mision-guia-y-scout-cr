@@ -30,7 +30,7 @@ import {
  */
 export function buildEastOkayamaDistrictGroup({
   getWalkableGroundY,
-  sidewalkY = 1.148,
+  sidewalkY = 1.136,
   nav = null,
 } = {}) {
   const group = new THREE.Group();

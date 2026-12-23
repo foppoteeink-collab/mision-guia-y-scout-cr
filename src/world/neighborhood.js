@@ -224,7 +224,7 @@ export function populateNeighborhoodBuildings({
   scene,
   nav,
   zones = [],
-  sidewalkY = 1.148,
+  sidewalkY = 1.136,
   mapCenter: mapCenterOpt,
   mapSize: mapSizeOpt,
   mapRadius: mapRadiusOpt,

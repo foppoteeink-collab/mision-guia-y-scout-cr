@@ -634,7 +634,7 @@ function buildAiryParkShadeTree({
  */
 export function createParqueDelGrafitti({
   scene = null,
-  sidewalkY = 1.148,
+  sidewalkY = 1.136,
   getWalkableGroundY = null,
   nav = null,
 } = {}) {

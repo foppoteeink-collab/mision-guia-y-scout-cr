@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CURB_HEIGHT } from "../config/constants.js";
 import {
   BOULEVARD_END_Z,
   RUTA_207_AV66_X,
@@ -963,7 +964,7 @@ export function buildVectorSidewalkGeometry(
     mapCenter,
     mapSize,
     mapRadius,
-    curbHeight = 0.026,
+    curbHeight = CURB_HEIGHT,
     traceRes = 512,
     simplifyEpsilon = 0.078,
     filletRadius = 0.15,
@@ -1157,9 +1158,10 @@ export function buildVectorSidewalkGeometry(
     return { geometry: null, blockCount: 0, holeCount: 0 };
   }
 
-  const bevelThickness = 0.005;
-  const bevelSize = 0.006;
-  const extrudeDepth = Math.max(0.012, curbHeight - 0.008);
+  const bevelThickness = Math.min(0.0025, curbHeight * 0.22);
+  const bevelSize = 0.004;
+  const yOffsetFromRoad = Math.max(0.001, bevelThickness - 0.0015);
+  const extrudeDepth = Math.max(0.004, curbHeight - yOffsetFromRoad - bevelThickness);
 
   const geometry = new THREE.ExtrudeGeometry(shapes, {
     depth: extrudeDepth,
@@ -1191,7 +1193,7 @@ export function buildVectorSidewalkGeometry(
     geometry,
     blockCount: shapes.length,
     holeCount: holePolys.length,
-    yOffsetFromRoad: 0.003, // bottom = avgRoadY - 0.002 (anchored), top = avgRoadY + curbHeight = sidewalkY
+    yOffsetFromRoad, // bottom anchored below avgRoadY, top = avgRoadY + curbHeight = sidewalkY
     curbSdf: curbField.curbSdf,
     curbSdfRes: curbField.curbSdfRes,
     sampleCurbSignedDist: curbField.sampleCurbSignedDist,

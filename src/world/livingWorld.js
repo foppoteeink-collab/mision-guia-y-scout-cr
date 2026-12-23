@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DEFAULT_GROUND_Y } from "../config/constants.js";
+import { DEFAULT_GROUND_Y, DEFAULT_SIDEWALK_Y } from "../config/constants.js";
 import {
   getBoulevardCenterX,
   isInDiag66UrbanWedge,
@@ -392,7 +392,7 @@ export function createElBosqueLandmarks() {
 
   // 4a) Squared east-sector district: Parque Okayama north-edge houses ("en el puro filo" on Av. 62),
   // full Calle 47 <-> Vía 207 street-aligned row houses, and C. 49 east houses inside the rim
-  landmarkGroup.add(buildEastOkayamaDistrictGroup({ getWalkableGroundY, sidewalkY: 1.148, nav }));
+  landmarkGroup.add(buildEastOkayamaDistrictGroup({ getWalkableGroundY, sidewalkY: DEFAULT_SIDEWALK_Y, nav }));
 
   // 4b) Upgraded Ruta Nacional Secundaria 207 corridor: uniform arterial asphalt + double yellow & white markings,
   // concrete drainage gutters, sculpted green embankments (taludes) rising from Av. 66 along Diag. 66 and dropping
@@ -762,7 +762,7 @@ export function initNeighborhoodWalkers() {
     };
     const initPose = sampleWalkerPose(walkerState);
     const startGy = getWalkableGroundY(initPose.x, initPose.z);
-    g.position.set(initPose.x, Math.max(startGy, 1.148), initPose.z);
+    g.position.set(initPose.x, Math.max(startGy, DEFAULT_SIDEWALK_Y), initPose.z);
     g.rotation.y = Math.atan2(initPose.dirX, initPose.dirZ);
     walkerState.lastSafeX = initPose.x;
     walkerState.lastSafeZ = initPose.z;
@@ -819,7 +819,7 @@ export function updateNeighborhoodWalkers(dt, elapsed) {
     }
 
     const rawGy = getWalkableGroundY(wx, wz);
-    const gy = Math.max(rawGy, 1.148);
+    const gy = Math.max(rawGy, DEFAULT_SIDEWALK_Y);
 
     // Check if strolling near an El Bosque landmark to pause & react
     if (w.behavior !== "none" && w.pauseCooldown <= 0) {
@@ -958,7 +958,7 @@ export function updateSimulatedPeers(dt, elapsed) {
         peer.origin.x = snapped.x;
         peer.origin.z = snapped.z;
         const rawOrigGy = getWalkableGroundY(snapped.x, snapped.z);
-        peer.origin.y = Math.max(rawOrigGy, 1.148);
+        peer.origin.y = Math.max(rawOrigGy, DEFAULT_SIDEWALK_Y);
         peer.current.copy(peer.origin);
         peer.mesh.position.copy(peer.current);
       }
@@ -978,7 +978,7 @@ export function updateSimulatedPeers(dt, elapsed) {
         peerMoved = true;
       }
       const rawPeerGy = getWalkableGroundY(targetX, targetZ);
-      const peerGy = Math.max(rawPeerGy, 1.148);
+      const peerGy = Math.max(rawPeerGy, DEFAULT_SIDEWALK_Y);
       peer.current.set(targetX, peerGy, targetZ);
       peer.mesh.position.copy(peer.current);
     }

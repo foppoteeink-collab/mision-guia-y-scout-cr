@@ -145,7 +145,7 @@ function stampObbIntoGrid(obstacleGrid, worldToNavGrid, box, pad = 0.025) {
 }
 
 export function buildLosDoradosDistrictGroup({
-  sidewalkY = 1.148,
+  sidewalkY = 1.136,
   getWalkableGroundY = null,
   nav = null,
 } = {}) {

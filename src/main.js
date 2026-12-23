@@ -1,6 +1,6 @@
 import "./styles/main.css";
 import * as THREE from "three";
-import { AVATAR_SCALE, CLIENT_ID, DEFAULT_GROUND_Y, MINI_PLANCHE } from "./config/constants.js";
+import { AVATAR_SCALE, CLIENT_ID, DEFAULT_GROUND_Y, DEFAULT_SIDEWALK_Y, MINI_PLANCHE } from "./config/constants.js";
 import {
   BRANCH_COLORS,
   BRANCH_LABELS,
@@ -246,7 +246,7 @@ function createCommunityEvents() {
         sampleCurbSignedDist: nav && typeof nav.getCurbSignedDist === "function" ? (x, z) => nav.getCurbSignedDist(x, z) : null,
       }, maxRadius, { preferSidewalk: true });
       if (snapped) {
-        return new THREE.Vector3(snapped.x, Math.max(getWalkableGroundY(snapped.x, snapped.z), 1.148), snapped.z);
+        return new THREE.Vector3(snapped.x, Math.max(getWalkableGroundY(snapped.x, snapped.z), DEFAULT_SIDEWALK_Y), snapped.z);
       }
       return findNearestWalkable(wx, wz, maxRadius);
     },

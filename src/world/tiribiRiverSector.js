@@ -1081,7 +1081,7 @@ function buildCostaRicanHouse(group, x, z, baseY, w, d, h, wallKey, roofKey, rot
 export function createTiribiRiverSector({
   scene,
   avgRoadY = 1.122,
-  sidewalkY = 1.148,
+  sidewalkY = 1.136,
   nav = null,
 }) {
   const root = new THREE.Group();

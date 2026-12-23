@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {
   DEFAULT_GROUND_Y,
+  DEFAULT_SIDEWALK_Y,
   NAV_RES,
   OBSTACLE_HEIGHT_THRESHOLD,
   ROAD_MIN_Y,
@@ -165,7 +166,7 @@ export function syncSidewalkHeights(
   roadGrid,
   parkGrid,
   avgRoadY = 1.122,
-  sidewalkY = 1.148,
+  sidewalkY = DEFAULT_SIDEWALK_Y,
   res = NAV_RES,
   exactOpts = null
 ) {
@@ -450,7 +451,7 @@ export function createNavigationSystem(options = {}) {
   let okayamaCenter = null;
   let exactCurbSampler = null;
   let exactRoadY = 1.122;
-  let exactSidewalkY = 1.148;
+  let exactSidewalkY = DEFAULT_SIDEWALK_Y;
 
   // Cached 128x128 street-aware A* routing layers (rebuilt lazily after world stamping)
   const ASTAR_RES = 128;
@@ -463,7 +464,7 @@ export function createNavigationSystem(options = {}) {
     routingCacheDirty = true;
   }
 
-  function setExactSurfaceSampler(sampleFn, roadY = 1.122, sidewalkY = 1.148) {
+  function setExactSurfaceSampler(sampleFn, roadY = 1.122, sidewalkY = DEFAULT_SIDEWALK_Y) {
     exactCurbSampler = typeof sampleFn === "function" ? sampleFn : null;
     if (Number.isFinite(roadY)) exactRoadY = roadY;
     if (Number.isFinite(sidewalkY)) exactSidewalkY = sidewalkY;

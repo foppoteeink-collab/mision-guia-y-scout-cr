@@ -2013,7 +2013,7 @@ export function populateStreetDetails({
   nav,
   trafficLanes = [],
   avgRoadY = 1.122,
-  sidewalkY = 1.148,
+  sidewalkY = 1.136,
   mapCenter: mapCenterOpt,
   mapRadius: mapRadiusOpt,
   roadGrid: roadGridOpt,

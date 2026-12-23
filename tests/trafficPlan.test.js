@@ -496,15 +496,15 @@ describe("2D OBB player-vehicle collision & stylized shared-geometry fleet", () 
     // Visual presence vs pedestrian avatar (~1.72 * AVATAR_SCALE height with hat)
     const avatarApproxH = 1.72 * AVATAR_SCALE;
     assert.ok(
-      measured.sedan.size.y > avatarApproxH * 1.08,
-      `Sedan height (${measured.sedan.size.y.toFixed(3)}) should stand above youth avatar (${avatarApproxH.toFixed(3)})`
+      measured.sedan.size.y >= avatarApproxH * 0.90,
+      `Sedan height (${measured.sedan.size.y.toFixed(3)}) should stay realistically near youth avatar height (${avatarApproxH.toFixed(3)})`
     );
     assert.ok(
-      measured.truck.size.y > avatarApproxH * 2.0,
+      measured.truck.size.y > avatarApproxH * 1.75,
       `Truck height (${measured.truck.size.y.toFixed(3)}) should clearly tower over avatar (${avatarApproxH.toFixed(3)})`
     );
     assert.ok(
-      measured.bus.size.y > avatarApproxH * 2.5,
+      measured.bus.size.y > avatarApproxH * 2.0,
       `La Peri bus height (${measured.bus.size.y.toFixed(3)}) should have strong presence over avatar (${avatarApproxH.toFixed(3)})`
     );
 

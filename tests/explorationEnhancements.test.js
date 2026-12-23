@@ -340,8 +340,8 @@ test("Articulated avatar bends knees/elbows while running, breathes in idle, and
   assert.notEqual(kneeL.rotation.x, kneeLPhaseA, "knee flexion must animate with pedal phase");
   assert.notEqual(legL.rotation.x, legLPhaseA, "hip angle must animate with pedal phase");
 
-  // Balanced avatar scale keeps aerial & Scout Cam legibility while preserving real-world proportion vs vehicles
-  assert.ok(AVATAR_SCALE >= 0.052 && AVATAR_SCALE <= 0.062, `AVATAR_SCALE (${AVATAR_SCALE}) should stay in balanced [0.052, 0.062] range`);
+  // Balanced avatar scale keeps aerial & Scout Cam legibility while preserving real-world proportion vs curbs, doors & vehicles
+  assert.ok(AVATAR_SCALE >= 0.065 && AVATAR_SCALE <= 0.078, `AVATAR_SCALE (${AVATAR_SCALE}) should stay in balanced [0.065, 0.078] range`);
   assert.equal(avatar.scale.x, AVATAR_SCALE);
   assert.equal(avatar.scale.y, AVATAR_SCALE);
   assert.equal(avatar.scale.z, AVATAR_SCALE);

@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
+  CURB_HEIGHT,
+  DEFAULT_SIDEWALK_Y,
   MAP_WORLD_SIZE,
   NAV_RES,
   OBSTACLE_HEIGHT_THRESHOLD,
@@ -112,7 +114,7 @@ export function computeLeveledVertexY(
     isSidewalkVertex = false,
     isHealedRoadTri = false,
     avgRoadY = 1.122,
-    sidewalkY = 1.148,
+    sidewalkY = DEFAULT_SIDEWALK_Y,
     minLiftY = 0.80,
     roadMinY = ROAD_MIN_Y,
     maxGroundLevelY = 1.27,
@@ -1716,12 +1718,12 @@ export function applyTerrainSemanticColoring(
   });
 
   let avgRoadY = 1.122;
-  let sidewalkY = 1.148;
+  let sidewalkY = DEFAULT_SIDEWALK_Y;
   if (roadYSamples.length > 0) {
     roadYSamples.sort((a, b) => a - b);
     const p10RoadY = roadYSamples[Math.floor(roadYSamples.length * 0.10)];
     avgRoadY = THREE.MathUtils.clamp(p10RoadY - 0.008, 1.120, 1.126);
-    sidewalkY = avgRoadY + 0.026;
+    sidewalkY = avgRoadY + CURB_HEIGHT;
   }
 
   // Pass 1: Build crisp 1024x1024 uniform-width normalized road SDF & urban mask from untouched GLB + nav grids

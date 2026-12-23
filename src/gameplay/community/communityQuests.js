@@ -1,3 +1,5 @@
+import { DEFAULT_SIDEWALK_Y } from "../../config/constants.js";
+
 const RANDOM_STREET_SPOTS = [
   { x: 0.9, z: 1.55 },
   { x: 2.35, z: -0.6 },
@@ -359,7 +361,7 @@ export function createCommunityQuests(shared) {
       const roamX = nb.origin.x + Math.cos(elapsed * 0.45 + nb.phase) * 0.36;
       const roamZ = nb.origin.z + Math.sin(elapsed * 0.38 + nb.phase) * 0.36;
       if ((isSafePedestrian || isWalkable)(roamX, roamZ, 0.06)) {
-        nb.pos.set(roamX, Math.max(getWalkableGroundY(roamX, roamZ), 1.148), roamZ);
+        nb.pos.set(roamX, Math.max(getWalkableGroundY(roamX, roamZ), DEFAULT_SIDEWALK_Y), roamZ);
         nb.mesh.position.copy(nb.pos);
       }
       if (nb.mesh.userData.inner) {

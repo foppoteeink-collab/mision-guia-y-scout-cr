@@ -50,8 +50,8 @@ export function computeCameraPose({
   if (activeScoutCam) {
     const p = playerPos || focus;
     const distScale = THREE.MathUtils.clamp(zoom / 0.25, 0.65, 1.45);
-    const backDist = 0.52 * distScale;
-    const camHeight = 0.16 + 0.05 * (distScale - 0.65);
+    const backDist = 0.58 * distScale;
+    const camHeight = 0.195 + 0.055 * (distScale - 0.65);
     const sinAz = Math.sin(currentAzimuth);
     const cosAz = Math.cos(currentAzimuth);
     // Centered directly behind the avatar (no shoulder offset)
@@ -60,7 +60,7 @@ export function computeCameraPose({
       camY: p.y + camHeight,
       camZ: p.z + cosAz * backDist,
       lookX: p.x - sinAz * 3.8,
-      lookY: p.y + 0.155,
+      lookY: p.y + 0.19,
       lookZ: p.z - cosAz * 3.8,
     };
   }
