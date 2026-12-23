@@ -1236,16 +1236,9 @@ test("South Phase 2: zero houses over Río Tiribí between Diagonal 66 and Vía 
     "Diag. 66 bridge must align with Diag. 66 centerline"
   );
 
-  // Houses on the east side of Ruta 207 must sit strictly east of Ruta 207 AND south of the clean Tiribí talud
+  // Phase 3.5: Old houses obstructing SE_PLAZA_LOOP_POLYLINE (celeste) and eastMiniCommercialPlaza (azul) were removed
   const east207 = root.getObjectByName("ruta207EastSouthHouses");
-  assert.ok(east207 && east207.children.length >= 4, "East Ruta 207 south houses must exist");
-  for (const house of east207.children) {
-    const { x, z } = house.position;
-    const r207East = getRuta207SectorCenterX(z) + RUTA_207_HALF_WIDTH;
-    const riverSouthTalud = getRioTiribiCenterZ(x) + RIO_TIRIBI_HALF_WIDTH + 0.72;
-    assert.ok(x > r207East + 0.35, `East house (${x.toFixed(2)}, ${z.toFixed(2)}) must sit strictly east of Ruta 207`);
-    assert.ok(z > riverSouthTalud, `East house (${x.toFixed(2)}, ${z.toFixed(2)}) must sit strictly south of Tiribí talud`);
-  }
+  assert.ok(east207 && east207.children.length === 0, "Old SE houses obstructing celeste curve & blue plaza must be cleared for Phase 3.5");
 });
 
 test("South Phase 2: Centro Comercial San Antonio is strictly 1-level L-shape outside Ruta 207, with Impact Global at (-2.55, 16.10)", () => {

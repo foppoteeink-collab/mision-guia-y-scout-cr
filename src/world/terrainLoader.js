@@ -18,6 +18,8 @@ import {
   isInChurchMiniPark,
   isInClavelonesPark,
   isInDiag66MedianIsland,
+  isInEastSouthCommercialFrontage,
+  isInImpactGlobalLot,
   isInOkayamaPark,
   isInPeriSanAntonio,
   isInRuta207WestMaleza,
@@ -581,6 +583,8 @@ function buildHiResUrbanMask(
           isInWestPocketParks(cx, cz, 0.08) ||
           isInBulevarEndLandmark(cx, cz, 0.10) ||
           isInPeriSanAntonio(cx, cz, 0.12) ||
+          isInImpactGlobalLot(cx, cz, 0.12) ||
+          isInEastSouthCommercialFrontage(cx, cz, 0.12) ||
           isInTiribiClearedZone(cx, cz, 0.14) ||
           isInTiribiTributaryCorridor(cx, cz, 0.12) ||
           isInTiribiWater(cx, cz, 0.28) ||
@@ -1900,6 +1904,8 @@ export function applyTerrainSemanticColoring(
         isInWestPocketParks(cx, cz, 0.08) ||
         isInBulevarEndLandmark(cx, cz, 0.10) ||
         isInPeriSanAntonio(cx, cz, 0.12) ||
+        isInImpactGlobalLot(cx, cz, 0.12) ||
+        isInEastSouthCommercialFrontage(cx, cz, 0.12) ||
         isInTiribiClearedZone(cx, cz, 0.30) ||
         isInTiribiClearedZone(worldV0.x, worldV0.z, 0.24) ||
         isInTiribiClearedZone(worldV1.x, worldV1.z, 0.24) ||

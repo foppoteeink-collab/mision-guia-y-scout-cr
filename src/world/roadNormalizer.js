@@ -36,6 +36,7 @@ import {
   AV11_SOUTH_POLYLINE,
   LOS_DORADOS_NORTH_POLYLINE,
   LOS_DORADOS_MID_POLYLINE,
+  SE_PLAZA_LOOP_POLYLINE,
   isOnAv11TributaryBridge,
   isInTiribiTributaryWater,
   getAv60EastCenterZ,
@@ -771,8 +772,10 @@ export function normalizeUrbanRoadNetwork(
     buildPolySegs(AV11_SOUTH_POLYLINE),
     buildPolySegs(LOS_DORADOS_NORTH_POLYLINE),
     buildPolySegs(LOS_DORADOS_MID_POLYLINE),
+    buildPolySegs(SE_PLAZA_LOOP_POLYLINE),
   ];
   const damasPolySegs = southPhase2PolySegs[0];
+  const seLoopPolySegs = southPhase2PolySegs[4];
   const av56NePolySegs = buildPolySegs(AV56_NE_POLYLINE);
   const av58NePolySegs = buildPolySegs(AV58_NE_POLYLINE);
   const av58aNePolySegs = buildPolySegs(AV58A_NE_POLYLINE);
@@ -1336,21 +1339,30 @@ export function normalizeUrbanRoadNetwork(
         }
       }
 
-      // South Phase 2: Calle Damas, Avenida 11 (Opción A), Los Dorados North & Mid streets (uniform 0.49 width)
+      // South Phase 2 & 3.5: Calle Damas, Avenida 11 (Opción A), Los Dorados North & Mid streets,
+      // Vía 207 south & SE curved street (uniform 0.49 residential / 0.75 arterial width)
       let onDamasCore = false;
-      if (wx >= -12.2 && wx <= 1.2 && wz >= 12.8 && wz <= 19.6) {
+      let onSeLoopCore = false;
+      if (wx >= -12.2 && wx <= 7.2 && wz >= 12.8 && wz <= 19.6) {
         let southSdf = 1e9;
         for (let sp = 0; sp < southPhase2PolySegs.length; sp++) {
           const d = distToPolySegs(wx, wz, southPhase2PolySegs[sp]) - roadHalfWidth;
           if (d < southSdf) southSdf = d;
         }
+        const r207SouthSdf = distToPolySegs(wx, wz, r207PolySegs) - RUTA_207_HALF_WIDTH;
+        if (r207SouthSdf < southSdf) southSdf = r207SouthSdf;
         if (wx <= -4.4) {
           // Replace legacy GLB road blobs inside Los Dorados so no lateral bulge or fused mini-islands survive
+          roadSdfWorld = southSdf;
+        } else if (wz >= 13.75 && wx >= -4.4 && wx <= 7.2) {
+          // Replace legacy GLB asphalt lakes around Impact Global, Calle Damas, Av. 11, Peri,
+          // Vía 207 south & SE curved street so 3D curbs (0.22u sidewalks) stay crisp & continuous
           roadSdfWorld = southSdf;
         } else if (southSdf < roadSdfWorld) {
           roadSdfWorld = southSdf;
         }
         onDamasCore = distToPolySegs(wx, wz, damasPolySegs) <= roadHalfWidth + 0.02;
+        onSeLoopCore = distToPolySegs(wx, wz, seLoopPolySegs) <= roadHalfWidth + 0.02;
       }
       const onAv11Bridge = isOnAv11TributaryBridge(wx, wz, 0.0);
 
@@ -1385,7 +1397,7 @@ export function normalizeUrbanRoadNetwork(
         isInAv66bPocketPark(wx, wz, 0.0) ||
         isInWestPocketParks(wx, wz, 0.0) ||
         isInBulevarEndLandmark(wx, wz, 0.0) ||
-        (!onDamasCore && isInPeriSanAntonio(wx, wz, 0.0)) ||
+        (!onDamasCore && !onSeLoopCore && !onRuta207Bridge && isInPeriSanAntonio(wx, wz, 0.0)) ||
         (!onAv11Bridge && isInTiribiTributaryWater(wx, wz, 0.0)) ||
         isInDiag66MedianIsland(wx, wz, 0.0) ||
         isInRuta207WestMaleza(wx, wz, 0.0) ||

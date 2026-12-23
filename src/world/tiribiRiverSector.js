@@ -3561,11 +3561,11 @@ export function createTiribiRiverSector({
   const eastCommercialGroup = new THREE.Group();
   eastCommercialGroup.name = "ruta207EastCommercialFrontage";
 
-  // 5f-1) Restaurante Chino "El Mundo Feliz" en (5.00, 15.26), rotY = -0.765
-  //       Local -X apunta hacia Ruta 207 (frente al acceso del Peri), local -Z hacia el cabezal del puente
+  // 5f-1) Restaurante Chino "El Mundo Feliz" en (5.234, 15.484), rotY = -0.765
+  //       Local -X apunta hacia Ruta 207 (retraído para que el parqueo quede detrás de la acera este), local -Z hacia el cabezal del puente
   const mundoFeliz = new THREE.Group();
   mundoFeliz.name = "elMundoFelizRestaurant";
-  mundoFeliz.position.set(5.00, sidewalkY, 15.26);
+  mundoFeliz.position.set(5.234, sidewalkY, 15.484);
   mundoFeliz.rotation.y = r207SouthAngle;
 
   const mfW = 0.62; // profundidad desde Ruta 207
@@ -3662,11 +3662,11 @@ export function createTiribiRiverSector({
   mfSign.position.set(mfFrontX - 0.028, 0.35, 0);
   mundoFeliz.add(mfSign);
 
-  // Parqueo frontal directo de concreto con líneas amarillas (estrictamente fuera del carril de Ruta 207)
+  // Parqueo frontal directo de concreto con líneas amarillas (estrictamente detrás de la acera este de Vía 207, a ras del suelo)
   const mfParking = new THREE.Mesh(sharedUnitBox, periSidewalkMat);
   mfParking.name = "elMundoFelizParkingApron";
-  mfParking.scale.set(0.36, 0.014, mfD + 0.04);
-  mfParking.position.set(mfFrontX - 0.20, 0.007, 0);
+  mfParking.scale.set(0.28, 0.008, mfD + 0.02);
+  mfParking.position.set(mfFrontX - 0.15, 0.004, 0);
   mfParking.receiveShadow = true;
   mundoFeliz.add(mfParking);
 
@@ -3675,12 +3675,12 @@ export function createTiribiRiverSector({
       "elMundoFelizYellowLines",
       periYellowTubeMat,
       [-0.44, -0.15, 0.15, 0.44].map((lz) => ({
-        x: mfFrontX - 0.20,
-        y: 0.016,
+        x: mfFrontX - 0.15,
+        y: 0.009,
         z: lz,
-        sx: 0.30,
-        sy: 0.005,
-        sz: 0.024,
+        sx: 0.22,
+        sy: 0.003,
+        sz: 0.022,
       })),
       false,
       true
@@ -3709,14 +3709,15 @@ export function createTiribiRiverSector({
   eastCommercialGroup.add(mundoFeliz);
 
   // 5f-2) Centro comercial en "L" frente al Peri (costado sureste de Vía 207, al sur de El Mundo Feliz)
-  //       Group center (4.31, 17.20), rotY = r207SouthAngle. Local -x mira hacia Vía 207, +z hacia el suroeste.
-  //       - Brazo largo (1.85u, paralelo a Vía 207, x in [0, 0.34], z in [-0.925, 0.925]): Óptica | Fotocopias
+  //       Group center (4.252, 17.230), rotY = -0.680. Local -x mira hacia Vía 207, +z hacia el suroeste.
+  //       Calzado dentro de SE_PLAZA_LOOP_POLYLINE (curva celeste).
+  //       - Brazo largo (1.85u, paralelo al arco trasero, x in [0, 0.34], z in [-0.925, 0.925]): Óptica | Fotocopias
   //       - Brazo corto (1.05u hacia Vía 207, x in [-1.05, 0], z in [0.505, 0.925]): Salón de belleza esquinero curvo oscuro
   //       - Parqueo interior frontal (x in [-1.05, 0], z in [-0.925, 0.505]) completamente despejado y abierto a Vía 207
   const eastPlaza = new THREE.Group();
   eastPlaza.name = "eastMiniCommercialPlaza";
-  eastPlaza.position.set(4.31, sidewalkY, 17.20);
-  eastPlaza.rotation.y = r207SouthAngle;
+  eastPlaza.position.set(4.252, sidewalkY, 17.23);
+  eastPlaza.rotation.y = -0.68;
 
   const epH = 0.40;
   const epLongW = 0.34;
@@ -3854,18 +3855,11 @@ export function createTiribiRiverSector({
   eastCommercialGroup.add(eastPlaza);
   root.add(eastCommercialGroup);
 
-  // Houses aligned well behind the east commercial frontage (clear of Ruta 207, El Mundo Feliz, East Mini Plaza & Tiribí talud)
+  // Phase 3.5: Old houses obstructing SE_PLAZA_LOOP_POLYLINE (celeste) and eastMiniCommercialPlaza (azul) removed.
+  // Green polygons reserved empty for Phase 4.
   const east207HousesGroup = new THREE.Group();
   east207HousesGroup.name = "ruta207EastSouthHouses";
-  const east207HouseSpecs = [
-    [6.42, 16.22, 0.72, 0.60, 0.38, "cream", "terracotta"],
-    [5.64, 17.06, 0.74, 0.60, 0.36, "peach", "brown"],
-    [4.86, 17.90, 0.72, 0.60, 0.40, "sky", "brick"],
-    [4.08, 18.74, 0.72, 0.58, 0.36, "mint", "olive"],
-  ];
-  for (const [hx, hz, hw, hd, hh, wallKey, roofKey] of east207HouseSpecs) {
-    buildCostaRicanHouse(east207HousesGroup, hx, hz, sidewalkY, hw, hd, hh, wallKey, roofKey, r207SouthAngle);
-  }
+  const east207HouseSpecs = [];
   root.add(east207HousesGroup);
 
   // 5g) Stamp solid footprints of Centro Comercial San Antonio, Impact Global, Súper Baterías,

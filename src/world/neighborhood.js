@@ -7,6 +7,7 @@ import {
   isInChurchLot,
   isInClavelonesPark,
   isInEastSouthCommercialFrontage,
+  isInImpactGlobalLot,
   isInMiniPlanche,
   isInOkayamaNorthRow,
   isInPeriSanAntonio,
@@ -286,6 +287,7 @@ export function populateNeighborhoodBuildings({
       isInTiribiClearedZone(px, pz, 0.14) ||
       isInTiribiRiverCorridor(px, pz, 0.14) ||
       isInPeriSanAntonio(px, pz, 0.16) ||
+      isInImpactGlobalLot(px, pz, 0.12) ||
       isInEastSouthCommercialFrontage(px, pz, 0.14) ||
       isOnBoulevard(px, pz, blvdClearHalf) ||
       isInMiniPlanche(px, pz, 0.35) ||
@@ -351,6 +353,7 @@ export function populateNeighborhoodBuildings({
             isInTiribiClearedZone(px, pz, 0.14) ||
             isInTiribiRiverCorridor(px, pz, 0.14) ||
             isInPeriSanAntonio(px, pz, 0.16) ||
+            isInImpactGlobalLot(px, pz, 0.12) ||
             isInEastSouthCommercialFrontage(px, pz, 0.14) ||
             isOnBoulevard(px, pz, 0.64 + roadMargin) ||
             isInMiniPlanche(px, pz, 0.35) ||
@@ -491,6 +494,8 @@ export function populateNeighborhoodBuildings({
         isInSauquitosPark(basePos.x, basePos.z, 0.08) ||
         isInBulevarEndLandmark(basePos.x, basePos.z, 0.08) ||
         isInPeriSanAntonio(basePos.x, basePos.z, 0.12) ||
+        isInImpactGlobalLot(basePos.x, basePos.z, 0.10) ||
+        isInEastSouthCommercialFrontage(basePos.x, basePos.z, 0.12) ||
         isInScoutRiverAccessTrail(basePos.x, basePos.z, 0.12) ||
         isInOkayamaNorthRow(basePos.x, basePos.z, 0.06) ||
         isInRuta207WestMaleza(basePos.x, basePos.z, 0.08) ||
@@ -830,6 +835,8 @@ export function populateNeighborhoodBuildings({
           isInSauquitosPark(cand.x, cand.z, 0.08) ||
           isInBulevarEndLandmark(cand.x, cand.z, 0.08) ||
           isInPeriSanAntonio(cand.x, cand.z, 0.12) ||
+          isInImpactGlobalLot(cand.x, cand.z, 0.10) ||
+          isInEastSouthCommercialFrontage(cand.x, cand.z, 0.12) ||
           isInScoutRiverAccessTrail(cand.x, cand.z, 0.12)
         ) continue;
         if (isNearZoneKeepout(cand.x, cand.z, 0.56)) continue;

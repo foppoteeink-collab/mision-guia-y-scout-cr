@@ -316,14 +316,28 @@ export function isInScoutRiverAccessTrail(wx, wz, pad = 0) {
 export const PERI_SAN_ANTONIO_CENTER = { x: 1.05, z: 15.95 };
 
 export function isInPeriSanAntonio(wx, wz, pad = 0) {
-  if (wx < -1.15 - pad || wx > 4.60 + pad || wz < 13.50 - pad || wz > 18.20 + pad) return false;
+  if (wx < -1.05 - pad || wx > 4.60 + pad || wz < 13.50 - pad || wz > 18.20 + pad) return false;
   const riverSouth = getRioTiribiCenterZ(wx) + RIO_TIRIBI_HALF_WIDTH + 0.16;
-  const r207West = getRuta207SectorCenterX(wz) - RUTA_207_HALF_WIDTH - 0.14;
+  const r207West = getRuta207SectorCenterX(wz) - RUTA_207_HALF_WIDTH - 0.22;
   return (
-    wx >= -1.05 - pad &&
+    wx >= -0.92 - pad &&
     wx <= r207West + pad &&
     wz >= riverSouth - pad &&
     wz <= 17.95 + pad
+  );
+}
+
+/**
+ * Full lot + open front parking keepout for Iglesia Evangélica Impact Global
+ * (strictly west of Calle Damas's west sidewalk, clearing all legacy GLB/neighborhood houses).
+ */
+export function isInImpactGlobalLot(wx, wz, pad = 0) {
+  const damasWestSidewalk = -1.26 - SOUTH_STREET_HALF_WIDTH - SOUTH_STREET_SIDEWALK_WIDTH - 0.01;
+  return (
+    wx >= -3.72 - pad &&
+    wx <= damasWestSidewalk + pad &&
+    wz >= 14.55 - pad &&
+    wz <= 18.42 + pad
   );
 }
 
@@ -392,20 +406,19 @@ export function isPointInObb2D(wx, wz, box, pad = 0) {
 }
 
 export const SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
-  // Phase 3: security booth, moto corral and Súper Baterías cap removed (Peri nave absorbed the south cap up to Av. 11)
-  // East Ruta 207 frontage: Restaurante Chino "El Mundo Feliz" (contiguous to Río Tiribí bridge south head)
-  Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.00, z: 15.26, halfW: 0.31, halfD: 0.52, rotY: -0.765 }),
-  // East Ruta 207 frontage: Centro comercial en "L" frente al Peri (group center (4.31, 17.20), rotY -0.765)
-  // Long arm (1.85u) parallel to Vía 207, retracted behind the open front parking
-  Object.freeze({ id: "east_mini_plaza_long", kind: "building", levels: 1, x: 4.433, z: 17.318, halfW: 0.17, halfD: 0.925, rotY: -0.765 }),
+  // Phase 3.5: Restaurante Chino "El Mundo Feliz" retracted east so parking apron sits strictly behind Vía 207 east sidewalk
+  Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.234, z: 15.484, halfW: 0.31, halfD: 0.52, rotY: -0.765 }),
+  // Phase 3.5: Centro comercial en "L" frente al Peri (group center (4.252, 17.230), rotY -0.680), nested inside SE_PLAZA_LOOP_POLYLINE
+  // Long arm (1.85u) parallel to rear arc, retracted behind open front parking
+  Object.freeze({ id: "east_mini_plaza_long", kind: "building", levels: 1, x: 4.384, z: 17.337, halfW: 0.17, halfD: 0.925, rotY: -0.68 }),
   // Short arm (1.05u toward Vía 207) closing the south-west side
-  Object.freeze({ id: "east_mini_plaza_short", kind: "building", levels: 1, x: 3.436, z: 17.352, halfW: 0.525, halfD: 0.21, rotY: -0.765 }),
+  Object.freeze({ id: "east_mini_plaza_short", kind: "building", levels: 1, x: 3.394, z: 17.456, halfW: 0.525, halfD: 0.21, rotY: -0.68 }),
 ]);
 
 /** Open (100% walkable) interior front parking of the "L" plaza — not a collider. */
-export const EAST_MINI_PLAZA_LOT = Object.freeze({ x: 4.073, z: 16.6815, halfW: 0.50, halfD: 0.68, rotY: -0.765 });
+export const EAST_MINI_PLAZA_LOT = Object.freeze({ x: 3.972, z: 16.733, halfW: 0.50, halfD: 0.68, rotY: -0.68 });
 
-/** Keepout footprint for El Mundo Feliz + East Mini Plaza + their front parking aprons (blocks neighborhood.js overlaps) */
+/** Keepout footprint for El Mundo Feliz + East Mini Plaza + their front parking aprons (blocks neighborhood.js/terrainLoader.js overlaps) */
 export function isInEastSouthCommercialFrontage(wx, wz, pad = 0) {
   for (let i = 0; i < SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.length; i++) {
     const b = SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS[i];
@@ -760,11 +773,25 @@ export const LOS_DORADOS_MID_POLYLINE = [
   [-6.35, 15.80], // T-junction with Los Dorados North
 ];
 
+// Phase 3.5: Nueva calle residencial curva sureste (celeste): sale del costado este de Vía 207,
+// rodea en curva por detrás la plaza comercial en "L" y sube hacia el sector residencial este.
+export const SE_PLAZA_LOOP_POLYLINE = Object.freeze([
+  Object.freeze([1.557, 17.554]), // T-junction on east side of Vía 207 (south of L-plaza)
+  Object.freeze([2.275, 18.105]),
+  Object.freeze([3.204, 18.581]),
+  Object.freeze([4.233, 18.737]),
+  Object.freeze([5.094, 18.316]),
+  Object.freeze([5.744, 17.553]),
+  Object.freeze([6.087, 16.704]),
+  Object.freeze([6.261, 15.902]), // North rise toward east residential sector
+]);
+
 export const SOUTH_PHASE2_POLYLINES = Object.freeze([
   CALLE_DAMAS_POLYLINE,
   AV11_SOUTH_POLYLINE,
   LOS_DORADOS_NORTH_POLYLINE,
   LOS_DORADOS_MID_POLYLINE,
+  SE_PLAZA_LOOP_POLYLINE,
 ]);
 
 export function getPolylineDistance(wx, wz, pts) {
