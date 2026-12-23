@@ -1356,6 +1356,8 @@ export function createValleCentralHorizon({
 
       if (roadGrid[gz * NAV_RES + gx] !== 1) continue;
       if (exitSpots.some((s) => Math.hypot(s.x - wx, s.z - wz) < 5.6)) continue;
+      // Exclude southern Av. 11 / Calle Damas / SE curve intersections so no pioneer post lands inside the asphalt
+      if (wx > -2.8 && wx < 2.2 && wz > 17.4 && wz < 20.4) continue;
 
       const tangX = -Math.sin(ang);
       const tangZ = Math.cos(ang);

@@ -8,6 +8,9 @@ import {
   isInClavelonesPark,
   isInEastSouthCommercialFrontage,
   isInImpactGlobalLot,
+  isInLosDoradosPark,
+  isInLosDoradosSalonPlazaZone,
+  isInLosDoradosSolidWall,
   isInMiniPlanche,
   isInOkayamaNorthRow,
   isInPeriSanAntonio,
@@ -288,6 +291,9 @@ export function populateNeighborhoodBuildings({
       isInTiribiRiverCorridor(px, pz, 0.14) ||
       isInPeriSanAntonio(px, pz, 0.16) ||
       isInImpactGlobalLot(px, pz, 0.12) ||
+      isInLosDoradosPark(px, pz, 0.12) ||
+      isInLosDoradosSalonPlazaZone(px, pz, 0.08) ||
+      isInLosDoradosSolidWall(px, pz, 0.12) ||
       isInEastSouthCommercialFrontage(px, pz, 0.14) ||
       isOnBoulevard(px, pz, blvdClearHalf) ||
       isInMiniPlanche(px, pz, 0.35) ||
@@ -354,6 +360,9 @@ export function populateNeighborhoodBuildings({
             isInTiribiRiverCorridor(px, pz, 0.14) ||
             isInPeriSanAntonio(px, pz, 0.16) ||
             isInImpactGlobalLot(px, pz, 0.12) ||
+            isInLosDoradosPark(px, pz, 0.12) ||
+            isInLosDoradosSalonPlazaZone(px, pz, 0.08) ||
+            isInLosDoradosSolidWall(px, pz, 0.12) ||
             isInEastSouthCommercialFrontage(px, pz, 0.14) ||
             isOnBoulevard(px, pz, 0.64 + roadMargin) ||
             isInMiniPlanche(px, pz, 0.35) ||
@@ -495,6 +504,9 @@ export function populateNeighborhoodBuildings({
         isInBulevarEndLandmark(basePos.x, basePos.z, 0.08) ||
         isInPeriSanAntonio(basePos.x, basePos.z, 0.12) ||
         isInImpactGlobalLot(basePos.x, basePos.z, 0.10) ||
+        isInLosDoradosPark(basePos.x, basePos.z, 0.12) ||
+        isInLosDoradosSalonPlazaZone(basePos.x, basePos.z, 0.08) ||
+        isInLosDoradosSolidWall(basePos.x, basePos.z, 0.12) ||
         isInEastSouthCommercialFrontage(basePos.x, basePos.z, 0.12) ||
         isInScoutRiverAccessTrail(basePos.x, basePos.z, 0.12) ||
         isInOkayamaNorthRow(basePos.x, basePos.z, 0.06) ||
@@ -836,6 +848,9 @@ export function populateNeighborhoodBuildings({
           isInBulevarEndLandmark(cand.x, cand.z, 0.08) ||
           isInPeriSanAntonio(cand.x, cand.z, 0.12) ||
           isInImpactGlobalLot(cand.x, cand.z, 0.10) ||
+          isInLosDoradosPark(cand.x, cand.z, 0.12) ||
+          isInLosDoradosSalonPlazaZone(cand.x, cand.z, 0.08) ||
+          isInLosDoradosSolidWall(cand.x, cand.z, 0.12) ||
           isInEastSouthCommercialFrontage(cand.x, cand.z, 0.12) ||
           isInScoutRiverAccessTrail(cand.x, cand.z, 0.12)
         ) continue;

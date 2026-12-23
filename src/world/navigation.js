@@ -14,6 +14,7 @@ import {
   isInCentralParkResidentialRing,
   isInAnyNeighborhoodPark,
   isInChurchLot,
+  isInLosDoradosSolidWall,
   isInSouthCommercialSolidWall,
   isInTiribiWaterwayBlocked,
   isOnBoulevard,
@@ -679,7 +680,7 @@ export function createNavigationSystem(options = {}) {
           obstacleGrid[idx] = 0;
           parkGrid[idx] = 1;
           roadGrid[idx] = 0;
-        } else if (isInTiribiWaterwayBlocked(wx, wz, 0) || isInSouthCommercialSolidWall(wx, wz, 0)) {
+        } else if (isInTiribiWaterwayBlocked(wx, wz, 0) || isInSouthCommercialSolidWall(wx, wz, 0) || isInLosDoradosSolidWall(wx, wz, 0)) {
           obstacleGrid[idx] = 1;
           roadGrid[idx] = 0;
           parkGrid[idx] = 0;
@@ -709,6 +710,7 @@ export function createNavigationSystem(options = {}) {
 
   function isCellWalkable(wx, wz) {
     if (isInSouthCommercialSolidWall(wx, wz, 0)) return false;
+    if (isInLosDoradosSolidWall(wx, wz, 0)) return false;
     if (isInTiribiWaterwayBlocked(wx, wz, 0)) return false;
     if (!navGridReady) return true;
     const distFromCenter = Math.hypot(wx - mapCenter.x, wz - mapCenter.z);

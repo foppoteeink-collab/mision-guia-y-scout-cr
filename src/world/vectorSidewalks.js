@@ -1064,7 +1064,7 @@ export function buildVectorSidewalkGeometry(
     if (wx >= 8.6 && wx <= 16.6 && Math.abs(wz - getAv62ACenterZ(wx)) < 0.42) return true;
     if (wx >= -10.85 && wx <= 7.85 && Math.abs(wz - getAv68CenterZ(wx)) < 0.42) return true;
     if (wx >= -2.15 && wx <= 0.15 && wz >= 9.0 && wz <= 11.45 && Math.abs(getBulevarEndPlazaSignedDist(wx, wz)) < 0.35) return true;
-    if (wz >= -7.8 && wz <= 20.5 && Math.abs(wx - getRuta207SectorCenterX(wz)) < RUTA_207_HALF_WIDTH + 0.16) return true;
+    if (wz >= -7.8 && wz <= 20.5 && Math.abs(wx - getRuta207SectorCenterX(wz)) < RUTA_207_HALF_WIDTH * 1.45 + 0.18) return true;
     // South Phase 2 & 3.5: Calle Damas, Av. 11 (Opción A), Los Dorados streets & SE plaza loop keep exact analytical curves
     if (wx >= -11.9 && wx <= 6.9 && wz >= 13.3 && wz <= 19.7) {
       for (const poly of SOUTH_PHASE2_POLYLINES) {

@@ -1343,7 +1343,7 @@ export function normalizeUrbanRoadNetwork(
       // Vía 207 south & SE curved street (uniform 0.49 residential / 0.75 arterial width)
       let onDamasCore = false;
       let onSeLoopCore = false;
-      if (wx >= -12.2 && wx <= 7.2 && wz >= 12.8 && wz <= 19.6) {
+      if (wx >= -16.5 && wx <= 7.2 && wz >= 12.6 && wz <= 19.8) {
         let southSdf = 1e9;
         for (let sp = 0; sp < southPhase2PolySegs.length; sp++) {
           const d = distToPolySegs(wx, wz, southPhase2PolySegs[sp]) - roadHalfWidth;
@@ -1354,9 +1354,9 @@ export function normalizeUrbanRoadNetwork(
         if (wx <= -4.4) {
           // Replace legacy GLB road blobs inside Los Dorados so no lateral bulge or fused mini-islands survive
           roadSdfWorld = southSdf;
-        } else if (wz >= 13.75 && wx >= -4.4 && wx <= 7.2) {
+        } else if (wz >= 13.50 && wx >= -4.4 && wx <= 7.2) {
           // Replace legacy GLB asphalt lakes around Impact Global, Calle Damas, Av. 11, Peri,
-          // Vía 207 south & SE curved street so 3D curbs (0.22u sidewalks) stay crisp & continuous
+          // Vía 207 south (from bridge south head) & SE curved street so 3D curbs (0.22u sidewalks) stay crisp & continuous
           roadSdfWorld = southSdf;
         } else if (southSdf < roadSdfWorld) {
           roadSdfWorld = southSdf;
@@ -1374,9 +1374,9 @@ export function normalizeUrbanRoadNetwork(
 
       // Keep Ruta 207 & Diag. 66 continuous across Río Tiribí as concrete bridges while suppressing phantom canyon streets
       const onRuta207Bridge =
-        wx >= 2.2 &&
+        wx >= -1.0 &&
         wz >= 10.6 &&
-        wz <= 16.5 &&
+        wz <= 19.6 &&
         distToPolySegs(wx, wz, r207PolySegs) <= RUTA_207_HALF_WIDTH + 0.02;
       const onDiag66Bridge =
         wx >= 8.8 &&

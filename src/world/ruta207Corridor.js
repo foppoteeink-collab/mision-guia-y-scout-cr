@@ -343,16 +343,9 @@ export function buildRuta207CorridorGroup({
   const rng = createSeededRng(2072026);
 
   const sampleRoadSurfaceY = (wz, rx) => {
-    // Match bridge deck cleanly over Río Tiribí (z ~ 12.55 .. 14.35)
-    if (wz >= 12.48 && wz <= 14.42) {
-      const ramp =
-        wz < 12.78
-          ? THREE.MathUtils.smoothstep(wz, 12.48, 12.78)
-          : wz > 14.12
-            ? 1.0 - THREE.MathUtils.smoothstep(wz, 14.12, 14.42)
-            : 1.0;
-      const groundY = getWalkableGroundY ? getWalkableGroundY(rx, wz) : avgRoadY;
-      return THREE.MathUtils.lerp(groundY + 0.006, avgRoadY + 0.032, ramp);
+    // Keep arterial ribbon strictly flush with bridgeDeck & south avgRoadY so curbs/parapets stay aligned
+    if (wz >= 12.48 && wz <= 21.0) {
+      return avgRoadY + 0.004;
     }
     const groundY = getWalkableGroundY ? getWalkableGroundY(rx, wz) : avgRoadY;
     return groundY + 0.006;
@@ -371,7 +364,7 @@ export function buildRuta207CorridorGroup({
   });
   const arterialGeo = buildRuta207Ribbon({
     wzStart: -7.58,
-    wzEnd: 15.6,
+    wzEnd: 19.45,
     step: 0.34,
     offsetMin: -RUTA_207_HALF_WIDTH,
     offsetMax: RUTA_207_HALF_WIDTH,
@@ -398,30 +391,34 @@ export function buildRuta207CorridorGroup({
     polygonOffsetUnits: -2,
   });
 
-  // Double solid yellow centerlines (doble línea amarilla) along all of Ruta 207
+  // Double solid yellow centerlines (doble línea amarilla) along all of Ruta 207 (broken cleanly across Av. 11 / SE curve)
   for (const off of [-0.017, 0.017]) {
-    const lineGeo = buildRuta207Ribbon({
-      wzStart: -7.48,
-      wzEnd: 15.4,
-      step: 0.32,
-      offsetMin: off - 0.008,
-      offsetMax: off + 0.008,
-      getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x) + 0.0035,
-    });
-    group.add(new THREE.Mesh(lineGeo, yellowLineMat));
+    for (const [z0, z1] of [[-7.48, 18.18], [18.92, 19.40]]) {
+      const lineGeo = buildRuta207Ribbon({
+        wzStart: z0,
+        wzEnd: z1,
+        step: 0.32,
+        offsetMin: off - 0.008,
+        offsetMax: off + 0.008,
+        getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x) + 0.0035,
+      });
+      group.add(new THREE.Mesh(lineGeo, yellowLineMat));
+    }
   }
 
-  // Crisp continuous white shoulder edge lines (líneas blancas laterales)
+  // Crisp continuous white shoulder edge lines (líneas blancas laterales, broken across Av. 11 / SE curve)
   for (const off of [-RUTA_207_HALF_WIDTH + 0.028, RUTA_207_HALF_WIDTH - 0.028]) {
-    const edgeGeo = buildRuta207Ribbon({
-      wzStart: -7.48,
-      wzEnd: 15.4,
-      step: 0.32,
-      offsetMin: off - 0.008,
-      offsetMax: off + 0.008,
-      getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x) + 0.0032,
-    });
-    group.add(new THREE.Mesh(edgeGeo, whiteLineMat));
+    for (const [z0, z1] of [[-7.48, 18.18], [18.92, 19.40]]) {
+      const edgeGeo = buildRuta207Ribbon({
+        wzStart: z0,
+        wzEnd: z1,
+        step: 0.32,
+        offsetMin: off - 0.008,
+        offsetMax: off + 0.008,
+        getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x) + 0.0032,
+      });
+      group.add(new THREE.Mesh(edgeGeo, whiteLineMat));
+    }
   }
 
   // White dashed lane dividers (4-lane major arterial feel matching Street View)
@@ -433,7 +430,8 @@ export function buildRuta207CorridorGroup({
   const _e = new THREE.Euler();
   const _s = new THREE.Vector3(1, 1, 1);
 
-  for (let wz = -7.25; wz <= 15.2; wz += 0.66) {
+  for (let wz = -7.25; wz <= 19.35; wz += 0.66) {
+    if (wz > 18.08 && wz < 19.02) continue;
     const s = sampleRuta207(wz);
     const y = sampleRoadSurfaceY(wz, s.x) + 0.0032;
     const rotY = Math.atan2(s.tx, s.tz);

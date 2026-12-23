@@ -14,6 +14,7 @@ import {
   isInCentralPark,
   isInChurchLot,
   isInChurchMiniPark,
+  isInEastSouthCommercialFrontage,
   isInMiniPlanche,
   isInNorthernPlayground,
   isInPeriSanAntonio,
@@ -1013,7 +1014,8 @@ export function buildCostaRicanArboretum({
       isInTiribiTributaryWater(spot.x, spot.z, 0.22) ||
       isInScoutRiverAccessTrail(spot.x, spot.z, 0.15) ||
       isInBulevarEndLandmark(spot.x, spot.z, 0.08) ||
-      isInPeriSanAntonio(spot.x, spot.z, 0.12)
+      isInPeriSanAntonio(spot.x, spot.z, 0.12) ||
+      isInEastSouthCommercialFrontage(spot.x, spot.z, 0.14)
     ) continue;
     if (Math.abs(spot.x - getBoulevardCenterX(spot.z)) < 0.96) continue;
     if (Math.hypot(spot.x - mapCenter.x, spot.z - mapCenter.z) > mapRadius * 0.90) continue;
@@ -1074,7 +1076,8 @@ export function buildCostaRicanArboretum({
         isInTiribiTributaryWater(jx, jz, 0.22) ||
         isInScoutRiverAccessTrail(jx, jz, 0.15) ||
         isInBulevarEndLandmark(jx, jz, 0.08) ||
-        isInPeriSanAntonio(jx, jz, 0.12)
+        isInPeriSanAntonio(jx, jz, 0.12) ||
+        isInEastSouthCommercialFrontage(jx, jz, 0.14)
       ) continue;
       if (!isParkLandmarkClear(jx, jz)) continue;
 
@@ -1119,7 +1122,8 @@ export function buildCostaRicanArboretum({
         isInTiribiTributaryWater(jx, jz, 0.22) ||
         isInScoutRiverAccessTrail(jx, jz, 0.15) ||
         isInBulevarEndLandmark(jx, jz, 0.08) ||
-        isInPeriSanAntonio(jx, jz, 0.12)
+        isInPeriSanAntonio(jx, jz, 0.12) ||
+        isInEastSouthCommercialFrontage(jx, jz, 0.14)
       ) continue;
 
       const { gx, gz } = worldToNavGrid(jx, jz);
@@ -1515,7 +1519,7 @@ export function buildParkGrassTufts({
       if (isInChurchLot(jx, jz, 0.20)) continue;
       if (isInTiribiWater(jx, jz, 0.42) || isInTiribiTributaryWater(jx, jz, 0.30)) continue;
       if (isInScoutRiverAccessTrail(jx, jz, 0.14)) continue;
-      if (isInPeriSanAntonio(jx, jz, 0.14)) continue;
+      if (isInPeriSanAntonio(jx, jz, 0.14) || isInEastSouthCommercialFrontage(jx, jz, 0.14)) continue;
       const gy = getWalkableGroundY(jx, jz);
       if (gy < 0.88 || gy >= 1.168) continue;
 

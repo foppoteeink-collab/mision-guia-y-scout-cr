@@ -23,6 +23,7 @@ import {
   getRioTiribiCenterZ,
   getRioTiribiMeanderOffset,
   getRuta207SectorCenterX,
+  isInCalle47Via207Block,
   isInCentralPark,
   getCentralParkSignedDist,
   isInCentralParkResidentialRing,
@@ -42,8 +43,20 @@ import {
   AV11_SOUTH_POLYLINE,
   CALLE_DAMAS_POLYLINE,
   EAST_MINI_PLAZA_LOT,
+  LOS_DORADOS_MID_POLYLINE,
+  LOS_DORADOS_NORTH_POLYLINE,
+  LOS_DORADOS_SOLID_COLLIDERS,
+  PARQUE_LOS_DORADOS_CENTER,
+  SALON_COMUNAL_LOS_DORADOS_CENTER,
+  SE_PLAZA_LOOP_POLYLINE,
   SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS,
   getPolylineDistance,
+  getTiribiTributaryDistance,
+  isInDiag66MedianIsland,
+  isInEastSouthCommercialFrontage,
+  isInLosDoradosPark,
+  isInLosDoradosSalonPlazaZone,
+  isInLosDoradosSolidWall,
   isPointInObb2D,
   isOnRuta207Bridge,
   isOnScoutTributaryFootbridge,
@@ -57,6 +70,7 @@ import {
   SOUTH_COMMERCIAL_SOLID_COLLIDERS,
   TIRIBI_CORRIDOR_ACCESS_POINTS,
   TIRIBI_TRIBUTARY_CONFLUENCE,
+  TIRIBI_TRIBUTARY_HALF_WIDTH,
   TIRIBI_TRIBUTARY_POLYLINE,
   WEST_PEDESTRIAN_BRIDGE,
 } from "../src/world/geometry.js";
@@ -1453,8 +1467,8 @@ test("South Phase 3: Impact Global & Peri reach Av. 11 without invading streets;
   const shortArm = byId("east_mini_plaza_short");
   assert.ok(longArm && shortArm, "East plaza must have long and short arms");
   assert.equal(SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.filter((b) => b.id.startsWith("east_mini_plaza")).length, 2);
-  assert.ok(Math.abs(longArm.halfD * 2 - 1.85) < 0.02, "Long arm ~1.85u");
-  assert.ok(Math.abs(shortArm.halfW * 2 - 1.05) < 0.02, "Short arm ~1.05u");
+  assert.ok(Math.abs(longArm.halfD * 2 - 2.10) < 0.02, "Long arm ~2.10u");
+  assert.ok(Math.abs(shortArm.halfW * 2 - 1.78) < 0.02, "Short arm widened to ~1.78u");
   for (const arm of [longArm, shortArm]) {
     assert.equal(arm.levels, 1);
     assert.equal(isInSouthCommercialSolidWall(arm.x, arm.z), true, `${arm.id} must register as solid`);
@@ -1462,8 +1476,16 @@ test("South Phase 3: Impact Global & Peri reach Av. 11 without invading streets;
     for (const [cx, cz] of corners(arm)) {
       const d = (cx + 0.96 * cz - 18.408) / Math.hypot(1, 0.96); // signed distance east of Vía 207 axis
       assert.ok(d >= 0.375 + 0.22, `${arm.id} corner must stay off Vía 207 asphalt/sidewalk`);
+      assert.ok(getPolylineDistance(cx, cz, SE_PLAZA_LOOP_POLYLINE) >= 0.245 + 0.22, `${arm.id} corner must stay clear of SE curve asphalt/sidewalk`);
     }
   }
+  // Phase 3.7: east sidewalk south of bridge is free of Diag. 66 maleza bulge, SW corner of L-plaza is cleared, and SE curve aligns with Av. 11
+  assert.equal(isInDiag66MedianIsland(getRuta207SectorCenterX(15.5) + RUTA_207_HALF_WIDTH + 0.12, 15.5), false, "East Vía 207 south of bridge must allow continuous 3D sidewalk without bulge");
+  assert.equal(isInEastSouthCommercialFrontage(2.15, 18.10), true, "SW corner of L-plaza lot must be cleared of stray red-roof shed/props");
+  assert.deepEqual(SE_PLAZA_LOOP_POLYLINE[0], AV11_SOUTH_POLYLINE[0], "SE curve must start cleanly aligned with Av. 11 on Vía 207");
+  assert.equal(sector.group.getObjectByName("ruta207SouthArterialOverlay"), undefined, "Duplicate south arterial overlay must be removed in favor of unified ruta207Corridor.js");
+  assert.equal(sector.group.getObjectByName("periSwCornerApron"), undefined, "Overlapping flat Peri sidewalk patch must be removed");
+  assert.equal(sector.group.getObjectByName("impactGlobalSouthApron"), undefined, "Overlapping flat Impact Global sidewalk patch must be removed");
   // Interior front lot: clean and 100% walkable, not solid
   for (const [kx, kz] of [[0, 0], [-0.6, -0.6], [0.6, 0.6], [-0.6, 0.6], [0.6, -0.6]]) {
     const c = Math.cos(EAST_MINI_PLAZA_LOT.rotY);
@@ -1489,4 +1511,76 @@ test("South Phase 3: Impact Global & Peri reach Av. 11 without invading streets;
     assert.equal(nav.isWalkable(trig.x, trig.z), true, `Trigger ${trig.id} walkable`);
   }
   assert.ok(COMMERCIAL_DOOR_TRIGGERS.some((t) => t.id === "peri"), "Peri/Farmacia access trigger must remain");
+});
+
+test("South Phase 4: Salón Comunal Los Dorados is solid and clear of streets, Parque Los Dorados is walkable, and all new houses stay clear of streets/waterways", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.12, 0, 0.1, 1.12, 0, 0, 1.12, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148, nav });
+  const district = sector.group.getObjectByName("losDoradosDistrict");
+  assert.ok(district, "losDoradosDistrict module must be mounted");
+  assert.ok(district.getObjectByName("salonComunalLosDorados"), "Salón Comunal Los Dorados must exist");
+  assert.ok(district.getObjectByName("parqueLosDorados"), "Parque Los Dorados must exist");
+  assert.ok(district.getObjectByName("parqueLosDoradosCorridorFlora"), "Parque Los Dorados must use native biological-corridor flora");
+  assert.equal(district.getObjectByName("losDoradosHouses").children.length, 29, "Expected 29 houses across the 5 Los Dorados zones to the western rim");
+  assert.equal(district.getObjectByName("southeastInfillHouses").children.length, 8, "Expected 8 houses across the 2 Southeast zones");
+  assert.equal(isInCalle47Via207Block(-4.85, 14.05), true, "Concrete mini-plaza south of Parque Los Dorados must be blocked");
+  assert.equal(isInCalle47Via207Block(-4.25, 16.50), true, "Concrete mini-plaza over tributary creek must be blocked");
+
+  const corners = (b) => {
+    const c = Math.cos(b.rotY || 0);
+    const sn = Math.sin(b.rotY || 0);
+    return [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([kx, kz]) => {
+      const lx = kx * b.halfW;
+      const lz = kz * b.halfD;
+      return [b.x + lx * c + lz * sn, b.z - lx * sn + lz * c];
+    });
+  };
+  const swClear = 0.245 + 0.22;
+
+  // (a) Salón Comunal Los Dorados has solid collider, enlarged footprint, entrance sign ONLY (no roof sign), and clears flanking gaps
+  const salon = LOS_DORADOS_SOLID_COLLIDERS.find((b) => b.id === "salon_comunal_los_dorados");
+  assert.ok(salon && salon.halfW >= 0.78, "Salón Comunal collider must be enlarged");
+  assert.ok(district.getObjectByName("salonComunalSign"), "Entrance blue-and-white sign must exist");
+  assert.equal(district.getObjectByName("salonComunalAerialSign"), undefined, "Roof-mounted sign must be removed");
+  assert.equal(isInLosDoradosSalonPlazaZone(-7.95, 13.00), true, "West flanking gap cleared of stray houses");
+  assert.equal(isInLosDoradosSalonPlazaZone(-6.10, 13.25), true, "East entrance gap cleared of stray house blocking sign");
+  assert.equal(isInLosDoradosSolidWall(SALON_COMUNAL_LOS_DORADOS_CENTER.x, SALON_COMUNAL_LOS_DORADOS_CENTER.z), true);
+  assert.equal(nav.isWalkable(SALON_COMUNAL_LOS_DORADOS_CENTER.x, SALON_COMUNAL_LOS_DORADOS_CENTER.z), false);
+
+  // (b) Parque Los Dorados and all 3 corridor access points are 100% walkable
+  assert.equal(isInLosDoradosPark(PARQUE_LOS_DORADOS_CENTER.x, PARQUE_LOS_DORADOS_CENTER.z), true);
+  assert.equal(nav.isWalkable(PARQUE_LOS_DORADOS_CENTER.x, PARQUE_LOS_DORADOS_CENTER.z), true, "Parque Los Dorados center must be walkable");
+  for (const [px, pz] of [[-5.6, 13.2], [-5.2, 13.5], [-4.85, 13.05]]) {
+    assert.equal(nav.isWalkable(px, pz), true, `Parque Los Dorados point (${px}, ${pz}) must be walkable`);
+  }
+  for (const pt of TIRIBI_CORRIDOR_ACCESS_POINTS) {
+    assert.equal(nav.isWalkable(pt.x, pt.z), true, `Biological corridor access ${pt.id} must stay walkable`);
+  }
+
+  // (c) Salón Comunal and every new house stay clear of streets, sidewalks, tributary creek, and Río Tiribí
+  for (const b of LOS_DORADOS_SOLID_COLLIDERS) {
+    assert.equal(nav.isWalkable(b.x, b.z), false, `${b.id} must register as solid obstacle`);
+    for (const [cx, cz] of corners(b)) {
+      assert.ok(getPolylineDistance(cx, cz, LOS_DORADOS_NORTH_POLYLINE) >= swClear - 1e-6, `${b.id} clear of Los Dorados North`);
+      assert.ok(getPolylineDistance(cx, cz, LOS_DORADOS_MID_POLYLINE) >= swClear - 1e-6, `${b.id} clear of Los Dorados Mid`);
+      assert.ok(getPolylineDistance(cx, cz, AV11_SOUTH_POLYLINE) >= swClear - 1e-6, `${b.id} clear of Av. 11`);
+      assert.ok(getPolylineDistance(cx, cz, SE_PLAZA_LOOP_POLYLINE) >= swClear - 1e-6, `${b.id} clear of SE curve`);
+      assert.ok(getPolylineDistance(cx, cz, CALLE_DAMAS_POLYLINE) >= swClear - 1e-6, `${b.id} clear of Calle Damas`);
+      assert.ok(Math.abs(cx - getDiag66CenterX(cz)) >= swClear - 1e-6, `${b.id} clear of Diag. 66`);
+      assert.ok(Math.abs(cx - getRuta207SectorCenterX(cz)) >= RUTA_207_HALF_WIDTH + 0.22 - 1e-6, `${b.id} clear of Vía 207`);
+      assert.ok(Math.abs(cz - getRioTiribiCenterZ(cx)) >= RIO_TIRIBI_HALF_WIDTH + 0.14 - 1e-6, `${b.id} clear of Río Tiribí`);
+      assert.ok(getTiribiTributaryDistance(cx, cz) >= TIRIBI_TRIBUTARY_HALF_WIDTH + 0.16 - 1e-6, `${b.id} clear of tributary creek`);
+      assert.equal(isInTiribiWaterwayBlocked(cx, cz), false, `${b.id} not in blocked waterway`);
+      assert.equal(isInSouthCommercialSolidWall(cx, cz, 0.02), false, `${b.id} must not overlap Phase 3 buildings`);
+    }
+  }
 });

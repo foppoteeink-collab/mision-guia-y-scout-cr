@@ -20,6 +20,9 @@ import {
   isInDiag66MedianIsland,
   isInEastSouthCommercialFrontage,
   isInImpactGlobalLot,
+  isInLosDoradosPark,
+  isInLosDoradosSalonPlazaZone,
+  isInLosDoradosSolidWall,
   isInOkayamaPark,
   isInPeriSanAntonio,
   isInRuta207WestMaleza,
@@ -455,6 +458,8 @@ export function shouldStripGlbTriangle({
   if (isChurchZone && (cy >= 0.72 || triMaxY >= 1.05)) return true;
   // Hard strip for any residual GLB building triangles over Río Tiribí between Vía 207 and Diagonal 66
   if (cx >= 5.2 && cx <= 11.4 && cz >= 12.2 && cz <= 16.5 && (cy >= 0.72 || triMaxY >= 1.05)) return true;
+  // Phase 3.6: Hard strip for residual triangular GLB building fragments south of Avenida 11 / west of SE curved street
+  if (cx >= -4.2 && cx <= 4.8 && cz >= 17.85 && cz <= 21.0 && (cy >= 0.72 || triMaxY >= 1.05)) return true;
   if (isTreeTrunkFacet) return true;
   if (cy > OBSTACLE_HEIGHT_THRESHOLD) {
     const isSlopedCanopy = worldUpDot > 0.12 && worldUpDot < 0.84;
@@ -584,7 +589,11 @@ function buildHiResUrbanMask(
           isInBulevarEndLandmark(cx, cz, 0.10) ||
           isInPeriSanAntonio(cx, cz, 0.12) ||
           isInImpactGlobalLot(cx, cz, 0.12) ||
+          isInLosDoradosPark(cx, cz, 0.12) ||
+          isInLosDoradosSalonPlazaZone(cx, cz, 0.06) ||
+          isInLosDoradosSolidWall(cx, cz, 0.12) ||
           isInEastSouthCommercialFrontage(cx, cz, 0.12) ||
+          (cx >= -4.2 && cx <= 4.8 && cz >= 17.85 && cz <= 21.0) ||
           isInTiribiClearedZone(cx, cz, 0.14) ||
           isInTiribiTributaryCorridor(cx, cz, 0.12) ||
           isInTiribiWater(cx, cz, 0.28) ||
@@ -1013,7 +1022,7 @@ const FLAT_TERRAIN_GLSL_COMMON = `
   }
 
   bool evalIsInDiag66MedianIsland(vec2 p) {
-    if (p.y < 4.35 || p.y > 16.5) return false;
+    if (p.y < 4.35 || p.y > 14.25) return false;
     float wEdge = evalRuta207X(p.y) + 0.390;
     float diagWest = evalDiag66X(p.y) - 0.285;
     float eEdge = p.y >= 8.4 ? min(diagWest, wEdge + 1.02) : diagWest;
@@ -1384,8 +1393,8 @@ function createFlatDiscMaterial({
         float tFineGrain = tNoise2D(vTerrainWorldPos.xz * 24.0);
         float tMedPatch = tNoise2D(vTerrainWorldPos.xz * 1.45);
 
-        if (inPeriLot) {
-          // Clean commercial parking-lot asphalt slab for Peri • San Antonio
+        if (inPeriLot && curbDist > ${swW}) {
+          // Clean commercial parking-lot asphalt slab for Peri • San Antonio (strictly behind the 0.22u 3D sidewalk)
           diffuseColor.rgb = uAsphaltLotCol * (0.94 + tFineGrain * 0.12);
         } else if (inScoutAccess && !inTiribiWater) {
           // Warm packed gravel / stone stepping trail down through the muralla verde to Río Tiribí
@@ -1397,7 +1406,7 @@ function createFlatDiscMaterial({
           // Dark mossy riverbed beneath the animated 3D Río Tiribí water ribbon
           float bedNoise = tNoise2D(vTerrainWorldPos.xz * 7.5);
           diffuseColor.rgb = mix(vec3(0.06, 0.14, 0.14), vec3(0.11, 0.22, 0.17), bedNoise);
-        } else if (inTiribiBank && !onRuta207BridgeDeck) {
+        } else if (inTiribiBank && !onRuta207BridgeDeck && !(curbDist <= ${swW} && vTerrainWorldPos.z >= 13.90 && abs(vTerrainWorldPos.x - evalRuta207X(vTerrainWorldPos.z)) < 1.15)) {
           // Lush deep riparian canyon turf & damp riverbank earth
           vec3 ripGrass = evalRealisticGrass(vTerrainWorldPos.xz * 1.15) * vec3(0.76, 0.88, 0.66);
           float earthMottle = smoothstep(0.55, 0.90, tNoise2D(vTerrainWorldPos.xz * 4.5));
@@ -1905,6 +1914,9 @@ export function applyTerrainSemanticColoring(
         isInBulevarEndLandmark(cx, cz, 0.10) ||
         isInPeriSanAntonio(cx, cz, 0.12) ||
         isInImpactGlobalLot(cx, cz, 0.12) ||
+        isInLosDoradosPark(cx, cz, 0.12) ||
+        isInLosDoradosSalonPlazaZone(cx, cz, 0.06) ||
+        isInLosDoradosSolidWall(cx, cz, 0.12) ||
         isInEastSouthCommercialFrontage(cx, cz, 0.12) ||
         isInTiribiClearedZone(cx, cz, 0.30) ||
         isInTiribiClearedZone(worldV0.x, worldV0.z, 0.24) ||

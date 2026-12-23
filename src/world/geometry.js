@@ -366,17 +366,15 @@ export function getPlayableBoundaryRadius(wx, wz, mapCenter = { x: 0, z: 0 }, ma
 export const SOUTH_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
   // Anchor: Peri San Antonio supermarket (1 level, west arm of the "L", well west of Ruta 207)
   Object.freeze({ id: "peri_anchor", kind: "building", levels: 1, x: -0.05, z: 16.225, halfW: 0.65, halfD: 1.375, rotY: 0 }),
-  // Phase 3: south extension of the Peri nave up to the Av. 11 north sidewalk (z = 18.10), narrowed to keep the Vía 207 west sidewalk free
-  Object.freeze({ id: "peri_south_extension", kind: "building", levels: 1, x: -0.16, z: 17.85, halfW: 0.54, halfD: 0.25, rotY: 0 }),
+  // Phase 3.7: south extension of the Peri nave up to the Av. 11 north sidewalk (z = 18.10), narrowed so the 0.22u Vía 207 / Av. 11 corner sidewalk stays continuous
+  Object.freeze({ id: "peri_south_extension", kind: "building", levels: 1, x: -0.30, z: 17.85, halfW: 0.48, halfD: 0.25, rotY: 0 }),
   // North L-wing (1 level): Pops, Papa John's & Acuario facing south onto parking lot
   Object.freeze({ id: "san_antonio_wing_north", kind: "building", levels: 1, x: 1.65, z: 14.62, halfW: 1.05, halfD: 0.32, rotY: 0 }),
-  // Compact commercial kiosk at NE corner of parking lot (1 level)
-  Object.freeze({ id: "san_antonio_kiosk", kind: "kiosk", levels: 1, x: 3.16, z: 14.68, halfW: 0.18, halfD: 0.18, rotY: 0 }),
-  // PERI totem pylon base near parking entrance
-  Object.freeze({ id: "peri_totem_base", kind: "totem", levels: 1, x: 2.86, z: 15.32, halfW: 0.11, halfD: 0.11, rotY: 0 }),
-  // Closed terracotta fence segments along Ruta 207 frontage (leaving wide open central access gap z in [15.22, 16.18])
-  Object.freeze({ id: "peri_fence_north", kind: "fence", levels: 1, x: 3.18, z: 14.89, halfW: 0.045, halfD: 0.375, rotY: -0.766 }),
-  Object.freeze({ id: "peri_fence_south", kind: "fence", levels: 1, x: 1.58, z: 16.57, halfW: 0.045, halfD: 0.49, rotY: -0.771 }),
+  // PERI totem pylon base tucked inside parking lot behind the west sidewalk
+  Object.freeze({ id: "peri_totem_base", kind: "totem", levels: 1, x: 2.90, z: 15.02, halfW: 0.11, halfD: 0.11, rotY: 0 }),
+  // Continuous terracotta fence only at the lateral ends of Peri frontage, leaving a wide open central car entrance (z in [15.88, 16.82])
+  Object.freeze({ id: "peri_fence_north", kind: "fence", levels: 1, x: 3.309, z: 14.84, halfW: 0.045, halfD: 0.443, rotY: -0.765 }),
+  Object.freeze({ id: "peri_fence_south", kind: "fence", levels: 1, x: 1.053, z: 17.19, halfW: 0.045, halfD: 0.513, rotY: -0.765 }),
   // Iglesia Evangélica Impact Global (reclassified volume at (-2.55, 16.10), separated from Peri by Calle Damas)
   Object.freeze({ id: "impact_global_hall", kind: "church", levels: 1, x: -2.9085, z: 16.55, halfW: 0.60, halfD: 1.68, rotY: -0.017 }),
 ]);
@@ -408,17 +406,18 @@ export function isPointInObb2D(wx, wz, box, pad = 0) {
 export const SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
   // Phase 3.5: Restaurante Chino "El Mundo Feliz" retracted east so parking apron sits strictly behind Vía 207 east sidewalk
   Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.234, z: 15.484, halfW: 0.31, halfD: 0.52, rotY: -0.765 }),
-  // Phase 3.5: Centro comercial en "L" frente al Peri (group center (4.252, 17.230), rotY -0.680), nested inside SE_PLAZA_LOOP_POLYLINE
-  // Long arm (1.85u) parallel to rear arc, retracted behind open front parking
-  Object.freeze({ id: "east_mini_plaza_long", kind: "building", levels: 1, x: 4.384, z: 17.337, halfW: 0.17, halfD: 0.925, rotY: -0.68 }),
-  // Short arm (1.05u toward Vía 207) closing the south-west side
-  Object.freeze({ id: "east_mini_plaza_short", kind: "building", levels: 1, x: 3.394, z: 17.456, halfW: 0.525, halfD: 0.21, rotY: -0.68 }),
+  // Phase 3.6b: Centro comercial en "L" ampliado frente al Peri (group center (4.240, 17.080), rotY +0.120),
+  // aprovechando el arco más amplio de SE_PLAZA_LOOP_POLYLINE con parqueo abierto hacia Vía 207.
+  // Long arm (2.10u, NE hacia El Mundo Feliz: Óptica + Fotocopias)
+  Object.freeze({ id: "east_mini_plaza_long", kind: "building", levels: 1, x: 4.439, z: 17.056, halfW: 0.20, halfD: 1.05, rotY: 0.12 }),
+  // Short arm (1.78u, ensanchado hacia la esquina SW despejada, paralelo al tramo SW de la curva: Salón de Belleza)
+  Object.freeze({ id: "east_mini_plaza_short", kind: "building", levels: 1, x: 3.455, z: 18.001, halfW: 0.89, halfD: 0.23, rotY: 0.12 }),
 ]);
 
 /** Open (100% walkable) interior front parking of the "L" plaza — not a collider. */
-export const EAST_MINI_PLAZA_LOT = Object.freeze({ x: 3.972, z: 16.733, halfW: 0.50, halfD: 0.68, rotY: -0.68 });
+export const EAST_MINI_PLAZA_LOT = Object.freeze({ x: 3.598, z: 16.936, halfW: 0.44, halfD: 0.56, rotY: 0.12 });
 
-/** Keepout footprint for El Mundo Feliz + East Mini Plaza + their front parking aprons (blocks neighborhood.js/terrainLoader.js overlaps) */
+/** Keepout footprint for El Mundo Feliz + East Mini Plaza + their front parking aprons & SW corner (blocks neighborhood.js/terrainLoader.js overlaps) */
 export function isInEastSouthCommercialFrontage(wx, wz, pad = 0) {
   for (let i = 0; i < SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.length; i++) {
     const b = SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS[i];
@@ -426,6 +425,11 @@ export function isInEastSouthCommercialFrontage(wx, wz, pad = 0) {
     if (isPointInObb2D(wx, wz, { ...b, halfW: b.halfW + 0.42, halfD: b.halfD + 0.22 }, pad)) return true;
   }
   if (isPointInObb2D(wx, wz, { ...EAST_MINI_PLAZA_LOT, halfW: EAST_MINI_PLAZA_LOT.halfW + 0.25, halfD: EAST_MINI_PLAZA_LOT.halfD + 0.12 }, pad)) return true;
+  // Clear the entire SW corner wedge of the L-Plaza lot (removes stray red-roof shed & props)
+  if (wz >= 16.20 - pad && wz <= 18.85 + pad && wx <= 5.85 + pad) {
+    const r207East = getRuta207SectorCenterX(wz) + RUTA_207_HALF_WIDTH - 0.05;
+    if (wx >= r207East - pad) return true;
+  }
   return false;
 }
 
@@ -749,17 +753,18 @@ export const CALLE_DAMAS_POLYLINE = [
 ];
 
 export const AV11_SOUTH_POLYLINE = [
-  [0.75, 18.40],
+  [0.552, 18.600], // Collinear with Av. 11 axis from Los Dorados, meeting Vía 207 cleanly
   [-0.40, 18.68],
   [-1.30, 18.75],
   [-2.80, 18.88],
-  [-4.70, 18.45], // Bridge over the tributary creek
+  [-4.70, 18.334], // Strictly collinear with bridge chord [-2.80, 18.88] -> [-7.60, 17.50]
   [-7.60, 17.50],
   [-9.00, 16.90], // rounded SW curve hugging the perimeter arc (r <= 19.25)
   [-9.90, 16.40], // shortened tip, closes parallel to the perimeter
 ];
 
 export const LOS_DORADOS_NORTH_POLYLINE = [
+  [-15.20, 13.01], // Extends Av. 17 straight to the western circular map rim
   [-11.80, 13.25], // Runs just below the top lime-green strip
   [-8.95, 13.45],
   [-6.35, 14.10], // Clears the red (Salón Comunal) & yellow (Parque Los Dorados) spaces north of it
@@ -768,22 +773,23 @@ export const LOS_DORADOS_NORTH_POLYLINE = [
 ];
 
 export const LOS_DORADOS_MID_POLYLINE = [
+  [-13.80, 14.42], // Extends Av. 15 straight to the western circular map rim
   [-11.20, 14.85], // Single thin intermediate street separating western blocks
   [-8.80, 15.25],
   [-6.35, 15.80], // T-junction with Los Dorados North
 ];
 
-// Phase 3.5: Nueva calle residencial curva sureste (celeste): sale del costado este de Vía 207,
-// rodea en curva por detrás la plaza comercial en "L" y sube hacia el sector residencial este.
+// Phase 3.7: Nueva calle residencial curva sureste (celeste): sale alineada con el eje de Av. 11
+// desde Los Dorados al cruzar Vía 207, eliminando el pico triangular verde exterior y rodeando la Plaza en "L".
 export const SE_PLAZA_LOOP_POLYLINE = Object.freeze([
-  Object.freeze([1.557, 17.554]), // T-junction on east side of Vía 207 (south of L-plaza)
-  Object.freeze([2.275, 18.105]),
-  Object.freeze([3.204, 18.581]),
-  Object.freeze([4.233, 18.737]),
-  Object.freeze([5.094, 18.316]),
-  Object.freeze([5.744, 17.553]),
-  Object.freeze([6.087, 16.704]),
-  Object.freeze([6.261, 15.902]), // North rise toward east residential sector
+  Object.freeze([0.552, 18.600]), // Smooth aligned continuation of Avenida 11 across Vía 207
+  Object.freeze([1.720, 18.720]),
+  Object.freeze([2.980, 18.880]),
+  Object.freeze([4.260, 18.900]),
+  Object.freeze([5.350, 18.584]),
+  Object.freeze([6.077, 17.784]),
+  Object.freeze([6.361, 16.809]),
+  Object.freeze([6.279, 15.898]), // North rise toward east residential sector
 ]);
 
 export const SOUTH_PHASE2_POLYLINES = Object.freeze([
@@ -793,6 +799,106 @@ export const SOUTH_PHASE2_POLYLINES = Object.freeze([
   LOS_DORADOS_MID_POLYLINE,
   SE_PLAZA_LOOP_POLYLINE,
 ]);
+
+// ---------------------------------------------------------------------------
+// South Phase 4: Los Dorados (Salón Comunal, Parque Los Dorados, 5 residential zones)
+// & 2 Southeast residential infill zones (strictly clear of streets, sidewalks,
+// Río Tiribí, tributary creek & all Phase 3 landmarks)
+// ---------------------------------------------------------------------------
+export const SALON_COMUNAL_LOS_DORADOS_CENTER = Object.freeze({ x: -7.12, z: 12.92 });
+export const PARQUE_LOS_DORADOS_CENTER = Object.freeze({ x: -5.28, z: 13.26 });
+
+export function isInLosDoradosPark(wx, wz, pad = 0) {
+  return (
+    wx >= -5.92 - pad &&
+    wx <= -4.64 + pad &&
+    wz >= 12.76 - pad &&
+    wz <= 13.72 + pad
+  );
+}
+
+/**
+ * Full north frontage keepout around Salón Comunal Los Dorados, its east entrance
+ * plaza/sign, and Parque Los Dorados — prevents legacy GLB/procedural filler houses
+ * from squeezing beside the hall or blocking its entrance sign.
+ */
+export function isInLosDoradosSalonPlazaZone(wx, wz, pad = 0) {
+  const mainPlaza =
+    wx >= -8.18 - pad &&
+    wx <= -4.55 + pad &&
+    wz >= 12.15 - pad &&
+    wz <= 13.85 + pad;
+  const parkSouthEdge =
+    wx >= -6.12 - pad &&
+    wx <= -4.55 + pad &&
+    wz >= 13.60 - pad &&
+    wz <= 14.28 + pad;
+  return mainPlaza || parkSouthEdge;
+}
+
+export const LOS_DORADOS_SOLID_COLLIDERS = Object.freeze([
+  // Salón Comunal Los Dorados (1-level community hall, red box — enlarged)
+  Object.freeze({ id: "salon_comunal_los_dorados", kind: "community_hall", zone: "salon", levels: 1, x: -7.12, z: 12.90, halfW: 0.80, halfD: 0.27, rotY: -0.245 }),
+
+  // Los Dorados Zone 1: north lime strip parallel to Río Tiribí (west of Salón Comunal to rim)
+  Object.freeze({ id: "ld_north_0a", kind: "house", zone: "ld_north", levels: 1, x: -13.15, z: 12.22, halfW: 0.25, halfD: 0.20, rotY: -0.070 }),
+  Object.freeze({ id: "ld_north_0b", kind: "house", zone: "ld_north", levels: 2, x: -12.48, z: 12.30, halfW: 0.25, halfD: 0.20, rotY: -0.070 }),
+  Object.freeze({ id: "ld_north_0c", kind: "house", zone: "ld_north", levels: 1, x: -11.80, z: 12.38, halfW: 0.25, halfD: 0.20, rotY: -0.070 }),
+  Object.freeze({ id: "ld_north_1", kind: "house", zone: "ld_north", levels: 1, x: -11.15, z: 12.44, halfW: 0.26, halfD: 0.20, rotY: -0.070 }),
+  Object.freeze({ id: "ld_north_2", kind: "house", zone: "ld_north", levels: 2, x: -10.50, z: 12.49, halfW: 0.25, halfD: 0.20, rotY: -0.070 }),
+  Object.freeze({ id: "ld_north_3", kind: "house", zone: "ld_north", levels: 1, x: -9.85, z: 12.48, halfW: 0.26, halfD: 0.20, rotY: -0.070 }),
+  Object.freeze({ id: "ld_north_4", kind: "house", zone: "ld_north", levels: 1, x: -9.18, z: 12.50, halfW: 0.25, halfD: 0.20, rotY: -0.070 }),
+  Object.freeze({ id: "ld_north_5", kind: "house", zone: "ld_north", levels: 2, x: -8.50, z: 12.58, halfW: 0.24, halfD: 0.20, rotY: -0.245 }),
+
+  // Los Dorados Zone 2: western pocket south of Av. 15 / north of Av. 11 to rim
+  Object.freeze({ id: "ld_west_0a", kind: "house", zone: "ld_west", levels: 1, x: -11.15, z: 15.55, halfW: 0.22, halfD: 0.16, rotY: -0.165 }),
+  Object.freeze({ id: "ld_west_0b", kind: "house", zone: "ld_west", levels: 2, x: -10.50, z: 15.66, halfW: 0.22, halfD: 0.16, rotY: -0.165 }),
+  Object.freeze({ id: "ld_west_0c", kind: "house", zone: "ld_west", levels: 1, x: -9.88, z: 15.76, halfW: 0.21, halfD: 0.15, rotY: -0.165 }),
+  Object.freeze({ id: "ld_west_1", kind: "house", zone: "ld_west", levels: 1, x: -9.28, z: 15.96, halfW: 0.18, halfD: 0.12, rotY: -0.18 }),
+
+  // Los Dorados Zone 3: full row between Av. 17 & Av. 15 to rim
+  Object.freeze({ id: "ld_mid_west_0a", kind: "house", zone: "ld_mid_west", levels: 1, x: -12.15, z: 13.94, halfW: 0.24, halfD: 0.20, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_0b", kind: "house", zone: "ld_mid_west", levels: 2, x: -11.50, z: 14.02, halfW: 0.24, halfD: 0.20, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_0c", kind: "house", zone: "ld_mid_west", levels: 1, x: -10.85, z: 14.08, halfW: 0.24, halfD: 0.20, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_0d", kind: "house", zone: "ld_mid_west", levels: 2, x: -10.22, z: 14.15, halfW: 0.24, halfD: 0.20, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_0e", kind: "house", zone: "ld_mid_west", levels: 1, x: -9.60, z: 14.23, halfW: 0.24, halfD: 0.20, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_1", kind: "house", zone: "ld_mid_west", levels: 1, x: -8.98, z: 14.32, halfW: 0.24, halfD: 0.21, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_2", kind: "house", zone: "ld_mid_west", levels: 2, x: -8.38, z: 14.48, halfW: 0.24, halfD: 0.21, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_3", kind: "house", zone: "ld_mid_west", levels: 1, x: -7.78, z: 14.66, halfW: 0.24, halfD: 0.21, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_west_4", kind: "house", zone: "ld_mid_west", levels: 2, x: -7.22, z: 14.80, halfW: 0.22, halfD: 0.20, rotY: -0.165 }),
+
+  // Los Dorados Zone 4: central blocks between LDM & Av. 11
+  Object.freeze({ id: "ld_mid_center_1", kind: "house", zone: "ld_mid_center", levels: 1, x: -8.72, z: 16.12, halfW: 0.24, halfD: 0.21, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_center_2", kind: "house", zone: "ld_mid_center", levels: 2, x: -8.06, z: 16.32, halfW: 0.24, halfD: 0.22, rotY: -0.165 }),
+  Object.freeze({ id: "ld_mid_center_3", kind: "house", zone: "ld_mid_center", levels: 1, x: -7.36, z: 16.58, halfW: 0.25, halfD: 0.22, rotY: 0.280 }),
+
+  // Los Dorados Zone 5: larger eastern block west of tributary creek
+  Object.freeze({ id: "ld_east_1", kind: "house", zone: "ld_east", levels: 1, x: -5.54, z: 14.62, halfW: 0.26, halfD: 0.22, rotY: 0 }),
+  Object.freeze({ id: "ld_east_2", kind: "house", zone: "ld_east", levels: 2, x: -5.54, z: 15.22, halfW: 0.26, halfD: 0.22, rotY: 0 }),
+  Object.freeze({ id: "ld_east_3", kind: "house", zone: "ld_east", levels: 1, x: -5.58, z: 15.86, halfW: 0.26, halfD: 0.22, rotY: 0 }),
+  Object.freeze({ id: "ld_east_4", kind: "house", zone: "ld_east", levels: 2, x: -5.60, z: 16.50, halfW: 0.26, halfD: 0.22, rotY: 0 }),
+  Object.freeze({ id: "ld_east_5", kind: "house", zone: "ld_east", levels: 1, x: -5.60, z: 17.16, halfW: 0.26, halfD: 0.22, rotY: 0 }),
+
+  // Southeast Polygon 1: east of SE curved street remate, south of Río Tiribí
+  Object.freeze({ id: "se_curve_1", kind: "house", zone: "se_curve", levels: 1, x: 7.12, z: 16.10, halfW: 0.26, halfD: 0.22, rotY: -0.15 }),
+  Object.freeze({ id: "se_curve_2", kind: "house", zone: "se_curve", levels: 2, x: 7.14, z: 16.72, halfW: 0.26, halfD: 0.22, rotY: -0.15 }),
+  Object.freeze({ id: "se_curve_3", kind: "house", zone: "se_curve", levels: 1, x: 7.16, z: 17.34, halfW: 0.26, halfD: 0.22, rotY: -0.15 }),
+  Object.freeze({ id: "se_curve_4", kind: "house", zone: "se_curve", levels: 2, x: 7.78, z: 16.32, halfW: 0.25, halfD: 0.22, rotY: -0.22 }),
+  Object.freeze({ id: "se_curve_5", kind: "house", zone: "se_curve", levels: 1, x: 7.80, z: 16.96, halfW: 0.25, halfD: 0.22, rotY: -0.22 }),
+
+  // Southeast Polygon 2: empty lot east of Vía 207 near south end of bridge (west of Diag. 66)
+  Object.freeze({ id: "se_bridge_1", kind: "house", zone: "se_bridge", levels: 1, x: 8.62, z: 15.68, halfW: 0.26, halfD: 0.22, rotY: -0.22 }),
+  Object.freeze({ id: "se_bridge_2", kind: "house", zone: "se_bridge", levels: 2, x: 8.54, z: 16.32, halfW: 0.26, halfD: 0.22, rotY: -0.22 }),
+  Object.freeze({ id: "se_bridge_3", kind: "house", zone: "se_bridge", levels: 1, x: 8.46, z: 16.94, halfW: 0.26, halfD: 0.22, rotY: -0.22 }),
+]);
+
+export function isInLosDoradosSolidWall(wx, wz, pad = 0) {
+  if (wx < -12.0 - pad || wx > 9.4 + pad || wz < 12.0 - pad || wz > 18.0 + pad) return false;
+  for (let i = 0; i < LOS_DORADOS_SOLID_COLLIDERS.length; i++) {
+    if (isPointInObb2D(wx, wz, LOS_DORADOS_SOLID_COLLIDERS[i], pad)) return true;
+  }
+  return false;
+}
 
 export function getPolylineDistance(wx, wz, pts) {
   let minD = Infinity;
@@ -823,7 +929,7 @@ const AV11_BRIDGE_AXIS = (() => {
 })();
 export const AV11_TRIBUTARY_BRIDGE = Object.freeze({
   x: -4.70,
-  z: 18.45,
+  z: 18.334,
   length: 1.80,
   roadHalfWidth: SOUTH_STREET_HALF_WIDTH,
   sidewalkWidth: SOUTH_STREET_SIDEWALK_WIDTH,
@@ -908,7 +1014,7 @@ export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
 export const DIAG_66_MALEZA_MAX_WIDTH = 1.02;
 
 export function isInDiag66MedianIsland(wx, wz, pad = 0) {
-  if (wz < 4.35 - pad || wz > 16.5 + pad) return false;
+  if (wz < 4.35 - pad || wz > 14.25 + pad) return false;
   const westEdge = getRuta207SectorCenterX(wz) + RUTA_207_HALF_WIDTH + 0.015;
   const diagWestEdge = getDiag66CenterX(wz) - 0.245 - 0.04;
   const cappedEast = wz >= 8.4 ? Math.min(diagWestEdge, westEdge + DIAG_66_MALEZA_MAX_WIDTH) : diagWestEdge;
@@ -1222,6 +1328,14 @@ export function isInOkayamaNorthRow(wx, wz, pad = 0) {
 // Slanted urban corridor between Calle 47 and Vía 207 (Av. 62 down to Av. 66), filled with
 // street-parallel row houses in eastOkayamaDistrict.js so there are zero crooked gaps
 export function isInCalle47Via207Block(wx, wz, pad = 0) {
+  // Keep traffic.js mini-plaza islands out of Peri San Antonio, East Mini Plaza,
+  // Parque Los Dorados / Salón Comunal frontage, and the tributary creek canyon banks
+  if (
+    isInPeriSanAntonio(wx, wz, pad) ||
+    isInEastSouthCommercialFrontage(wx, wz, pad) ||
+    isInLosDoradosSalonPlazaZone(wx, wz, pad + 0.45) ||
+    isInTiribiTributaryCorridor(wx, wz, pad + 0.55)
+  ) return true;
   if (wz < -3.85 - pad || wz > 4.65 + pad) return false;
   if (wz < getAv62CenterZ(wx) + 0.24 - pad) return false;
   if (wz > getAv66EastCenterZ(wx) - 0.24 + pad) return false;
@@ -1395,6 +1509,7 @@ export function isInAnyNeighborhoodPark(wx, wz) {
     isInOkayamaPark(wx, wz) ||
     isInClavelonesPark(wx, wz) ||
     isInSauquitosPark(wx, wz) ||
+    isInLosDoradosPark(wx, wz) ||
     isInArpozaPark(wx, wz) ||
     isInBosqueTresPark(wx, wz) ||
     isInAv66bPocketPark(wx, wz) ||
