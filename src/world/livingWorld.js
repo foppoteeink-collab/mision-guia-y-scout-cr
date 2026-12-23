@@ -3,6 +3,8 @@ import { DEFAULT_GROUND_Y } from "../config/constants.js";
 import {
   getBoulevardCenterX,
   isInDiag66UrbanWedge,
+  isInTiribiClearedZone,
+  isInTiribiRiverCorridor,
   createSeededRng,
 } from "./geometry.js";
 import { animateScoutAvatar, setAvatarTimeOfDay } from "./avatarFactory.js";
@@ -427,6 +429,7 @@ export function createElBosqueLandmarks() {
 
     wedgeLots.forEach((lot, idx) => {
       if (!isInDiag66UrbanWedge(lot.x, lot.z, 0.26)) return;
+      if (isInTiribiClearedZone(lot.x, lot.z, 0.25) || isInTiribiRiverCorridor(lot.x, lot.z, 0.25)) return;
       const bGroup = new THREE.Group();
       const gy = getWalkableGroundY(lot.x, lot.z);
       bGroup.position.set(lot.x, gy, lot.z);
