@@ -192,9 +192,9 @@ const horizonMistFragmentShader = `
     float dist = length(rel);
     float rNorm = dist / max(uMapRadius, 1.0);
 
-    // Zero mist over playable neighborhood & adjacent barrios; soft valley haze only out across distant slopes
-    float innerRamp = smoothstep(2.05, 2.85, rNorm);
-    float outerFade = 1.0 - smoothstep(3.45, 4.45, rNorm);
+    // Zero mist over playable neighborhood; soft valley haze frames the outer perimeter
+    float innerRamp = smoothstep(1.06, 1.38, rNorm);
+    float outerFade = 1.0 - smoothstep(2.85, 4.25, rNorm);
     float ringMask = innerRamp * outerFade;
     if (ringMask < 0.004) discard;
 
@@ -305,10 +305,8 @@ export function sampleValleCentralProfile(wx, wz, cx = 0, cz = 0, mapRadius = 21
 
   const outsideT = smoothstep(mapRadius * 1.01, mapRadius * 1.15, r);
 
-  // Carved Río Tiribí canyon along South / Southwest
-  const riverArc = getRiverArcWeight(ang);
-  const canyonR = getCanyonRadius(ang, mapRadius);
-  const canyonCarve = riverArc * (1.0 - smoothstep(1.25, 4.7, Math.abs(r - canyonR))) * 1.12;
+  // No outer canyon trench so SW/S surroundings match the rest of the neighborhood
+  const canyonCarve = 0;
 
   // Multi-scale organic ridges & valley undulations
   const nLarge = fbm2D(wx * 0.025 + 4.2, wz * 0.025 - 2.8, 4);
@@ -501,21 +499,11 @@ export function createValleCentralHorizon({
       positions[idx * 3 + 1] = wy;
       positions[idx * 3 + 2] = wz;
 
-      const riverArc = getRiverArcWeight(ang);
       const patch = fbm2D(wx * 0.056 + 2.0, wz * 0.056 - 1.5, 3);
       const cropStripe = 0.5 + 0.5 * Math.sin(wx * 0.16 + wz * 0.12 + patch * 3.0);
       const seamBlend = smoothstep(mapRadius * 0.96, mapRadius * 1.16, r);
 
       tmpCol.copy(cElBosqueMatch).lerp(cParkLush, seamBlend * (0.45 + 0.45 * patch));
-
-      // Deep emerald rainforest slopes along Río Tiribí
-      if (wy < 0.98 && riverArc > 0.05) {
-        const depthT = smoothstep(0.98, 0.12, wy);
-        tmpCol.lerp(cCanyonDeep, depthT * 0.88);
-        if (wy < 0.52) {
-          tmpCol.lerp(cRiverBank, smoothstep(0.52, 0.16, wy) * 0.72);
-        }
-      }
 
       // Compute cardinal Costa Rican lush mountain blend
       const totalCard =
@@ -608,10 +596,14 @@ export function createValleCentralHorizon({
   chompipeSpots.forEach((sp, idx) => {
     const tx = cx + Math.cos(sp.ang) * (mapRadius * sp.rMult);
     const tz = cz + Math.sin(sp.ang) * (mapRadius * sp.rMult);
-    const ty = sampleValleHeight(tx, tz) - 0.18;
+    const ty = sampleValleHeight(tx, tz) - 0.95;
 
     const towerGroup = new THREE.Group();
     towerGroup.position.set(tx, ty, tz);
+
+    const plinthMesh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.7), towerSteelMat);
+    plinthMesh.position.y = -0.35;
+    towerGroup.add(plinthMesh);
 
     const segCount = 4;
     const segH = sp.h / segCount;
@@ -644,8 +636,8 @@ export function createValleCentralHorizon({
   cruzGroup.rotation.y = Math.atan2(cx - cruzX, cz - cruzZ);
 
   const cruzBaseMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.roofs.graphite), roughness: 0.92 });
-  const cruzBase = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.85, 1.45), cruzBaseMat);
-  cruzBase.position.y = 0.35;
+  const cruzBase = new THREE.Mesh(new THREE.BoxGeometry(1.45, 2.25, 1.45), cruzBaseMat);
+  cruzBase.position.y = -0.35;
   cruzGroup.add(cruzBase);
 
   const cruzMat = new THREE.MeshStandardMaterial({
@@ -765,7 +757,7 @@ export function createValleCentralHorizon({
       WORLD_PALETTE.walls.mint,
       WORLD_PALETTE.walls.stone,
       WORLD_PALETTE.walls.peach,
-    ].map(clampAlbedoHex);
+    ].map((hex) => clampAlbedoHex(hex));
     const roofPalette = [
       WORLD_PALETTE.roofs.terracotta,
       WORLD_PALETTE.roofs.olive,
@@ -773,7 +765,7 @@ export function createValleCentralHorizon({
       WORLD_PALETTE.roofs.brick,
       WORLD_PALETTE.roofs.zinc,
       WORLD_PALETTE.roofs.brown,
-    ].map(clampAlbedoHex);
+    ].map((hex) => clampAlbedoHex(hex));
 
     const dummy = new THREE.Object3D();
     const cTmp = new THREE.Color();
@@ -899,7 +891,7 @@ export function createValleCentralHorizon({
     const distScaleBoost = 1.0 + Math.max(0, rFactor - 1.5) * 0.34;
     perimeterTrees.push({
       x: wx,
-      y: wy - 0.12,
+      y: wy - 0.28,
       z: wz,
       species,
       scale: (1.55 + rng() * 1.30) * distScaleBoost,
@@ -916,7 +908,7 @@ export function createValleCentralHorizon({
       WORLD_PALETTE.nature.grassDark,
       WORLD_PALETTE.nature.foliage,
       WORLD_PALETTE.nature.grassLight,
-    ].map(clampAlbedoHex);
+    ].map((hex) => clampAlbedoHex(hex));
     rimShrubs.forEach((sh, i) => {
       sDummy.position.set(sh.x, sh.y, sh.z);
       sDummy.rotation.set(0, sh.rotY, 0);
@@ -990,7 +982,7 @@ export function createValleCentralHorizon({
       0x4d843c,
       WORLD_PALETTE.nature.grassLight,
       0x4a7f40,
-    ].map(clampAlbedoHex);
+    ].map((hex) => clampAlbedoHex(hex));
 
     const blossomGeo = applyStylizedCanopyShading(new THREE.DodecahedronGeometry(0.14, 1), {
       centerYOffset: -0.14,
@@ -1381,7 +1373,7 @@ export function createValleCentralHorizon({
 
     if (exitSpots.length > 0) {
       const count = exitSpots.length;
-      const branchPennantColors = [0xfacc15, 0x22c55e, 0x3b82f6, 0xef4444].map(clampAlbedoHex);
+      const branchPennantColors = [0xfacc15, 0x22c55e, 0x3b82f6, 0xef4444].map((hex) => clampAlbedoHex(hex));
       const woodMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.92 });
       const lashingMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.rope), roughness: 0.94 });
       const plaqueMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.canvas), roughness: 0.92 });

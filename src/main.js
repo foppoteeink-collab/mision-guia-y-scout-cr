@@ -1453,6 +1453,7 @@ function animate(nowMs = performance.now()) {
     zoom: cameraState.zoom,
     isoHorizDist: ISO_HORIZ_DIST,
     isoHeight: ISO_HEIGHT,
+    pitchDeg: rt.strategyCamera ? rt.strategyCamera.getPitchDeg() : null,
   });
   _desiredCam.set(camPose.camX, camPose.camY, camPose.camZ);
   _desiredLook.set(camPose.lookX, camPose.lookY, camPose.lookZ);

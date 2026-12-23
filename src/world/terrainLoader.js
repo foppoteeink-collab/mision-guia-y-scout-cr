@@ -19,6 +19,7 @@ import {
   isInChurchLot,
   isInChurchMiniPark,
   isInClavelonesPark,
+  isInDiag66EastGreenBlock,
   isInDiag66MedianIsland,
   isInEastSouthCommercialFrontage,
   isInImpactGlobalLot,
@@ -26,6 +27,7 @@ import {
   isInLosDoradosSalonPlazaZone,
   isInLosDoradosSolidWall,
   isInOkayamaPark,
+  isInParqueBamboo,
   isInPeriSanAntonio,
   isInRuta207WestMaleza,
   isInSauquitosPark,
@@ -592,6 +594,8 @@ function buildHiResUrbanMask(
           isInPeriSanAntonio(cx, cz, 0.12) ||
           isInImpactGlobalLot(cx, cz, 0.12) ||
           isInLosDoradosPark(cx, cz, 0.12) ||
+          isInParqueBamboo(cx, cz, 0.10) ||
+          isInDiag66EastGreenBlock(cx, cz, 0.10) ||
           isInLosDoradosSalonPlazaZone(cx, cz, 0.06) ||
           isInLosDoradosSolidWall(cx, cz, 0.12) ||
           isInEastSouthCommercialFrontage(cx, cz, 0.12) ||
@@ -1783,7 +1787,7 @@ export function applyTerrainSemanticColoring(
           !inRuta207WestBank;
 
         roadGrid[idx] = isNowRoad ? 1 : 0;
-        if ((inChurchMiniPark || inOkayama || inClavelones || inSaucitos || inArpoza || inBosqueTres || inAv66bPocket || inWestPockets || inDiag66Island || inRuta207WestBank || inTiribiTrail) && parkGrid) {
+        if ((inChurchMiniPark || inOkayama || inClavelones || inSaucitos || inArpoza || inBosqueTres || inAv66bPocket || inWestPockets || inRuta207WestBank || inTiribiTrail) && parkGrid) {
           parkGrid[idx] = 1;
           if (obstacleGrid) obstacleGrid[idx] = 0;
           if (recoveredLotGrid) recoveredLotGrid[idx] = 0;
@@ -1917,6 +1921,8 @@ export function applyTerrainSemanticColoring(
         isInPeriSanAntonio(cx, cz, 0.12) ||
         isInImpactGlobalLot(cx, cz, 0.12) ||
         isInLosDoradosPark(cx, cz, 0.12) ||
+        isInParqueBamboo(cx, cz, 0.10) ||
+        isInDiag66EastGreenBlock(cx, cz, 0.10) ||
         isInLosDoradosSalonPlazaZone(cx, cz, 0.06) ||
         isInLosDoradosSolidWall(cx, cz, 0.12) ||
         isInEastSouthCommercialFrontage(cx, cz, 0.12) ||

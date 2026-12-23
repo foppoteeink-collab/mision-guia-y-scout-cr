@@ -46,6 +46,8 @@ import {
   LOS_DORADOS_MID_POLYLINE,
   LOS_DORADOS_NORTH_POLYLINE,
   LOS_DORADOS_SOLID_COLLIDERS,
+  PARQUE_BAMBOO_ACCESS_POINT,
+  PARQUE_BAMBOO_CENTER,
   PARQUE_LOS_DORADOS_CENTER,
   SALON_COMUNAL_LOS_DORADOS_CENTER,
   SE_PLAZA_LOOP_POLYLINE,
@@ -57,6 +59,7 @@ import {
   isInLosDoradosPark,
   isInLosDoradosSalonPlazaZone,
   isInLosDoradosSolidWall,
+  isInParqueBamboo,
   isPointInObb2D,
   isOnRuta207Bridge,
   isOnScoutTributaryFootbridge,
@@ -1467,7 +1470,8 @@ test("South Phase 3: Impact Global & Peri reach Av. 11 without invading streets;
   const shortArm = byId("east_mini_plaza_short");
   assert.ok(longArm && shortArm, "East plaza must have long and short arms");
   assert.equal(SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.filter((b) => b.id.startsWith("east_mini_plaza")).length, 2);
-  assert.ok(Math.abs(longArm.halfD * 2 - 2.10) < 0.02, "Long arm ~2.10u");
+  assert.ok(longArm.halfD * 2 >= 1.95, "Long arm ~2.00u");
+  assert.ok(longArm.halfW * 2 >= 0.95, "Long arm widened into cyan zone (~1.00u)");
   assert.ok(Math.abs(shortArm.halfW * 2 - 1.78) < 0.02, "Short arm widened to ~1.78u");
   for (const arm of [longArm, shortArm]) {
     assert.equal(arm.levels, 1);
@@ -1530,10 +1534,16 @@ test("South Phase 4: Salón Comunal Los Dorados is solid and clear of streets, P
   assert.ok(district.getObjectByName("salonComunalLosDorados"), "Salón Comunal Los Dorados must exist");
   assert.ok(district.getObjectByName("parqueLosDorados"), "Parque Los Dorados must exist");
   assert.ok(district.getObjectByName("parqueLosDoradosCorridorFlora"), "Parque Los Dorados must use native biological-corridor flora");
+  assert.ok(district.getObjectByName("parqueBamboo"), "Parque Bamboo must exist");
+  assert.ok(district.getObjectByName("parqueBambooGroves"), "Parque Bamboo must include dense bamboo groves");
   assert.equal(district.getObjectByName("losDoradosHouses").children.length, 29, "Expected 29 houses across the 5 Los Dorados zones to the western rim");
-  assert.equal(district.getObjectByName("southeastInfillHouses").children.length, 8, "Expected 8 houses across the 2 Southeast zones");
+  assert.equal(district.getObjectByName("southeastInfillHouses").children.length, 13, "Expected 13 houses across the 2 Southeast zones");
+  assert.equal(district.getObjectByName("diag66EastHouses").children.length, 17, "Expected 17 houses in the Diag. 66 / Av. 68A green block");
   assert.equal(isInCalle47Via207Block(-4.85, 14.05), true, "Concrete mini-plaza south of Parque Los Dorados must be blocked");
   assert.equal(isInCalle47Via207Block(-4.25, 16.50), true, "Concrete mini-plaza over tributary creek must be blocked");
+  assert.equal(isInParqueBamboo(PARQUE_BAMBOO_CENTER.x, PARQUE_BAMBOO_CENTER.z), true, "Parque Bamboo center recognized as park");
+  assert.equal(nav.isWalkable(PARQUE_BAMBOO_CENTER.x, PARQUE_BAMBOO_CENTER.z), true, "Parque Bamboo must be walkable");
+  assert.equal(nav.isWalkable(PARQUE_BAMBOO_ACCESS_POINT.x, PARQUE_BAMBOO_ACCESS_POINT.z), true, "Parque Bamboo corridor access must be walkable");
 
   const corners = (b) => {
     const c = Math.cos(b.rotY || 0);
@@ -1583,4 +1593,25 @@ test("South Phase 4: Salón Comunal Los Dorados is solid and clear of streets, P
       assert.equal(isInSouthCommercialSolidWall(cx, cz, 0.02), false, `${b.id} must not overlap Phase 3 buildings`);
     }
   }
+});
+
+test("Diag. 66 / Vía 207 median talud blocks traversal while adjacent Diagonal 66 stays walkable", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.12, 0, 0.1, 1.12, 0, 0, 1.12, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const wz = 7.0;
+  const westEdge = getRuta207SectorCenterX(wz) + RUTA_207_HALF_WIDTH + 0.015;
+  const diagCenterX = getDiag66CenterX(wz);
+  const diagWestEdge = diagCenterX - 0.245 - 0.04;
+  const taludMidX = (westEdge + diagWestEdge) * 0.5;
+
+  assert.equal(isInDiag66MedianIsland(taludMidX, wz), true, "Sample point must lie inside the Diag. 66 / Vía 207 talud");
+  assert.equal(nav.isWalkable(taludMidX, wz), false, "Median talud must not be walkable");
+  assert.equal(nav.isWalkable(diagCenterX, wz), true, "Adjacent Diagonal 66 roadway must stay walkable");
 });

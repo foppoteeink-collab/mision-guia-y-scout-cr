@@ -6,6 +6,7 @@ import {
   isInBulevarEndLandmark,
   isInChurchLot,
   isInClavelonesPark,
+  isInDiag66EastGreenBlock,
   isInEastSouthCommercialFrontage,
   isInImpactGlobalLot,
   isInLosDoradosPark,
@@ -13,6 +14,7 @@ import {
   isInLosDoradosSolidWall,
   isInMiniPlanche,
   isInOkayamaNorthRow,
+  isInParqueBamboo,
   isInPeriSanAntonio,
   isInRuta207WestMaleza,
   isInSauquitosPark,
@@ -292,6 +294,8 @@ export function populateNeighborhoodBuildings({
       isInPeriSanAntonio(px, pz, 0.16) ||
       isInImpactGlobalLot(px, pz, 0.12) ||
       isInLosDoradosPark(px, pz, 0.12) ||
+      isInParqueBamboo(px, pz, 0.10) ||
+      isInDiag66EastGreenBlock(px, pz, 0.10) ||
       isInLosDoradosSalonPlazaZone(px, pz, 0.08) ||
       isInLosDoradosSolidWall(px, pz, 0.12) ||
       isInEastSouthCommercialFrontage(px, pz, 0.14) ||
@@ -361,6 +365,8 @@ export function populateNeighborhoodBuildings({
             isInPeriSanAntonio(px, pz, 0.16) ||
             isInImpactGlobalLot(px, pz, 0.12) ||
             isInLosDoradosPark(px, pz, 0.12) ||
+            isInParqueBamboo(px, pz, 0.10) ||
+            isInDiag66EastGreenBlock(px, pz, 0.10) ||
             isInLosDoradosSalonPlazaZone(px, pz, 0.08) ||
             isInLosDoradosSolidWall(px, pz, 0.12) ||
             isInEastSouthCommercialFrontage(px, pz, 0.14) ||
@@ -505,6 +511,8 @@ export function populateNeighborhoodBuildings({
         isInPeriSanAntonio(basePos.x, basePos.z, 0.12) ||
         isInImpactGlobalLot(basePos.x, basePos.z, 0.10) ||
         isInLosDoradosPark(basePos.x, basePos.z, 0.12) ||
+        isInParqueBamboo(basePos.x, basePos.z, 0.10) ||
+        isInDiag66EastGreenBlock(basePos.x, basePos.z, 0.10) ||
         isInLosDoradosSalonPlazaZone(basePos.x, basePos.z, 0.08) ||
         isInLosDoradosSolidWall(basePos.x, basePos.z, 0.12) ||
         isInEastSouthCommercialFrontage(basePos.x, basePos.z, 0.12) ||
@@ -849,6 +857,8 @@ export function populateNeighborhoodBuildings({
           isInPeriSanAntonio(cand.x, cand.z, 0.12) ||
           isInImpactGlobalLot(cand.x, cand.z, 0.10) ||
           isInLosDoradosPark(cand.x, cand.z, 0.12) ||
+          isInParqueBamboo(cand.x, cand.z, 0.10) ||
+          isInDiag66EastGreenBlock(cand.x, cand.z, 0.10) ||
           isInLosDoradosSalonPlazaZone(cand.x, cand.z, 0.08) ||
           isInLosDoradosSolidWall(cand.x, cand.z, 0.12) ||
           isInEastSouthCommercialFrontage(cand.x, cand.z, 0.12) ||

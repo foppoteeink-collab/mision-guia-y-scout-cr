@@ -269,7 +269,7 @@ function buildSlopedEmbankmentGeometry({
   for (let wz = wzStart; wz < wzEnd; wz += zStep) zList.push(wz);
   zList.push(wzEnd);
 
-  const stride = crossSegs + 1;
+  const stride = crossSegs + 2; // crossSegs + 1 slope verts + 1 outer closing skirt vert
   const sign = side === "east" ? 1 : -1;
 
   for (let iz = 0; iz < zList.length; iz++) {
@@ -304,8 +304,18 @@ function buildSlopedEmbankmentGeometry({
       colors.push(cTmp.r * mottle, cTmp.g * mottle, cTmp.b * mottle);
     }
 
+    // Outer closing skirt: drop the back edge cleanly down into the ground so no hollow gap shows from Diagonal 66
+    const outerOff = innerOff + sign * spanW;
+    const outerX = s.x + s.nx * outerOff;
+    const outerZ = s.z + s.nz * outerOff;
+    const outerGroundY = getBaseY(outerX, outerZ);
+    positions.push(outerX, Math.min(baseY, outerGroundY) - 0.01, outerZ);
+    cTmp.copy(soilCol).lerp(lushCol, 0.35);
+    const outerMottle = 0.90 + 0.10 * Math.sin(wz * 3.1 + outerX * 2.7);
+    colors.push(cTmp.r * outerMottle, cTmp.g * outerMottle, cTmp.b * outerMottle);
+
     if (iz > 0) {
-      for (let ix = 0; ix < crossSegs; ix++) {
+      for (let ix = 0; ix < crossSegs + 1; ix++) {
         const a = (iz - 1) * stride + ix;
         const b = a + 1;
         const c = iz * stride + ix;
@@ -315,6 +325,28 @@ function buildSlopedEmbankmentGeometry({
         } else {
           indices.push(a, b, c, b, d, c);
         }
+      }
+    }
+  }
+
+  // Close both longitudinal end caps down to ground so the embankment is a sealed volume
+  const capEnds = [0, zList.length - 1];
+  for (const iz of capEnds) {
+    const wz = zList[iz];
+    const s = sampleRuta207(wz);
+    const baseY = getBaseY(s.x, wz) - 0.01;
+    const rowStart = iz * stride;
+    const baseAnchorIdx = positions.length / 3;
+    const innerEdgeOff = sign * (RUTA_207_HALF_WIDTH + 0.015);
+    positions.push(s.x + s.nx * innerEdgeOff, baseY, s.z + s.nz * innerEdgeOff);
+    colors.push(soilCol.r, soilCol.g, soilCol.b);
+    for (let ix = 0; ix < crossSegs + 1; ix++) {
+      const a = rowStart + ix;
+      const b = rowStart + ix + 1;
+      if ((iz === 0) === (side === "east")) {
+        indices.push(baseAnchorIdx, a, b);
+      } else {
+        indices.push(baseAnchorIdx, b, a);
       }
     }
   }

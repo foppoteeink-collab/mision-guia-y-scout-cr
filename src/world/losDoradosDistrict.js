@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
 import {
   LOS_DORADOS_SOLID_COLLIDERS,
+  PARQUE_BAMBOO_ACCESS_POINT,
+  PARQUE_BAMBOO_CENTER,
   PARQUE_LOS_DORADOS_CENTER,
   SALON_COMUNAL_LOS_DORADOS_CENTER,
   TIRIBI_CORRIDOR_ACCESS_POINTS,
@@ -609,6 +611,160 @@ export function buildLosDoradosDistrictGroup({
   group.add(parkGroup);
 
   // -----------------------------------------------------------------------
+  // 2b) PARQUE BAMBOO (strictly the red rectangle east of SE curve, south of Río Tiribí)
+  // -----------------------------------------------------------------------
+  const bambooPark = new THREE.Group();
+  bambooPark.name = "parqueBamboo";
+  const bambooY = sampleGround(PARQUE_BAMBOO_CENTER.x, PARQUE_BAMBOO_CENTER.z);
+  bambooPark.position.set(PARQUE_BAMBOO_CENTER.x, bambooY, PARQUE_BAMBOO_CENTER.z);
+
+  // Clean lawn strictly inside the red rectangle (no overlap with L-Plaza or El Mundo Feliz)
+  const bambooLawn = new THREE.Mesh(unitBox, grassMat);
+  bambooLawn.name = "parqueBambooLawn";
+  bambooLawn.scale.set(1.06, 0.015, 1.24);
+  bambooLawn.position.set(0, 0.004, 0.02);
+  bambooLawn.receiveShadow = true;
+  bambooPark.add(bambooLawn);
+
+  // Stone stepping-stone path through Parque Bamboo straight to the Río Tiribí biological corridor
+  const bambooPathPts = [
+    [0.04, 0.52], [0.02, 0.24], [0.00, -0.04], [-0.02, -0.32],
+    [PARQUE_BAMBOO_ACCESS_POINT.x - PARQUE_BAMBOO_CENTER.x, PARQUE_BAMBOO_ACCESS_POINT.z - PARQUE_BAMBOO_CENTER.z],
+  ];
+  for (let i = 0; i < bambooPathPts.length; i++) {
+    const [px, pz] = bambooPathPts[i];
+    const stone = new THREE.Mesh(unitCyl, concreteMat);
+    stone.scale.set(0.20, 0.016, 0.16);
+    stone.position.set(px, 0.008, pz);
+    stone.rotation.y = i * 0.45;
+    stone.receiveShadow = true;
+    bambooPark.add(stone);
+  }
+
+  // Two rustic benches inside Parque Bamboo
+  const bambooWoodMat = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
+    roughness: 0.90,
+    metalness: 0.0,
+  });
+  for (const [bx, bz, ry] of [[-0.24, 0.16, Math.PI * 0.5], [0.24, -0.14, Math.PI * 0.5]]) {
+    const bench = new THREE.Group();
+    bench.position.set(bx, 0.012, bz);
+    bench.rotation.y = ry;
+    const seat = new THREE.Mesh(unitBox, bambooWoodMat);
+    seat.scale.set(0.24, 0.024, 0.085);
+    seat.position.y = 0.055;
+    seat.castShadow = true;
+    seat.receiveShadow = true;
+    bench.add(seat);
+    for (const lx of [-0.085, 0.085]) {
+      const leg = new THREE.Mesh(unitBox, curbMat);
+      leg.scale.set(0.028, 0.055, 0.07);
+      leg.position.set(lx, 0.027, 0);
+      bench.add(leg);
+    }
+    bambooPark.add(bench);
+  }
+
+  // Controlled, realistic bamboo groves strictly inside Parque Bamboo + 1 clump by the bridge (Street View)
+  const bambooRng = createSeededRng(20261224);
+  const bambooClustersWorld = [
+    // Inside Parque Bamboo (red rectangle edges, leaving central stepping-stone path open)
+    [6.74, 15.22, 6], [6.76, 14.68, 6], [7.56, 15.25, 6],
+    [7.58, 14.72, 6], [6.96, 14.44, 5], [7.42, 14.44, 5],
+    // Signature bamboo clump beside the Vía 207 bridge & El Mundo Feliz (seen in Street View)
+    [5.35, 14.35, 8], [5.78, 14.30, 7],
+  ];
+
+  const culms = [];
+  const plumes = [];
+  const culmPalette = [0x4b7a34, 0x5c8c3d, 0x3f6e2d, 0x6a9646];
+  const plumePalette = [0x2f6a35, 0x3b7b3c, 0x4b8a38, 0x265c2c];
+  for (const [cx, cz, count] of bambooClustersWorld) {
+    for (let k = 0; k < count; k++) {
+      const ang = bambooRng() * Math.PI * 2;
+      const rad = 0.03 + bambooRng() * 0.22;
+      const lx = cx - PARQUE_BAMBOO_CENTER.x + Math.cos(ang) * rad;
+      const lz = cz - PARQUE_BAMBOO_CENTER.z + Math.sin(ang) * rad;
+      const h = 0.42 + bambooRng() * 0.44;
+      const leanX = (bambooRng() - 0.5) * 0.22;
+      const leanZ = (bambooRng() - 0.5) * 0.22;
+      const thick = 0.011 + bambooRng() * 0.008;
+      culms.push({
+        x: lx,
+        y: h * 0.5,
+        z: lz,
+        sx: thick,
+        sy: h,
+        sz: thick,
+        rotX: leanX,
+        rotY: bambooRng() * Math.PI,
+        rotZ: leanZ,
+        color: culmPalette[Math.floor(bambooRng() * culmPalette.length)],
+      });
+      // Delicate arching bamboo leaf canopy cluster near the upper third
+      plumes.push({
+        x: lx + Math.sin(leanZ) * -h * 0.42,
+        y: h * 0.84,
+        z: lz + Math.sin(leanX) * h * 0.42,
+        sx: 0.11 + bambooRng() * 0.07,
+        sy: 0.07 + bambooRng() * 0.05,
+        sz: 0.11 + bambooRng() * 0.07,
+        rotX: (bambooRng() - 0.5) * 0.4,
+        rotY: bambooRng() * Math.PI * 2,
+        rotZ: (bambooRng() - 0.5) * 0.4,
+        color: plumePalette[Math.floor(bambooRng() * plumePalette.length)],
+      });
+    }
+  }
+
+  const bambooGroves = new THREE.Group();
+  bambooGroves.name = "parqueBambooGroves";
+  const culmGeo = new THREE.CylinderGeometry(0.42, 0.56, 1, 6);
+  const culmMat = new THREE.MeshStandardMaterial({
+    roughness: 0.78,
+    metalness: 0.02,
+  });
+  const culmInst = new THREE.InstancedMesh(culmGeo, culmMat, culms.length);
+  culmInst.castShadow = true;
+  culmInst.receiveShadow = true;
+  culms.forEach((it, i) => {
+    dummy.position.set(it.x, it.y, it.z);
+    dummy.rotation.set(it.rotX, it.rotY, it.rotZ);
+    dummy.scale.set(it.sx, it.sy, it.sz);
+    dummy.updateMatrix();
+    culmInst.setMatrixAt(i, dummy.matrix);
+    col.setHex(clampAlbedoHex(it.color));
+    culmInst.setColorAt(i, col);
+  });
+  culmInst.instanceMatrix.needsUpdate = true;
+  if (culmInst.instanceColor) culmInst.instanceColor.needsUpdate = true;
+  bambooGroves.add(culmInst);
+
+  const plumeInst = new THREE.InstancedMesh(
+    createOrganicCanopyGeometry(0.95, 1, 91),
+    corridorLeafMat,
+    plumes.length
+  );
+  plumeInst.castShadow = true;
+  plumeInst.receiveShadow = true;
+  plumes.forEach((it, i) => {
+    dummy.position.set(it.x, it.y, it.z);
+    dummy.rotation.set(it.rotX, it.rotY, it.rotZ);
+    dummy.scale.set(it.sx, it.sy, it.sz);
+    dummy.updateMatrix();
+    plumeInst.setMatrixAt(i, dummy.matrix);
+    col.setHex(clampAlbedoHex(it.color));
+    plumeInst.setColorAt(i, col);
+  });
+  plumeInst.instanceMatrix.needsUpdate = true;
+  if (plumeInst.instanceColor) plumeInst.instanceColor.needsUpdate = true;
+  bambooGroves.add(plumeInst);
+
+  bambooPark.add(bambooGroves);
+  group.add(bambooPark);
+
+  // -----------------------------------------------------------------------
   // 3) & 4) RESIDENTIAL HOUSES (Los Dorados 5 zones + Southeast 2 zones)
   // Sized to match eastOkayamaDistrict.js / Barrio El Bosque (1-story ~0.34, 2-story ~0.58)
   // -----------------------------------------------------------------------
@@ -616,6 +772,11 @@ export function buildLosDoradosDistrictGroup({
   losDoradosHouses.name = "losDoradosHouses";
   const seHouses = new THREE.Group();
   seHouses.name = "southeastInfillHouses";
+  const diag66EastHouses = new THREE.Group();
+  diag66EastHouses.name = "diag66EastHouses";
+  const flowerMats = [0xc95a7e, 0xd4783a, 0xd6b244, 0x3b7b3c].map((hex) =>
+    getUnifiedAccentMat(clampAlbedoHex(hex), { roughness: 0.88 })
+  );
 
   const rng = createSeededRng(20261223);
   const houseColliders = LOS_DORADOS_SOLID_COLLIDERS.filter((b) => b.kind === "house");
@@ -673,39 +834,106 @@ export function buildLosDoradosDistrictGroup({
       hGroup.add(monoRoof);
     }
 
-    // Front door, cochera grille & windows matching Street View Costa Rican homes
-    const door = new THREE.Mesh(unitBox, doorMat);
-    door.scale.set(0.075, 0.16, 0.018);
-    door.position.set(-w * 0.18, 0.09, d * 0.5 + 0.006);
-    hGroup.add(door);
+    // Front door, cochera grille & windows — oriented toward street (faceDir: +1/+Z default, -1/-Z, -2/-X)
+    const fDir = box.faceDir || 1;
+    if (fDir === -2) {
+      // Faces -X (west onto Diag. 66): front yard patio, low wall, jardineras & flowers
+      const yard = new THREE.Mesh(unitBox, grassMat);
+      yard.scale.set(w + 0.16, 0.012, d + 0.16);
+      yard.position.set(-0.04, 0.006, 0);
+      yard.receiveShadow = true;
+      hGroup.add(yard);
 
-    const win = new THREE.Mesh(unitBox, glassMat);
-    win.scale.set(0.11, 0.095, 0.018);
-    win.position.set(w * 0.18, isTwoStory ? h * 0.72 : h * 0.56, d * 0.5 + 0.006);
-    hGroup.add(win);
+      const frontWalk = new THREE.Mesh(unitBox, concreteMat);
+      frontWalk.scale.set(0.14, 0.016, 0.11);
+      frontWalk.position.set(-w * 0.5 - 0.06, 0.008, -d * 0.16);
+      frontWalk.receiveShadow = true;
+      hGroup.add(frontWalk);
+
+      const planter = new THREE.Mesh(unitBox, curbMat);
+      planter.scale.set(0.055, 0.055, d * 0.52);
+      planter.position.set(-w * 0.5 - 0.045, 0.028, d * 0.18);
+      planter.castShadow = true;
+      hGroup.add(planter);
+
+      const shrub = new THREE.Mesh(unitBox, flowerMats[idx % flowerMats.length]);
+      shrub.scale.set(0.045, 0.045, d * 0.44);
+      shrub.position.set(-w * 0.5 - 0.045, 0.068, d * 0.18);
+      hGroup.add(shrub);
+
+      const door = new THREE.Mesh(unitBox, doorMat);
+      door.scale.set(0.018, 0.16, 0.075);
+      door.position.set(-w * 0.5 - 0.006, 0.09, -d * 0.16);
+      hGroup.add(door);
+
+      const win = new THREE.Mesh(unitBox, glassMat);
+      win.scale.set(0.018, 0.095, 0.11);
+      win.position.set(-w * 0.5 - 0.006, isTwoStory ? h * 0.72 : h * 0.56, d * 0.16);
+      hGroup.add(win);
+
+      if (isTwoStory) {
+        const lowWin = new THREE.Mesh(unitBox, glassMat);
+        lowWin.scale.set(0.018, 0.095, 0.11);
+        lowWin.position.set(-w * 0.5 - 0.006, 0.16, d * 0.16);
+        hGroup.add(lowWin);
+      }
+    } else {
+      const sgn = fDir < 0 ? -1 : 1;
+      if (box.zone === "diag66_east") {
+        const yard = new THREE.Mesh(unitBox, grassMat);
+        yard.scale.set(w + 0.14, 0.012, d + 0.16);
+        yard.position.set(0, 0.006, sgn * 0.04);
+        yard.receiveShadow = true;
+        hGroup.add(yard);
+
+        const planter = new THREE.Mesh(unitBox, curbMat);
+        planter.scale.set(w * 0.50, 0.055, 0.055);
+        planter.position.set(w * 0.18, 0.028, sgn * (d * 0.5 + 0.045));
+        planter.castShadow = true;
+        hGroup.add(planter);
+
+        const shrub = new THREE.Mesh(unitBox, flowerMats[idx % flowerMats.length]);
+        shrub.scale.set(w * 0.42, 0.045, 0.045);
+        shrub.position.set(w * 0.18, 0.068, sgn * (d * 0.5 + 0.045));
+        hGroup.add(shrub);
+      }
+
+      const door = new THREE.Mesh(unitBox, doorMat);
+      door.scale.set(0.075, 0.16, 0.018);
+      door.position.set(-w * 0.18, 0.09, sgn * (d * 0.5 + 0.006));
+      hGroup.add(door);
+
+      const win = new THREE.Mesh(unitBox, glassMat);
+      win.scale.set(0.11, 0.095, 0.018);
+      win.position.set(w * 0.18, isTwoStory ? h * 0.72 : h * 0.56, sgn * (d * 0.5 + 0.006));
+      hGroup.add(win);
+
+      if (isTwoStory) {
+        const lowWin = new THREE.Mesh(unitBox, glassMat);
+        lowWin.scale.set(0.11, 0.095, 0.018);
+        lowWin.position.set(w * 0.18, 0.16, sgn * (d * 0.5 + 0.006));
+        hGroup.add(lowWin);
+      }
+      if (idx % 2 === 0) {
+        const grille = new THREE.Mesh(unitBox, darkMetalMat);
+        grille.scale.set(w * 0.42, 0.11, 0.012);
+        grille.position.set(-w * 0.22, 0.068, sgn * (d * 0.5 + 0.025));
+        hGroup.add(grille);
+      }
+    }
 
     if (isTwoStory) {
-      const lowWin = new THREE.Mesh(unitBox, glassMat);
-      lowWin.scale.set(0.11, 0.095, 0.018);
-      lowWin.position.set(w * 0.18, 0.16, d * 0.5 + 0.006);
-      hGroup.add(lowWin);
-
       const belt = new THREE.Mesh(unitBox, fasciaMat);
       belt.scale.set(w + 0.02, 0.024, d + 0.02);
       belt.position.y = h * 0.49;
       hGroup.add(belt);
     }
 
-    if (idx % 2 === 0) {
-      const grille = new THREE.Mesh(unitBox, darkMetalMat);
-      grille.scale.set(w * 0.42, 0.11, 0.012);
-      grille.position.set(-w * 0.22, 0.068, d * 0.5 + 0.025);
-      hGroup.add(grille);
-    }
-
     stampObbIntoGrid(obstacleGrid, worldToNavGrid, box, 0.02);
 
-    if (box.zone.startsWith("se_")) {
+    if (box.zone === "diag66_east") {
+      diag66EastHouses.add(hGroup);
+    } else if (box.zone.startsWith("se_")) {
       seHouses.add(hGroup);
     } else {
       losDoradosHouses.add(hGroup);
@@ -714,8 +942,9 @@ export function buildLosDoradosDistrictGroup({
 
   group.add(losDoradosHouses);
   group.add(seHouses);
+  group.add(diag66EastHouses);
 
   return group;
 }
 
-export { SALON_COMUNAL_LOS_DORADOS_CENTER, PARQUE_LOS_DORADOS_CENTER };
+export { SALON_COMUNAL_LOS_DORADOS_CENTER, PARQUE_LOS_DORADOS_CENTER, PARQUE_BAMBOO_CENTER };

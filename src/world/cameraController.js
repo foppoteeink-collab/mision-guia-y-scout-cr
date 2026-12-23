@@ -1,7 +1,11 @@
 import * as THREE from "three";
 
 const EDGE_SCROLL_STORAGE_KEY = "escultismocraft_edge_scroll_v1";
-export const SATELLITE_MAX_ZOOM = 1.35;
+export const SATELLITE_MAX_ZOOM = 0.65;
+export const STRATEGY_MAX_ZOOM = 1.05;
+export const MIN_PITCH_DEG = 30;
+export const MAX_PITCH_DEG = 88;
+export const DEFAULT_STRATEGY_PITCH_DEG = (Math.atan2(14.5, 14) * 180) / Math.PI;
 
 function isCoarsePointerDevice() {
   return (
@@ -44,6 +48,7 @@ export function computeCameraPose({
   zoom = 0.25,
   isoHorizDist = 14,
   isoHeight = 14.5,
+  pitchDeg = null,
 }) {
   const focus = camTarget || playerPos || { x: 0, y: 0, z: 0 };
   const activeScoutCam = viewMode === "scout_cam" && cameraMode !== "minigame";
@@ -64,7 +69,7 @@ export function computeCameraPose({
       lookZ: p.z - cosAz * 3.8,
     };
   }
-  if (viewMode === "satellite") {
+  if (viewMode === "satellite" && pitchDeg === null) {
     // 90° Top-Down vertical overhead view (cenital Google Maps view)
     const sinAz = Math.sin(currentAzimuth);
     const cosAz = Math.cos(currentAzimuth);
@@ -74,6 +79,21 @@ export function computeCameraPose({
       camX: focus.x + sinAz * 0.005,
       camY: focus.y + altitude,
       camZ: focus.z + cosAz * 0.005,
+      lookX: focus.x,
+      lookY: focus.y,
+      lookZ: focus.z,
+    };
+  }
+  if (typeof pitchDeg === "number" && Number.isFinite(pitchDeg)) {
+    const clampedPitch = THREE.MathUtils.clamp(pitchDeg, MIN_PITCH_DEG, MAX_PITCH_DEG);
+    const pitchRad = (clampedPitch * Math.PI) / 180;
+    const baseRadius = Math.hypot(isoHorizDist, isoHeight) * zoom;
+    const horizDist = Math.max(0.005, baseRadius * Math.cos(pitchRad));
+    const height = baseRadius * Math.sin(pitchRad);
+    return {
+      camX: focus.x + Math.sin(currentAzimuth) * horizDist,
+      camY: focus.y + height,
+      camZ: focus.z + Math.cos(currentAzimuth) * horizDist,
       lookX: focus.x,
       lookY: focus.y,
       lookZ: focus.z,
@@ -130,6 +150,11 @@ export function createStrategyCameraController({
   let edgeScrollEnabled = loadEdgeScrollPref();
   let cameraMode = "exploration"; // "exploration" | "minigame"
   let viewMode = "strategy"; // "strategy" | "scout_cam"
+  let currentPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
+  let targetPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
+  function addTargetPitch(deltaDeg) {
+    targetPitchDeg = THREE.MathUtils.clamp(targetPitchDeg + deltaDeg, MIN_PITCH_DEG, MAX_PITCH_DEG);
+  }
   let minigameBounds = null;
   let desiredZoomOverride = null;
   let savedExplorationZoom = null;
@@ -251,6 +276,11 @@ export function createStrategyCameraController({
     const targetMode = nextMode === "scout_cam" ? "scout_cam" : nextMode === "satellite" ? "satellite" : "strategy";
     if (viewMode === targetMode) return viewMode;
     viewMode = targetMode;
+    if (viewMode === "satellite") {
+      targetPitchDeg = MAX_PITCH_DEG;
+    } else if (viewMode === "strategy" && targetPitchDeg > 80) {
+      targetPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
+    }
     if (viewMode === "scout_cam") {
       focusOnPlayer({ snap: false });
     } else if (
@@ -285,7 +315,10 @@ export function createStrategyCameraController({
     const center = typeof getMapCenter === "function" ? getMapCenter() : null;
     const radius = typeof getMapRadius === "function" ? getMapRadius() : 21;
     if (!center) return;
-    const maxPanR = radius * 1.0;
+    const z = typeof getCameraZoom === "function" ? getCameraZoom() : 0.4;
+    const maxZ = viewMode === "satellite" ? SATELLITE_MAX_ZOOM : STRATEGY_MAX_ZOOM;
+    const zoomT = THREE.MathUtils.clamp((z - 0.27) / Math.max(0.1, maxZ - 0.27), 0, 1);
+    const maxPanR = radius * THREE.MathUtils.lerp(0.95, viewMode === "satellite" ? 0.8 : 0.3, zoomT);
     const dx = vec.x - center.x;
     const dz = vec.z - center.z;
     const dist = Math.hypot(dx, dz);
@@ -360,14 +393,14 @@ export function createStrategyCameraController({
 
   function clampZoomForMode(nextZoom) {
     const modeMaxZoom =
-      viewMode === "satellite" && cameraMode !== "minigame" ? SATELLITE_MAX_ZOOM : 2.2;
+      viewMode === "satellite" && cameraMode !== "minigame" ? SATELLITE_MAX_ZOOM : STRATEGY_MAX_ZOOM;
     let z = THREE.MathUtils.clamp(nextZoom, 0.12, modeMaxZoom);
     if (cameraMode === "minigame" && minigameBounds) {
       if (minigameBounds.lockZoom === true && typeof minigameBounds.zoom === "number") {
-        return THREE.MathUtils.clamp(minigameBounds.zoom, 0.12, 2.2);
+        return THREE.MathUtils.clamp(minigameBounds.zoom, 0.12, STRATEGY_MAX_ZOOM);
       }
       const minZ = typeof minigameBounds.minZoom === "number" ? minigameBounds.minZoom : 0.12;
-      const maxZ = typeof minigameBounds.maxZoom === "number" ? minigameBounds.maxZoom : 2.2;
+      const maxZ = typeof minigameBounds.maxZoom === "number" ? minigameBounds.maxZoom : STRATEGY_MAX_ZOOM;
       z = THREE.MathUtils.clamp(z, minZ, maxZ);
     }
     return z;
@@ -392,6 +425,11 @@ export function createStrategyCameraController({
   function panCameraToWorld(wx, wz) {
     if (isPanLocked()) return;
     if (!Number.isFinite(wx) || !Number.isFinite(wz)) return;
+    if (viewMode === "satellite") {
+      targetPitchDeg = MAX_PITCH_DEG;
+    } else if (viewMode === "strategy" && targetPitchDeg > 80) {
+      targetPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
+    }
     if (viewMode === "scout_cam") {
       setViewMode("strategy");
     }
@@ -413,6 +451,11 @@ export function createStrategyCameraController({
   function panCameraByWorldDelta(dx, dz) {
     if (isPanLocked()) return;
     if (!Number.isFinite(dx) || !Number.isFinite(dz)) return;
+    if (viewMode === "satellite") {
+      targetPitchDeg = MAX_PITCH_DEG;
+    } else if (viewMode === "strategy" && targetPitchDeg > 80) {
+      targetPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
+    }
     if (viewMode === "scout_cam") {
       setViewMode("strategy");
     }
@@ -675,7 +718,12 @@ export function createStrategyCameraController({
 
     if (dragState.mode === "none") {
       if (totalMove >= threshold) {
-        if (viewMode === "scout_cam") {
+        if (viewMode === "satellite") {
+      targetPitchDeg = MAX_PITCH_DEG;
+    } else if (viewMode === "strategy" && targetPitchDeg > 80) {
+      targetPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
+    }
+    if (viewMode === "scout_cam") {
           dragState.mode = "rotate";
         } else if (isPanLocked()) {
           dragState.mode = "none";
@@ -691,6 +739,9 @@ export function createStrategyCameraController({
       dragState.dragged = true;
       if (!isRotationLocked() && typeof addTargetAzimuth === "function") {
         addTargetAzimuth(-dx * 0.0075);
+      }
+      if (viewMode !== "scout_cam" && cameraMode !== "minigame") {
+        addTargetPitch(dy * 0.22);
       }
     } else if (dragState.mode === "pan") {
       dragState.dragged = true;
@@ -821,6 +872,10 @@ export function createStrategyCameraController({
     "wheel",
     (e) => {
       e.preventDefault();
+      if (e.shiftKey && viewMode !== "scout_cam" && cameraMode !== "minigame") {
+        addTargetPitch(e.deltaY > 0 ? 4 : -4);
+        return;
+      }
       if (typeof zoomBy === "function") {
         desiredZoomOverride = null;
         zoomBy(e.deltaY > 0 ? 1.08 : 0.92);
@@ -913,6 +968,9 @@ export function createStrategyCameraController({
       velZ = 0;
       syncCenterButtonUI();
     }
+
+    // Smoothly interpolate verticality (pitch)
+    currentPitchDeg = THREE.MathUtils.lerp(currentPitchDeg, targetPitchDeg, 1 - Math.exp(-10.0 * dt));
 
     // Smoothly animate optimal zoom override when set by setCameraMode, and enforce minigame zoom bounds
     if (typeof getCameraZoom === "function" && typeof setCameraZoom === "function") {
@@ -1061,5 +1119,10 @@ export function createStrategyCameraController({
     toggleViewMode,
     toggleSatelliteView,
     isSatelliteView: () => viewMode === "satellite",
+    getPitchDeg: () => currentPitchDeg,
+    setPitchDeg: (deg) => {
+      targetPitchDeg = THREE.MathUtils.clamp(deg, MIN_PITCH_DEG, MAX_PITCH_DEG);
+    },
+    addTargetPitch,
   };
 }

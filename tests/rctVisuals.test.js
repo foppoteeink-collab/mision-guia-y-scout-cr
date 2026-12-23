@@ -85,3 +85,26 @@ test("computeCameraPose places Scout Cam behind player looking forward along azi
   });
   assert.deepEqual(minigame, strategy);
 });
+
+test("computeCameraPose interpolates verticality smoothly with clamped pitchDeg", () => {
+  const focus = { x: 2, y: 0, z: -3 };
+  const low = computeCameraPose({
+    viewMode: "strategy",
+    camTarget: focus,
+    currentAzimuth: 0,
+    zoom: 0.4,
+    pitchDeg: 10, // clamped to MIN_PITCH_DEG (30)
+  });
+  const high = computeCameraPose({
+    viewMode: "strategy",
+    camTarget: focus,
+    currentAzimuth: 0,
+    zoom: 0.4,
+    pitchDeg: 95, // clamped to MAX_PITCH_DEG (88)
+  });
+  assert.ok(high.camY > low.camY, "higher pitchDeg raises camera altitude");
+  assert.ok(low.camZ > high.camZ, "lower pitchDeg moves camera further horizontally");
+  const rLow = Math.hypot(low.camX - focus.x, low.camY - focus.y, low.camZ - focus.z);
+  const rHigh = Math.hypot(high.camX - focus.x, high.camY - focus.y, high.camZ - focus.z);
+  assert.ok(Math.abs(rLow - rHigh) < 0.01, "pitch change preserves radial distance");
+});

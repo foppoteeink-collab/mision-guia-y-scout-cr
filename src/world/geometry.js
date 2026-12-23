@@ -404,12 +404,10 @@ export function isPointInObb2D(wx, wz, box, pad = 0) {
 }
 
 export const SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
-  // Phase 3.5: Restaurante Chino "El Mundo Feliz" retracted east so parking apron sits strictly behind Vía 207 east sidewalk
-  Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.234, z: 15.484, halfW: 0.31, halfD: 0.52, rotY: -0.765 }),
-  // Phase 3.6b: Centro comercial en "L" ampliado frente al Peri (group center (4.240, 17.080), rotY +0.120),
-  // aprovechando el arco más amplio de SE_PLAZA_LOOP_POLYLINE con parqueo abierto hacia Vía 207.
-  // Long arm (2.10u, NE hacia El Mundo Feliz: Óptica + Fotocopias)
-  Object.freeze({ id: "east_mini_plaza_long", kind: "building", levels: 1, x: 4.439, z: 17.056, halfW: 0.20, halfD: 1.05, rotY: 0.12 }),
+  // Phase 3.5: Restaurante Chino "El Mundo Feliz" enlarged into yellow zone, parking apron behind Vía 207 east sidewalk
+  Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.42, z: 15.32, halfW: 0.40, halfD: 0.72, rotY: -0.765 }),
+  // Phase 3.6b / 4: Centro comercial en "L" ensanchado hacia la zona celeste detrás del brazo largo
+  Object.freeze({ id: "east_mini_plaza_long", kind: "building", levels: 1, x: 4.74, z: 16.92, halfW: 0.50, halfD: 1.00, rotY: 0.12 }),
   // Short arm (1.78u, ensanchado hacia la esquina SW despejada, paralelo al tramo SW de la curva: Salón de Belleza)
   Object.freeze({ id: "east_mini_plaza_short", kind: "building", levels: 1, x: 3.455, z: 18.001, halfW: 0.89, halfD: 0.23, rotY: 0.12 }),
 ]);
@@ -807,6 +805,45 @@ export const SOUTH_PHASE2_POLYLINES = Object.freeze([
 // ---------------------------------------------------------------------------
 export const SALON_COMUNAL_LOS_DORADOS_CENTER = Object.freeze({ x: -7.12, z: 12.92 });
 export const PARQUE_LOS_DORADOS_CENTER = Object.freeze({ x: -5.28, z: 13.26 });
+export const PARQUE_BAMBOO_CENTER = Object.freeze({ x: 7.18, z: 14.95 });
+export const PARQUE_BAMBOO_ACCESS_POINT = Object.freeze({
+  id: "se_parque_bamboo",
+  x: 7.18,
+  z: 14.36,
+  radius: 0.26,
+});
+
+export function isOnParqueBambooAccessPoint(wx, wz, pad = 0) {
+  return Math.hypot(wx - PARQUE_BAMBOO_ACCESS_POINT.x, wz - PARQUE_BAMBOO_ACCESS_POINT.z) <= PARQUE_BAMBOO_ACCESS_POINT.radius + pad;
+}
+
+export function isInParqueBamboo(wx, wz, pad = 0) {
+  // Strictly the red rectangle east of SE_PLAZA_LOOP_POLYLINE and south of Río Tiribí
+  return (
+    wx >= 6.62 - pad &&
+    wx <= 7.78 + pad &&
+    wz >= 14.32 - pad &&
+    wz <= 15.65 + pad
+  );
+}
+
+/**
+ * Clean residential block east of Diag. 66, south of Av. 68A, north of Río Tiribí
+ * (replaces messy overlapping legacy GLB roofs with proper Barrio El Bosque houses,
+ * yards & front planters bordering Diag. 66 and Av. 68A).
+ */
+export function isInDiag66EastGreenBlock(wx, wz, pad = 0) {
+  if (wx < 10.6 - pad || wx > 16.6 + pad || wz < 8.1 - pad || wz > 14.6 + pad) return false;
+  const westEdge = getDiag66CenterX(wz) + 0.32;
+  const northEdge = getAv68ACenterZ(wx) + 0.30;
+  const southEdge = getRioTiribiCenterZ(wx) - RIO_TIRIBI_HALF_WIDTH - 0.36;
+  return (
+    wx >= westEdge - pad &&
+    wz >= northEdge - pad &&
+    wz <= southEdge + pad &&
+    Math.hypot(wx, wz) <= 19.15 + pad
+  );
+}
 
 export function isInLosDoradosPark(wx, wz, pad = 0) {
   return (
@@ -879,21 +916,45 @@ export const LOS_DORADOS_SOLID_COLLIDERS = Object.freeze([
   Object.freeze({ id: "ld_east_4", kind: "house", zone: "ld_east", levels: 2, x: -5.60, z: 16.50, halfW: 0.26, halfD: 0.22, rotY: 0 }),
   Object.freeze({ id: "ld_east_5", kind: "house", zone: "ld_east", levels: 1, x: -5.60, z: 17.16, halfW: 0.26, halfD: 0.22, rotY: 0 }),
 
-  // Southeast Polygon 1: east of SE curved street remate, south of Río Tiribí
+  // Southeast Polygon 1: east of SE curved street remate, south of Parque Bamboo / Río Tiribí
   Object.freeze({ id: "se_curve_1", kind: "house", zone: "se_curve", levels: 1, x: 7.12, z: 16.10, halfW: 0.26, halfD: 0.22, rotY: -0.15 }),
   Object.freeze({ id: "se_curve_2", kind: "house", zone: "se_curve", levels: 2, x: 7.14, z: 16.72, halfW: 0.26, halfD: 0.22, rotY: -0.15 }),
   Object.freeze({ id: "se_curve_3", kind: "house", zone: "se_curve", levels: 1, x: 7.16, z: 17.34, halfW: 0.26, halfD: 0.22, rotY: -0.15 }),
   Object.freeze({ id: "se_curve_4", kind: "house", zone: "se_curve", levels: 2, x: 7.78, z: 16.32, halfW: 0.25, halfD: 0.22, rotY: -0.22 }),
   Object.freeze({ id: "se_curve_5", kind: "house", zone: "se_curve", levels: 1, x: 7.80, z: 16.96, halfW: 0.25, halfD: 0.22, rotY: -0.22 }),
+  Object.freeze({ id: "se_curve_6", kind: "house", zone: "se_curve", levels: 2, x: 7.05, z: 17.92, halfW: 0.25, halfD: 0.21, rotY: -0.15 }),
+  Object.freeze({ id: "se_curve_7", kind: "house", zone: "se_curve", levels: 1, x: 7.72, z: 17.60, halfW: 0.25, halfD: 0.21, rotY: -0.22 }),
 
   // Southeast Polygon 2: empty lot east of Vía 207 near south end of bridge (west of Diag. 66)
   Object.freeze({ id: "se_bridge_1", kind: "house", zone: "se_bridge", levels: 1, x: 8.62, z: 15.68, halfW: 0.26, halfD: 0.22, rotY: -0.22 }),
   Object.freeze({ id: "se_bridge_2", kind: "house", zone: "se_bridge", levels: 2, x: 8.54, z: 16.32, halfW: 0.26, halfD: 0.22, rotY: -0.22 }),
   Object.freeze({ id: "se_bridge_3", kind: "house", zone: "se_bridge", levels: 1, x: 8.46, z: 16.94, halfW: 0.26, halfD: 0.22, rotY: -0.22 }),
+  Object.freeze({ id: "se_bridge_4", kind: "house", zone: "se_bridge", levels: 1, x: 7.92, z: 15.65, halfW: 0.24, halfD: 0.21, rotY: -0.22 }),
+  Object.freeze({ id: "se_bridge_5", kind: "house", zone: "se_bridge", levels: 1, x: 9.02, z: 16.05, halfW: 0.24, halfD: 0.20, rotY: -0.22 }),
+  Object.freeze({ id: "se_bridge_6", kind: "house", zone: "se_bridge", levels: 2, x: 9.00, z: 16.70, halfW: 0.24, halfD: 0.20, rotY: -0.22 }),
+
+  // Diag. 66 East / Av. 68A Green Block: normal Costa Rican neighborhood houses with yards & planters
+  Object.freeze({ id: "d66e_1", kind: "house", zone: "diag66_east", levels: 1, x: 12.66, z: 9.20, halfW: 0.30, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_2", kind: "house", zone: "diag66_east", levels: 2, x: 12.42, z: 9.92, halfW: 0.30, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_3", kind: "house", zone: "diag66_east", levels: 1, x: 12.18, z: 10.65, halfW: 0.30, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_4", kind: "house", zone: "diag66_east", levels: 2, x: 11.98, z: 11.38, halfW: 0.30, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_5", kind: "house", zone: "diag66_east", levels: 1, x: 11.78, z: 12.12, halfW: 0.30, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_6", kind: "house", zone: "diag66_east", levels: 2, x: 11.58, z: 12.86, halfW: 0.30, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_7", kind: "house", zone: "diag66_east", levels: 1, x: 11.40, z: 13.60, halfW: 0.30, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_8", kind: "house", zone: "diag66_east", levels: 2, x: 13.42, z: 9.10, halfW: 0.28, halfD: 0.25, rotY: -0.216, faceDir: -1 }),
+  Object.freeze({ id: "d66e_9", kind: "house", zone: "diag66_east", levels: 1, x: 14.14, z: 9.26, halfW: 0.28, halfD: 0.25, rotY: -0.216, faceDir: -1 }),
+  Object.freeze({ id: "d66e_10", kind: "house", zone: "diag66_east", levels: 2, x: 14.86, z: 9.42, halfW: 0.28, halfD: 0.25, rotY: -0.216, faceDir: -1 }),
+  Object.freeze({ id: "d66e_11", kind: "house", zone: "diag66_east", levels: 1, x: 15.56, z: 9.58, halfW: 0.26, halfD: 0.24, rotY: -0.216, faceDir: -1 }),
+  Object.freeze({ id: "d66e_12", kind: "house", zone: "diag66_east", levels: 1, x: 13.38, z: 10.15, halfW: 0.28, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_13", kind: "house", zone: "diag66_east", levels: 2, x: 14.14, z: 10.35, halfW: 0.28, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_14", kind: "house", zone: "diag66_east", levels: 1, x: 13.14, z: 11.00, halfW: 0.28, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_15", kind: "house", zone: "diag66_east", levels: 2, x: 13.86, z: 11.20, halfW: 0.28, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_16", kind: "house", zone: "diag66_east", levels: 1, x: 12.90, z: 11.88, halfW: 0.28, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
+  Object.freeze({ id: "d66e_17", kind: "house", zone: "diag66_east", levels: 2, x: 12.68, z: 12.72, halfW: 0.28, halfD: 0.24, rotY: -0.254, faceDir: -2 }),
 ]);
 
 export function isInLosDoradosSolidWall(wx, wz, pad = 0) {
-  if (wx < -12.0 - pad || wx > 9.4 + pad || wz < 12.0 - pad || wz > 18.0 + pad) return false;
+  if (wx < -14.2 - pad || wx > 16.6 + pad || wz < 8.2 - pad || wz > 18.2 + pad) return false;
   for (let i = 0; i < LOS_DORADOS_SOLID_COLLIDERS.length; i++) {
     if (isPointInObb2D(wx, wz, LOS_DORADOS_SOLID_COLLIDERS[i], pad)) return true;
   }
@@ -998,7 +1059,8 @@ export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
     isOnRuta207Bridge(wx, wz, 0.02) ||
     isOnDiag66Bridge(wx, wz, 0.02) ||
     isOnAv11TributaryBridge(wx, wz, 0.02) ||
-    isOnTiribiCorridorAccessPoint(wx, wz, 0)
+    isOnTiribiCorridorAccessPoint(wx, wz, 0) ||
+    isOnParqueBambooAccessPoint(wx, wz, 0)
   ) {
     return false;
   }
@@ -1510,6 +1572,7 @@ export function isInAnyNeighborhoodPark(wx, wz) {
     isInClavelonesPark(wx, wz) ||
     isInSauquitosPark(wx, wz) ||
     isInLosDoradosPark(wx, wz) ||
+    isInParqueBamboo(wx, wz) ||
     isInArpozaPark(wx, wz) ||
     isInBosqueTresPark(wx, wz) ||
     isInAv66bPocketPark(wx, wz) ||

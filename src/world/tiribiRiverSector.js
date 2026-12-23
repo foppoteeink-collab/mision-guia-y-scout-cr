@@ -3546,16 +3546,16 @@ export function createTiribiRiverSector({
   const eastCommercialGroup = new THREE.Group();
   eastCommercialGroup.name = "ruta207EastCommercialFrontage";
 
-  // 5f-1) Restaurante Chino "El Mundo Feliz" en (5.234, 15.484), rotY = -0.765
-  //       Local -X apunta hacia Ruta 207 (retraído para que el parqueo quede detrás de la acera este), local -Z hacia el cabezal del puente
+  // 5f-1) Restaurante Chino "El Mundo Feliz" ampliado en (5.42, 15.32), rotY = -0.765 (zona amarilla)
+  //       Local -X apunta hacia Ruta 207 (retraído para que el parqueo quede detrás de la acera este), local -Z hacia el puente
   const mundoFeliz = new THREE.Group();
   mundoFeliz.name = "elMundoFelizRestaurant";
-  mundoFeliz.position.set(5.234, sidewalkY, 15.484);
+  mundoFeliz.position.set(5.42, sidewalkY, 15.32);
   mundoFeliz.rotation.y = r207SouthAngle;
 
-  const mfW = 0.62; // profundidad desde Ruta 207
-  const mfD = 1.04; // frente a lo largo de Ruta 207
-  const mfH = 0.40;
+  const mfW = 0.80; // profundidad ampliada
+  const mfD = 1.44; // frente ampliado a lo largo de Ruta 207 (matching Street View)
+  const mfH = 0.44;
   const mfBrickTex = createBrickFacadeTexture();
   const mfBrickMat = new THREE.MeshStandardMaterial({
     color: mfBrickTex ? clampAlbedoHex(0xd8cbc0) : clampAlbedoHex(WORLD_PALETTE.roofs.brick),
@@ -3631,11 +3631,27 @@ export function createTiribiRiverSector({
   mundoFeliz.add(mfDoor);
 
   const mfGrilleBars = [];
-  for (let gz = -0.46; gz <= 0.47; gz += 0.062) {
-    if (Math.abs(gz) < 0.09) continue; // dejar puerta central libre
-    mfGrilleBars.push({ x: mfFrontX - 0.022, y: 0.17, z: gz, sx: 0.010, sy: 0.20, sz: 0.010 });
+  for (let gz = -0.64; gz <= 0.65; gz += 0.068) {
+    if (Math.abs(gz) < 0.11) continue; // dejar puerta central libre
+    mfGrilleBars.push({ x: mfFrontX - 0.022, y: 0.17, z: gz, sx: 0.010, sy: 0.22, sz: 0.010 });
   }
   mundoFeliz.add(buildBoxInstancedMesh("elMundoFelizBlackGrilles", periDarkPoleMat, mfGrilleBars, false, false));
+
+  // Columnas rojas del pórtico frontal (referencia Street View)
+  for (const colZ of [-0.46, -0.18, 0.18, 0.46]) {
+    const col = new THREE.Mesh(sharedUnitBox, getUnifiedAccentMat("periRed"));
+    col.scale.set(0.032, mfH * 0.96, 0.032);
+    col.position.set(mfFrontX - 0.04, mfH * 0.48, colZ);
+    col.castShadow = true;
+    mundoFeliz.add(col);
+  }
+
+  // Anexo blanco lateral norte junto al puente (referencia Street View)
+  const whiteAnnex = new THREE.Mesh(sharedUnitBox, periWallMat);
+  whiteAnnex.scale.set(0.32, 0.28, 0.26);
+  whiteAnnex.position.set(-mfW * 0.22, 0.14, -mfD * 0.5 - 0.12);
+  whiteAnnex.castShadow = true;
+  mundoFeliz.add(whiteAnnex);
 
   // Rótulo legible "EL MUNDO FELIZ" sobre la fachada
   const mfSignTex = createSignTexture("EL MUNDO FELIZ", "RESTAURANTE CHINO", hexToCss(0x9b2c2c), hexToCss(0xd4ad42), hexToCss(0xd4ad42));
@@ -3705,8 +3721,8 @@ export function createTiribiRiverSector({
   eastPlaza.rotation.y = 0.12;
 
   const epH = 0.42;
-  const epLongW = 0.40;
-  const epLongD = 2.10;
+  const epLongW = 1.00; // ensanchado hacia la zona celeste detrás del brazo largo
+  const epLongD = 2.00;
   const epShortLen = 1.78;
   const epShortD = 0.46;
   const epShortZ = 0.82;

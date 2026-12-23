@@ -15,6 +15,7 @@ import {
   isInCentralParkResidentialRing,
   isInAnyNeighborhoodPark,
   isInChurchLot,
+  isInDiag66MedianIsland,
   isInLosDoradosSolidWall,
   isInSouthCommercialSolidWall,
   isInTiribiWaterwayBlocked,
@@ -681,7 +682,7 @@ export function createNavigationSystem(options = {}) {
           obstacleGrid[idx] = 0;
           parkGrid[idx] = 1;
           roadGrid[idx] = 0;
-        } else if (isInTiribiWaterwayBlocked(wx, wz, 0) || isInSouthCommercialSolidWall(wx, wz, 0) || isInLosDoradosSolidWall(wx, wz, 0)) {
+        } else if (isInTiribiWaterwayBlocked(wx, wz, 0) || isInSouthCommercialSolidWall(wx, wz, 0) || isInLosDoradosSolidWall(wx, wz, 0) || isInDiag66MedianIsland(wx, wz, 0)) {
           obstacleGrid[idx] = 1;
           roadGrid[idx] = 0;
           parkGrid[idx] = 0;
