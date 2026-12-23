@@ -2696,11 +2696,11 @@ export function createTiribiRiverSector({
   periAnchor.name = "periAnchor";
   periAnchor.userData.levels = 1; // kept for layout collider compatibility
   periAnchor.userData.visualLevels = 2;
-  const mainW = 1.50;
-  const mainD = 3.10; // Expanded southward into yellow-marked space
+  const mainW = 1.38; // west face x = -0.78 keeps Calle Damas east sidewalk free
+  const mainD = 2.75; // main nave z in [14.85, 17.60]; south extension block below reaches Av. 11 (z = 18.10)
   const mainH = 0.80; // 2-level structural volume
-  const mainX = -0.15;
-  const mainZ = 16.40;
+  const mainX = -0.09;
+  const mainZ = 16.225;
 
   const periPlinth = createContactPlinth(mainW + 0.06, mainD + 0.06, 0.036, {
     colorKey: "concrete",
@@ -2736,6 +2736,43 @@ export function createTiribiRiverSector({
   mainRoofDeck.position.set(mainX, sidewalkY + mainH + 0.036, mainZ);
   mainRoofDeck.receiveShadow = true;
   periAnchor.add(mainRoofDeck);
+
+  // Phase 3: south extension (absorbs Súper Baterías cap) up to the Av. 11 north sidewalk (z = 18.10).
+  // Narrowed to x in [-0.78, 0.38] so the Vía 207 west sidewalk stays free.
+  const extW = 1.16;
+  const extD = 0.50;
+  const extX = -0.20;
+  const extZ = 17.85;
+  const extPlinth = createContactPlinth(extW + 0.04, extD + 0.04, 0.036, { colorKey: "concrete", skirtMargin: 0.05 });
+  extPlinth.position.set(extX, sidewalkY, extZ);
+  periAnchor.add(extPlinth);
+  const extBody = new THREE.Mesh(sharedUnitBox, [
+    periSkyWallMat, periSkyWallMat, periWhiteRoofMat, periSidewalkMat, periSkyWallMat, periSkyWallMat,
+  ]);
+  extBody.name = "periSouthExtension";
+  extBody.scale.set(extW, mainH, extD);
+  extBody.position.set(extX, sidewalkY + mainH * 0.5, extZ);
+  extBody.castShadow = true;
+  extBody.receiveShadow = true;
+  periAnchor.add(extBody);
+  const extBand = new THREE.Mesh(sharedUnitBox, periSlateWallMat);
+  extBand.scale.set(extW + 0.04, 0.045, extD + 0.04);
+  extBand.position.set(extX, sidewalkY + 0.40, extZ);
+  periAnchor.add(extBand);
+  const extFascia = new THREE.Mesh(sharedUnitBox, periSlateWallMat);
+  extFascia.scale.set(extW + 0.06, 0.085, extD + 0.06);
+  extFascia.position.set(extX, sidewalkY + mainH - 0.01, extZ);
+  extFascia.castShadow = true;
+  periAnchor.add(extFascia);
+  const extRoofDeck = new THREE.Mesh(sharedUnitBox, periWhiteRoofMat);
+  extRoofDeck.scale.set(extW - 0.04, 0.020, extD - 0.04);
+  extRoofDeck.position.set(extX, sidewalkY + mainH + 0.036, extZ);
+  extRoofDeck.receiveShadow = true;
+  periAnchor.add(extRoofDeck);
+  const extWindows = new THREE.Mesh(sharedUnitBox, periGlassMat);
+  extWindows.scale.set(extW * 0.7, 0.14, 0.025);
+  extWindows.position.set(extX, sidewalkY + 0.30, extZ + extD * 0.5 + 0.01);
+  periAnchor.add(extWindows);
 
   // Upper 2nd-level ribbon windows along east face (flanking central volume)
   periAnchor.add(
@@ -2842,40 +2879,7 @@ export function createTiribiRiverSector({
   farmaciaGroup.add(crossH);
   periAnchor.add(farmaciaGroup);
 
-  // Árboles topiarios podados en cubo al frente de la nave principal (InstancedMesh, libres de accesos)
-  const topiarySpots = [
-    { x: 0.72, z: 15.14 },
-    { x: 0.72, z: 15.56 },
-    { x: 0.72, z: 16.50 },
-    { x: 0.72, z: 17.28 },
-  ];
-  periAnchor.add(
-    buildBoxInstancedMesh(
-      "periTopiaryPlanters",
-      periCurbMat,
-      topiarySpots.map((s) => ({ x: s.x, y: sidewalkY + 0.035, z: s.z, sx: 0.13, sy: 0.07, sz: 0.13 })),
-      true,
-      true
-    )
-  );
-  periAnchor.add(
-    buildBoxInstancedMesh(
-      "periTopiaryTrunks",
-      periTrunkMat,
-      topiarySpots.map((s) => ({ x: s.x, y: sidewalkY + 0.11, z: s.z, sx: 0.028, sy: 0.11, sz: 0.028 })),
-      true,
-      false
-    )
-  );
-  periAnchor.add(
-    buildBoxInstancedMesh(
-      "periTopiaryCubes",
-      periTopiaryFoliageMat,
-      topiarySpots.map((s) => ({ x: s.x, y: sidewalkY + 0.22, z: s.z, sx: 0.13, sy: 0.13, sz: 0.13 })),
-      true,
-      true
-    )
-  );
+  // Phase 3: topiary planters removed — front apron kept clean and walkable
   periGroup.add(periAnchor);
 
   // 5b) Ala lateral norte y locales (STRICTLY 1 LEVEL: levels = 1, x in [0.60, 2.70], z in [14.30, 14.94])
@@ -3053,8 +3057,7 @@ export function createTiribiRiverSector({
   const lotShape = new THREE.Shape();
   lotShape.moveTo(0.62, -14.94);
   lotShape.lineTo(3.38, -14.94);
-  lotShape.lineTo(1.18, -17.36);
-  lotShape.lineTo(0.62, -17.36);
+  lotShape.lineTo(0.62, -17.98);
   lotShape.closePath();
   const lotAsphaltGeo = new THREE.ShapeGeometry(lotShape);
   lotAsphaltGeo.rotateX(-Math.PI * 0.5);
@@ -3069,257 +3072,59 @@ export function createTiribiRiverSector({
       "periLotSidewalks",
       periSidewalkMat,
       [
-        { x: 0.72, y: sidewalkY + 0.008, z: 16.10, sx: 0.24, sy: 0.016, sz: 2.52 }, // Peri east apron
+        { x: 0.72, y: sidewalkY + 0.008, z: 16.40, sx: 0.24, sy: 0.016, sz: 3.18 }, // Peri east apron
         { x: 1.66, y: sidewalkY + 0.008, z: 15.07, sx: 2.14, sy: 0.016, sz: 0.24 }, // L-wing corridor walkway
       ],
       false,
       true
     )
   );
+  // Phase 3: parking is a clean open surface — only the east apron curb remains
+  // (no wheel stops, bay stripes, zebra crossing, security booth, light poles or moto corral)
   periGroup.add(
     buildBoxInstancedMesh(
       "periLotCurbsAndStops",
       periCurbMat,
       [
-        { x: 0.85, y: sidewalkY + 0.012, z: 16.10, sx: 0.032, sy: 0.024, sz: 2.52 },
+        { x: 0.85, y: sidewalkY + 0.012, z: 16.40, sx: 0.032, sy: 0.024, sz: 3.18 },
         { x: 1.66, y: sidewalkY + 0.012, z: 15.20, sx: 2.14, sy: 0.024, sz: 0.032 },
-        { x: 1.24, y: sidewalkY + 0.016, z: 15.86, sx: 0.22, sy: 0.032, sz: 0.045 },
-        { x: 1.58, y: sidewalkY + 0.016, z: 15.86, sx: 0.22, sy: 0.032, sz: 0.045 },
-        { x: 1.92, y: sidewalkY + 0.016, z: 15.86, sx: 0.22, sy: 0.032, sz: 0.045 },
-        { x: 1.24, y: sidewalkY + 0.016, z: 16.56, sx: 0.22, sy: 0.032, sz: 0.045 },
       ],
       true,
       true
     )
   );
-  periGroup.add(
-    buildBoxInstancedMesh(
-      "periLotStripes",
-      periLineWhiteMat,
-      [
-        // North parking bay white dividers
-        ...[0, 1, 2, 3].map((i) => ({
-          x: 1.08 + i * 0.34,
-          y: sidewalkY + 0.007,
-          z: 16.08,
-          sx: 0.028,
-          sy: 0.006,
-          sz: 0.42,
-        })),
-        // South parking bay white dividers
-        ...[0, 1, 2].map((i) => ({
-          x: 1.08 + i * 0.34,
-          y: sidewalkY + 0.007,
-          z: 16.78,
-          sx: 0.028,
-          sy: 0.006,
-          sz: 0.40,
-        })),
-      ],
-      false,
-      true
-    )
-  );
 
-  // Paso peatonal rayado en el acceso frontal hacia Ruta 207 (InstancedMesh)
-  const zebraAngle = -0.768;
-  const zebraCos = Math.cos(zebraAngle);
-  const zebraSin = Math.sin(zebraAngle);
-  const zebraCenterX = 2.66;
-  const zebraCenterZ = 15.92;
-  const zebraStripes = [];
-  for (let i = -3; i <= 3; i++) {
-    const along = i * 0.11;
-    zebraStripes.push({
-      x: zebraCenterX + along * zebraSin,
-      y: sidewalkY + 0.007,
-      z: zebraCenterZ + along * zebraCos,
-      ry: zebraAngle,
-      sx: 0.20,
-      sy: 0.006,
-      sz: 0.055,
-    });
-  }
-  periGroup.add(buildBoxInstancedMesh("periCrosswalkStripes", periLineWhiteMat, zebraStripes, false, true));
-
-  // Caseta blanca de seguridad centrada en el acceso (x = 2.38, z = 15.72, dejando 2 carriles amplios)
-  const securityBooth = new THREE.Group();
-  securityBooth.name = "periSecurityBooth";
-  securityBooth.position.set(2.38, sidewalkY, 15.72);
-  securityBooth.rotation.y = -0.768;
-  const boothBase = new THREE.Mesh(sharedUnitBox, periCurbMat);
-  boothBase.scale.set(0.24, 0.032, 0.24);
-  boothBase.position.y = 0.016;
-  securityBooth.add(boothBase);
-  const boothBody = new THREE.Mesh(sharedUnitBox, periWallMat);
-  boothBody.scale.set(0.20, 0.24, 0.20);
-  boothBody.position.y = 0.14;
-  boothBody.castShadow = true;
-  boothBody.receiveShadow = true;
-  securityBooth.add(boothBody);
-  const boothGlass = new THREE.Mesh(sharedUnitBox, periGlassMat);
-  boothGlass.scale.set(0.21, 0.09, 0.21);
-  boothGlass.position.y = 0.19;
-  securityBooth.add(boothGlass);
-  const boothRoof = new THREE.Mesh(sharedUnitBox, periWallMat);
-  boothRoof.scale.set(0.27, 0.028, 0.27);
-  boothRoof.position.y = 0.27;
-  boothRoof.castShadow = true;
-  securityBooth.add(boothRoof);
-  // Subtle red/white gate arm on exit side (open upright so player/cars pass freely)
-  const boothArm = new THREE.Mesh(sharedUnitBox, periCanopyMat);
-  boothArm.scale.set(0.018, 0.16, 0.018);
-  boothArm.position.set(0, 0.20, 0.13);
-  boothArm.rotation.x = 0.35;
-  securityBooth.add(boothArm);
-  periGroup.add(securityBooth);
-
-  // Postes metálicos negros de doble luminaria ubicados en el borde exterior (parqueo despejado)
-  const lotLightSpots = [
-    { x: 0.92, z: 15.32, ry: 0 },
-    { x: 1.98, z: 16.46, ry: -0.76 },
-  ];
-  periGroup.add(
-    buildBoxInstancedMesh(
-      "periLotLightPoles",
-      periDarkPoleMat,
-      lotLightSpots.map((s) => ({ x: s.x, y: sidewalkY + 0.32, z: s.z, ry: s.ry, sx: 0.024, sy: 0.64, sz: 0.024 })),
-      true,
-      false
-    )
-  );
-  periGroup.add(
-    buildBoxInstancedMesh(
-      "periLotLightCrossarms",
-      periDarkPoleMat,
-      lotLightSpots.map((s) => ({ x: s.x, y: sidewalkY + 0.63, z: s.z, ry: s.ry, sx: 0.24, sy: 0.018, sz: 0.018 })),
-      true,
-      false
-    )
-  );
-  const lampHeadTransforms = [];
-  for (const s of lotLightSpots) {
-    const c = Math.cos(s.ry);
-    const sn = Math.sin(s.ry);
-    for (const side of [-0.11, 0.11]) {
-      lampHeadTransforms.push({
-        x: s.x + side * c,
-        y: sidewalkY + 0.62,
-        z: s.z - side * sn,
-        ry: s.ry,
-        sx: 0.065,
-        sy: 0.024,
-        sz: 0.036,
-      });
-    }
-  }
-  periGroup.add(buildBoxInstancedMesh("periLotLampHeads", periLampHeadMat, lampHeadTransforms, false, false));
-
-  // Corral exclusivo de motos cercado con barandas tubulares amarillas (NE parking corner: x = 2.74, z = 14.96)
-  const motoCorral = new THREE.Group();
-  motoCorral.name = "periMotoCorral";
-  const mcX = 2.74;
-  const mcZ = 14.96;
-  const mcHW = 0.14;
-  const mcHD = 0.16;
-  const mcPad = new THREE.Mesh(sharedUnitBox, periSidewalkMat);
-  mcPad.scale.set(mcHW * 2, 0.014, mcHD * 2);
-  mcPad.position.set(mcX, sidewalkY + 0.007, mcZ);
-  mcPad.receiveShadow = true;
-  motoCorral.add(mcPad);
-  // Yellow tubular fence posts & rails (InstancedMesh)
-  const mcPosts = [
-    [mcX - mcHW, mcZ - mcHD], [mcX, mcZ - mcHD], [mcX + mcHW, mcZ - mcHD],
-    [mcX - mcHW, mcZ + mcHD], [mcX + mcHW, mcZ + mcHD],
-    [mcX - mcHW, mcZ], [mcX + mcHW, mcZ],
-  ];
-  motoCorral.add(
-    buildBoxInstancedMesh(
-      "periMotoCorralPosts",
-      periYellowTubeMat,
-      mcPosts.map(([px, pz]) => ({ x: px, y: sidewalkY + 0.048, z: pz, sx: 0.016, sy: 0.096, sz: 0.016 })),
-      true,
-      false
-    )
-  );
-  motoCorral.add(
-    buildBoxInstancedMesh(
-      "periMotoCorralRails",
-      periYellowTubeMat,
-      [
-        { x: mcX, y: sidewalkY + 0.084, z: mcZ - mcHD, sx: mcHW * 2, sy: 0.016, sz: 0.016 },
-        { x: mcX, y: sidewalkY + 0.048, z: mcZ - mcHD, sx: mcHW * 2, sy: 0.014, sz: 0.014 },
-        { x: mcX - mcHW, y: sidewalkY + 0.084, z: mcZ, sx: 0.016, sy: 0.016, sz: mcHD * 2 },
-        { x: mcX - mcHW, y: sidewalkY + 0.048, z: mcZ, sx: 0.014, sy: 0.014, sz: mcHD * 2 },
-        { x: mcX + mcHW, y: sidewalkY + 0.084, z: mcZ, sx: 0.016, sy: 0.016, sz: mcHD * 2 },
-        { x: mcX + mcHW, y: sidewalkY + 0.048, z: mcZ, sx: 0.014, sy: 0.014, sz: mcHD * 2 },
-      ],
-      true,
-      false
-    )
-  );
-  // Two compact parked motorcycle silhouettes inside corral
-  motoCorral.add(
-    buildBoxInstancedMesh(
-      "periParkedMotos",
-      periDarkPoleMat,
-      [
-        { x: mcX - 0.055, y: sidewalkY + 0.048, z: mcZ - 0.02, sx: 0.032, sy: 0.068, sz: 0.13 },
-        { x: mcX + 0.055, y: sidewalkY + 0.048, z: mcZ - 0.01, sx: 0.032, sy: 0.068, sz: 0.13 },
-      ],
-      true,
-      false
-    )
-  );
-  // Parked cars removed from Peri parking lot to keep the compact lot open and playable
-  periGroup.add(motoCorral);
-
-  // Baranda perimetral metálica rojo óxido/terracota sobre cordón de concreto (InstancedMesh barrotes)
+  // Baranda perimetral metálica rojo óxido/terracota ESBELTA hacia Vía 207:
+  // postes delgados + pasamanos superior e intermedio (perfiles finos, sin muro grueso)
   const fenceGroup = new THREE.Group();
   fenceGroup.name = "periTerracottaFence";
-  const fenceBarTransforms = [];
+  const fencePostTransforms = [];
+  const periFenceRailT = [];
   const buildTerracottaFenceSegment = (cx, cz, len, rotY) => {
-    const seg = new THREE.Group();
-    seg.position.set(cx, sidewalkY, cz);
-    seg.rotation.y = rotY;
-    // Cordón de concreto
-    const curbWall = new THREE.Mesh(sharedUnitBox, periCurbMat);
-    curbWall.scale.set(0.08, 0.058, len);
-    curbWall.position.y = 0.029;
-    curbWall.castShadow = true;
-    curbWall.receiveShadow = true;
-    seg.add(curbWall);
-    // Horizontal oxide-red metallic rails (top & bottom)
-    const topRail = new THREE.Mesh(sharedUnitBox, terracottaRailMat);
-    topRail.scale.set(0.028, 0.022, len);
-    topRail.position.y = 0.185;
-    seg.add(topRail);
-    const botRail = new THREE.Mesh(sharedUnitBox, terracottaRailMat);
-    botRail.scale.set(0.024, 0.018, len);
-    botRail.position.y = 0.072;
-    seg.add(botRail);
-    // Queue instanced vertical metallic bars in world coordinates
     const cR = Math.cos(rotY);
     const sR = Math.sin(rotY);
-    const barCount = Math.max(4, Math.round(len / 0.085));
-    for (let i = 0; i <= barCount; i++) {
-      const lz = (i / barCount - 0.5) * (len - 0.03);
-      const isPier = i === 0 || i === barCount || i % 4 === 0;
-      fenceBarTransforms.push({
+    const postCount = Math.max(2, Math.round(len / 0.24));
+    for (let i = 0; i <= postCount; i++) {
+      const lz = (i / postCount - 0.5) * len;
+      fencePostTransforms.push({
         x: cx + lz * sR,
-        y: sidewalkY + 0.125,
+        y: sidewalkY + 0.085,
         z: cz + lz * cR,
         ry: rotY,
-        sx: isPier ? 0.036 : 0.014,
-        sy: isPier ? 0.155 : 0.125,
-        sz: isPier ? 0.036 : 0.014,
+        sx: 0.016,
+        sy: 0.17,
+        sz: 0.016,
       });
     }
-    fenceGroup.add(seg);
+    for (const ry of [0.165, 0.095]) {
+      periFenceRailT.push({ x: cx, y: sidewalkY + ry, z: cz, ry: rotY, sx: 0.011, sy: 0.011, sz: len });
+    }
   };
   buildTerracottaFenceSegment(3.18, 14.89, 0.75, -0.766);
   buildTerracottaFenceSegment(1.58, 16.57, 0.98, -0.771);
-  fenceGroup.add(buildBoxInstancedMesh("periTerracottaFenceBars", terracottaFenceMat, fenceBarTransforms, true, false));
+  buildTerracottaFenceSegment(1.08, 17.10, 0.72, -0.771);
+  fenceGroup.add(buildBoxInstancedMesh("periTerracottaFencePosts", terracottaRailMat, fencePostTransforms, true, false));
+  fenceGroup.add(buildBoxInstancedMesh("periTerracottaFenceRails", terracottaRailMat, periFenceRailT, true, false));
   periGroup.add(fenceGroup);
 
   // Tótem publicitario vertical alto (caja superior PERI + módulos inferiores incluyendo FARMACIA y locales)
@@ -3397,47 +3202,7 @@ export function createTiribiRiverSector({
   laPeriBusStop.add(lpSign);
   periGroup.add(laPeriBusStop);
 
-  // Límite sur del mapa: Oficinas Centrales de Súper Baterías (volumen gris de cierre visual y de colisión)
-  const superBaterias = new THREE.Group();
-  superBaterias.name = "superBateriasSouthCap";
-  const capX = -0.15;
-  const capZ = 17.78;
-  const capW = 1.24;
-  const capD = 0.52;
-  const capH = 0.62;
-  const capPlinth = createContactPlinth(capW + 0.05, capD + 0.05, 0.032, {
-    colorKey: "darkConcrete",
-    skirtMargin: 0.08,
-  });
-  capPlinth.position.set(capX, sidewalkY, capZ);
-  superBaterias.add(capPlinth);
-  const capBody = new THREE.Mesh(sharedUnitBox, periStoneWallMat);
-  capBody.scale.set(capW, capH, capD);
-  capBody.position.set(capX, sidewalkY + capH * 0.5, capZ);
-  capBody.castShadow = true;
-  capBody.receiveShadow = true;
-  superBaterias.add(capBody);
-  const capUpperBand = new THREE.Mesh(sharedUnitBox, periSlateWallMat);
-  capUpperBand.scale.set(capW + 0.03, 0.14, capD + 0.03);
-  capUpperBand.position.set(capX, sidewalkY + capH - 0.06, capZ);
-  superBaterias.add(capUpperBand);
-  const capRoof = new THREE.Mesh(sharedUnitBox, periFasciaMat);
-  capRoof.scale.set(capW + 0.06, 0.04, capD + 0.06);
-  capRoof.position.set(capX, sidewalkY + capH + 0.02, capZ);
-  superBaterias.add(capRoof);
-  const capWindows = new THREE.Mesh(sharedUnitBox, periGlassMat);
-  capWindows.scale.set(capW * 0.78, 0.14, 0.025);
-  capWindows.position.set(capX, sidewalkY + 0.36, capZ - capD * 0.5 - 0.01);
-  superBaterias.add(capWindows);
-  const capSignTex = createSignTexture("SÚPER BATERÍAS", "OFICINAS CENTRALES", hexToCss(0x3d444c), hexToCss(0xded8ce), hexToCss(0xd4ad42));
-  const capSign = new THREE.Mesh(
-    sharedUnitBox,
-    getUnifiedAccentMat("signFrame", { map: capSignTex || null })
-  );
-  capSign.scale.set(0.76, 0.13, 0.026);
-  capSign.position.set(capX, sidewalkY + 0.54, capZ - capD * 0.5 - 0.02);
-  superBaterias.add(capSign);
-  periGroup.add(superBaterias);
+  // Phase 3: superBateriasSouthCap removed — absorbed by the extended Peri nave (south edge z = 18.10)
 
   root.add(periGroup);
 
@@ -3454,11 +3219,13 @@ export function createTiribiRiverSector({
   impactGlobal.name = "impactGlobalChurch";
   impactGlobal.userData.levels = 1;
   impactGlobal.position.set(-2.55, sidewalkY, 16.10);
-  impactGlobal.rotation.y = -0.16;
+  impactGlobal.rotation.y = -0.017; // parallel to Calle Damas
 
-  const igW = 1.85;
+  const igW = 1.20;
+  const igShiftX = -0.35; // building center in group frame: x in [-0.95, 0.25]
+  const igEastX = 0.76; // east lot boundary: stays west of the Calle Damas west sidewalk (world x ~ -1.79)
   const igH = 0.64;
-  const igD = 2.65;
+  const igD = 3.445; // z in [-1.325, +2.12] -> south wall at world z ~ 18.23 (Av. 11 north sidewalk)
   const impactPanelTex = createImpactModularPanelTexture();
   const igPanelMat = new THREE.MeshStandardMaterial({
     color: impactPanelTex ? 0xffffff : clampAlbedoHex(0x252d38),
@@ -3479,50 +3246,56 @@ export function createTiribiRiverSector({
     metalness: 0.0,
   });
 
+  const igBldg = new THREE.Group();
+  igBldg.name = "impactGlobalBuilding";
+  igBldg.position.x = igShiftX;
+  impactGlobal.add(igBldg);
+
   // Contact plinth calibrated to Impact Global's footprint (1.85 x 2.65)
   const igPlinth = createContactPlinth(igW + 0.06, igD + 0.06, 0.042, {
     colorKey: "concrete",
     skirtMargin: 0.10,
   });
-  impactGlobal.add(igPlinth);
+  igPlinth.position.z = 0.4975;
+  igBldg.add(igPlinth);
 
   // Main horizontal modular-panel nave (center bay, z in [-0.66, +0.68])
-  const igMainD = 1.34;
+  const igMainD = 2.02; // z in [-0.66, +1.36]
   const igBody = new THREE.Mesh(sharedUnitBox, igPanelMat);
   igBody.name = "impactGlobalMainNave";
   igBody.scale.set(igW, igH, igMainD);
-  igBody.position.set(0, igH * 0.5, 0.01);
+  igBody.position.set(0, igH * 0.5, 0.35);
   igBody.castShadow = true;
   igBody.receiveShadow = true;
-  impactGlobal.add(igBody);
+  igBldg.add(igBody);
 
   const igRoof = new THREE.Mesh(sharedUnitBox, igRoofMat);
   igRoof.scale.set(igW + 0.04, 0.042, igMainD + 0.04);
-  igRoof.position.set(0, igH + 0.015, 0.01);
+  igRoof.position.set(0, igH + 0.015, 0.35);
   igRoof.castShadow = true;
   igRoof.receiveShadow = true;
-  impactGlobal.add(igRoof);
+  igBldg.add(igRoof);
 
   // Anexo izquierdo (facing east facade -> south wing, +Z): expanded southward into orange-marked space
   const igLeftH = 0.44;
-  const igLeftD = 1.16;
-  const igLeftZ = 1.26;
+  const igLeftD = 0.76; // z in [1.36, 2.12]
+  const igLeftZ = 1.74;
   const igLeftWing = new THREE.Mesh(sharedUnitBox, igPanelMat);
   igLeftWing.name = "impactGlobalLeftAnnex";
   igLeftWing.scale.set(igW * 0.94, igLeftH, igLeftD);
   igLeftWing.position.set(-0.04, igLeftH * 0.5, igLeftZ);
   igLeftWing.castShadow = true;
   igLeftWing.receiveShadow = true;
-  impactGlobal.add(igLeftWing);
+  igBldg.add(igLeftWing);
 
   const igLeftGlassFrame = new THREE.Mesh(sharedUnitBox, igLightFrameMat);
   igLeftGlassFrame.scale.set(0.036, 0.22, 0.48);
   igLeftGlassFrame.position.set(igW * 0.47 - 0.03, 0.15, igLeftZ);
-  impactGlobal.add(igLeftGlassFrame);
+  igBldg.add(igLeftGlassFrame);
   const igLeftGlass = new THREE.Mesh(sharedUnitBox, periGlassMat);
   igLeftGlass.scale.set(0.042, 0.18, 0.42);
   igLeftGlass.position.set(igW * 0.47 - 0.025, 0.15, igLeftZ);
-  impactGlobal.add(igLeftGlass);
+  igBldg.add(igLeftGlass);
 
   const heroesSignTex = createSignTexture("HÉROES DE LA FE", "MINISTERIO INFANTIL", hexToCss(0x252d38), hexToCss(0xd4d2cc), hexToCss(0xd64b43));
   const heroesSign = new THREE.Mesh(
@@ -3532,7 +3305,7 @@ export function createTiribiRiverSector({
   heroesSign.name = "impactHeroesDeLaFeSign";
   heroesSign.scale.set(0.03, 0.10, 0.50);
   heroesSign.position.set(igW * 0.47 - 0.02, 0.33, igLeftZ);
-  impactGlobal.add(heroesSign);
+  igBldg.add(heroesSign);
 
   // Anexo derecho (facing east facade -> north wing, -Z in [-1.325, -0.66]): módulo contiguo 2 niveles con ventanales corridos
   const igRightH = 0.74;
@@ -3544,10 +3317,10 @@ export function createTiribiRiverSector({
   igRightWing.position.set(-0.02, igRightH * 0.5, igRightZ);
   igRightWing.castShadow = true;
   igRightWing.receiveShadow = true;
-  impactGlobal.add(igRightWing);
+  igBldg.add(igRightWing);
 
   // Ventanales corridos en 2 niveles del anexo derecho (marcos claros + vidrio)
-  impactGlobal.add(
+  igBldg.add(
     buildBoxInstancedMesh(
       "impactRightAnnexFrames",
       igLightFrameMat,
@@ -3559,7 +3332,7 @@ export function createTiribiRiverSector({
       false
     )
   );
-  impactGlobal.add(
+  igBldg.add(
     buildBoxInstancedMesh(
       "impactRightAnnexGlass",
       periGlassMat,
@@ -3578,7 +3351,7 @@ export function createTiribiRiverSector({
     { x: 0.24, z: 0.34, sx: 0.36, sy: 0.095, sz: 0.28 },
     { x: -0.36, z: 0.38, sx: 0.26, sy: 0.08, sz: 0.22 },
   ];
-  impactGlobal.add(
+  igBldg.add(
     buildBoxInstancedMesh(
       "impactGlobalHvacUnits",
       igHvacMat,
@@ -3592,7 +3365,7 @@ export function createTiribiRiverSector({
       }))
     )
   );
-  impactGlobal.add(
+  igBldg.add(
     buildBoxInstancedMesh(
       "impactGlobalHvacGrilles",
       igRoofMat,
@@ -3613,15 +3386,15 @@ export function createTiribiRiverSector({
   const igLobbyFrame = new THREE.Mesh(sharedUnitBox, igLightFrameMat);
   igLobbyFrame.scale.set(0.06, 0.34, 0.72);
   igLobbyFrame.position.set(igW * 0.5 + 0.015, 0.17, 0.01);
-  impactGlobal.add(igLobbyFrame);
+  igBldg.add(igLobbyFrame);
 
   const igDoor = new THREE.Mesh(sharedUnitBox, periGlassMat);
   igDoor.scale.set(0.05, 0.29, 0.62);
   igDoor.position.set(igW * 0.5 + 0.025, 0.145, 0.01);
-  impactGlobal.add(igDoor);
+  igBldg.add(igDoor);
 
   // Flanking tall windows with light frames on main nave facade
-  impactGlobal.add(
+  igBldg.add(
     buildBoxInstancedMesh(
       "impactMainFacadeWindowFrames",
       igLightFrameMat,
@@ -3633,7 +3406,7 @@ export function createTiribiRiverSector({
       false
     )
   );
-  impactGlobal.add(
+  igBldg.add(
     buildBoxInstancedMesh(
       "impactMainFacadeGlass",
       periGlassMat,
@@ -3655,79 +3428,23 @@ export function createTiribiRiverSector({
   igSign.name = "impactGlobalLogoSign";
   igSign.scale.set(0.035, 0.18, 0.86);
   igSign.position.set(igW * 0.5 + 0.032, 0.50, 0.01);
-  impactGlobal.add(igSign);
+  igBldg.add(igSign);
 
-  // Jardineras bajas de concreto gris claro pegadas a la base de la fachada (InstancedMesh)
-  const igPlanterZs = [-0.95, -0.48, 0.50, 0.98];
-  impactGlobal.add(
-    buildBoxInstancedMesh(
-      "impactGlobalPlanters",
-      igLightConcreteMat,
-      igPlanterZs.map((pz) => ({ x: igW * 0.5 + 0.06, y: 0.038, z: pz, sx: 0.10, sy: 0.076, sz: 0.34 })),
-      true,
-      true
-    )
-  );
-  impactGlobal.add(
-    buildBoxInstancedMesh(
-      "impactGlobalPlanterShrubs",
-      periTopiaryFoliageMat,
-      igPlanterZs.map((pz) => ({ x: igW * 0.5 + 0.06, y: 0.095, z: pz, sx: 0.08, sy: 0.065, sz: 0.28 })),
-      true,
-      true
-    )
-  );
-
-  // Parqueo frontal de asfalto desgastado con líneas blancas y demarcación "10 KPH"
-  // (situado entre la fachada este de Impact Global y Calle Damas, 100% transitable)
+  // Parqueo interior: superficie de asfalto limpia y 100% transitable
+  // (sin "10 KPH", rayas, jardineras ni mobiliario) entre la fachada este y el muro de Calle Damas
   const igLotAsphalt = new THREE.Mesh(sharedUnitBox, periLotAsphaltMat);
   igLotAsphalt.name = "impactGlobalParkingLot";
-  igLotAsphalt.scale.set(0.66, 0.012, 2.55);
-  igLotAsphalt.position.set(igW * 0.5 + 0.34, 0.005, 0.0);
+  const igLotW = igEastX - (igShiftX + igW * 0.5) - 0.02;
+  igLotAsphalt.scale.set(igLotW, 0.012, 3.38);
+  igLotAsphalt.position.set(igShiftX + igW * 0.5 + 0.01 + igLotW * 0.5, 0.005, 0.40);
   igLotAsphalt.receiveShadow = true;
   impactGlobal.add(igLotAsphalt);
-
-  impactGlobal.add(
-    buildBoxInstancedMesh(
-      "impactGlobalParkingLines",
-      periLineWhiteMat,
-      [-0.95, -0.60, -0.25, 0.45, 0.80, 1.15].map((lz) => ({
-        x: igW * 0.5 + 0.36,
-        y: 0.013,
-        z: lz,
-        sx: 0.36,
-        sy: 0.004,
-        sz: 0.024,
-      })),
-      false,
-      true
-    )
-  );
-
-  const tenKphTex = createTenKphDecalTexture();
-  if (tenKphTex) {
-    const tenKphDecal = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.32, 0.16),
-      new THREE.MeshStandardMaterial({
-        map: tenKphTex,
-        transparent: true,
-        roughness: 0.90,
-        metalness: 0.0,
-        depthWrite: false,
-      })
-    );
-    tenKphDecal.name = "impactGlobal10KphDecal";
-    tenKphDecal.rotation.x = -Math.PI * 0.5;
-    tenKphDecal.rotation.z = Math.PI * 0.5;
-    tenKphDecal.position.set(igW * 0.5 + 0.38, 0.015, 0.14);
-    impactGlobal.add(tenKphDecal);
-  }
 
   // Portón metálico oscuro en el acceso vehicular coronado por alero inclinado de teja terracota
   // (hojas abiertas hacia adentro para dejar libre el acceso y el trigger impact_global)
   const igGateGroup = new THREE.Group();
   igGateGroup.name = "impactGlobalVehicularGate";
-  igGateGroup.position.set(igW * 0.5 + 0.64, 0, 0.12);
+  igGateGroup.position.set(igEastX - 0.04, 0, 0.12);
   for (const gz of [-0.26, 0.26]) {
     const pier = new THREE.Mesh(sharedUnitBox, igSlateWallMat);
     pier.scale.set(0.065, 0.34, 0.065);
@@ -3747,8 +3464,8 @@ export function createTiribiRiverSector({
   // Alero inclinado de teja terracota coronando el portón
   const gateAwning = new THREE.Mesh(sharedUnitBox, igTerracottaAwningMat);
   gateAwning.name = "impactGlobalGateTerracottaAwning";
-  gateAwning.scale.set(0.24, 0.035, 0.68);
-  gateAwning.position.set(0.02, 0.38, 0);
+  gateAwning.scale.set(0.16, 0.035, 0.68);
+  gateAwning.position.set(-0.03, 0.38, 0);
   gateAwning.rotation.z = -0.26;
   gateAwning.castShadow = true;
   igGateGroup.add(gateAwning);
@@ -3764,12 +3481,15 @@ export function createTiribiRiverSector({
   const gutterTransforms = [];
 
   // North side street edge (along local z = -1.38, stepping gently with street slope)
-  const northSteps = 5;
+  const northSteps = 4;
+  const igWallSegW = 0.44;
+  const igWallX0 = -0.7363;
+  const igWallDX = 0.4275;
   for (let s = 0; s < northSteps; s++) {
     const t = s / (northSteps - 1);
-    const sx = -0.82 + t * 2.16;
+    const sx = igWallX0 + s * igWallDX;
     const stepH = 0.11 + (1 - t) * 0.06; // stepped wall following street incline
-    const segW = 0.50;
+    const segW = igWallSegW;
     stepWallTransforms.push({ x: sx, y: stepH * 0.5, z: -1.39, sx: segW, sy: stepH, sz: 0.055 });
     fenceRailTransforms.push({ x: sx, y: stepH + 0.14, z: -1.39, sx: segW, sy: 0.016, sz: 0.022 });
     fenceRailTransforms.push({ x: sx, y: stepH + 0.03, z: -1.39, sx: segW, sy: 0.014, sz: 0.020 });
@@ -3785,14 +3505,25 @@ export function createTiribiRiverSector({
     }
     gutterTransforms.push({ x: sx, y: 0.008, z: -1.46, sx: segW, sy: 0.016, sz: 0.075 });
   }
+  // South edge closing the lot at Av. 11 (local z = +2.10 -> world z ~ 18.22, north of the Av. 11 sidewalk)
+  for (let s = 0; s < northSteps; s++) {
+    const sx = igWallX0 + s * igWallDX;
+    const stepH = 0.12;
+    stepWallTransforms.push({ x: sx, y: stepH * 0.5, z: 2.10, sx: igWallSegW, sy: stepH, sz: 0.055 });
+    fenceRailTransforms.push({ x: sx, y: stepH + 0.14, z: 2.10, sx: igWallSegW, sy: 0.016, sz: 0.022 });
+    fenceRailTransforms.push({ x: sx, y: stepH + 0.03, z: 2.10, sx: igWallSegW, sy: 0.014, sz: 0.020 });
+    for (let b = -3; b <= 3; b++) {
+      fenceBarVertTransforms.push({ x: sx + b * 0.068, y: stepH + 0.085, z: 2.10, sx: 0.012, sy: 0.13, sz: 0.012 });
+    }
+  }
   // East perimeter edge flanking the vehicular gate (north & south segments along x = igW*0.5 + 0.64)
   for (const [z0, z1, stepH] of [
     [-1.36, -0.20, 0.12],
-    [0.44, 1.32, 0.14],
+    [0.44, 2.10, 0.14],
   ]) {
     const segLen = z1 - z0;
     const cz = (z0 + z1) * 0.5;
-    const ex = igW * 0.5 + 0.64;
+    const ex = igEastX;
     stepWallTransforms.push({ x: ex, y: stepH * 0.5, z: cz, sx: 0.055, sy: stepH, sz: segLen });
     fenceRailTransforms.push({ x: ex, y: stepH + 0.14, z: cz, sx: 0.022, sy: 0.016, sz: segLen });
     const bars = Math.max(4, Math.round(segLen / 0.075));
@@ -3977,40 +3708,51 @@ export function createTiribiRiverSector({
 
   eastCommercialGroup.add(mundoFeliz);
 
-  // 5f-2) Centro comercial pequeño frente al Peri (contiguo al sur de El Mundo Feliz: (3.74, 16.64), rotY = -0.765)
-  //       Más grande y ancho que El Mundo Feliz, con parqueo frontal directo y 3 locales diferenciados:
-  //       1. Óptica (clara, vitrina amplia) | 2. Fotocopias/Impresiones (enrejada) | 3. Salón de belleza (esquinero curvo oscuro)
+  // 5f-2) Centro comercial en "L" frente al Peri (costado sureste de Vía 207, al sur de El Mundo Feliz)
+  //       Group center (4.31, 17.20), rotY = r207SouthAngle. Local -x mira hacia Vía 207, +z hacia el suroeste.
+  //       - Brazo largo (1.85u, paralelo a Vía 207, x in [0, 0.34], z in [-0.925, 0.925]): Óptica | Fotocopias
+  //       - Brazo corto (1.05u hacia Vía 207, x in [-1.05, 0], z in [0.505, 0.925]): Salón de belleza esquinero curvo oscuro
+  //       - Parqueo interior frontal (x in [-1.05, 0], z in [-0.925, 0.505]) completamente despejado y abierto a Vía 207
   const eastPlaza = new THREE.Group();
   eastPlaza.name = "eastMiniCommercialPlaza";
-  eastPlaza.position.set(3.74, sidewalkY, 16.64);
+  eastPlaza.position.set(4.31, sidewalkY, 17.20);
   eastPlaza.rotation.y = r207SouthAngle;
 
-  const epW = 0.68;
-  const epD = 1.76;
   const epH = 0.40;
-  const epFrontX = -epW * 0.5;
+  const epLongW = 0.34;
+  const epLongD = 1.85;
+  const epShortLen = 1.05;
+  const epShortD = 0.42;
+  const epShortZ = 0.715;
 
-  const epPlinth = createContactPlinth(epW + 0.04, epD + 0.04, 0.026, {
-    colorKey: "concrete",
-    skirtMargin: 0.06,
-  });
-  eastPlaza.add(epPlinth);
+  const epLongPlinth = createContactPlinth(epLongW + 0.04, epLongD + 0.04, 0.026, { colorKey: "concrete", skirtMargin: 0.05 });
+  epLongPlinth.position.set(epLongW * 0.5, 0, 0);
+  eastPlaza.add(epLongPlinth);
+  const epShortPlinth = createContactPlinth(epShortLen + 0.04, epShortD + 0.04, 0.026, { colorKey: "concrete", skirtMargin: 0.05 });
+  epShortPlinth.position.set(-epShortLen * 0.5, 0, epShortZ);
+  eastPlaza.add(epShortPlinth);
 
-  // Locales 1 (Óptica, lz in [-0.88, -0.30]) y 2 (Fotocopias, lz in [-0.30, +0.28]): bloque claro
-  const epLightBody = new THREE.Mesh(sharedUnitBox, periWallMat);
-  epLightBody.scale.set(epW, epH, 1.16);
-  epLightBody.position.set(0, epH * 0.5, -0.30);
-  epLightBody.castShadow = true;
-  epLightBody.receiveShadow = true;
-  eastPlaza.add(epLightBody);
+  // Brazo largo (Óptica + Fotocopias): bloque claro
+  const epLongBody = new THREE.Mesh(sharedUnitBox, periWallMat);
+  epLongBody.name = "eastPlazaLongArm";
+  epLongBody.scale.set(epLongW, epH, epLongD);
+  epLongBody.position.set(epLongW * 0.5, epH * 0.5, 0);
+  epLongBody.castShadow = true;
+  epLongBody.receiveShadow = true;
+  eastPlaza.add(epLongBody);
+  const epLongRoof = new THREE.Mesh(sharedUnitBox, periWhiteRoofMat);
+  epLongRoof.scale.set(epLongW + 0.04, 0.036, epLongD + 0.04);
+  epLongRoof.position.set(epLongW * 0.5, epH + 0.018, 0);
+  epLongRoof.castShadow = true;
+  eastPlaza.add(epLongRoof);
 
-  // Local 3 (Salón de belleza / corte de cabello, esquinero sur lz in [+0.28, +0.88]): perfil curvo y acabado oscuro
+  // Brazo corto (Salón de belleza / Peluquería): local esquinero oscuro con esquina curva
   const salonShape = new THREE.Shape();
-  const sX0 = -epW * 0.5;
-  const sX1 = epW * 0.5;
-  const sYTop = -0.28; // z = +0.28
-  const sYBot = -0.88; // z = +0.88 (south corner facing Ruta 207)
-  const sRad = 0.24;
+  const sX0 = -epShortLen;
+  const sX1 = 0;
+  const sYTop = -(epShortZ - epShortD * 0.5); // z = +0.505
+  const sYBot = -(epShortZ + epShortD * 0.5); // z = +0.925 (south-west corner)
+  const sRad = 0.20;
   salonShape.moveTo(sX0, sYTop);
   salonShape.lineTo(sX1, sYTop);
   salonShape.lineTo(sX1, sYBot);
@@ -4024,13 +3766,6 @@ export function createTiribiRiverSector({
   salonCornerMesh.castShadow = true;
   salonCornerMesh.receiveShadow = true;
   eastPlaza.add(salonCornerMesh);
-
-  // Common low flat roofline & parapet trim
-  const epRoof = new THREE.Mesh(sharedUnitBox, periWhiteRoofMat);
-  epRoof.scale.set(epW + 0.04, 0.036, 1.18);
-  epRoof.position.set(0, epH + 0.018, -0.30);
-  epRoof.castShadow = true;
-  eastPlaza.add(epRoof);
   const salonRoof = new THREE.Mesh(
     new THREE.ExtrudeGeometry(salonShape, { depth: 0.04, bevelEnabled: false, curveSegments: 10 }).rotateX(-Math.PI * 0.5),
     periSignFrameMat
@@ -4038,80 +3773,84 @@ export function createTiribiRiverSector({
   salonRoof.position.y = epH;
   eastPlaza.add(salonRoof);
 
-  // 1) ÓPTICA (lz = -0.59): fachada clara, vitrina amplia + rótulo "ÓPTICA"
+  // Locales sobre la fachada interior (x = 0, mirando al parqueo / Vía 207)
+  const epFrontX = 0;
+  // 1) ÓPTICA (lz = -0.61)
   const opticaWin = new THREE.Mesh(sharedUnitBox, periGlassMat);
   opticaWin.scale.set(0.028, 0.22, 0.44);
-  opticaWin.position.set(epFrontX - 0.008, 0.135, -0.59);
+  opticaWin.position.set(epFrontX - 0.008, 0.135, -0.61);
   eastPlaza.add(opticaWin);
   const opticaSignTex = createSignTexture("ÓPTICA", "LENTES Y SALUD VISUAL", hexToCss(0x357da6), hexToCss(0xded8ce), hexToCss(0xded8ce));
-  const opticaSign = new THREE.Mesh(
-    sharedUnitBox,
-    getUnifiedAccentMat("acuarioBlue", { map: opticaSignTex || null })
-  );
+  const opticaSign = new THREE.Mesh(sharedUnitBox, getUnifiedAccentMat("acuarioBlue", { map: opticaSignTex || null }));
   opticaSign.name = "eastPlazaOpticaSign";
   opticaSign.scale.set(0.026, 0.115, 0.50);
-  opticaSign.position.set(epFrontX - 0.022, 0.32, -0.59);
+  opticaSign.position.set(epFrontX - 0.022, 0.32, -0.61);
   eastPlaza.add(opticaSign);
 
-  // 2) CENTRO DE FOTOCOPIADO (lz = -0.01): vitrina/puerta enrejada + rótulo "FOTOCOPIAS / IMPRESIONES"
+  // 2) FOTOCOPIAS / IMPRESIONES (lz = +0.06)
+  const fotoZ = 0.06;
   const fotoWin = new THREE.Mesh(sharedUnitBox, periGlassMat);
   fotoWin.scale.set(0.028, 0.22, 0.42);
-  fotoWin.position.set(epFrontX - 0.008, 0.135, -0.01);
+  fotoWin.position.set(epFrontX - 0.008, 0.135, fotoZ);
   eastPlaza.add(fotoWin);
   const fotoGrilleBars = [];
   for (let fz = -0.20; fz <= 0.19; fz += 0.052) {
-    fotoGrilleBars.push({ x: epFrontX - 0.022, y: 0.135, z: fz, sx: 0.010, sy: 0.22, sz: 0.010 });
+    fotoGrilleBars.push({ x: epFrontX - 0.022, y: 0.135, z: fotoZ + fz, sx: 0.010, sy: 0.22, sz: 0.010 });
   }
   eastPlaza.add(buildBoxInstancedMesh("eastPlazaFotocopiasGrille", periDarkPoleMat, fotoGrilleBars, false, false));
   const fotoSignTex = createSignTexture("FOTOCOPIAS", "IMPRESIONES", hexToCss(0x25384f), hexToCss(0xded8ce), hexToCss(0xd4ad42));
-  const fotoSign = new THREE.Mesh(
-    sharedUnitBox,
-    getUnifiedAccentMat("impactNavy", { map: fotoSignTex || null })
-  );
+  const fotoSign = new THREE.Mesh(sharedUnitBox, getUnifiedAccentMat("impactNavy", { map: fotoSignTex || null }));
   fotoSign.name = "eastPlazaFotocopiasSign";
   fotoSign.scale.set(0.026, 0.115, 0.50);
-  fotoSign.position.set(epFrontX - 0.022, 0.32, -0.01);
+  fotoSign.position.set(epFrontX - 0.022, 0.32, fotoZ);
   eastPlaza.add(fotoSign);
 
-  // 3) SALÓN DE BELLEZA / CORTE DE CABELLO (lz = +0.56): perfil curvo oscuro + vitrina + rótulo
+  // 3) SALÓN DE BELLEZA / PELUQUERÍA (brazo corto, cara norte mirando al parqueo: z = +0.505)
+  const salonFaceZ = epShortZ - epShortD * 0.5;
   const salonWin = new THREE.Mesh(sharedUnitBox, periGlassMat);
-  salonWin.scale.set(0.028, 0.21, 0.36);
-  salonWin.position.set(epFrontX - 0.008, 0.135, 0.52);
+  salonWin.scale.set(0.36, 0.21, 0.028);
+  salonWin.position.set(-0.55, 0.135, salonFaceZ - 0.008);
   eastPlaza.add(salonWin);
-  const salonSignTex = createSignTexture("SALÓN DE BELLEZA", "CORTE DE CABELLO", hexToCss(0x1f252d), hexToCss(0xd4ad42), hexToCss(0xb85f83));
-  const salonSign = new THREE.Mesh(
-    sharedUnitBox,
-    getUnifiedAccentMat("signFrame", { map: salonSignTex || null })
-  );
+  const salonSignTex = createSignTexture("SALÓN DE BELLEZA", "PELUQUERÍA", hexToCss(0x1f252d), hexToCss(0xd4ad42), hexToCss(0xb85f83));
+  const salonSign = new THREE.Mesh(sharedUnitBox, getUnifiedAccentMat("signFrame", { map: salonSignTex || null }));
   salonSign.name = "eastPlazaSalonSign";
-  salonSign.scale.set(0.026, 0.115, 0.48);
-  salonSign.position.set(epFrontX - 0.022, 0.32, 0.54);
+  salonSign.scale.set(0.48, 0.115, 0.026);
+  salonSign.position.set(-0.55, 0.32, salonFaceZ - 0.022);
   eastPlaza.add(salonSign);
 
-  // Parqueo frontal directo en concreto/asfalto (sin invadir el carril vehicular de Ruta 207)
+  // Parqueo interior frontal: asfalto liso y completamente despejado (sin carros, props ni rayas)
   const epParking = new THREE.Mesh(sharedUnitBox, periLotAsphaltMat);
   epParking.name = "eastPlazaParkingBay";
-  epParking.scale.set(0.38, 0.012, epD + 0.04);
-  epParking.position.set(epFrontX - 0.20, 0.006, 0);
+  epParking.scale.set(1.04, 0.012, 1.40);
+  epParking.position.set(-0.53, 0.006, -0.21);
   epParking.receiveShadow = true;
   eastPlaza.add(epParking);
 
-  eastPlaza.add(
-    buildBoxInstancedMesh(
-      "eastPlazaParkingLines",
-      periLineWhiteMat,
-      [-0.78, -0.39, 0.0, 0.39, 0.78].map((lz) => ({
-        x: epFrontX - 0.20,
-        y: 0.014,
-        z: lz,
-        sx: 0.32,
-        sy: 0.005,
-        sz: 0.022,
-      })),
-      false,
-      true
-    )
-  );
+  // Murete bajo discreto + baranda metálica azul cielo delgada hacia Vía 207 (con acceso central abierto)
+  const epRailMat = getUnifiedAccentMat("acuarioBlue");
+  const epFrontLineX = -1.08;
+  const epRailRuns = [
+    [-0.925, -0.32],
+    [0.12, 0.505],
+  ];
+  const epCurbT = [];
+  const epPostT = [];
+  const epRailT = [];
+  for (const [z0, z1] of epRailRuns) {
+    const len = z1 - z0;
+    const cz = (z0 + z1) * 0.5;
+    epCurbT.push({ x: epFrontLineX, y: 0.015, z: cz, sx: 0.04, sy: 0.03, sz: len });
+    const posts = Math.max(2, Math.round(len / 0.2));
+    for (let i = 0; i <= posts; i++) {
+      epPostT.push({ x: epFrontLineX, y: 0.105, z: z0 + (i / posts) * len, sx: 0.014, sy: 0.15, sz: 0.014 });
+    }
+    for (const ry of [0.17, 0.10]) {
+      epRailT.push({ x: epFrontLineX, y: ry, z: cz, sx: 0.011, sy: 0.011, sz: len });
+    }
+  }
+  eastPlaza.add(buildBoxInstancedMesh("eastPlazaFrontCurb", periCurbMat, epCurbT, false, true));
+  eastPlaza.add(buildBoxInstancedMesh("eastPlazaSkyBlueRailPosts", epRailMat, epPostT, true, false));
+  eastPlaza.add(buildBoxInstancedMesh("eastPlazaSkyBlueRailBars", epRailMat, epRailT, true, false));
   eastCommercialGroup.add(eastPlaza);
   root.add(eastCommercialGroup);
 

@@ -39,7 +39,13 @@ import {
   isOnDiag66Bridge,
   isOnAv11TributaryBridge,
   AV11_TRIBUTARY_BRIDGE,
-  AV11_SOUTH_POLYLINE,  isOnRuta207Bridge,
+  AV11_SOUTH_POLYLINE,
+  CALLE_DAMAS_POLYLINE,
+  EAST_MINI_PLAZA_LOT,
+  SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS,
+  getPolylineDistance,
+  isPointInObb2D,
+  isOnRuta207Bridge,
   isOnScoutTributaryFootbridge,
   isOnWestPedestrianBridge,
   RIO_TIRIBI_HALF_WIDTH,
@@ -1398,3 +1404,96 @@ test("South Phase 2: solid walls block movement, COMMERCIAL_DOOR_TRIGGERS & pede
   assert.equal(av68BoundaryR, 21 * 0.92, "Av. 68 boundary radius must remain completely untouched");
 });
 
+
+test("South Phase 3: Impact Global & Peri reach Av. 11 without invading streets; east L-plaza has 2 solid arms and a clean walkable lot", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.12, 0, 0.1, 1.12, 0, 0, 1.12, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148, nav });
+
+  const corners = (b) => {
+    const c = Math.cos(b.rotY || 0);
+    const sn = Math.sin(b.rotY || 0);
+    return [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([kx, kz]) => {
+      const lx = kx * b.halfW;
+      const lz = kz * b.halfD;
+      return [b.x + lx * c + lz * sn, b.z - lx * sn + lz * c];
+    });
+  };
+  const damasClear = 0.245 + 0.22;
+  const byId = (id) => [...SOUTH_COMMERCIAL_SOLID_COLLIDERS, ...SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS].find((b) => b.id === id);
+
+  // Removed props / super baterias cap
+  for (const id of ["super_baterias_south_cap", "peri_security_booth", "peri_moto_corral", "east_mini_plaza"]) {
+    assert.equal(byId(id), undefined, `${id} must be removed in Phase 3`);
+  }
+  assert.equal(sector.group.getObjectByName("superBateriasSouthCap"), undefined);
+  assert.equal(sector.group.getObjectByName("periSecurityBooth"), undefined);
+  assert.equal(sector.group.getObjectByName("periMotoCorral"), undefined);
+  assert.equal(sector.group.getObjectByName("impactGlobal10KphDecal"), undefined);
+  assert.ok(sector.group.getObjectByName("periFarmaciaStorefront"), "Farmacia storefront must be kept");
+  assert.ok(sector.group.getObjectByName("periTotem") && sector.group.getObjectByName("laPeriBusStop"));
+
+  // Impact Global + Peri: reach Av. 11 north sidewalk, never invade Calle Damas, Av. 11 asphalt or the Vía 207 west sidewalk
+  for (const [id, maxZ] of [["impact_global_hall", 18.26], ["peri_anchor", 18.10], ["peri_south_extension", 18.10]]) {
+    const box = byId(id);
+    assert.ok(box, `${id} collider must exist`);
+    for (const [cx, cz] of corners(box)) {
+      assert.ok(cz <= maxZ + 1e-6, `${id} corner z ${cz.toFixed(2)} must stay north of Av. 11 sidewalk (<= ${maxZ})`);
+      assert.ok(getPolylineDistance(cx, cz, CALLE_DAMAS_POLYLINE) >= damasClear - 1e-6, `${id} must not invade Calle Damas road/sidewalks`);
+      assert.ok(getPolylineDistance(cx, cz, AV11_SOUTH_POLYLINE) >= 0.245, `${id} must not invade Av. 11 asphalt`);
+      const r207Inner = getRuta207SectorCenterX(cz) - RUTA_207_HALF_WIDTH - 0.22;
+      assert.ok(cx <= r207Inner, `${id} must leave the Vía 207 west sidewalk free`);
+    }
+  }
+  assert.ok(Math.max(...corners(byId("impact_global_hall")).map((c) => c[1])) >= 18.0, "Impact Global must extend south toward Av. 11");
+  assert.ok(Math.max(...corners(byId("peri_south_extension")).map((c) => c[1])) >= 18.05, "Peri must extend south toward Av. 11");
+
+  // "L" plaza: exactly 2 solid OBBs
+  const longArm = byId("east_mini_plaza_long");
+  const shortArm = byId("east_mini_plaza_short");
+  assert.ok(longArm && shortArm, "East plaza must have long and short arms");
+  assert.equal(SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.filter((b) => b.id.startsWith("east_mini_plaza")).length, 2);
+  assert.ok(Math.abs(longArm.halfD * 2 - 1.85) < 0.02, "Long arm ~1.85u");
+  assert.ok(Math.abs(shortArm.halfW * 2 - 1.05) < 0.02, "Short arm ~1.05u");
+  for (const arm of [longArm, shortArm]) {
+    assert.equal(arm.levels, 1);
+    assert.equal(isInSouthCommercialSolidWall(arm.x, arm.z), true, `${arm.id} must register as solid`);
+    assert.equal(nav.isWalkable(arm.x, arm.z), false, `${arm.id} must not be walkable`);
+    for (const [cx, cz] of corners(arm)) {
+      const d = (cx + 0.96 * cz - 18.408) / Math.hypot(1, 0.96); // signed distance east of Vía 207 axis
+      assert.ok(d >= 0.375 + 0.22, `${arm.id} corner must stay off Vía 207 asphalt/sidewalk`);
+    }
+  }
+  // Interior front lot: clean and 100% walkable, not solid
+  for (const [kx, kz] of [[0, 0], [-0.6, -0.6], [0.6, 0.6], [-0.6, 0.6], [0.6, -0.6]]) {
+    const c = Math.cos(EAST_MINI_PLAZA_LOT.rotY);
+    const sn = Math.sin(EAST_MINI_PLAZA_LOT.rotY);
+    const lx = kx * EAST_MINI_PLAZA_LOT.halfW;
+    const lz = kz * EAST_MINI_PLAZA_LOT.halfD;
+    const px = EAST_MINI_PLAZA_LOT.x + lx * c + lz * sn;
+    const pz = EAST_MINI_PLAZA_LOT.z - lx * sn + lz * c;
+    assert.equal(isInSouthCommercialSolidWall(px, pz), false, `Plaza lot point (${px.toFixed(2)}, ${pz.toFixed(2)}) must not be solid`);
+    assert.equal(nav.isWalkable(px, pz), true, `Plaza lot point (${px.toFixed(2)}, ${pz.toFixed(2)}) must be walkable`);
+  }
+  assert.equal(isPointInObb2D(EAST_MINI_PLAZA_LOT.x, EAST_MINI_PLAZA_LOT.z, longArm), false);
+  assert.equal(isPointInObb2D(EAST_MINI_PLAZA_LOT.x, EAST_MINI_PLAZA_LOT.z, shortArm), false);
+  assert.ok(sector.group.getObjectByName("eastMiniCommercialPlaza"));
+  assert.ok(sector.group.getObjectByName("eastPlazaOpticaSign") && sector.group.getObjectByName("eastPlazaFotocopiasSign") && sector.group.getObjectByName("eastPlazaSalonSign"));
+  sector.group.traverse((o) => {
+    assert.ok(!/aeropost/i.test(o.name || ""), "No Aeropost objects allowed");
+  });
+
+  // Door triggers still reachable (Farmacia/Peri access included)
+  for (const trig of COMMERCIAL_DOOR_TRIGGERS) {
+    assert.equal(isInSouthCommercialSolidWall(trig.x, trig.z, 0.04), false, `Trigger ${trig.id} outside solids`);
+    assert.equal(nav.isWalkable(trig.x, trig.z), true, `Trigger ${trig.id} walkable`);
+  }
+  assert.ok(COMMERCIAL_DOOR_TRIGGERS.some((t) => t.id === "peri"), "Peri/Farmacia access trigger must remain");
+});

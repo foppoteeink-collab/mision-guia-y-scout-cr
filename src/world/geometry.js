@@ -316,14 +316,14 @@ export function isInScoutRiverAccessTrail(wx, wz, pad = 0) {
 export const PERI_SAN_ANTONIO_CENTER = { x: 1.05, z: 15.95 };
 
 export function isInPeriSanAntonio(wx, wz, pad = 0) {
-  if (wx < -1.15 - pad || wx > 4.60 + pad || wz < 13.50 - pad || wz > 17.85 + pad) return false;
+  if (wx < -1.15 - pad || wx > 4.60 + pad || wz < 13.50 - pad || wz > 18.20 + pad) return false;
   const riverSouth = getRioTiribiCenterZ(wx) + RIO_TIRIBI_HALF_WIDTH + 0.16;
   const r207West = getRuta207SectorCenterX(wz) - RUTA_207_HALF_WIDTH - 0.14;
   return (
     wx >= -1.05 - pad &&
     wx <= r207West + pad &&
     wz >= riverSouth - pad &&
-    wz <= 17.65 + pad
+    wz <= 17.95 + pad
   );
 }
 
@@ -351,7 +351,9 @@ export function getPlayableBoundaryRadius(wx, wz, mapCenter = { x: 0, z: 0 }, ma
 // -------------------------------------------------------------------------
 export const SOUTH_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
   // Anchor: Peri San Antonio supermarket (1 level, west arm of the "L", well west of Ruta 207)
-  Object.freeze({ id: "peri_anchor", kind: "building", levels: 1, x: -0.15, z: 16.10, halfW: 0.75, halfD: 1.25, rotY: 0 }),
+  Object.freeze({ id: "peri_anchor", kind: "building", levels: 1, x: -0.05, z: 16.225, halfW: 0.65, halfD: 1.375, rotY: 0 }),
+  // Phase 3: south extension of the Peri nave up to the Av. 11 north sidewalk (z = 18.10), narrowed to keep the Vía 207 west sidewalk free
+  Object.freeze({ id: "peri_south_extension", kind: "building", levels: 1, x: -0.16, z: 17.85, halfW: 0.54, halfD: 0.25, rotY: 0 }),
   // North L-wing (1 level): Pops, Papa John's & Acuario facing south onto parking lot
   Object.freeze({ id: "san_antonio_wing_north", kind: "building", levels: 1, x: 1.65, z: 14.62, halfW: 1.05, halfD: 0.32, rotY: 0 }),
   // Compact commercial kiosk at NE corner of parking lot (1 level)
@@ -362,7 +364,7 @@ export const SOUTH_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
   Object.freeze({ id: "peri_fence_north", kind: "fence", levels: 1, x: 3.18, z: 14.89, halfW: 0.045, halfD: 0.375, rotY: -0.766 }),
   Object.freeze({ id: "peri_fence_south", kind: "fence", levels: 1, x: 1.58, z: 16.57, halfW: 0.045, halfD: 0.49, rotY: -0.771 }),
   // Iglesia Evangélica Impact Global (reclassified volume at (-2.55, 16.10), separated from Peri by Calle Damas)
-  Object.freeze({ id: "impact_global_hall", kind: "church", levels: 1, x: -2.55, z: 16.10, halfW: 0.925, halfD: 1.325, rotY: -0.16 }),
+  Object.freeze({ id: "impact_global_hall", kind: "church", levels: 1, x: -2.9085, z: 16.55, halfW: 0.60, halfD: 1.68, rotY: -0.017 }),
 ]);
 
 export const COMMERCIAL_DOOR_TRIGGERS = Object.freeze([
@@ -390,25 +392,27 @@ export function isPointInObb2D(wx, wz, box, pad = 0) {
 }
 
 export const SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS = Object.freeze([
-  // Caseta blanca de seguridad centered in Peri access (leaving two wide entry/exit lanes clear)
-  Object.freeze({ id: "peri_security_booth", kind: "booth", levels: 1, x: 2.38, z: 15.72, halfW: 0.11, halfD: 0.11, rotY: -0.768 }),
-  // Corral exclusivo de motos (fenced moto bay in NE parking corner, clear of Acuario & kiosk)
-  Object.freeze({ id: "peri_moto_corral", kind: "corral", levels: 1, x: 2.74, z: 14.96, halfW: 0.14, halfD: 0.16, rotY: 0 }),
-  // Southern boundary closure volume: Oficinas Centrales de Súper Baterías (west of Ruta 207)
-  Object.freeze({ id: "super_baterias_south_cap", kind: "building", levels: 1, x: -0.15, z: 17.78, halfW: 0.62, halfD: 0.26, rotY: 0 }),
+  // Phase 3: security booth, moto corral and Súper Baterías cap removed (Peri nave absorbed the south cap up to Av. 11)
   // East Ruta 207 frontage: Restaurante Chino "El Mundo Feliz" (contiguous to Río Tiribí bridge south head)
   Object.freeze({ id: "el_mundo_feliz", kind: "building", levels: 1, x: 5.00, z: 15.26, halfW: 0.31, halfD: 0.52, rotY: -0.765 }),
-  // East Ruta 207 frontage: Centro comercial pequeño frente al Peri (clearly larger than El Mundo Feliz)
-  Object.freeze({ id: "east_mini_plaza", kind: "building", levels: 1, x: 3.74, z: 16.64, halfW: 0.34, halfD: 0.88, rotY: -0.765 }),
+  // East Ruta 207 frontage: Centro comercial en "L" frente al Peri (group center (4.31, 17.20), rotY -0.765)
+  // Long arm (1.85u) parallel to Vía 207, retracted behind the open front parking
+  Object.freeze({ id: "east_mini_plaza_long", kind: "building", levels: 1, x: 4.433, z: 17.318, halfW: 0.17, halfD: 0.925, rotY: -0.765 }),
+  // Short arm (1.05u toward Vía 207) closing the south-west side
+  Object.freeze({ id: "east_mini_plaza_short", kind: "building", levels: 1, x: 3.436, z: 17.352, halfW: 0.525, halfD: 0.21, rotY: -0.765 }),
 ]);
+
+/** Open (100% walkable) interior front parking of the "L" plaza — not a collider. */
+export const EAST_MINI_PLAZA_LOT = Object.freeze({ x: 4.073, z: 16.6815, halfW: 0.50, halfD: 0.68, rotY: -0.765 });
 
 /** Keepout footprint for El Mundo Feliz + East Mini Plaza + their front parking aprons (blocks neighborhood.js overlaps) */
 export function isInEastSouthCommercialFrontage(wx, wz, pad = 0) {
   for (let i = 0; i < SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS.length; i++) {
     const b = SOUTH_EAST_COMMERCIAL_SOLID_COLLIDERS[i];
-    if (b.id !== "el_mundo_feliz" && b.id !== "east_mini_plaza") continue;
+    if (b.id !== "el_mundo_feliz" && b.id !== "east_mini_plaza_long" && b.id !== "east_mini_plaza_short") continue;
     if (isPointInObb2D(wx, wz, { ...b, halfW: b.halfW + 0.42, halfD: b.halfD + 0.22 }, pad)) return true;
   }
+  if (isPointInObb2D(wx, wz, { ...EAST_MINI_PLAZA_LOT, halfW: EAST_MINI_PLAZA_LOT.halfW + 0.25, halfD: EAST_MINI_PLAZA_LOT.halfD + 0.12 }, pad)) return true;
   return false;
 }
 
