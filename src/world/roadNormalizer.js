@@ -36,7 +36,6 @@ import {
   AV11_SOUTH_POLYLINE,
   LOS_DORADOS_NORTH_POLYLINE,
   LOS_DORADOS_MID_POLYLINE,
-  LOS_DORADOS_MID_EAST_POLYLINE,
   isOnAv11TributaryBridge,
   isInTiribiTributaryWater,
   getAv60EastCenterZ,
@@ -772,7 +771,6 @@ export function normalizeUrbanRoadNetwork(
     buildPolySegs(AV11_SOUTH_POLYLINE),
     buildPolySegs(LOS_DORADOS_NORTH_POLYLINE),
     buildPolySegs(LOS_DORADOS_MID_POLYLINE),
-    buildPolySegs(LOS_DORADOS_MID_EAST_POLYLINE),
   ];
   const damasPolySegs = southPhase2PolySegs[0];
   const av56NePolySegs = buildPolySegs(AV56_NE_POLYLINE);

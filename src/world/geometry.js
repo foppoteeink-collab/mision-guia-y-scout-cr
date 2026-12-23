@@ -738,7 +738,8 @@ export const AV11_SOUTH_POLYLINE = [
   [-2.80, 18.88],
   [-4.70, 18.45], // Bridge over the tributary creek
   [-7.60, 17.50],
-  [-10.40, 15.85],
+  [-9.20, 16.85], // rounded SW curve hugging the perimeter arc (r <= 19.25)
+  [-10.40, 16.00],
 ];
 
 export const LOS_DORADOS_NORTH_POLYLINE = [
@@ -753,18 +754,11 @@ export const LOS_DORADOS_MID_POLYLINE = [
   [-8.40, 17.03], // T-junction with Avenida 11
 ];
 
-// East-west branch of the mid street splitting the inner blocks (joins the north street's southern leg)
-export const LOS_DORADOS_MID_EAST_POLYLINE = [
-  [-8.40, 15.85],
-  [-5.60, 16.30],
-];
-
 export const SOUTH_PHASE2_POLYLINES = Object.freeze([
   CALLE_DAMAS_POLYLINE,
   AV11_SOUTH_POLYLINE,
   LOS_DORADOS_NORTH_POLYLINE,
   LOS_DORADOS_MID_POLYLINE,
-  LOS_DORADOS_MID_EAST_POLYLINE,
 ]);
 
 export function getPolylineDistance(wx, wz, pts) {

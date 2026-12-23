@@ -2190,19 +2190,19 @@ export function createTiribiRiverSector({
     curb.receiveShadow = true;
     av11BridgeGroup.add(curb);
     // Solid grey concrete parapet (pretil macizo) on the outer edge
-    const parX = av11RoadHW + av11SwW + 0.03;
-    const par = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.118, av11Len), av11Parapet);
+    const parX = av11RoadHW + av11SwW - 0.02;
+    const par = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.118, av11Len), av11Parapet);
     par.name = side < 0 ? "av11BridgeWestParapet" : "av11BridgeEastParapet";
     par.position.set(side * parX, av11SwH + 0.059, 0);
     par.castShadow = true;
     par.receiveShadow = true;
     av11BridgeGroup.add(par);
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.024, av11Len + 0.02), bridgeConcreteMat);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.024, av11Len + 0.02), bridgeConcreteMat);
     cap.position.set(side * parX, av11SwH + 0.13, 0);
     cap.castShadow = true;
     av11BridgeGroup.add(cap);
     for (const pz of [-av11Len * 0.49, av11Len * 0.49]) {
-      const endBlock = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.16, 0.10), bridgeConcreteMat);
+      const endBlock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.08), bridgeConcreteMat);
       endBlock.position.set(side * parX, av11SwH + 0.08, pz);
       endBlock.castShadow = true;
       av11BridgeGroup.add(endBlock);
