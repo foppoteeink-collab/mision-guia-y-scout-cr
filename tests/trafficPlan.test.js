@@ -20,6 +20,7 @@ import {
   buildTwoWayStreetCatalog,
   buildConnectedRoadGraph,
   buildTurnTransitionPoints,
+  getTurnMaxAngleDot,
   pickNextEdge,
   buildRoamingFleetPlan,
   clampPointInsideAsphalt,
@@ -684,5 +685,100 @@ describe("Arterial traffic lights & Costa Rica ALTO stop signs (Bloque Vial 1B)"
     assert.equal(closeArc.length, 7);
     assert.ok(Math.hypot(closeArc[0].x - p0.x, closeArc[0].z - p0.z) < 1e-6);
     assert.ok(Math.hypot(closeArc[6].x - 0.15, closeArc[6].z - (-0.09)) < 1e-6);
+  });
+
+  it("enforces class-based turn limits and eliminates spurious U/heading inversions on left/right intersection turns (including bus)", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const angDiff = (a, b) => {
+      let d = b - a;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    };
+
+    // 1. Class angular threshold hierarchy: bus/truck stricter than sedan/moto
+    assert.ok(getTurnMaxAngleDot("bus", true) > getTurnMaxAngleDot("truck"));
+    assert.ok(getTurnMaxAngleDot("truck") > getTurnMaxAngleDot("sedan"));
+    assert.ok(getTurnMaxAngleDot("sedan") > getTurnMaxAngleDot("moto"));
+
+    // 2. When a valid left/right turn exists, pickNextEdge never chooses a U-turn or over-threshold hook for bus/sedan
+    const intersectGraph = {
+      nodes: [
+        { id: 0, x: 0, z: 0, outEdges: [1, 2, 3], inEdges: [0] },
+        { id: 1, x: 0, z: 2, outEdges: [], inEdges: [] },
+        { id: 2, x: 2, z: 0, outEdges: [], inEdges: [] },
+        { id: 3, x: -1, z: 1.8, outEdges: [], inEdges: [] },
+      ],
+      edges: [
+        {
+          id: 0, streetId: "arterial", direction: "fwd", from: 1, to: 0, weight: 2, allowBus: true,
+          pts: [{ x: 0.19, z: 2 }, { x: 0.19, z: 0.1 }],
+          endDir: { x: 0, z: -1 }, startDir: { x: 0, z: -1 },
+        },
+        {
+          id: 1, streetId: "arterial", direction: "rev", from: 0, to: 1, weight: 100, allowBus: true,
+          pts: [{ x: -0.19, z: 0.1 }, { x: -0.19, z: 2 }],
+          endDir: { x: 0, z: 1 }, startDir: { x: 0, z: 1 },
+        },
+        {
+          id: 2, streetId: "cross_ew", direction: "fwd", from: 0, to: 2, weight: 1, allowBus: true,
+          pts: [{ x: 0.15, z: 0.19 }, { x: 2, z: 0.19 }],
+          endDir: { x: 1, z: 0 }, startDir: { x: 1, z: 0 },
+        },
+        {
+          id: 3, streetId: "sharp_hook", direction: "fwd", from: 0, to: 3, weight: 50, allowBus: true,
+          pts: [{ x: -0.15, z: 0.1 }, { x: -1, z: 1.8 }],
+          endDir: { x: -0.49, z: 0.87 }, startDir: { x: -0.49, z: 0.87 },
+        },
+      ],
+    };
+    const arr = intersectGraph.edges[0];
+    for (let i = 0; i < 10; i++) {
+      const r = () => i / 10;
+      const busNext = pickNextEdge(intersectGraph, arr, { isBus: true, kind: "bus", rng: r });
+      assert.equal(busNext.id, 2, "Bus must reject U-turn and sharp hook when a valid right turn exists");
+      const truckNext = pickNextEdge(intersectGraph, arr, { isBus: false, kind: "truck", rng: r });
+      assert.equal(truckNext.id, 2, "Truck must reject sharp hook (>115°) when a valid right turn exists");
+    }
+
+    // 3. Skewed real-world intersection turn (ruta_207 -> av66_east) advances forward with no 170° flip
+    const r207Edge = graph.edges.find((e) => e.streetId === "ruta_207" && e.to === 5);
+    assert.ok(r207Edge, "Expected ruta_207 edge meeting av66_east at node 5");
+    const node5 = graph.nodes[5];
+    const av66Out = node5.outEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "av66_east");
+    assert.ok(av66Out, "Expected av66_east outgoing edge at node 5");
+    const skewArc = buildTurnTransitionPoints(r207Edge, av66Out, node5, 6, null);
+    assert.ok((skewArc.targetStartDist || 0) > 0, "Expected forward entry advance on skewed av66_east turn");
+    const skewEnd = skewArc[skewArc.length - 1];
+    const skewStart = skewArc[0];
+    assert.ok(
+      (skewEnd.x - skewStart.x) * av66Out.startDir.x + (skewEnd.z - skewStart.z) * av66Out.startDir.z > 0,
+      "Turn transition chord must advance forward along av66_east instead of reversing backward"
+    );
+
+    // 4. All mid-corridor bus ("La Peri") transitions stay free of spurious heading reversals
+    for (const e of graph.edges.filter((x) => x.allowBus)) {
+      const n = graph.nodes[e.to];
+      const busOuts = n.outEdges.map((id) => graph.edges[id]).filter((x) => x && x.allowBus);
+      if (busOuts.length <= 1) continue;
+      for (const o of busOuts) {
+        const dot = e.endDir.x * o.startDir.x + e.endDir.z * o.startDir.z;
+        if (dot <= -0.5) continue;
+        const arc = buildTurnTransitionPoints(e, o, n, 6, null);
+        let prevAng = Math.atan2(e.endDir.x, e.endDir.z);
+        for (let i = 1; i < arc.length; i++) {
+          const dx = arc[i].x - arc[i - 1].x;
+          const dz = arc[i].z - arc[i - 1].z;
+          if (Math.hypot(dx, dz) < 1e-3) continue;
+          const ang = Math.atan2(dx, dz);
+          const stepDeg = Math.abs(angDiff(prevAng, ang)) * 180 / Math.PI;
+          assert.ok(
+            stepDeg < 35,
+            `Unexpected bus heading jump (${stepDeg.toFixed(1)}°) at node ${n.id} (${e.streetId}->${o.streetId})`
+          );
+          prevAng = ang;
+        }
+      }
+    }
   });
 });

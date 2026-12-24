@@ -846,13 +846,94 @@ export function buildTrafficControls(nodes, edges) {
   return { trafficLights, stopSigns };
 }
 
+export const TURN_MAX_ANGLE_DOT_BY_KIND = Object.freeze({
+  bus: -0.26,       // ~105° max turn (no sharp hooks/U-turns for "La Peri")
+  truck: -0.42,     // ~115° max turn
+  pickup: -0.60,    // ~127° max turn
+  suv: -0.60,
+  sedan: -0.64,     // ~130° max turn
+  taxi: -0.64,
+  hatchback: -0.64,
+  moto: -0.70,      // ~134° max turn
+});
+
+export function getTurnMaxAngleDot(kind, isBus = false) {
+  if (isBus || kind === "bus") return TURN_MAX_ANGLE_DOT_BY_KIND.bus;
+  return TURN_MAX_ANGLE_DOT_BY_KIND[kind] ?? TURN_MAX_ANGLE_DOT_BY_KIND.sedan;
+}
+
+/**
+ * Find a forward entry point along `toEdge` so a turn transition starting at `p0`
+ * never jumps backward against `toEdge.startDir` (common on skewed intersections).
+ */
+function resolveForwardEntryOnEdge(p0, fromEndDir, toEdge, minAdvance = 0.04) {
+  const pts = toEdge.pts;
+  const fallbackPt = pts[0];
+  if (!pts || pts.length < 2) {
+    return { pt: fallbackPt, startDist: 0 };
+  }
+  const dir = toEdge.startDir;
+  const dx0 = fallbackPt.x - p0.x;
+  const dz0 = fallbackPt.z - p0.z;
+  const dotTo0 = dx0 * dir.x + dz0 * dir.z;
+  const dotFrom0 = fromEndDir ? dx0 * fromEndDir.x + dz0 * fromEndDir.z : 1;
+
+  // Already ahead along the target lane (and not strongly reversing along arrival dir)
+  if (dotTo0 >= -0.01 && dotFrom0 >= -0.04) {
+    return { pt: fallbackPt, startDist: 0 };
+  }
+
+  // Scale required forward advance along `toEdge` when turning across a wide offset
+  // so the turn chord stays aligned with the destination lane instead of dipping backward
+  const perpTo0 = Math.abs(dx0 * -dir.z + dz0 * dir.x);
+  const adaptiveMinAdvance = Math.max(minAdvance, Math.min(0.42, perpTo0 * 1.1));
+
+  // Compute cumulative lengths on the fly if caller passed a mock edge without `cum`
+  let cumDist = 0;
+  let firstToForward = null;
+  const maxScan = Math.min(1.8, (toEdge.totalLen || 1.8) * 0.65);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 1e-5) continue;
+
+    // Sample along segment for the first point cleanly ahead of p0
+    const subSteps = Math.max(1, Math.ceil(segLen / 0.08));
+    for (let s = 1; s <= subSteps; s++) {
+      const t = s / subSteps;
+      const candX = a.x + (b.x - a.x) * t;
+      const candZ = a.z + (b.z - a.z) * t;
+      const dCand = cumDist + segLen * t;
+      if (dCand > maxScan) break;
+
+      const ddx = candX - p0.x;
+      const ddz = candZ - p0.z;
+      const dTo = ddx * dir.x + ddz * dir.z;
+      const dFrom = fromEndDir ? ddx * fromEndDir.x + ddz * fromEndDir.z : 1;
+      if (dTo >= adaptiveMinAdvance) {
+        if (!firstToForward) {
+          firstToForward = { pt: { x: candX, z: candZ }, startDist: dCand };
+        }
+        if (dFrom >= -0.02) {
+          return { pt: { x: candX, z: candZ }, startDist: dCand };
+        }
+      }
+    }
+    cumDist += segLen;
+    if (cumDist > maxScan) break;
+  }
+
+  return firstToForward || { pt: fallbackPt, startDist: 0 };
+}
+
 /**
  * Build a smooth quadratic Bézier turn arc connecting the end of `fromEdge` to the start of `toEdge`.
  * Prevents sharp teleporting angles AND gives smooth Costa Rican street-corner steering!
  */
 export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sampleCurbSignedDist = null) {
   const p0 = fromEdge.pts[fromEdge.pts.length - 1];
-  const p2 = toEdge.pts[0];
+  const rawP2 = toEdge.pts[0];
   const isUturn = fromEdge.streetId === toEdge.streetId && fromEdge.from === toEdge.to;
   const minDepth =
     fromEdge.allowBus || toEdge.allowBus
@@ -861,19 +942,29 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
 
   if (isUturn) {
     // Compact smooth U-turn curving inside road/cul-de-sac asphalt (never climbs sidewalk curbs!)
-    const midX = (p0.x + p2.x) * 0.5 + fromEdge.endDir.x * 0.14;
-    const midZ = (p0.z + p2.z) * 0.5 + fromEdge.endDir.z * 0.14;
+    const midX = (p0.x + rawP2.x) * 0.5 + fromEdge.endDir.x * 0.14;
+    const midZ = (p0.z + rawP2.z) * 0.5 + fromEdge.endDir.z * 0.14;
     const pts = [];
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const u = 1 - t;
-      const rx = u * u * p0.x + 2 * u * t * midX + t * t * p2.x;
-      const rz = u * u * p0.z + 2 * u * t * midZ + t * t * p2.z;
+      const rx = u * u * p0.x + 2 * u * t * midX + t * t * rawP2.x;
+      const rz = u * u * p0.z + 2 * u * t * midZ + t * t * rawP2.z;
       const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
       pts.push({ x: cl.x, z: cl.z });
     }
+    pts.targetStartDist = 0;
     return pts;
   }
+
+  // Detect straight-through continuation on the same street (eliminate micro-reversal flips like 179°)
+  const turnDot = fromEdge.endDir.x * toEdge.startDir.x + fromEdge.endDir.z * toEdge.startDir.z;
+  const isStraightSameStreet = fromEdge.streetId === toEdge.streetId && turnDot > 0.7;
+
+  // Ensure the target entry point lies cleanly ahead along `toEdge` (never backward across the node)
+  const entry = resolveForwardEntryOnEdge(p0, fromEdge.endDir, toEdge, isStraightSameStreet ? 0.02 : 0.04);
+  const p2 = entry.pt;
+  const targetStartDist = entry.startDist;
 
   // Helper to build a direct clamped linear interpolation fallback (guaranteed loop-free)
   const buildLinearFallback = () => {
@@ -885,13 +976,14 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
       const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
       pts.push({ x: cl.x, z: cl.z });
     }
+    pts.targetStartDist = targetStartDist;
     return pts;
   };
 
   const chordX = p2.x - p0.x;
   const chordZ = p2.z - p0.z;
   const chordLen = Math.hypot(chordX, chordZ);
-  if (chordLen < 0.08) {
+  if (isStraightSameStreet || chordLen < 0.08) {
     return buildLinearFallback();
   }
 
@@ -930,14 +1022,21 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
     prevProj = proj;
     pts.push({ x: cl.x, z: cl.z });
   }
-  return hasBackwardStep ? buildLinearFallback() : pts;
+  if (hasBackwardStep) return buildLinearFallback();
+  pts.targetStartDist = targetStartDist;
+  return pts;
 }
 
 /**
  * Choose the next outgoing directed edge at `node`, weighted by priority tiers & natural forward momentum.
  * Never reverses on the spot unless it's a true dead-end (or bus reaching end of arterial corridor).
+ * Respects class-based angular turn limits (`bus`/`truck` vs `sedan`/`moto`).
  */
-export function pickNextEdge(graph, currentEdge, { isBus = false, rng = Math.random } = {}) {
+export function pickNextEdge(
+  graph,
+  currentEdge,
+  { isBus = false, kind = undefined, rng = Math.random, allowUTurnFallback = true } = {}
+) {
   const node = graph.nodes[currentEdge.to];
   if (!node || node.outEdges.length === 0) return null;
 
@@ -950,6 +1049,8 @@ export function pickNextEdge(graph, currentEdge, { isBus = false, rng = Math.ran
   }
   if (candidates.length === 0) return null;
 
+  const minTurnDot = getTurnMaxAngleDot(kind, isBus);
+
   // Strictly forbid U-turns (returning on opposite lane of same street) whenever ANY other exit exists
   const isSameStreetUTurn = (e) =>
     e.streetId === currentEdge.streetId &&
@@ -957,14 +1058,17 @@ export function pickNextEdge(graph, currentEdge, { isBus = false, rng = Math.ran
       (e.direction && currentEdge.direction && e.direction !== currentEdge.direction));
   const isSharpReversal = (e) => {
     const dot = currentEdge.endDir.x * e.startDir.x + currentEdge.endDir.z * e.startDir.z;
-    return dot < -0.75;
+    return dot < minTurnDot;
   };
   const nonReverseStrict = candidates.filter((e) => !isSameStreetUTurn(e) && !isSharpReversal(e));
   const nonSameStreetUTurn = candidates.filter((e) => !isSameStreetUTurn(e));
   const pool =
     nonReverseStrict.length > 0
       ? nonReverseStrict
-      : (nonSameStreetUTurn.length > 0 ? nonSameStreetUTurn : candidates);
+      : (allowUTurnFallback
+          ? (nonSameStreetUTurn.length > 0 ? nonSameStreetUTurn : candidates)
+          : []);
+  if (pool.length === 0) return null;
 
   // Score each outgoing edge: priority weight + straight-ahead continuity bonus
   let total = 0;

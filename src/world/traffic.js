@@ -1593,6 +1593,7 @@ export function initTrafficVehicles({
       turnCum: null,
       turnTotalLen: 0,
       turnTargetEdge: null,
+      turnTargetStartDist: 0,
       inTurn: false,
       isBus: entry.isBus,
       routeName: entry.routeName || null,
@@ -2705,7 +2706,7 @@ export function updateTrafficVehicles(
     return v.rngSeed / 4294967296;
   };
 
-  const samplePolylinePose = (pts, cum, totalLen, dist) => {
+  const samplePolylinePose = (pts, cum, totalLen, dist, fallbackRotY = 0) => {
     const d = Math.max(0, Math.min(totalLen, dist));
     let seg = 0;
     for (let i = 1; i < cum.length; i++) {
@@ -2718,10 +2719,36 @@ export function updateTrafficVehicles(
     const t = (d - cum[seg]) / segLen;
     const p0 = pts[seg];
     const p1 = pts[seg + 1];
+    let dx = p1.x - p0.x;
+    let dz = p1.z - p0.z;
+    let rotY = fallbackRotY;
+    if (Math.hypot(dx, dz) >= 1e-4) {
+      rotY = Math.atan2(dx, dz);
+    } else {
+      // Avoid Math.atan2(0, 0) snapping heading to 0 (South) on duplicate/clamped points
+      for (let k = seg + 1; k < pts.length - 1; k++) {
+        const ndx = pts[k + 1].x - pts[k].x;
+        const ndz = pts[k + 1].z - pts[k].z;
+        if (Math.hypot(ndx, ndz) >= 1e-4) {
+          rotY = Math.atan2(ndx, ndz);
+          break;
+        }
+      }
+      if (rotY === fallbackRotY) {
+        for (let k = seg - 1; k >= 0; k--) {
+          const pdx = pts[k + 1].x - pts[k].x;
+          const pdz = pts[k + 1].z - pts[k].z;
+          if (Math.hypot(pdx, pdz) >= 1e-4) {
+            rotY = Math.atan2(pdx, pdz);
+            break;
+          }
+        }
+      }
+    }
     return {
-      x: p0.x + (p1.x - p0.x) * t,
-      z: p0.z + (p1.z - p0.z) * t,
-      rotY: Math.atan2(p1.x - p0.x, p1.z - p0.z),
+      x: p0.x + dx * t,
+      z: p0.z + dz * t,
+      rotY,
     };
   };
 
@@ -2772,7 +2799,7 @@ export function updateTrafficVehicles(
       const activePts = v.inTurn ? v.turnPts : v.edge.pts;
       const activeCum = v.inTurn ? v.turnCum : v.edge.cum;
       const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
-      const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist);
+      const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist, v.rotY);
       const snapSelf = vehicleSnapshot ? vehicleSnapshot[i] : null;
       let vehicleSignalState = null;
       if (
@@ -2897,7 +2924,9 @@ export function updateTrafficVehicles(
     // Seamlessly transition edge -> smooth Bézier turn arc -> next connected street edge!
     if (v.inTurn) {
       if (v.dist >= v.turnTotalLen) {
-        v.dist = Math.max(0, v.dist - v.turnTotalLen);
+        const overflow = Math.max(0, v.dist - v.turnTotalLen);
+        const startDist = Math.min(v.turnTargetEdge.totalLen * 0.9, v.turnTargetStartDist || 0);
+        v.dist = Math.min(v.turnTargetEdge.totalLen, startDist + overflow);
         v.edge = v.turnTargetEdge;
         v.lane = v.edge;
         v.inTurn = false;
@@ -2905,10 +2934,12 @@ export function updateTrafficVehicles(
         v.turnCum = null;
         v.turnTotalLen = 0;
         v.turnTargetEdge = null;
+        v.turnTargetStartDist = 0;
       }
     } else if (v.dist >= v.edge.totalLen && v.graph) {
       const nextEdge = pickNextEdge(v.graph, v.edge, {
         isBus: v.isBus,
+        kind: v.kind,
         rng: () => nextRand(v),
       });
       if (nextEdge) {
@@ -2916,27 +2947,35 @@ export function updateTrafficVehicles(
         const curbFn = sampleCurb || v.sampleCurbSignedDist;
         const turnPts = buildTurnTransitionPoints(v.edge, nextEdge, node, 6, curbFn);
         const turnArc = computeLaneArcLengths(turnPts);
-        if (turnArc.totalLen > 0.05) {
+        const targetStartDist = Math.min(nextEdge.totalLen * 0.9, turnPts.targetStartDist || 0);
+        const sameStreetStraight =
+          v.edge.streetId === nextEdge.streetId &&
+          (v.edge.endDir.x * nextEdge.startDir.x + v.edge.endDir.z * nextEdge.startDir.z) > 0.7;
+        if (turnArc.totalLen > 0.05 && !sameStreetStraight) {
           v.dist = Math.max(0, v.dist - v.edge.totalLen);
           v.turnPts = turnPts;
           v.turnCum = turnArc.cum;
           v.turnTotalLen = turnArc.totalLen;
           v.turnTargetEdge = nextEdge;
+          v.turnTargetStartDist = targetStartDist;
           v.inTurn = true;
         } else {
-          v.dist = 0;
+          const overflow = Math.max(0, v.dist - v.edge.totalLen);
+          v.dist = Math.min(nextEdge.totalLen, targetStartDist + overflow);
           v.edge = nextEdge;
           v.lane = nextEdge;
         }
       } else {
-        v.dist = 0;
+        // Hold cleanly in lane when no valid turn within class angle limits is available
+        v.dist = Math.max(0, v.edge.totalLen - 0.01);
+        v.curSpeed = 0;
       }
     }
 
     const nextPts = v.inTurn ? v.turnPts : v.edge.pts;
     const nextCum = v.inTurn ? v.turnCum : v.edge.cum;
     const nextLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
-    const nextPose = samplePolylinePose(nextPts, nextCum, nextLen, v.dist);
+    const nextPose = samplePolylinePose(nextPts, nextCum, nextLen, v.dist, v.rotY);
 
     // Extra runtime curb safeguard: ensure vehicle tires never climb onto concrete sidewalk
     let drawX = nextPose.x;
@@ -2967,8 +3006,14 @@ export function updateTrafficVehicles(
       drawX = v.posX + (drawX - v.posX) * posAlpha;
       drawZ = v.posZ + (drawZ - v.posZ) * posAlpha;
     }
-    const rotRate = v.curSpeed > 0.04 || v.inTurn ? 6.5 : 1.5;
-    v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * (1 - Math.exp(-dt * rotRate));
+    if (v.curSpeed > 0.04 || v.inTurn) {
+      const isLargeVeh = v.isBus || v.kind === "truck";
+      const rotRate = isLargeVeh ? 4.8 : 6.5;
+      const maxTurnRateRad = isLargeVeh ? 2.4 : 3.6;
+      const rawStep = shortestAngleDiff(v.rotY, nextPose.rotY) * (1 - Math.exp(-dt * rotRate));
+      const maxStep = maxTurnRateRad * Math.max(0.001, dt);
+      v.rotY = v.rotY + Math.max(-maxStep, Math.min(maxStep, rawStep));
+    }
     v.posX = drawX;
     v.posZ = drawZ;
     if (v.collider) {
