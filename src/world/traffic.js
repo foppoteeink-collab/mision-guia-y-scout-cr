@@ -1656,6 +1656,7 @@ export function initTrafficVehicles({
   const signalVisuals = buildTrafficControls3D(
     trafficGroup,
     trafficControls,
+    roadGraph,
     sampleCurbSignedDist,
     getGroundY
   );
@@ -1724,11 +1725,14 @@ function getSharedSignalGeometries() {
   altoBack.rotateY(Math.PI);
 
   _sharedSignalGeos = {
-    tlPole: new THREE.CylinderGeometry(0.026, 0.032, 0.96, 8),
-    tlBase: new THREE.CylinderGeometry(0.052, 0.06, 0.06, 8),
-    tlArm: new THREE.BoxGeometry(0.46, 0.034, 0.034),
-    tlHead: new THREE.BoxGeometry(0.105, 0.28, 0.09),
-    tlLens: new THREE.CircleGeometry(0.032, 10),
+    tlPole: new THREE.CylinderGeometry(0.020, 0.025, 0.56, 8),
+    tlBase: new THREE.CylinderGeometry(0.042, 0.050, 0.04, 8),
+    tlArm: new THREE.BoxGeometry(0.38, 0.026, 0.026),
+    tlHead: new THREE.BoxGeometry(0.084, 0.21, 0.072),
+    tlLens: new THREE.CircleGeometry(0.024, 10),
+    pedPost: new THREE.CylinderGeometry(0.013, 0.016, 0.36, 6),
+    pedHead: new THREE.BoxGeometry(0.056, 0.115, 0.046),
+    pedLens: new THREE.CircleGeometry(0.018, 10),
     altoPost: new THREE.CylinderGeometry(0.013, 0.016, 0.44, 6),
     altoDisc,
     altoBack,
@@ -1838,26 +1842,139 @@ function updateSignalLensColors(axisMats, phaseColor) {
   axisMats.green.color.setHex(phaseColor === "green" ? 0x22c55e : 0x10331d);
 }
 
-function buildTrafficControls3D(trafficGroup, trafficControls, sampleCurbSignedDist, getGroundY) {
+// Accessible Costa Rica pedestrian traffic light audio synthesizer (Web Audio API, zero external files)
+const _signalAudio = {
+  ctx: null,
+  listenerAttached: false,
+  beepAccum: 0,
+  maxAudibleDist: 3.2,
+};
+
+function unlockSignalAudio() {
+  if (typeof window === "undefined") return;
+  try {
+    if (!_signalAudio.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      _signalAudio.ctx = new AudioCtx();
+    }
+    if (_signalAudio.ctx.state === "suspended") {
+      const p = _signalAudio.ctx.resume();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  } catch {
+    // Ignore autoplay or Web Audio restrictions safely
+  }
+}
+
+function attachSignalAudioUnlockListeners() {
+  if (_signalAudio.listenerAttached || typeof window === "undefined") return;
+  _signalAudio.listenerAttached = true;
+  const opts = { once: true, passive: true };
+  try {
+    window.addEventListener("pointerdown", unlockSignalAudio, opts);
+    window.addEventListener("keydown", unlockSignalAudio, opts);
+    window.addEventListener("touchstart", unlockSignalAudio, opts);
+  } catch {
+    // Ignore non-browser environments safely
+  }
+}
+
+function playSignalBeep(freqHz, durationS, gainPeak) {
+  const ctx = _signalAudio.ctx;
+  if (!ctx || ctx.state !== "running" || gainPeak <= 0.002) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freqHz, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationS);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + durationS + 0.01);
+  } catch {
+    // Never throw if audio playback is blocked
+  }
+}
+
+function updateTrafficSignalAudio(dt, signalStateCtx, playerPos) {
+  if (!signalStateCtx || !playerPos || typeof window === "undefined") return;
+  const lights = signalStateCtx.trafficLights;
+  if (!lights || lights.length === 0) return;
+
+  attachSignalAudioUnlockListeners();
+
+  let nearest = null;
+  let minDist = _signalAudio.maxAudibleDist;
+  for (let k = 0; k < lights.length; k++) {
+    const tl = lights[k];
+    const d = Math.hypot(playerPos.x - tl.x, playerPos.z - tl.z);
+    if (d < minDist) {
+      minDist = d;
+      nearest = tl;
+    }
+  }
+  if (!nearest) {
+    _signalAudio.beepAccum = 0;
+    return;
+  }
+
+  const ph = signalStateCtx.phaseByNodeId.get(nearest.nodeId);
+  if (!ph) return;
+
+  // Match the pedestrian axis aligned with the player's approach to the crossing
+  const dx = Math.abs(playerPos.x - nearest.x);
+  const dz = Math.abs(playerPos.z - nearest.z);
+  const walkGreen = dx >= dz ? ph.ew === "green" : ph.ns === "green";
+
+  const norm = 1 - minDist / _signalAudio.maxAudibleDist;
+  const vol = norm * norm * 0.14;
+  const interval = walkGreen ? 0.26 : 1.15;
+
+  _signalAudio.beepAccum += dt;
+  if (_signalAudio.beepAccum >= interval) {
+    _signalAudio.beepAccum = 0;
+    if (walkGreen) {
+      playSignalBeep(960, 0.075, vol);
+    } else {
+      playSignalBeep(520, 0.065, vol * 0.45);
+    }
+  }
+}
+
+function updatePedLensColors(pedMats, canWalk) {
+  pedMats.red.emissiveIntensity = canWalk ? 0.06 : 2.2;
+  pedMats.red.color.setHex(canWalk ? 0x3b1313 : 0xff3b30);
+  pedMats.green.emissiveIntensity = canWalk ? 2.4 : 0.06;
+  pedMats.green.color.setHex(canWalk ? 0x22c55e : 0x10331d);
+}
+
+function buildTrafficControls3D(trafficGroup, trafficControls, roadGraph, sampleCurbSignedDist, getGroundY) {
   const geos = getSharedSignalGeometries();
   const mats = getSharedSignalMaterials();
   const visuals = [];
 
-  // 1) Arterial Traffic Lights (strictly on sidewalk corners outside asphalt)
+  // 1) Arterial Traffic Lights + Pedestrian Signals (strictly on sidewalk corners outside asphalt)
   for (const tl of trafficControls.trafficLights || []) {
     const cornerCandidates = [
       [1, 1],
+      [-1, -1],
       [-1, 1],
       [1, -1],
-      [-1, -1],
     ];
     let placed = null;
+    let placedCorner = [1, 1];
     for (const [sx, sz] of cornerCandidates) {
       const startX = tl.x + sx * 0.62;
       const startZ = tl.z + sz * 0.62;
       const pos = nudgeOutsideAsphalt(startX, startZ, sx, sz, sampleCurbSignedDist, 0.14, 0.72);
       if (!sampleCurbSignedDist || sampleCurbSignedDist(pos.x, pos.z) >= 0.12) {
         placed = pos;
+        placedCorner = [sx, sz];
         break;
       }
     }
@@ -1871,21 +1988,21 @@ function buildTrafficControls3D(trafficGroup, trafficControls, sampleCurbSignedD
     root.position.set(placed.x, gy, placed.z);
 
     const base = new THREE.Mesh(geos.tlBase, mats.pole);
-    base.position.y = 0.03;
+    base.position.y = 0.02;
     root.add(base);
 
     const pole = new THREE.Mesh(geos.tlPole, mats.pole);
-    pole.position.y = 0.48;
+    pole.position.y = 0.28;
     pole.castShadow = false;
     root.add(pole);
 
     // Orient horizontal arm toward intersection center
     const toCenterYaw = Math.atan2(tl.x - placed.x, tl.z - placed.z);
     const armPivot = new THREE.Group();
-    armPivot.position.y = 0.90;
+    armPivot.position.y = 0.54;
     armPivot.rotation.y = toCenterYaw - Math.PI * 0.5;
     const arm = new THREE.Mesh(geos.tlArm, mats.pole);
-    arm.position.x = 0.21;
+    arm.position.x = 0.17;
     armPivot.add(arm);
     root.add(armPivot);
 
@@ -1900,24 +2017,35 @@ function buildTrafficControls3D(trafficGroup, trafficControls, sampleCurbSignedD
       yellow: createLensMaterial(0xfacc15),
       green: createLensMaterial(0x22c55e),
     };
+    // Pedestrian crossing lights:
+    // pedCrossNsMats = for pedestrians crossing the NS street (green when EW vehicles are green)
+    // pedCrossEwMats = for pedestrians crossing the EW street (green when NS vehicles are green)
+    const pedCrossNsMats = {
+      red: createLensMaterial(0xff3b30),
+      green: createLensMaterial(0x22c55e),
+    };
+    const pedCrossEwMats = {
+      red: createLensMaterial(0xff3b30),
+      green: createLensMaterial(0x22c55e),
+    };
 
     const headGroup = new THREE.Group();
-    headGroup.position.set(0, 0.88, 0);
-    // Attach head slightly toward intersection center along arm
+    headGroup.position.set(0, 0.52, 0);
+    // Attach head toward intersection center along shorter mast arm
     const dxC = tl.x - placed.x;
     const dzC = tl.z - placed.z;
     const dcLen = Math.max(1e-6, Math.hypot(dxC, dzC));
-    headGroup.position.x = (dxC / dcLen) * 0.36;
-    headGroup.position.z = (dzC / dcLen) * 0.36;
+    headGroup.position.x = (dxC / dcLen) * 0.29;
+    headGroup.position.z = (dzC / dcLen) * 0.29;
 
     const housing = new THREE.Mesh(geos.tlHead, mats.housing);
     headGroup.add(housing);
 
     const addLensFace = (axisMats, rotY, offsetX, offsetZ) => {
       const specs = [
-        [axisMats.red, 0.085],
+        [axisMats.red, 0.064],
         [axisMats.yellow, 0.0],
-        [axisMats.green, -0.085],
+        [axisMats.green, -0.064],
       ];
       for (const [m, ly] of specs) {
         const lens = new THREE.Mesh(geos.tlLens, m);
@@ -1927,26 +2055,81 @@ function buildTrafficControls3D(trafficGroup, trafficControls, sampleCurbSignedD
       }
     };
     // NS faces (+Z and -Z)
-    addLensFace(nsMats, 0, 0, 0.047);
-    addLensFace(nsMats, Math.PI, 0, -0.047);
+    addLensFace(nsMats, 0, 0, 0.038);
+    addLensFace(nsMats, Math.PI, 0, -0.038);
     // EW faces (+X and -X)
-    addLensFace(ewMats, Math.PI * 0.5, 0.055, 0);
-    addLensFace(ewMats, -Math.PI * 0.5, -0.055, 0);
+    addLensFace(ewMats, Math.PI * 0.5, 0.044, 0);
+    addLensFace(ewMats, -Math.PI * 0.5, -0.044, 0);
 
     root.add(headGroup);
+
+    // Helper to build a compact pedestrian signal head (red stop / green walk)
+    const addPedHead = (parent, px, py, pz, pedMats, rotY) => {
+      const pedG = new THREE.Group();
+      pedG.position.set(px, py, pz);
+      pedG.rotation.y = rotY;
+      const box = new THREE.Mesh(geos.pedHead, mats.housing);
+      pedG.add(box);
+      const rLens = new THREE.Mesh(geos.pedLens, pedMats.red);
+      rLens.position.set(0, 0.025, 0.025);
+      pedG.add(rLens);
+      const gLens = new THREE.Mesh(geos.pedLens, pedMats.green);
+      gLens.position.set(0, -0.025, 0.025);
+      pedG.add(gLens);
+      // Mirror on back side so readable from either sidewalk perspective
+      const rLensB = new THREE.Mesh(geos.pedLens, pedMats.red);
+      rLensB.position.set(0, 0.025, -0.025);
+      rLensB.rotation.y = Math.PI;
+      pedG.add(rLensB);
+      const gLensB = new THREE.Mesh(geos.pedLens, pedMats.green);
+      gLensB.position.set(0, -0.025, -0.025);
+      gLensB.rotation.y = Math.PI;
+      pedG.add(gLensB);
+      parent.add(pedG);
+    };
+
+    // Mount pedestrian heads on the main signal pole facing across both streets
+    addPedHead(root, 0, 0.30, 0, pedCrossNsMats, Math.PI * 0.5);
+    addPedHead(root, 0, 0.30, 0, pedCrossEwMats, 0);
     trafficGroup.add(root);
+
+    // Companion pedestrian signal post on the opposite diagonal sidewalk corner
+    const oppSx = -placedCorner[0];
+    const oppSz = -placedCorner[1];
+    const oppStartX = tl.x + oppSx * 0.60;
+    const oppStartZ = tl.z + oppSz * 0.60;
+    const oppPos = nudgeOutsideAsphalt(oppStartX, oppStartZ, oppSx, oppSz, sampleCurbSignedDist, 0.14, 0.72);
+    const oppGy = getGroundY(oppPos.x, oppPos.z);
+    const pedRoot = new THREE.Group();
+    pedRoot.name = `pedSignal_${tl.id}`;
+    pedRoot.position.set(oppPos.x, oppGy, oppPos.z);
+
+    const pedPost = new THREE.Mesh(geos.pedPost, mats.pole);
+    pedPost.position.y = 0.18;
+    pedRoot.add(pedPost);
+    addPedHead(pedRoot, 0, 0.35, 0, pedCrossNsMats, Math.PI * 0.5);
+    addPedHead(pedRoot, 0, 0.35, 0, pedCrossEwMats, 0);
+    trafficGroup.add(pedRoot);
 
     const initPhase = evaluateTrafficLightPhase(0, tl.phaseOffset);
     updateSignalLensColors(nsMats, initPhase.ns);
     updateSignalLensColors(ewMats, initPhase.ew);
+    const initWalkNs = initPhase.ns === "red" && initPhase.ew === "green";
+    const initWalkEw = initPhase.ew === "red" && initPhase.ns === "green";
+    updatePedLensColors(pedCrossNsMats, initWalkNs);
+    updatePedLensColors(pedCrossEwMats, initWalkEw);
 
     visuals.push({
       nodeId: tl.nodeId,
       phaseOffset: tl.phaseOffset,
       nsMats,
       ewMats,
+      pedCrossNsMats,
+      pedCrossEwMats,
       lastNs: initPhase.ns,
       lastEw: initPhase.ew,
+      lastWalkNs: initWalkNs,
+      lastWalkEw: initWalkEw,
     });
   }
 
@@ -1980,6 +2163,170 @@ function buildTrafficControls3D(trafficGroup, trafficControls, sampleCurbSignedD
     trafficGroup.add(signGroup);
   }
 
+  // 3) Single shared InstancedMesh for crosswalk zebras + white ALTO stop lines
+  // Only 2 crosswalks total on Bulevar C. 39 (one at each boulevard traffic light, on the park side,
+  // skipping the raised median island so it runs cleanly from the park sidewalk to the opposite street).
+  const markingItems = [];
+  const ZEBRA_LENGTH = 0.22;
+  const ZEBRA_STRIPE_W = 0.044;
+  const ZEBRA_PITCH = 0.102;
+  const STOP_LINE_LENGTH = 0.052;
+  const CURB_MARGIN = 0.05;
+  const MEDIAN_CLEAR_HALF = 0.10;
+  const parkCx = (CENTRAL_PARK_BOUNDS.minX + CENTRAL_PARK_BOUNDS.maxX) * 0.5;
+  const parkCz = (CENTRAL_PARK_BOUNDS.minZ + CENTRAL_PARK_BOUNDS.maxZ) * 0.5;
+
+  const measureHalfWidth = (cx, cz, ux, uz, fallback) => {
+    if (!sampleCurbSignedDist) return fallback;
+    let best = 0;
+    for (let d = 0.04; d <= 1.25; d += 0.04) {
+      const sd = sampleCurbSignedDist(cx + ux * d, cz + uz * d);
+      if (Number.isFinite(sd) && sd < -0.015) {
+        best = d;
+      } else if (d > 0.16) {
+        // Keep scanning slightly past a thin center median strip on divided boulevards
+        const beyond = sampleCurbSignedDist(cx + ux * (d + 0.16), cz + uz * (d + 0.16));
+        if (!(Number.isFinite(beyond) && beyond < -0.015)) {
+          break;
+        }
+      }
+    }
+    return best > 0.12 ? best : fallback;
+  };
+
+  if (roadGraph && Array.isArray(roadGraph.nodes) && Array.isArray(roadGraph.edges)) {
+    for (const tl of trafficControls.trafficLights || []) {
+      const node = roadGraph.nodes[tl.nodeId];
+      if (!node) continue;
+
+      // Only draw crosswalks on the 2 Bulevar C. 39 traffic lights
+      const hasBoulevard = Array.isArray(tl.streets) && tl.streets.includes("bulevar_c39");
+      if (!hasBoulevard) continue;
+
+      // Group all incident edges (in + out) by unique outward arm direction
+      const arms = [];
+      const addArmEdge = (edge, outX, outZ, isIncoming) => {
+        const len = Math.max(1e-6, Math.hypot(outX, outZ));
+        const ux = outX / len;
+        const uz = outZ / len;
+        let arm = null;
+        for (let a = 0; a < arms.length; a++) {
+          if (arms[a].ux * ux + arms[a].uz * uz > 0.75) {
+            arm = arms[a];
+            break;
+          }
+        }
+        if (!arm) {
+          arm = { ux, uz, streetId: edge.streetId, inEdges: [] };
+          arms.push(arm);
+        }
+        if (isIncoming) arm.inEdges.push(edge);
+      };
+
+      for (const eid of node.inEdges || []) {
+        const edge = roadGraph.edges[eid];
+        if (!edge || !edge.endDir) continue;
+        addArmEdge(edge, -edge.endDir.x, -edge.endDir.z, true);
+      }
+      for (const eid of node.outEdges || []) {
+        const edge = roadGraph.edges[eid];
+        if (!edge || !edge.startDir) continue;
+        addArmEdge(edge, edge.startDir.x, edge.startDir.z, false);
+      }
+
+      // Pick strictly the ONE bulevar_c39 arm facing toward the central park (the other 3 arms are skipped)
+      let parkArm = null;
+      let bestDot = -Infinity;
+      for (const arm of arms) {
+        if (arm.streetId !== "bulevar_c39") continue;
+        const dotPark = (parkCx - tl.x) * arm.ux + (parkCz - tl.z) * arm.uz;
+        if (dotPark > bestDot) {
+          bestDot = dotPark;
+          parkArm = arm;
+        }
+      }
+      if (!parkArm) continue;
+
+      const ox = parkArm.ux;
+      const oz = parkArm.uz;
+      const rx = -oz;
+      const rz = ox;
+      const yaw = Math.atan2(ox, oz);
+
+      const defaultHalfW = 0.62;
+      const crossDist = 0.42;
+      const baseX = tl.x + ox * crossDist;
+      const baseZ = tl.z + oz * crossDist;
+
+      // Measure exact asphalt span from left curb to right curb
+      const posHalf = measureHalfWidth(baseX, baseZ, rx, rz, defaultHalfW);
+      const negHalf = measureHalfWidth(baseX, baseZ, -rx, -rz, defaultHalfW);
+      const shift = (posHalf - negHalf) * 0.5;
+      const totalW = Math.max(0.28, (posHalf + negHalf) - CURB_MARGIN * 2);
+      const centerX = baseX + rx * shift;
+      const centerZ = baseZ + rz * shift;
+
+      const stripeCount = Math.max(4, Math.floor(totalW / ZEBRA_PITCH) + 1);
+      const span = (stripeCount - 1) * ZEBRA_PITCH;
+      for (let s = 0; s < stripeCount; s++) {
+        const off = -span * 0.5 + s * ZEBRA_PITCH;
+        // Leave a clean gap so the crosswalk never paints over the boulevard median island
+        if (Math.abs(off) < MEDIAN_CLEAR_HALF) continue;
+        const px = centerX + rx * off;
+        const pz = centerZ + rz * off;
+        if (sampleCurbSignedDist) {
+          const sd = sampleCurbSignedDist(px, pz);
+          if (Number.isFinite(sd) && sd >= -0.02) continue;
+        }
+        const gy = Math.min(getGroundY(px, pz), 1.124);
+        markingItems.push({ x: px, y: gy + 0.0045, z: pz, yaw, sx: ZEBRA_STRIPE_W, sz: ZEBRA_LENGTH });
+      }
+
+      // White transverse ALTO stop line behind the zebra on each incoming boulevard lane
+      const stopLineDist = crossDist + ZEBRA_LENGTH * 0.5 + 0.11;
+      for (const edge of parkArm.inEdges) {
+        const laneW = 0.44;
+        const halfDistFromCenter = 0.34;
+        const slX = (tl.x + ox * stopLineDist) - rx * halfDistFromCenter + rx * shift;
+        const slZ = (tl.z + oz * stopLineDist) - rz * halfDistFromCenter + rz * shift;
+        if (sampleCurbSignedDist) {
+          const sd = sampleCurbSignedDist(slX, slZ);
+          if (Number.isFinite(sd) && sd >= -0.01) continue;
+        }
+        const slGy = Math.min(getGroundY(slX, slZ), 1.124);
+        markingItems.push({ x: slX, y: slGy + 0.0045, z: slZ, yaw, sx: laneW, sz: STOP_LINE_LENGTH });
+      }
+    }
+  }
+
+  if (markingItems.length > 0) {
+    const markingGeo = new THREE.BoxGeometry(1, 0.004, 1);
+    const markingMat = new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(0xf1f5f9),
+      roughness: 0.85,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const markingMesh = new THREE.InstancedMesh(markingGeo, markingMat, markingItems.length);
+    markingMesh.name = "trafficSignalMarkings";
+    markingMesh.castShadow = false;
+    markingMesh.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < markingItems.length; i++) {
+      const m = markingItems[i];
+      dummy.position.set(m.x, m.y, m.z);
+      dummy.rotation.set(0, m.yaw, 0);
+      dummy.scale.set(m.sx, 1, m.sz);
+      dummy.updateMatrix();
+      markingMesh.setMatrixAt(i, dummy.matrix);
+    }
+    markingMesh.instanceMatrix.needsUpdate = true;
+    trafficGroup.add(markingMesh);
+  }
+
   return visuals;
 }
 
@@ -2007,7 +2354,18 @@ export function updateTrafficVehicles(
         updateSignalLensColors(vis.ewMats, ph.ew);
         vis.lastEw = ph.ew;
       }
+      const walkNs = ph.ns === "red" && ph.ew === "green";
+      if (walkNs !== vis.lastWalkNs && vis.pedCrossNsMats) {
+        updatePedLensColors(vis.pedCrossNsMats, walkNs);
+        vis.lastWalkNs = walkNs;
+      }
+      const walkEw = ph.ew === "red" && ph.ns === "green";
+      if (walkEw !== vis.lastWalkEw && vis.pedCrossEwMats) {
+        updatePedLensColors(vis.pedCrossEwMats, walkEw);
+        vis.lastWalkEw = walkEw;
+      }
     }
+    updateTrafficSignalAudio(dt, signalStateCtx, playerPos);
   }
   const isCoarsePointer = isCoarsePointerDevice();
   const runHeavyChecks = !isCoarsePointer || (mobileTrafficTick++ % 2 === 0);
@@ -2184,8 +2542,9 @@ export function updateTrafficVehicles(
       v.stuckTimer = Math.max(0, (v.stuckTimer || 0) - dt * 1.8);
     }
 
-    const speedLerpRate = targetSpeed < v.curSpeed ? 8.5 : 5.5;
-    v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, Math.min(1, dt * speedLerpRate)));
+    const speedLerpRate = targetSpeed < v.curSpeed ? 5.8 : 2.8;
+    const speedAlpha = 1 - Math.exp(-dt * speedLerpRate);
+    v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, speedAlpha));
     v.dist += v.curSpeed * dt;
 
     // Seamlessly transition edge -> smooth Bézier turn arc -> next connected street edge!
@@ -2236,7 +2595,7 @@ export function updateTrafficVehicles(
     let drawX = nextPose.x;
     let drawZ = nextPose.z;
     const curbFn = sampleCurb || v.sampleCurbSignedDist;
-    if (curbFn && (runHeavyChecks || v.inTurn)) {
+    if (curbFn) {
       const halfW = v.collider ? v.collider.halfW : getVehicleColliderDimensions(v.kind).halfW;
       const tireMargin = halfW + 0.005;
       const d = curbFn(drawX, drawZ);
@@ -2256,7 +2615,13 @@ export function updateTrafficVehicles(
       roadY = Math.min(rawGy, 1.124);
       v._lastRoadY = roadY;
     }
-    v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * Math.min(1, dt * 12.0);
+    if (Number.isFinite(v.posX) && Number.isFinite(v.posZ) && Math.hypot(drawX - v.posX, drawZ - v.posZ) < 0.5) {
+      const posAlpha = 1 - Math.exp(-dt * 20.0);
+      drawX = v.posX + (drawX - v.posX) * posAlpha;
+      drawZ = v.posZ + (drawZ - v.posZ) * posAlpha;
+    }
+    const rotRate = v.curSpeed > 0.04 || v.inTurn ? 6.5 : 1.5;
+    v.rotY = v.rotY + shortestAngleDiff(v.rotY, nextPose.rotY) * (1 - Math.exp(-dt * rotRate));
     v.posX = drawX;
     v.posZ = drawZ;
     if (v.collider) {

@@ -700,8 +700,8 @@ export const TRAFFIC_LIGHT_AXIS_CYCLE_S =
   TRAFFIC_LIGHT_GREEN_S + TRAFFIC_LIGHT_YELLOW_S + TRAFFIC_LIGHT_ALL_RED_S;
 export const TRAFFIC_LIGHT_FULL_CYCLE_S = TRAFFIC_LIGHT_AXIS_CYCLE_S * 2;
 export const STOP_SIGN_PAUSE_S = 0.65;
-export const SIGNAL_STOP_LINE_DIST = 0.68;
-export const SIGNAL_SLOW_DIST = 1.25;
+export const SIGNAL_STOP_LINE_DIST = 0.78;
+export const SIGNAL_SLOW_DIST = 1.38;
 
 /**
  * Agile two-axis traffic light controller (NS / EW).
@@ -875,19 +875,62 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
     return pts;
   }
 
+  // Helper to build a direct clamped linear interpolation fallback (guaranteed loop-free)
+  const buildLinearFallback = () => {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const rx = p0.x + (p2.x - p0.x) * t;
+      const rz = p0.z + (p2.z - p0.z) * t;
+      const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+      pts.push({ x: cl.x, z: cl.z });
+    }
+    return pts;
+  };
+
+  const chordX = p2.x - p0.x;
+  const chordZ = p2.z - p0.z;
+  const chordLen = Math.hypot(chordX, chordZ);
+  if (chordLen < 0.08) {
+    return buildLinearFallback();
+  }
+
   // Control point pulled toward intersection center so corner arcs stay cleanly inside black asphalt
   const ctrlX = (p0.x + p2.x) * 0.16 + node.x * 0.68;
   const ctrlZ = (p0.z + p2.z) * 0.16 + node.z * 0.68;
+
+  // Verify the control point advances cleanly from p0 toward p2 without reversing or forming a loop
+  const v0x = ctrlX - p0.x;
+  const v0z = ctrlZ - p0.z;
+  const v1x = p2.x - ctrlX;
+  const v1z = p2.z - ctrlZ;
+  const chordUx = chordX / chordLen;
+  const chordUz = chordZ / chordLen;
+  const ctrlChordProj = v0x * chordUx + v0z * chordUz;
+  const dir0Dot = v0x * fromEdge.endDir.x + v0z * fromEdge.endDir.z;
+  const dir1Dot = v1x * toEdge.startDir.x + v1z * toEdge.startDir.z;
+  if (ctrlChordProj < 0 || ctrlChordProj > chordLen || dir0Dot < -0.01 || dir1Dot < -0.01) {
+    return buildLinearFallback();
+  }
+
   const pts = [];
+  let prevProj = -Infinity;
+  let hasBackwardStep = false;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const u = 1 - t;
     const rx = u * u * p0.x + 2 * u * t * ctrlX + t * t * p2.x;
     const rz = u * u * p0.z + 2 * u * t * ctrlZ + t * t * p2.z;
     const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+    const proj = (cl.x - p0.x) * chordUx + (cl.z - p0.z) * chordUz;
+    if (i > 0 && proj < prevProj - 0.015) {
+      hasBackwardStep = true;
+      break;
+    }
+    prevProj = proj;
     pts.push({ x: cl.x, z: cl.z });
   }
-  return pts;
+  return hasBackwardStep ? buildLinearFallback() : pts;
 }
 
 /**
@@ -907,11 +950,21 @@ export function pickNextEdge(graph, currentEdge, { isBus = false, rng = Math.ran
   }
   if (candidates.length === 0) return null;
 
-  // Exclude immediate U-turn when ANY other road continues
-  const nonReverse = candidates.filter(
-    (e) => !(e.streetId === currentEdge.streetId && e.to === currentEdge.from)
-  );
-  const pool = nonReverse.length > 0 ? nonReverse : candidates;
+  // Strictly forbid U-turns (returning on opposite lane of same street) whenever ANY other exit exists
+  const isSameStreetUTurn = (e) =>
+    e.streetId === currentEdge.streetId &&
+    (e.to === currentEdge.from ||
+      (e.direction && currentEdge.direction && e.direction !== currentEdge.direction));
+  const isSharpReversal = (e) => {
+    const dot = currentEdge.endDir.x * e.startDir.x + currentEdge.endDir.z * e.startDir.z;
+    return dot < -0.75;
+  };
+  const nonReverseStrict = candidates.filter((e) => !isSameStreetUTurn(e) && !isSharpReversal(e));
+  const nonSameStreetUTurn = candidates.filter((e) => !isSameStreetUTurn(e));
+  const pool =
+    nonReverseStrict.length > 0
+      ? nonReverseStrict
+      : (nonSameStreetUTurn.length > 0 ? nonSameStreetUTurn : candidates);
 
   // Score each outgoing edge: priority weight + straight-ahead continuity bonus
   let total = 0;

@@ -601,4 +601,88 @@ describe("Arterial traffic lights & Costa Rica ALTO stop signs (Bloque Vial 1B)"
       assert.equal(edge.tier, 4, "ALTO signs must only guard tier-4 residential approaches");
     }
   });
+
+  it("never picks a U-turn in pickNextEdge when forward or lateral exits exist (allows U-turn only in dead-ends)", () => {
+    const mockGraph = {
+      nodes: [
+        { id: 0, x: 0, z: 0, outEdges: [1, 2], inEdges: [0] },
+        { id: 1, x: 0, z: 1, outEdges: [], inEdges: [] },
+        { id: 2, x: 1, z: 0, outEdges: [], inEdges: [] },
+      ],
+      edges: [
+        {
+          id: 0, streetId: "main", direction: "fwd", from: 1, to: 0, weight: 1, allowBus: true,
+          endDir: { x: 0, z: -1 }, startDir: { x: 0, z: -1 },
+        },
+        {
+          id: 1, streetId: "main", direction: "rev", from: 0, to: 1, weight: 100, allowBus: true,
+          endDir: { x: 0, z: 1 }, startDir: { x: 0, z: 1 },
+        },
+        {
+          id: 2, streetId: "side", direction: "fwd", from: 0, to: 2, weight: 0.5, allowBus: true,
+          endDir: { x: 1, z: 0 }, startDir: { x: 1, z: 0 },
+        },
+      ],
+    };
+
+    const current = mockGraph.edges[0];
+    for (let i = 0; i < 20; i++) {
+      const next = pickNextEdge(mockGraph, current, { isBus: false, rng: () => (i % 10) / 10 });
+      assert.equal(next.id, 2, "Must take lateral exit instead of U-turn on same street");
+    }
+
+    // True dead-end: only U-turn edge available
+    const deadEndGraph = {
+      nodes: [{ id: 0, x: 0, z: 0, outEdges: [1], inEdges: [0] }],
+      edges: mockGraph.edges.slice(0, 2),
+    };
+    const rev = pickNextEdge(deadEndGraph, current, { isBus: false, rng: () => 0.5 });
+    assert.equal(rev.id, 1, "Must allow U-turn in a true dead-end");
+  });
+
+  it("produces clean loop-free turn transitions even when p0 and p2 are close or past node center", () => {
+    const node = { id: 0, x: 0, z: 0 };
+    const fromEdge = {
+      streetId: "ns", from: 1, to: 0, allowBus: false, allowTruck: false,
+      pts: [{ x: 0.125, z: 1.0 }, { x: 0.125, z: -0.06 }], // slightly past node center z=0
+      endDir: { x: 0, z: -1 },
+    };
+    const toEdge = {
+      streetId: "ew", from: 0, to: 2, allowBus: false, allowTruck: false,
+      pts: [{ x: 0.22, z: -0.08 }, { x: 1.5, z: -0.08 }], // also slightly past node center z=0
+      startDir: { x: 1, z: 0 },
+    };
+
+    const arc = buildTurnTransitionPoints(fromEdge, toEdge, node, 6, null);
+    assert.equal(arc.length, 7);
+
+    const p0 = fromEdge.pts[fromEdge.pts.length - 1];
+    const p2 = toEdge.pts[0];
+    const chordX = p2.x - p0.x;
+    const chordZ = p2.z - p0.z;
+    const chordLen = Math.hypot(chordX, chordZ);
+    const ux = chordX / chordLen;
+    const uz = chordZ / chordLen;
+
+    let prevProj = -Infinity;
+    for (const p of arc) {
+      const proj = (p.x - p0.x) * ux + (p.z - p0.z) * uz;
+      assert.ok(
+        proj >= prevProj - 1e-6,
+        `Turn transition reversed backward along chord: ${proj.toFixed(4)} < ${prevProj.toFixed(4)}`
+      );
+      prevProj = proj;
+    }
+
+    // Very close endpoints case
+    const closeToEdge = {
+      streetId: "ew", from: 0, to: 2, allowBus: false, allowTruck: false,
+      pts: [{ x: 0.15, z: -0.09 }, { x: 1.0, z: -0.09 }],
+      startDir: { x: 1, z: 0 },
+    };
+    const closeArc = buildTurnTransitionPoints(fromEdge, closeToEdge, node, 6, null);
+    assert.equal(closeArc.length, 7);
+    assert.ok(Math.hypot(closeArc[0].x - p0.x, closeArc[0].z - p0.z) < 1e-6);
+    assert.ok(Math.hypot(closeArc[6].x - 0.15, closeArc[6].z - (-0.09)) < 1e-6);
+  });
 });
