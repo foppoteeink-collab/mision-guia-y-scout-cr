@@ -10,6 +10,11 @@ import {
   LANE_OFFSET_BOULEVARD,
   STUCK_RELEASE_THRESHOLD,
   STUCK_RELEASE_WINDOW,
+  TRAFFIC_LIGHT_ALL_RED_S,
+  TRAFFIC_LIGHT_AXIS_CYCLE_S,
+  TRAFFIC_LIGHT_FULL_CYCLE_S,
+  TRAFFIC_LIGHT_GREEN_S,
+  TRAFFIC_LIGHT_YELLOW_S,
   VEHICLE_SCALE_BY_KIND,
   buildOffsetLanePoints,
   buildTwoWayStreetCatalog,
@@ -21,6 +26,7 @@ import {
   compareVehiclePriority,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
+  evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
   resolvePlayerVehicleCollision,
@@ -518,5 +524,81 @@ describe("2D OBB player-vehicle collision & stylized shared-geometry fleet", () 
     );
     assert.equal(busYield.targetSpeed, 0);
     assert.equal(busYield.blockedByPlayer, true);
+  });
+});
+
+describe("Arterial traffic lights & Costa Rica ALTO stop signs (Bloque Vial 1B)", () => {
+  it("never returns simultaneous NS/EW green and enforces all-red clearance phases", () => {
+    let sawAllRedNS = false;
+    let sawAllRedEW = false;
+    let sawNsGreen = false;
+    let sawEwGreen = false;
+
+    for (let t = 0; t <= TRAFFIC_LIGHT_FULL_CYCLE_S * 2; t += 0.1) {
+      const ph = evaluateTrafficLightPhase(t, 0);
+      assert.ok(
+        !(ph.ns === "green" && ph.ew === "green"),
+        `Simultaneous green at t=${t.toFixed(1)}`
+      );
+      if (ph.ns === "green") sawNsGreen = true;
+      if (ph.ew === "green") sawEwGreen = true;
+      if (ph.ns === "red" && ph.ew === "red") {
+        const mod = t % TRAFFIC_LIGHT_FULL_CYCLE_S;
+        if (mod >= TRAFFIC_LIGHT_GREEN_S + TRAFFIC_LIGHT_YELLOW_S && mod < TRAFFIC_LIGHT_AXIS_CYCLE_S) {
+          sawAllRedNS = true;
+        }
+        if (mod >= TRAFFIC_LIGHT_AXIS_CYCLE_S + TRAFFIC_LIGHT_GREEN_S + TRAFFIC_LIGHT_YELLOW_S) {
+          sawAllRedEW = true;
+        }
+      }
+    }
+
+    assert.equal(sawNsGreen, true);
+    assert.equal(sawEwGreen, true);
+    assert.equal(sawAllRedNS, true, "Expected all-red clearance after NS yellow");
+    assert.equal(sawAllRedEW, true, "Expected all-red clearance after EW yellow");
+    assert.ok(TRAFFIC_LIGHT_ALL_RED_S > 0);
+  });
+
+  it("stops approaching vehicles before the intersection on red while letting inside vehicles clear", () => {
+    const vehicles = [
+      { id: 0, posX: 0, posZ: -0.5, rotY: 0, curSpeed: 0.9, kind: "sedan", tier: 2, inIntersection: false, distToIntersection: 0.5, stuckTimer: 0 },
+    ];
+    const approachingRed = computeVehicleTargetSpeed(
+      0,
+      vehicles,
+      { x: 0, z: -0.5, rotY: 0 },
+      1.35,
+      { kind: "sedan", tier: 2, inIntersection: false, distToIntersection: 0.5, signalState: "red" }
+    );
+    assert.equal(approachingRed.targetSpeed, 0);
+    assert.equal(approachingRed.blockedBySignal, true);
+
+    const insideRed = computeVehicleTargetSpeed(
+      0,
+      vehicles,
+      { x: 0, z: -0.1, rotY: 0 },
+      1.35,
+      { kind: "sedan", tier: 2, inIntersection: true, distToIntersection: 0.1, signalState: "red" }
+    );
+    assert.ok(insideRed.targetSpeed > 0.5, "Vehicle already inside intersection must clear even on red");
+    assert.equal(insideRed.blockedBySignal, false);
+  });
+
+  it("generates the expected arterial traffic lights and residential ALTO stop signs on the connected graph", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    assert.ok(graph.trafficControls);
+    const { trafficLights, stopSigns } = graph.trafficControls;
+
+    assert.equal(trafficLights.length, 3, `Expected 3 arterial traffic lights, got ${trafficLights.length}`);
+    const lightNodeIds = new Set(trafficLights.map((tl) => tl.nodeId));
+    assert.equal(lightNodeIds.size, 3, "Each traffic light must sit on a distinct intersection node");
+
+    assert.ok(stopSigns.length >= 1, "Expected residential ALTO stop signs entering arterials");
+    for (const s of stopSigns) {
+      assert.equal(lightNodeIds.has(s.nodeId), false, "ALTO sign must not duplicate a traffic light node");
+      const edge = graph.edges[s.edgeId];
+      assert.equal(edge.tier, 4, "ALTO signs must only guard tier-4 residential approaches");
+    }
   });
 });

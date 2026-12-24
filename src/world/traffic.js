@@ -27,6 +27,8 @@ import {
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
   LA_PERI_ROUTE_NAME,
+  SIGNAL_SLOW_DIST,
+  STOP_SIGN_PAUSE_S,
   STUCK_RELEASE_THRESHOLD,
   STUCK_RELEASE_WINDOW,
   buildConnectedRoadGraph,
@@ -37,6 +39,7 @@ import {
   clampPointInsideAsphalt,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
+  evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
 } from "./trafficPlan.js";
@@ -1645,6 +1648,27 @@ export function initTrafficVehicles({
     trafficGroup.add(headlightBeamMesh);
   }
 
+  // Build 3D arterial traffic lights and Costa Rica "ALTO" octagonal stop signs
+  const getGroundY = nav && typeof nav.getWalkableGroundY === "function"
+    ? (x, z) => nav.getWalkableGroundY(x, z)
+    : () => 1.12;
+  const trafficControls = roadGraph.trafficControls || { trafficLights: [], stopSigns: [] };
+  const signalVisuals = buildTrafficControls3D(
+    trafficGroup,
+    trafficControls,
+    sampleCurbSignedDist,
+    getGroundY
+  );
+  _activeTrafficSignalState = {
+    simTime: 0,
+    trafficLights: trafficControls.trafficLights,
+    stopSigns: trafficControls.stopSigns,
+    tlByNodeId: new Map(trafficControls.trafficLights.map((tl) => [tl.nodeId, tl])),
+    stopEdgeIds: new Set(trafficControls.stopSigns.map((s) => s.edgeId)),
+    phaseByNodeId: new Map(),
+    visuals: signalVisuals,
+  };
+
   if (scene) {
     scene.add(trafficGroup);
   }
@@ -1656,6 +1680,7 @@ export function initTrafficVehicles({
     trafficVehicles,
     trafficVehicleColliders,
     roadGraph,
+    trafficControls,
     headlightBeamMesh,
     setTimeOfDay: setTrafficTimeOfDay,
   };
@@ -1683,12 +1708,307 @@ export function sampleLanePoint(lane, dist) {
 }
 
 let mobileTrafficTick = 0;
+let _activeTrafficSignalState = null;
+
+// Shared geometries/materials/textures for arterial traffic lights & Costa Rica "ALTO" signs
+let _sharedSignalGeos = null;
+let _sharedSignalMats = null;
+let _sharedAltoTexture = undefined;
+
+function getSharedSignalGeometries() {
+  if (_sharedSignalGeos) return _sharedSignalGeos;
+  const altoDisc = new THREE.CircleGeometry(0.115, 8);
+  altoDisc.rotateZ(Math.PI / 8); // flat horizontal top/bottom like a real octagon sign
+  const altoBack = new THREE.CircleGeometry(0.118, 8);
+  altoBack.rotateZ(Math.PI / 8);
+  altoBack.rotateY(Math.PI);
+
+  _sharedSignalGeos = {
+    tlPole: new THREE.CylinderGeometry(0.026, 0.032, 0.96, 8),
+    tlBase: new THREE.CylinderGeometry(0.052, 0.06, 0.06, 8),
+    tlArm: new THREE.BoxGeometry(0.46, 0.034, 0.034),
+    tlHead: new THREE.BoxGeometry(0.105, 0.28, 0.09),
+    tlLens: new THREE.CircleGeometry(0.032, 10),
+    altoPost: new THREE.CylinderGeometry(0.013, 0.016, 0.44, 6),
+    altoDisc,
+    altoBack,
+  };
+  return _sharedSignalGeos;
+}
+
+function getAltoSignTexture() {
+  if (_sharedAltoTexture !== undefined) return _sharedAltoTexture;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    _sharedAltoTexture = null;
+    return null;
+  }
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) {
+    _sharedAltoTexture = null;
+    return null;
+  }
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const drawOctagon = (r, fillStyle) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+  };
+
+  ctx.clearRect(0, 0, size, size);
+  drawOctagon(124, "#c81e1e");
+  drawOctagon(114, "#f8fafc");
+  drawOctagon(100, "#c81e1e");
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "900 66px system-ui, -apple-system, 'Segoe UI', Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("ALTO", cx, cy + 4);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _sharedAltoTexture = tex;
+  return tex;
+}
+
+function getSharedSignalMaterials() {
+  if (_sharedSignalMats) return _sharedSignalMats;
+  const altoTex = getAltoSignTexture();
+  _sharedSignalMats = {
+    pole: new THREE.MeshStandardMaterial({ color: 0x2f3540, roughness: 0.65, metalness: 0.55 }),
+    housing: new THREE.MeshStandardMaterial({ color: 0x1e232b, roughness: 0.6, metalness: 0.4 }),
+    altoBack: new THREE.MeshStandardMaterial({ color: 0x8b95a5, roughness: 0.6, metalness: 0.5 }),
+    altoFace: new THREE.MeshStandardMaterial({
+      color: altoTex ? 0xffffff : 0xc81e1e,
+      map: altoTex || null,
+      roughness: 0.45,
+      metalness: 0.1,
+    }),
+  };
+  return _sharedSignalMats;
+}
+
+function createLensMaterial(hexOn) {
+  return new THREE.MeshStandardMaterial({
+    color: hexOn,
+    emissive: hexOn,
+    emissiveIntensity: 0.08,
+    roughness: 0.25,
+    metalness: 0.1,
+  });
+}
+
+function nudgeOutsideAsphalt(x, z, dirX, dirZ, sampleCurbSignedDist, minCurbDist, maxStep = 0.75) {
+  if (!sampleCurbSignedDist) return { x, z };
+  const len = Math.max(1e-6, Math.hypot(dirX, dirZ));
+  const ux = dirX / len;
+  const uz = dirZ / len;
+  for (let d = 0; d <= maxStep; d += 0.06) {
+    const px = x + ux * d;
+    const pz = z + uz * d;
+    const s = sampleCurbSignedDist(px, pz);
+    if (Number.isFinite(s) && s >= minCurbDist) {
+      return { x: px, z: pz };
+    }
+  }
+  return { x: x + ux * maxStep, z: z + uz * maxStep };
+}
+
+function updateSignalLensColors(axisMats, phaseColor) {
+  axisMats.red.emissiveIntensity = phaseColor === "red" ? 2.4 : 0.06;
+  axisMats.red.color.setHex(phaseColor === "red" ? 0xff3b30 : 0x3b1313);
+  axisMats.yellow.emissiveIntensity = phaseColor === "yellow" ? 2.2 : 0.06;
+  axisMats.yellow.color.setHex(phaseColor === "yellow" ? 0xfacc15 : 0x3d3210);
+  axisMats.green.emissiveIntensity = phaseColor === "green" ? 2.2 : 0.06;
+  axisMats.green.color.setHex(phaseColor === "green" ? 0x22c55e : 0x10331d);
+}
+
+function buildTrafficControls3D(trafficGroup, trafficControls, sampleCurbSignedDist, getGroundY) {
+  const geos = getSharedSignalGeometries();
+  const mats = getSharedSignalMaterials();
+  const visuals = [];
+
+  // 1) Arterial Traffic Lights (strictly on sidewalk corners outside asphalt)
+  for (const tl of trafficControls.trafficLights || []) {
+    const cornerCandidates = [
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+    ];
+    let placed = null;
+    for (const [sx, sz] of cornerCandidates) {
+      const startX = tl.x + sx * 0.62;
+      const startZ = tl.z + sz * 0.62;
+      const pos = nudgeOutsideAsphalt(startX, startZ, sx, sz, sampleCurbSignedDist, 0.14, 0.72);
+      if (!sampleCurbSignedDist || sampleCurbSignedDist(pos.x, pos.z) >= 0.12) {
+        placed = pos;
+        break;
+      }
+    }
+    if (!placed) {
+      placed = { x: tl.x + 0.85, z: tl.z + 0.85 };
+    }
+
+    const gy = getGroundY(placed.x, placed.z);
+    const root = new THREE.Group();
+    root.name = `trafficLight_${tl.id}`;
+    root.position.set(placed.x, gy, placed.z);
+
+    const base = new THREE.Mesh(geos.tlBase, mats.pole);
+    base.position.y = 0.03;
+    root.add(base);
+
+    const pole = new THREE.Mesh(geos.tlPole, mats.pole);
+    pole.position.y = 0.48;
+    pole.castShadow = false;
+    root.add(pole);
+
+    // Orient horizontal arm toward intersection center
+    const toCenterYaw = Math.atan2(tl.x - placed.x, tl.z - placed.z);
+    const armPivot = new THREE.Group();
+    armPivot.position.y = 0.90;
+    armPivot.rotation.y = toCenterYaw - Math.PI * 0.5;
+    const arm = new THREE.Mesh(geos.tlArm, mats.pole);
+    arm.position.x = 0.21;
+    armPivot.add(arm);
+    root.add(armPivot);
+
+    // Per-light axis lens materials (only 3 controllers total -> minimal state changes)
+    const nsMats = {
+      red: createLensMaterial(0xff3b30),
+      yellow: createLensMaterial(0xfacc15),
+      green: createLensMaterial(0x22c55e),
+    };
+    const ewMats = {
+      red: createLensMaterial(0xff3b30),
+      yellow: createLensMaterial(0xfacc15),
+      green: createLensMaterial(0x22c55e),
+    };
+
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.88, 0);
+    // Attach head slightly toward intersection center along arm
+    const dxC = tl.x - placed.x;
+    const dzC = tl.z - placed.z;
+    const dcLen = Math.max(1e-6, Math.hypot(dxC, dzC));
+    headGroup.position.x = (dxC / dcLen) * 0.36;
+    headGroup.position.z = (dzC / dcLen) * 0.36;
+
+    const housing = new THREE.Mesh(geos.tlHead, mats.housing);
+    headGroup.add(housing);
+
+    const addLensFace = (axisMats, rotY, offsetX, offsetZ) => {
+      const specs = [
+        [axisMats.red, 0.085],
+        [axisMats.yellow, 0.0],
+        [axisMats.green, -0.085],
+      ];
+      for (const [m, ly] of specs) {
+        const lens = new THREE.Mesh(geos.tlLens, m);
+        lens.position.set(offsetX, ly, offsetZ);
+        lens.rotation.y = rotY;
+        headGroup.add(lens);
+      }
+    };
+    // NS faces (+Z and -Z)
+    addLensFace(nsMats, 0, 0, 0.047);
+    addLensFace(nsMats, Math.PI, 0, -0.047);
+    // EW faces (+X and -X)
+    addLensFace(ewMats, Math.PI * 0.5, 0.055, 0);
+    addLensFace(ewMats, -Math.PI * 0.5, -0.055, 0);
+
+    root.add(headGroup);
+    trafficGroup.add(root);
+
+    const initPhase = evaluateTrafficLightPhase(0, tl.phaseOffset);
+    updateSignalLensColors(nsMats, initPhase.ns);
+    updateSignalLensColors(ewMats, initPhase.ew);
+
+    visuals.push({
+      nodeId: tl.nodeId,
+      phaseOffset: tl.phaseOffset,
+      nsMats,
+      ewMats,
+      lastNs: initPhase.ns,
+      lastEw: initPhase.ew,
+    });
+  }
+
+  // 2) Costa Rica octagonal "ALTO" stop signs on right-hand curb of tier-4 approaches
+  for (const s of trafficControls.stopSigns || []) {
+    const rightX = -s.dirZ;
+    const rightZ = s.dirX;
+    const baseX = s.approachX - s.dirX * 0.14 + rightX * 0.24;
+    const baseZ = s.approachZ - s.dirZ * 0.14 + rightZ * 0.24;
+    const pos = nudgeOutsideAsphalt(baseX, baseZ, rightX, rightZ, sampleCurbSignedDist, 0.08, 0.42);
+    const gy = getGroundY(pos.x, pos.z);
+
+    const signGroup = new THREE.Group();
+    signGroup.name = `altoSign_${s.id}`;
+    signGroup.position.set(pos.x, gy, pos.z);
+    // Face oncoming traffic traveling along (dirX, dirZ)
+    signGroup.rotation.y = Math.atan2(-s.dirX, -s.dirZ);
+
+    const post = new THREE.Mesh(geos.altoPost, mats.pole);
+    post.position.y = 0.22;
+    signGroup.add(post);
+
+    const face = new THREE.Mesh(geos.altoDisc, mats.altoFace);
+    face.position.set(0, 0.46, 0.008);
+    signGroup.add(face);
+
+    const back = new THREE.Mesh(geos.altoBack, mats.altoBack);
+    back.position.set(0, 0.46, -0.006);
+    signGroup.add(back);
+
+    trafficGroup.add(signGroup);
+  }
+
+  return visuals;
+}
 
 export function updateTrafficVehicles(
   dt,
   { trafficVehicles = [], playerPos, nav, getWalkableGroundY: getWalkableGroundYOpt } = {}
 ) {
   if (trafficVehicles.length === 0) return;
+
+  // Update traffic light cycle clock and lens emissives (zero allocations)
+  const signalStateCtx = _activeTrafficSignalState;
+  if (signalStateCtx) {
+    signalStateCtx.simTime += dt;
+    signalStateCtx.phaseByNodeId.clear();
+    const visuals = signalStateCtx.visuals;
+    for (let k = 0; k < visuals.length; k++) {
+      const vis = visuals[k];
+      const ph = evaluateTrafficLightPhase(signalStateCtx.simTime, vis.phaseOffset);
+      signalStateCtx.phaseByNodeId.set(vis.nodeId, ph);
+      if (ph.ns !== vis.lastNs) {
+        updateSignalLensColors(vis.nsMats, ph.ns);
+        vis.lastNs = ph.ns;
+      }
+      if (ph.ew !== vis.lastEw) {
+        updateSignalLensColors(vis.ewMats, ph.ew);
+        vis.lastEw = ph.ew;
+      }
+    }
+  }
   const isCoarsePointer = isCoarsePointerDevice();
   const runHeavyChecks = !isCoarsePointer || (mobileTrafficTick++ % 2 === 0);
   const getWalkableGroundY = getWalkableGroundYOpt || (nav && nav.getWalkableGroundY);
@@ -1770,6 +2090,21 @@ export function updateTrafficVehicles(
       const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
       const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist);
       const snapSelf = vehicleSnapshot ? vehicleSnapshot[i] : null;
+      let vehicleSignalState = null;
+      if (
+        signalStateCtx &&
+        !v.inTurn &&
+        v.edge &&
+        snapSelf &&
+        snapSelf.distToIntersection <= SIGNAL_SLOW_DIST + 0.1
+      ) {
+        const ph = signalStateCtx.phaseByNodeId.get(v.edge.to);
+        if (ph) {
+          const isNS = Math.abs(v.edge.endDir.z) >= Math.abs(v.edge.endDir.x);
+          vehicleSignalState = isNS ? ph.ns : ph.ew;
+        }
+      }
+
       speedCheck = vehicleSnapshot
         ? computeVehicleTargetSpeed(
             i,
@@ -1786,21 +2121,54 @@ export function updateTrafficVehicles(
               distToIntersection: snapSelf?.distToIntersection,
               tier: v.edge?.tier ?? 4,
               id: Number.isFinite(v.id) ? v.id : i,
+              signalState: vehicleSignalState,
             }
           )
         : {
             targetSpeed: cruiseSpeed,
             blockedByVehicle: false,
             blockedByPlayer: false,
+            blockedBySignal: false,
             isJamLeader: false,
           };
+
+      // Brief courtesy pause (~0.65 s) at residential "ALTO" signs before acyclic priority release
+      if (
+        signalStateCtx &&
+        !v.inTurn &&
+        v.edge &&
+        v.edge.tier === 4 &&
+        signalStateCtx.stopEdgeIds.has(v.edge.id)
+      ) {
+        const remDist = snapSelf ? snapSelf.distToIntersection : Math.max(0, v.edge.totalLen - v.dist);
+        if (remDist <= 0.52) {
+          if (v._stopSignEdgeId !== v.edge.id) {
+            v._stopSignEdgeId = v.edge.id;
+            v._stopSignTimer = STOP_SIGN_PAUSE_S;
+          }
+          if (v._stopSignTimer > 0) {
+            v._stopSignTimer = Math.max(0, v._stopSignTimer - dt);
+            speedCheck = {
+              targetSpeed: 0,
+              blockedByVehicle: false,
+              blockedByPlayer: false,
+              blockedBySignal: true,
+              isJamLeader: false,
+            };
+          }
+        }
+      } else if (v._stopSignEdgeId !== -1 && (!v.edge || v.edge.id !== v._stopSignEdgeId)) {
+        v._stopSignEdgeId = -1;
+        v._stopSignTimer = 0;
+      }
+
       v._lastSpeedCheck = speedCheck;
     }
     const targetSpeed = speedCheck.targetSpeed;
 
     // Real jam-leader drainage: track prolonged vehicle-on-vehicle waits and grant a
-    // short release window strictly to the jam leader (NEVER when yielding to the player)
-    if (speedCheck.blockedByPlayer) {
+    // short release window strictly to the jam leader (NEVER when yielding to the player or red signal)
+    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal) {
       v.stuckTimer = 0;
       v.releaseTimer = 0;
     } else if ((v.releaseTimer || 0) > 0) {

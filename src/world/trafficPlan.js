@@ -688,7 +688,162 @@ export function buildConnectedRoadGraph({
     }
   }
 
-  return { nodes, edges, streets, mapCenter, maxR };
+  const trafficControls = buildTrafficControls(nodes, edges);
+
+  return { nodes, edges, streets, mapCenter, maxR, trafficControls };
+}
+
+export const TRAFFIC_LIGHT_GREEN_S = 7.5;
+export const TRAFFIC_LIGHT_YELLOW_S = 1.8;
+export const TRAFFIC_LIGHT_ALL_RED_S = 0.7;
+export const TRAFFIC_LIGHT_AXIS_CYCLE_S =
+  TRAFFIC_LIGHT_GREEN_S + TRAFFIC_LIGHT_YELLOW_S + TRAFFIC_LIGHT_ALL_RED_S;
+export const TRAFFIC_LIGHT_FULL_CYCLE_S = TRAFFIC_LIGHT_AXIS_CYCLE_S * 2;
+export const STOP_SIGN_PAUSE_S = 0.65;
+export const SIGNAL_STOP_LINE_DIST = 0.68;
+export const SIGNAL_SLOW_DIST = 1.25;
+
+/**
+ * Agile two-axis traffic light controller (NS / EW).
+ * Never returns simultaneous green on both axes and enforces an all-red clearance phase.
+ */
+export function evaluateTrafficLightPhase(simTime, phaseOffset = 0) {
+  const raw = (Number.isFinite(simTime) ? simTime : 0) + (Number.isFinite(phaseOffset) ? phaseOffset : 0);
+  const t = ((raw % TRAFFIC_LIGHT_FULL_CYCLE_S) + TRAFFIC_LIGHT_FULL_CYCLE_S) % TRAFFIC_LIGHT_FULL_CYCLE_S;
+  const gEnd = TRAFFIC_LIGHT_GREEN_S;
+  const yEnd = gEnd + TRAFFIC_LIGHT_YELLOW_S;
+  const aEnd = TRAFFIC_LIGHT_AXIS_CYCLE_S;
+
+  if (t < gEnd) return { ns: "green", ew: "red" };
+  if (t < yEnd) return { ns: "yellow", ew: "red" };
+  if (t < aEnd) return { ns: "red", ew: "red" };
+
+  const t2 = t - aEnd;
+  if (t2 < gEnd) return { ns: "red", ew: "green" };
+  if (t2 < yEnd) return { ns: "red", ew: "yellow" };
+  return { ns: "red", ew: "red" };
+}
+
+/**
+ * Derive arterial traffic lights (3 main junctions) and residential ALTO stop signs
+ * strictly from real connected graph nodes and directed edges.
+ */
+export function buildTrafficControls(nodes, edges) {
+  const nodeMeta = nodes.map((node) => {
+    const streetIds = new Set();
+    let minTier = 4;
+    for (const eid of node.inEdges) {
+      const e = edges[eid];
+      if (!e) continue;
+      streetIds.add(e.streetId);
+      if (e.tier < minTier) minTier = e.tier;
+    }
+    for (const eid of node.outEdges) {
+      const e = edges[eid];
+      if (!e) continue;
+      streetIds.add(e.streetId);
+      if (e.tier < minTier) minTier = e.tier;
+    }
+    return {
+      node,
+      streetIds,
+      minTier,
+      degree: node.inEdges.length + node.outEdges.length,
+    };
+  });
+
+  const pickBestNode = (matchFn) => {
+    let best = null;
+    for (const m of nodeMeta) {
+      if (!matchFn(m.streetIds)) continue;
+      if (!best || m.degree > best.degree) best = m;
+    }
+    return best;
+  };
+
+  const trafficLights = [];
+  const usedLightNodeIds = new Set();
+  const addLight = (candidate, label) => {
+    if (!candidate || usedLightNodeIds.has(candidate.node.id)) return;
+    usedLightNodeIds.add(candidate.node.id);
+    trafficLights.push({
+      id: `tl_${trafficLights.length}`,
+      nodeId: candidate.node.id,
+      x: candidate.node.x,
+      z: candidate.node.z,
+      phaseOffset: trafficLights.length * 3.3,
+      label,
+      streets: Array.from(candidate.streetIds),
+    });
+  };
+
+  // 1. bulevar_c39 x av60_east / av60_west
+  addLight(
+    pickBestNode((s) => s.has("bulevar_c39") && (s.has("av60_east") || s.has("av60_west"))),
+    "Bulevar C.39 × Av. 60"
+  );
+  // 2. bulevar_c39 x av66_east
+  addLight(
+    pickBestNode((s) => s.has("bulevar_c39") && s.has("av66_east")),
+    "Bulevar C.39 × Av. 66"
+  );
+  // 3. ruta_207 x av66_east (or ruta_207 x av60_east if it has better graph connectivity)
+  const r207Av66 = pickBestNode((s) => s.has("ruta_207") && s.has("av66_east"));
+  const r207Av60 = pickBestNode((s) => s.has("ruta_207") && s.has("av60_east"));
+  const thirdCandidate =
+    r207Av60 && (!r207Av66 || r207Av60.degree > r207Av66.degree)
+      ? { meta: r207Av60, label: "Ruta 207 × Av. 60" }
+      : { meta: r207Av66, label: "Ruta 207 × Av. 66" };
+  addLight(thirdCandidate.meta, thirdCandidate.label);
+
+  // Stop signs ("ALTO") where residential streets (tier 4) enter arterials (tier <= 2) without a signal
+  const stopSigns = [];
+  const MIN_STOP_SPACING = 0.55;
+  for (const m of nodeMeta) {
+    if (usedLightNodeIds.has(m.node.id)) continue;
+    if (m.minTier > 2) continue;
+
+    // Skip corners very close to a signalized intersection
+    let nearLight = false;
+    for (const tl of trafficLights) {
+      if (Math.hypot(tl.x - m.node.x, tl.z - m.node.z) < 0.95) {
+        nearLight = true;
+        break;
+      }
+    }
+    if (nearLight) continue;
+
+    for (const eid of m.node.inEdges) {
+      const e = edges[eid];
+      if (!e || e.tier !== 4) continue;
+      const lastPt = e.pts[e.pts.length - 1];
+      if (!lastPt) continue;
+
+      let duplicate = false;
+      for (const s of stopSigns) {
+        if (Math.hypot(s.approachX - lastPt.x, s.approachZ - lastPt.z) < MIN_STOP_SPACING) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) continue;
+
+      stopSigns.push({
+        id: `stop_${stopSigns.length}`,
+        nodeId: m.node.id,
+        edgeId: e.id,
+        streetId: e.streetId,
+        nodeX: m.node.x,
+        nodeZ: m.node.z,
+        approachX: lastPt.x,
+        approachZ: lastPt.z,
+        dirX: e.endDir.x,
+        dirZ: e.endDir.z,
+      });
+    }
+  }
+
+  return { trafficLights, stopSigns };
 }
 
 /**
@@ -1052,6 +1207,7 @@ export function computeVehicleTargetSpeed(
     distToIntersection = undefined,
     tier = undefined,
     id = undefined,
+    signalState = null,
   } = {}
 ) {
   const fwdX = Math.sin(pose.rotY);
@@ -1063,6 +1219,7 @@ export function computeVehicleTargetSpeed(
   let targetSpeed = inTurn ? baseSpeed * 0.68 : baseSpeed;
   const blockedByPlayer = false;
   let blockedByVehicle = false;
+  let blockedBySignal = false;
 
   // Scale lookahead and braking buffers proportionally with cruise speed so faster traffic never overlaps
   const speedScale = Math.max(1, baseSpeed / 0.85);
@@ -1085,6 +1242,7 @@ export function computeVehicleTargetSpeed(
             targetSpeed: 0,
             blockedByPlayer: true,
             blockedByVehicle: false,
+            blockedBySignal: false,
             isJamLeader: false,
           };
         }
@@ -1121,6 +1279,26 @@ export function computeVehicleTargetSpeed(
     distToIntersection: selfDistToIntersection,
     releaseTimer: selfReleaseTimer,
   };
+
+  // 1b) Traffic signal control (never stops a vehicle already inside the intersection box)
+  if (!selfInIntersection && (signalState === "red" || signalState === "yellow")) {
+    if (selfDistToIntersection === null || selfDistToIntersection <= SIGNAL_STOP_LINE_DIST) {
+      return {
+        targetSpeed: 0,
+        blockedByPlayer: false,
+        blockedByVehicle: false,
+        blockedBySignal: true,
+        isJamLeader: false,
+      };
+    }
+    if (selfDistToIntersection <= SIGNAL_SLOW_DIST) {
+      const ratio =
+        (selfDistToIntersection - SIGNAL_STOP_LINE_DIST) /
+        Math.max(0.01, SIGNAL_SLOW_DIST - SIGNAL_STOP_LINE_DIST);
+      targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.18, ratio));
+      blockedBySignal = true;
+    }
+  }
 
   // 2) Heading-aware, corridor-scoped vehicle spacing & acyclic multi-vehicle tie-breaking
   const isLarge = kind === "bus" || kind === "truck";
@@ -1259,7 +1437,7 @@ export function computeVehicleTargetSpeed(
     blockedByVehicle = false;
   }
 
-  return { targetSpeed, blockedByPlayer, blockedByVehicle, isJamLeader };
+  return { targetSpeed, blockedByPlayer, blockedByVehicle, blockedBySignal, isJamLeader };
 }
 
 function sampleEdgePointSimple(edge, dist) {
