@@ -22,6 +22,7 @@ export function resolveBikeStateTransition(
     bikeActive = false,
     isMobileSprintOn = false,
     minigameActive = false,
+    onBoulevardMedian = false,
   } = {},
   desiredActive
 ) {
@@ -52,6 +53,16 @@ export function resolveBikeStateTransition(
       changed: Boolean(bikeActive),
       allowed: false,
       reason: "minigame_active",
+      bikeActive: false,
+      isMobileSprintOn: Boolean(isMobileSprintOn),
+    };
+  }
+
+  if (onBoulevardMedian) {
+    return {
+      changed: Boolean(bikeActive),
+      allowed: false,
+      reason: "on_boulevard_median",
       bikeActive: false,
       isMobileSprintOn: Boolean(isMobileSprintOn),
     };

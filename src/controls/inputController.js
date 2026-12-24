@@ -6,6 +6,7 @@ import { applyTimeOfDay, neighborhoodWalkers } from "../world/livingWorld.js";
 import { BOT_COLLISION_RADIUS, resolvePlayerBotCollision } from "../world/pedestrians.js";
 import {
   getPlayableBoundaryRadius,
+  isInBoulevardMedian,
   isInSouthCommercialSolidWall,
   isInTiribiWaterwayBlocked,
 } from "../world/geometry.js";
@@ -253,6 +254,7 @@ export function setBikeActive(desiredActive, { silent = false } = {}) {
       bikeActive: Boolean(rt.bikeActive),
       isMobileSprintOn: Boolean(rt.isMobileSprintOn),
       minigameActive: isMinigameBlockingBike(),
+      onBoulevardMedian: isInBoulevardMedian(playerPos.x, playerPos.z),
     },
     desiredActive
   );
@@ -274,6 +276,8 @@ export function setBikeActive(desiredActive, { silent = false } = {}) {
       showMapToast("🚲 La Bici Scout no se puede usar durante un minijuego", 2000);
     } else if (!transition.allowed && transition.reason === "locked") {
       showMapToast("🔒 Desbloquea la Bici Scout explorando El Bosque", 2000);
+    } else if (!transition.allowed && transition.reason === "on_boulevard_median") {
+      showMapToast("🚲 Salí de la isla para usar la bici", 2000);
     } else if (transition.changed && transition.bikeActive) {
       showMapToast("🚲 Bici Scout activa — pulsa B para desmontar", 1800);
     }
@@ -918,8 +922,11 @@ export function tryMovePlayer(dx, dz) {
     return Math.hypot(playerPos.x - prevX, playerPos.z - prevZ) > 1e-5;
   };
 
+  const bikeOn = rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike();
+  const bikeMedianRadius = getPlayerBotRadius();
   const canStepTo = (x, z, clearance = undefined) =>
     !isInSouthCommercialSolidWall(x, z, clearance === 0 ? 0.01 : 0.03) &&
+    (!bikeOn || !isInBoulevardMedian(x, z, clearance === 0 ? 0 : bikeMedianRadius)) &&
     (clearance === undefined ? isWalkable(x, z) : isWalkable(x, z, clearance));
 
   const nextX = playerPos.x + dx;

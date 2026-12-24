@@ -14,6 +14,7 @@ import {
   isInCentralPark,
   isInCentralParkResidentialRing,
   isInAnyNeighborhoodPark,
+  isInBoulevardMedian,
   isInChurchLot,
   isInDiag66MedianIsland,
   isInLosDoradosSolidWall,
@@ -918,6 +919,7 @@ export function createNavigationSystem(options = {}) {
     );
     const idx = gz * ASTAR_RES + gx;
     if (blocked128[idx] === 1) return Infinity;
+    if (normalizeRoutingMode(mode) === "bike" && isInBoulevardMedian(wx, wz)) return Infinity;
     return getRoutingCellCost(surface128[idx], wallDist128[idx], mode);
   }
 
@@ -956,7 +958,16 @@ export function createNavigationSystem(options = {}) {
       const wz = minZ + (gz / (RES - 1)) * mapSize.z;
       return new THREE.Vector3(wx, getWalkableGroundY(wx, wz), wz);
     };
-    const cellFree = (gx, gz) => blocked128[gz * RES + gx] === 0;
+    const bikeMedianPad = Math.max(0.06, (Math.max(mapSize.x, mapSize.z) / (RES - 1)) * 0.5);
+    const cellFree = (gx, gz) => {
+      if (blocked128[gz * RES + gx] !== 0) return false;
+      if (mode === "bike") {
+        const wx = minX + (gx / (RES - 1)) * mapSize.x;
+        const wz = minZ + (gz / (RES - 1)) * mapSize.z;
+        if (isInBoulevardMedian(wx, wz, bikeMedianPad)) return false;
+      }
+      return true;
+    };
 
     // Snap start & goal to nearest strictly-free 128x128 cell, preferring low-cost / higher wall clearance
     function snapCellToFree(c) {

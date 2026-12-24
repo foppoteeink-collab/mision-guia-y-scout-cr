@@ -35,6 +35,78 @@ export function getBoulevardCenterX(wz) {
 export const BOULEVARD_END_Z = 9.45;
 export const BOULEVARD_END_ENTRANCE_HALF_WIDTH = 0.64; // Matches BOULEVARD_ROAD_HALF_WIDTH (full 1.28 entrance toward Río Tiribí)
 export const BOULEVARD_MEDIAN_HALF_WIDTH = 0.072; // Slightly narrower rounded yellow-curbed grass island (0.144 total vs old 0.176)
+export const BOULEVARD_MEDIAN_CONFIG = {
+  startZ: -18.8,
+  endZ: BOULEVARD_END_Z - 0.42,
+  step: 0.08,
+  gapPad: 0.24,
+  minLen: 0.36,
+};
+
+// Default real-world Bulevar C. 39 median stretches (broken cleanly at cross-streets Av. 66, 66A, 66B, 66C).
+// costaRicanFlora.js syncs the exact roadGrid-derived segments here at runtime so rendering & physics share 1 source of truth.
+const DEFAULT_BOULEVARD_MEDIAN_SEGMENTS = [
+  { zStart: -18.8, zEnd: 1.48, halfWidth: BOULEVARD_MEDIAN_HALF_WIDTH },
+  { zStart: 2.48, zEnd: 3.48, halfWidth: BOULEVARD_MEDIAN_HALF_WIDTH },
+  { zStart: 4.48, zEnd: 5.29, halfWidth: BOULEVARD_MEDIAN_HALF_WIDTH },
+  { zStart: 6.29, zEnd: 6.60, halfWidth: BOULEVARD_MEDIAN_HALF_WIDTH },
+  { zStart: 7.60, zEnd: BOULEVARD_END_Z - 0.42, halfWidth: BOULEVARD_MEDIAN_HALF_WIDTH },
+].map((seg) => {
+  const zMid = (seg.zStart + seg.zEnd) * 0.5;
+  const xStart = getBoulevardCenterX(seg.zStart);
+  const xEnd = getBoulevardCenterX(seg.zEnd);
+  return {
+    ...seg,
+    zMid,
+    len: Math.hypot(xEnd - xStart, seg.zEnd - seg.zStart),
+    cx: (xStart + xEnd) * 0.5,
+    rotY: Math.atan2(xEnd - xStart, seg.zEnd - seg.zStart),
+  };
+});
+
+let activeBoulevardMedianSegments = DEFAULT_BOULEVARD_MEDIAN_SEGMENTS;
+
+export function getBoulevardMedianSegments() {
+  return activeBoulevardMedianSegments;
+}
+
+export function setBoulevardMedianSegments(segments) {
+  if (Array.isArray(segments) && segments.length > 0) {
+    activeBoulevardMedianSegments = segments;
+  } else {
+    activeBoulevardMedianSegments = DEFAULT_BOULEVARD_MEDIAN_SEGMENTS;
+  }
+}
+
+export function resetBoulevardMedianSegments() {
+  activeBoulevardMedianSegments = DEFAULT_BOULEVARD_MEDIAN_SEGMENTS;
+}
+
+/**
+ * Pure check returning true iff (wx, wz) lies inside one of the real Bulevar C. 39
+ * rounded-capsule median island stretches (expanded by `pad`). Returns false at all cross-streets.
+ */
+export function isInBoulevardMedian(wx, wz, pad = 0) {
+  const segments = activeBoulevardMedianSegments;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (wz < seg.zStart - pad || wz > seg.zEnd + pad) continue;
+    const halfW = seg.halfWidth ?? BOULEVARD_MEDIAN_HALF_WIDTH;
+    const bodyStart = seg.zStart + halfW;
+    const bodyEnd = seg.zEnd - halfW;
+    const maxR = halfW + pad;
+    if (wz >= bodyStart && wz <= bodyEnd) {
+      if (Math.abs(wx - getBoulevardCenterX(wz)) <= maxR) return true;
+      continue;
+    }
+    const cz = wz < bodyStart ? bodyStart : bodyEnd;
+    const dx = wx - getBoulevardCenterX(cz);
+    const dz = wz - cz;
+    if (dx * dx + dz * dz <= maxR * maxR) return true;
+  }
+  return false;
+}
+
 export const AV68_BOULEVARD_JUNCTION = {
   x: getBoulevardCenterX(BOULEVARD_END_Z),
   z: BOULEVARD_END_Z,

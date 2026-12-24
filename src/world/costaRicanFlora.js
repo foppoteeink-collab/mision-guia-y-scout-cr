@@ -2,11 +2,13 @@ import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
 import {
   BOULEVARD_END_Z,
+  BOULEVARD_MEDIAN_CONFIG,
   BOULEVARD_MEDIAN_HALF_WIDTH,
   computeBoulevardMedianSegments,
   createSeededRng,
   getBoulevardCenterX,
   sampleBoulevardMedianCapsulePoints,
+  setBoulevardMedianSegments,
   isInArpozaPark,
   isInAv66bPocketPark,
   isInBosqueTresPark,
@@ -128,10 +130,12 @@ export const BOULEVARD_UNIFORM_SPECIES = "roble_sabana";
 export function pickNativeCostaRicanSpecies(rng, zoneType = "park") {
   const r = rng();
   if (zoneType === "boulevard") {
-    if (r < 0.38) return "roble_sabana";
-    if (r < 0.66) return "higueron";
-    if (r < 0.86) return "guanacaste";
-    return "corteza_amarilla";
+    if (r < 0.24) return "roble_sabana";
+    if (r < 0.44) return "higueron";
+    if (r < 0.62) return "guanacaste";
+    if (r < 0.76) return "corteza_amarilla";
+    if (r < 0.88) return "jacaranda";
+    return "poro";
   }
   if (zoneType === "okayama") {
     if (r < 0.34) return "roble_sabana";
@@ -775,10 +779,7 @@ export function buildCostaRicanArboretum({
   };
 
   const isBlvdCrossStreet = (bx, wz) => {
-    for (const dz of [-0.24, 0, 0.24]) {
-      if (isRoadCellAt(bx + 1.05, wz + dz) || isRoadCellAt(bx - 1.05, wz + dz)) return true;
-    }
-    return false;
+    return isRoadCellAt(bx + 1.05, wz) || isRoadCellAt(bx - 1.05, wz);
   };
 
   const isTooCloseToExisting = (x, z, minDist = 0.56) => {
@@ -897,13 +898,8 @@ export function buildCostaRicanArboretum({
 
   // 3) Boulevard Calle 39: Discrete slightly-narrower rounded-capsule grass median islands with yellow curbs
   // broken cleanly at every cross-street intersection (matching real Google Street View C. 39!)
-  const blvdMedianSegments = computeBoulevardMedianSegments(isBlvdCrossStreet, {
-    startZ: -17.2,
-    endZ: BOULEVARD_END_Z - 0.56,
-    step: 0.08,
-    gapPad: 0.44,
-    minLen: 0.52,
-  });
+  const blvdMedianSegments = computeBoulevardMedianSegments(isBlvdCrossStreet, BOULEVARD_MEDIAN_CONFIG);
+  setBoulevardMedianSegments(blvdMedianSegments);
 
   const buildCurvedCapsuleGeo = (zStart, zEnd, halfW, height, bevel = false) => {
     const pts = sampleBoulevardMedianCapsulePoints(zStart, zEnd, halfW, 16);
@@ -946,55 +942,59 @@ export function buildCostaRicanArboretum({
   });
   const blvdBaseRoadY = 1.122;
 
-  const blvdArecaTrunks = [];
-  const blvdArecaFronds = [];
+  const blvdFlowers = [];
   const blvdArecaLeafColors = [
     clampAlbedoHex(0x286b2a),
     clampAlbedoHex(0x337d32),
     clampAlbedoHex(0x3e8c3a),
   ];
-  const pushBlvdArecaClump = (ax, ay, az, scale = 1.0) => {
-    const stemCount = 3;
-    for (let s = 0; s < stemCount; s++) {
-      const ang = (s / stemCount) * Math.PI * 2 + rng() * 0.55;
-      const lean = (0.14 + rng() * 0.10) * scale;
-      const h = (0.18 + rng() * 0.08) * scale;
-      const ox = Math.cos(ang) * 0.016 * scale;
-      const oz = Math.sin(ang) * 0.016 * scale;
-      blvdArecaTrunks.push({
-        x: ax + ox + Math.cos(ang) * lean * h * 0.4,
-        y: ay + h * 0.5,
-        z: az + oz + Math.sin(ang) * lean * h * 0.4,
-        sx: 0.012 * scale,
-        sy: h,
-        sz: 0.012 * scale,
-        rotX: Math.sin(ang) * lean,
+  const blvdFlowerColors = [
+    clampAlbedoHex(0xc93b78), // veranera rosa
+    clampAlbedoHex(0xc84b31), // coral / poró
+    clampAlbedoHex(0xd8a822), // amarillo corteza
+    clampAlbedoHex(0x7c4fc2), // jacaranda / morado
+    clampAlbedoHex(0xd8d4cb), // blanco suave
+  ];
+  // Soft rounded tropical shrub cluster with flowering accents for median end-caps (replaces spiky arecas)
+  const pushBlvdEndShrub = (ax, ay, az, scale = 1.0) => {
+    const baseLeaf = blvdArecaLeafColors[Math.floor(rng() * blvdArecaLeafColors.length)];
+    const accentLeaf = blvdArecaLeafColors[Math.floor(rng() * blvdArecaLeafColors.length)];
+    const bloomHex = blvdFlowerColors[Math.floor(rng() * blvdFlowerColors.length)];
+    // Central rounded bush dome + two low side cushions
+    blvdFlowers.push({
+      x: ax,
+      y: ay + 0.022 * scale,
+      z: az,
+      sx: 1.55 * scale,
+      sy: 1.15 * scale,
+      sz: 1.55 * scale,
+      rotY: rng() * Math.PI * 2,
+      color: baseLeaf,
+    });
+    for (const side of [-1, 1]) {
+      const ang = rng() * Math.PI * 2;
+      blvdFlowers.push({
+        x: ax + side * 0.028 * scale,
+        y: ay + 0.012 * scale,
+        z: az + side * 0.022 * scale,
+        sx: 1.15 * scale,
+        sy: 0.85 * scale,
+        sz: 1.15 * scale,
         rotY: ang,
-        rotZ: -Math.cos(ang) * lean,
-        color: clampAlbedoHex(WORLD_PALETTE.nature.bark),
+        color: accentLeaf,
       });
-      const tipX = ax + ox + Math.cos(ang) * lean * h * 0.9;
-      const tipY = ay + h * 0.92;
-      const tipZ = az + oz + Math.sin(ang) * lean * h * 0.9;
-      const frondCount = 4;
-      for (let f = 0; f < frondCount; f++) {
-        const fAng = ang + (f / frondCount) * Math.PI * 2 + rng() * 0.35;
-        const fLen = (0.16 + rng() * 0.07) * scale;
-        const fTilt = 0.72 + rng() * 0.34;
-        blvdArecaFronds.push({
-          x: tipX + Math.cos(fAng) * fLen * 0.36,
-          y: tipY + 0.018 * scale,
-          z: tipZ + Math.sin(fAng) * fLen * 0.36,
-          sx: 0.036 * scale,
-          sy: fLen,
-          sz: 0.014 * scale,
-          rotX: Math.sin(fAng) * fTilt,
-          rotY: -fAng,
-          rotZ: -Math.cos(fAng) * fTilt,
-          color: blvdArecaLeafColors[Math.floor(rng() * blvdArecaLeafColors.length)],
-        });
-      }
     }
+    // Delicate top flowering cluster
+    blvdFlowers.push({
+      x: ax + (rng() - 0.5) * 0.024 * scale,
+      y: ay + 0.056 * scale,
+      z: az + (rng() - 0.5) * 0.024 * scale,
+      sx: 0.92 * scale,
+      sy: 0.72 * scale,
+      sz: 0.92 * scale,
+      rotY: rng() * Math.PI * 2,
+      color: bloomHex,
+    });
   };
 
   const curbRimW = 0.018;
@@ -1031,37 +1031,74 @@ export function buildCostaRicanArboretum({
 
     const segLen = bodyEnd - bodyStart;
 
-    // Low ornamental palms/arecas marking the rounded heads/ends of every median segment
+    // Soft rounded tropical flowering shrubs marking the rounded heads/ends of every median segment
     if (segLen >= 0.34) {
       const capInset = Math.min(0.05, segLen * 0.12);
       for (const endZ of [bodyStart + capInset, bodyEnd - capInset]) {
         const ex = getBoulevardCenterX(endZ);
-        if (Math.hypot(ex - mapCenter.x, endZ - mapCenter.z) > mapRadius * 0.90) continue;
+        if (Math.hypot(ex - mapCenter.x, endZ - mapCenter.z) > mapRadius * 0.94) continue;
         const eBaseY = Math.min(getWalkableGroundY(ex, endZ), 1.155) + 0.034;
-        pushBlvdArecaClump(ex, eBaseY, endZ, 0.85 + rng() * 0.25);
+        pushBlvdEndShrub(ex, eBaseY, endZ, 0.90 + rng() * 0.22);
       }
     }
 
-    // Populate each real median island with centered multi-species native trees forming a lush green tunnel
-    if (segLen >= 0.44) {
-      const treeSpacing = 1.12;
-      const treeMargin = Math.min(0.30, segLen * 0.32);
+    // Flowering tropical plants & low shrubs dotted continuously along the median grass strip
+    if (segLen >= 0.28) {
+      const fStep = 0.34;
+      for (let fz = bodyStart + 0.08; fz <= bodyEnd - 0.08; fz += fStep) {
+        const fx = getBoulevardCenterX(fz) + (rng() - 0.5) * 0.04;
+        if (Math.hypot(fx - mapCenter.x, fz - mapCenter.z) > mapRadius * 0.94) continue;
+        const fBaseY = Math.min(getWalkableGroundY(fx, fz), 1.155) + 0.040;
+        const leafHex = blvdArecaLeafColors[Math.floor(rng() * blvdArecaLeafColors.length)];
+        const bloomHex = blvdFlowerColors[Math.floor(rng() * blvdFlowerColors.length)];
+        blvdFlowers.push({
+          x: fx,
+          y: fBaseY,
+          z: fz,
+          sx: 1.35 + rng() * 0.45,
+          sy: 0.92 + rng() * 0.32,
+          sz: 1.35 + rng() * 0.45,
+          rotY: rng() * Math.PI * 2,
+          color: leafHex,
+        });
+        blvdFlowers.push({
+          x: fx + (rng() - 0.5) * 0.028,
+          y: fBaseY + 0.028,
+          z: fz + (rng() - 0.5) * 0.028,
+          sx: 0.85 + rng() * 0.40,
+          sy: 0.72 + rng() * 0.25,
+          sz: 0.85 + rng() * 0.40,
+          rotY: rng() * Math.PI * 2,
+          color: bloomHex,
+        });
+      }
+    }
+
+    // Populate each real median island with denser multi-species native trees (extra large alongside Parque El Bosque!)
+    if (segLen >= 0.36) {
+      const treeSpacing = 0.84;
+      const treeMargin = Math.min(0.24, segLen * 0.28);
       const usable = Math.max(0, segLen - treeMargin * 2);
-      const count = usable < 0.1 ? 1 : Math.floor(usable / treeSpacing) + 1;
+      const count = usable < 0.08 ? 1 : Math.floor(usable / treeSpacing) + 1;
       for (let t = 0; t < count; t++) {
         const tz =
           count === 1
             ? (bodyStart + bodyEnd) * 0.5
             : THREE.MathUtils.lerp(bodyStart + treeMargin, bodyEnd - treeMargin, t / (count - 1));
         const tx = getBoulevardCenterX(tz);
-        if (Math.hypot(tx - mapCenter.x, tz - mapCenter.z) > mapRadius * 0.90) continue;
-        if (isTooCloseToExisting(tx, tz, 0.58)) continue;
+        if (Math.hypot(tx - mapCenter.x, tz - mapCenter.z) > mapRadius * 0.94) continue;
+        if (isTooCloseToExisting(tx, tz, 0.44)) continue;
         const tBaseY = Math.min(getWalkableGroundY(tx, tz), 1.155);
         const species = pickNativeCostaRicanSpecies(rng, "boulevard");
-        const treeScale =
-          species === "higueron" || species === "guanacaste"
-            ? 0.98 + rng() * 0.24
-            : 0.96 + rng() * 0.26;
+        const nearParqueElBosque = tz >= -6.2 && tz <= 2.6;
+        const isCanopyGiant = species === "higueron" || species === "guanacaste" || species === "roble_sabana";
+        const treeScale = nearParqueElBosque
+          ? isCanopyGiant
+            ? 1.36 + rng() * 0.34
+            : 1.22 + rng() * 0.30
+          : isCanopyGiant
+            ? 1.08 + rng() * 0.28
+            : 1.02 + rng() * 0.26;
         trees.push({
           x: tx,
           y: tBaseY,
@@ -1074,55 +1111,32 @@ export function buildCostaRicanArboretum({
     }
   });
 
-  // Render all median end-cap palms/arecas in 2 cached-material InstancedMeshes
-  if (blvdArecaTrunks.length > 0 && blvdArecaFronds.length > 0) {
-    const aDummy = new THREE.Object3D();
-    const aColor = new THREE.Color();
-    const arecaTrunkGeo = new THREE.CylinderGeometry(0.45, 0.65, 1, 6);
-    const arecaTrunkMat = new THREE.MeshStandardMaterial({
-      roughness: 0.88,
+  // Render all median flowering plants & rounded end-cap shrubs in 1 smooth cached-material InstancedMesh
+  if (blvdFlowers.length > 0) {
+    const fDummy = new THREE.Object3D();
+    const fColor = new THREE.Color();
+    const flowerGeo = new THREE.DodecahedronGeometry(0.036, 1);
+    const flowerMat = new THREE.MeshStandardMaterial({
+      roughness: 0.86,
       metalness: 0.02,
       envMapIntensity: 0.14,
     });
-    const arecaTrunkInst = new THREE.InstancedMesh(arecaTrunkGeo, arecaTrunkMat, blvdArecaTrunks.length);
-    arecaTrunkInst.castShadow = true;
-    arecaTrunkInst.receiveShadow = true;
-    for (let i = 0; i < blvdArecaTrunks.length; i++) {
-      const it = blvdArecaTrunks[i];
-      aDummy.position.set(it.x, it.y, it.z);
-      aDummy.rotation.set(it.rotX || 0, it.rotY || 0, it.rotZ || 0);
-      aDummy.scale.set(it.sx, it.sy, it.sz);
-      aDummy.updateMatrix();
-      arecaTrunkInst.setMatrixAt(i, aDummy.matrix);
-      aColor.setHex(it.color);
-      arecaTrunkInst.setColorAt(i, aColor);
+    const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, blvdFlowers.length);
+    flowerInst.castShadow = true;
+    flowerInst.receiveShadow = true;
+    for (let i = 0; i < blvdFlowers.length; i++) {
+      const it = blvdFlowers[i];
+      fDummy.position.set(it.x, it.y, it.z);
+      fDummy.rotation.set(0, it.rotY || 0, 0);
+      fDummy.scale.set(it.sx, it.sy, it.sz);
+      fDummy.updateMatrix();
+      flowerInst.setMatrixAt(i, fDummy.matrix);
+      fColor.setHex(it.color);
+      flowerInst.setColorAt(i, fColor);
     }
-    arecaTrunkInst.instanceMatrix.needsUpdate = true;
-    if (arecaTrunkInst.instanceColor) arecaTrunkInst.instanceColor.needsUpdate = true;
-    blvdMedianGroup.add(arecaTrunkInst);
-
-    const arecaFrondGeo = new THREE.ConeGeometry(0.65, 1, 5);
-    const arecaFrondMat = new THREE.MeshStandardMaterial({
-      roughness: 0.84,
-      metalness: 0.02,
-      envMapIntensity: 0.14,
-    });
-    const arecaFrondInst = new THREE.InstancedMesh(arecaFrondGeo, arecaFrondMat, blvdArecaFronds.length);
-    arecaFrondInst.castShadow = true;
-    arecaFrondInst.receiveShadow = true;
-    for (let i = 0; i < blvdArecaFronds.length; i++) {
-      const it = blvdArecaFronds[i];
-      aDummy.position.set(it.x, it.y, it.z);
-      aDummy.rotation.set(it.rotX || 0, it.rotY || 0, it.rotZ || 0);
-      aDummy.scale.set(it.sx, it.sy, it.sz);
-      aDummy.updateMatrix();
-      arecaFrondInst.setMatrixAt(i, aDummy.matrix);
-      aColor.setHex(it.color);
-      arecaFrondInst.setColorAt(i, aColor);
-    }
-    arecaFrondInst.instanceMatrix.needsUpdate = true;
-    if (arecaFrondInst.instanceColor) arecaFrondInst.instanceColor.needsUpdate = true;
-    blvdMedianGroup.add(arecaFrondInst);
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    blvdMedianGroup.add(flowerInst);
   }
 
   // 3a) Parque del Grafitti (east of Iglesia El Bosque) now has its own curated high-canopy shade trees in parqueDelGrafitti.js

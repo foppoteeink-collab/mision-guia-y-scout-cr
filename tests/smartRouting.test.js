@@ -14,6 +14,10 @@ import {
   hasSafeLineOfSight,
   smoothSmartPath,
 } from "../src/controls/pathSteering.js";
+import {
+  getBoulevardCenterX,
+  isInBoulevardMedian,
+} from "../src/world/geometry.js";
 
 test("computeWallDistanceGrid measures exact Manhattan clearance from blocked cells", () => {
   const res = 7;
@@ -310,4 +314,75 @@ test("smoothSmartPath never cuts corners onto sidewalk (bike) or road (walk/spri
     walkSmooth.some((p) => Math.abs(p.x) < 0.2 && Math.abs(p.z - 4.0) < 0.2),
     "Walk smoothing must preserve sidewalk corner (0, 4) and never cut diagonally across the street"
   );
+});
+
+test("isInBoulevardMedian matches real Bulevar C. 39 island stretches and stays open at cross-streets", () => {
+  // Middle of island stretch between Av. 66 (z≈1.98) and Av. 66A (z≈3.98)
+  const islandZ = 3.0;
+  const islandX = getBoulevardCenterX(islandZ);
+  assert.equal(isInBoulevardMedian(islandX, islandZ), true);
+  assert.equal(isInBoulevardMedian(islandX + 0.35, islandZ), false);
+
+  // Cross-street opening at Av. 66 (z≈1.98) and Av. 66A (z≈3.98)
+  assert.equal(isInBoulevardMedian(getBoulevardCenterX(2.0), 2.0), false);
+  assert.equal(isInBoulevardMedian(getBoulevardCenterX(4.0), 4.0), false);
+
+  // Pad expands detection footprint for cyclist collision radius
+  assert.equal(isInBoulevardMedian(islandX + 0.10, islandZ, 0), false);
+  assert.equal(isInBoulevardMedian(islandX + 0.10, islandZ, 0.044), true);
+});
+
+test("A* bike mode detours around Bulevar C. 39 median via cross-street while walk mode crosses it freely", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.08, 0, 0.1, 1.08, 0, 0, 1.08, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const navData = nav.getNavData();
+  navData.obstacleGrid.fill(0);
+  navData.roadGrid.fill(0);
+  navData.parkGrid.fill(0);
+
+  // Treat the whole boulevard & cross-streets as open flat asphalt/walkable surface
+  nav.setExactSurfaceSampler(() => -0.25, 1.122, 1.148);
+  nav.invalidateRoutingCache();
+
+  // Cross Bulevar C. 39 east-to-west at z = 3.0 (middle of the Av. 66–66A median stretch)
+  const crossZ = 3.0;
+  const cx = getBoulevardCenterX(crossZ);
+  const bikePath = nav.findWalkablePath(cx - 0.5, crossZ, cx + 0.5, crossZ, { mode: "bike" });
+  const walkPath = nav.findWalkablePath(cx - 0.5, crossZ, cx + 0.5, crossZ, { mode: "walk" });
+
+  assert.ok(bikePath.length >= 2);
+  assert.ok(walkPath.length >= 1);
+
+  // Bike path must never step on any median island cell and must route through a cross-street gap
+  for (const pt of bikePath) {
+    assert.equal(
+      isInBoulevardMedian(pt.x, pt.z),
+      false,
+      `Bike path stepped on median island at (${pt.x.toFixed(2)}, ${pt.z.toFixed(2)})`
+    );
+  }
+  assert.ok(
+    bikePath.some((pt) => pt.z <= 2.48 || pt.z >= 3.48),
+    "Bike path should detour to the nearest cross-street opening around the median"
+  );
+
+  // Cost API reflects the exact same bike-vs-walk rule
+  assert.equal(nav.getPathSurfaceCost(cx, crossZ, "bike"), Infinity);
+  assert.ok(Number.isFinite(nav.getPathSurfaceCost(cx, crossZ, "walk")));
+
+  // Walk path stays close to the direct crossing line z = 3.0
+  for (const pt of walkPath) {
+    assert.ok(
+      Math.abs(pt.z - crossZ) < 0.6,
+      `Walk path should cross the median directly near z=${crossZ}, got z=${pt.z.toFixed(2)}`
+    );
+  }
 });
