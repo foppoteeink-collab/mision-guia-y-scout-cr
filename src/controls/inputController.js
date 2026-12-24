@@ -44,6 +44,10 @@ const playerVelocity = { x: 0, z: 0 };
 let latestPlayerMoving = false;
 let pathStuckTime = 0;
 let pathRerouteCount = 0;
+let pathLastRerouteMs = -Infinity;
+let lastSafeX = 0;
+let lastSafeZ = 0;
+let lastSafeReady = false;
 let holdGuidePath = [];
 let holdLastReplanMs = 0;
 let lastVehicleHit = false;
@@ -53,6 +57,9 @@ let vehicleAvoidSide = 0;
 let vehicleAvoidTimer = 0;
 let vehicleAvoidWaiting = false;
 
+const PATH_STUCK_TIMEOUT_SEC = 1.0;
+const PATH_MAX_REROUTES = 2;
+const PATH_REROUTE_COOLDOWN_MS = 900;
 const VEHICLE_AVOID_HYSTERESIS_SEC = 0.72;
 const VEHICLE_AVOID_CLEAR_DIST_A = 0.28;
 const VEHICLE_AVOID_CLEAR_DIST_B = 0.62;
@@ -124,8 +131,11 @@ export function clearActivePath() {
   rt.activePath = [];
   rt.isMovingToTarget = false;
   rt.isClickSprinting = false;
+  playerVelocity.x = 0;
+  playerVelocity.z = 0;
   pathStuckTime = 0;
   pathRerouteCount = 0;
+  pathLastRerouteMs = -Infinity;
   holdGuidePath = [];
   vehicleAvoidSide = 0;
   vehicleAvoidTimer = 0;
@@ -136,6 +146,20 @@ export function clearActivePath() {
   lastVehiclePushZ = 0;
   if (destRing) destRing.visible = false;
   pathGuide.clear();
+}
+
+function isRoutePointValid(x, z, mode = "walk", clearance = 0.042) {
+  if (isInSouthCommercialSolidWall(x, z, Math.max(0, Math.min(0.03, clearance)))) return false;
+  if (isInTiribiWaterwayBlocked(x, z, Math.max(0, Math.min(0.04, clearance)))) return false;
+  if (mode === "bike" && isInBoulevardMedian(x, z, getPlayerBotRadius())) return false;
+  return isWalkable(x, z, clearance);
+}
+
+function snapRoutePoint(x, z, mode = "walk", maxRadius = 4.5, clearance = 0.042) {
+  if (isRoutePointValid(x, z, mode, clearance)) {
+    return new THREE.Vector3(x, getWalkableGroundY(x, z), z);
+  }
+  return findNearestWalkable(x, z, maxRadius, { mode, clearance });
 }
 
 const BLOCKED_BUILDING_TOAST_COOLDOWN_MS = 3500;
@@ -173,8 +197,8 @@ export function walkPlayerTo(
   let targetX = x;
   let targetZ = z;
 
-  if (!isWalkable(targetX, targetZ, steerParams.snapClearance)) {
-    const snapped = findNearestWalkable(targetX, targetZ, 4.5);
+  if (!isRoutePointValid(targetX, targetZ, mode, steerParams.snapClearance)) {
+    const snapped = snapRoutePoint(targetX, targetZ, mode, 4.5, steerParams.snapClearance);
     targetX = snapped.x;
     targetZ = snapped.z;
     const isInWaterway = isInTiribiWaterwayBlocked(x, z, 0.10);
@@ -213,7 +237,11 @@ export function walkPlayerTo(
   }
 
   const rawPath = findWalkablePath(playerPos.x, playerPos.z, targetX, targetZ, { mode });
-  rt.activePath = smoothWalkablePath(playerPos, rawPath, mode);
+  const smoothed = smoothWalkablePath(playerPos, rawPath, mode);
+  rt.activePath = smoothed.map((pt) => {
+    if (isRoutePointValid(pt.x, pt.z, mode, 0.02)) return pt;
+    return snapRoutePoint(pt.x, pt.z, mode, 2.5, 0.02);
+  });
   const finalPt =
     rt.activePath[rt.activePath.length - 1] ||
     new THREE.Vector3(targetX, getWalkableGroundY(targetX, targetZ), targetZ);
@@ -221,7 +249,10 @@ export function walkPlayerTo(
   rt.isMovingToTarget = true;
   rt.isClickSprinting = sprint;
   pathStuckTime = 0;
-  if (resetReroutes) pathRerouteCount = 0;
+  if (resetReroutes) {
+    pathRerouteCount = 0;
+    pathLastRerouteMs = -Infinity;
+  }
   vehicleAvoidSide = 0;
   vehicleAvoidTimer = 0;
   vehicleAvoidWaiting = false;
@@ -1037,27 +1068,88 @@ export function tryMovePlayer(dx, dz) {
   const stepLen = Math.hypot(dx, dz);
   if (stepLen < 1e-6) return false;
 
-  // Auto-unstuck: if player somehow grazed an obstacle corner, gently nudge to nearest walkable cell
-  if (!isWalkable(playerPos.x, playerPos.z, 0.02)) {
-    const safe = findNearestWalkable(playerPos.x, playerPos.z, 0.65);
-    playerPos.x = THREE.MathUtils.lerp(playerPos.x, safe.x, 0.45);
-    playerPos.z = THREE.MathUtils.lerp(playerPos.z, safe.z, 0.45);
+  const bikeOn = rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike();
+  const activeMode = bikeOn ? "bike" : "walk";
+  const bikeMedianRadius = getPlayerBotRadius();
+  const canStepTo = (x, z, clearance = undefined) =>
+    !isInSouthCommercialSolidWall(x, z, clearance === 0 ? 0.01 : 0.03) &&
+    !isInTiribiWaterwayBlocked(x, z, clearance === 0 ? 0.02 : 0.04) &&
+    (!bikeOn || !isInBoulevardMedian(x, z, clearance === 0 ? 0 : bikeMedianRadius)) &&
+    (clearance === undefined ? isWalkable(x, z) : isWalkable(x, z, clearance));
+
+  const recordSafePos = () => {
+    if (
+      canStepTo(playerPos.x, playerPos.z, 0.02) &&
+      !isSpotBlockedByVehicle(playerPos.x, playerPos.z, getPlayerVehicleRadius())
+    ) {
+      lastSafeX = playerPos.x;
+      lastSafeZ = playerPos.z;
+      lastSafeReady = true;
+    }
+  };
+
+  // Auto-unstuck: if player somehow grazed an obstacle corner, median (bike) or river edge, nudge to nearest valid cell
+  if (!canStepTo(playerPos.x, playerPos.z, 0.02)) {
+    const safe = findNearestWalkable(playerPos.x, playerPos.z, 0.75, {
+      mode: activeMode,
+      clearance: 0.02,
+    });
+    if (canStepTo(safe.x, safe.z, 0)) {
+      playerPos.x = THREE.MathUtils.lerp(playerPos.x, safe.x, 0.5);
+      playerPos.z = THREE.MathUtils.lerp(playerPos.z, safe.z, 0.5);
+    } else if (lastSafeReady && canStepTo(lastSafeX, lastSafeZ, 0)) {
+      playerPos.x = lastSafeX;
+      playerPos.z = lastSafeZ;
+    }
+  } else {
+    recordSafePos();
   }
 
   const prevX = playerPos.x;
   const prevZ = playerPos.z;
   const commitMove = () => {
     const hitDynamic = applyDynamicCollisions(prevX, prevZ);
-    if (!hitDynamic) return true;
-    return Math.hypot(playerPos.x - prevX, playerPos.z - prevZ) > 1e-5;
+    if (hitDynamic && lastVehicleHit) {
+      const disp = Math.hypot(playerPos.x - prevX, playerPos.z - prevZ);
+      if (disp < stepLen * 0.2) {
+        // Prioritize free tangential slide around the vehicle before giving up
+        const vehRadius = getPlayerVehicleRadius();
+        const tx = -dz / stepLen;
+        const tz = dx / stepLen;
+        for (const sign of [1, -1]) {
+          const candX = prevX + tx * sign * stepLen * 0.85;
+          const candZ = prevZ + tz * sign * stepLen * 0.85;
+          if (canStepTo(candX, candZ) && !isSpotBlockedByVehicle(candX, candZ, vehRadius)) {
+            playerPos.x = candX;
+            playerPos.z = candZ;
+            recordSafePos();
+            return true;
+          }
+        }
+      }
+    }
+    if (!canStepTo(playerPos.x, playerPos.z, 0)) {
+      if (lastSafeReady && canStepTo(lastSafeX, lastSafeZ, 0)) {
+        playerPos.x = lastSafeX;
+        playerPos.z = lastSafeZ;
+      } else {
+        const safe = findNearestWalkable(playerPos.x, playerPos.z, 0.75, {
+          mode: activeMode,
+          clearance: 0.02,
+        });
+        playerPos.x = safe.x;
+        playerPos.z = safe.z;
+      }
+      return false;
+    }
+    if (!hitDynamic) {
+      recordSafePos();
+      return true;
+    }
+    const movedEnough = Math.hypot(playerPos.x - prevX, playerPos.z - prevZ) > 1e-5;
+    if (movedEnough) recordSafePos();
+    return movedEnough;
   };
-
-  const bikeOn = rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike();
-  const bikeMedianRadius = getPlayerBotRadius();
-  const canStepTo = (x, z, clearance = undefined) =>
-    !isInSouthCommercialSolidWall(x, z, clearance === 0 ? 0.01 : 0.03) &&
-    (!bikeOn || !isInBoulevardMedian(x, z, clearance === 0 ? 0 : bikeMedianRadius)) &&
-    (clearance === undefined ? isWalkable(x, z) : isWalkable(x, z, clearance));
 
   const nextX = playerPos.x + dx;
   const nextZ = playerPos.z + dz;
@@ -1280,9 +1372,9 @@ export function updatePlayerMovement(dt) {
           const nowMs = performance.now();
           if (holdGuidePath.length === 0 || nowMs - holdLastReplanMs > 240) {
             holdLastReplanMs = nowMs;
-            const snappedGoal = isWalkable(groundPt.x, groundPt.z, holdParams.snapClearance)
+            const snappedGoal = isRoutePointValid(groundPt.x, groundPt.z, holdMode, holdParams.snapClearance)
               ? groundPt
-              : findNearestWalkable(groundPt.x, groundPt.z, 3.5);
+              : snapRoutePoint(groundPt.x, groundPt.z, holdMode, 3.5, holdParams.snapClearance);
             const rawHold = findWalkablePath(playerPos.x, playerPos.z, snappedGoal.x, snappedGoal.z, {
               mode: holdMode,
             });
@@ -1323,6 +1415,17 @@ export function updatePlayerMovement(dt) {
 
     while (rt.activePath.length > 0) {
       const wp = rt.activePath[0];
+      if (!isRoutePointValid(wp.x, wp.z, activeRouteMode, 0.02)) {
+        const snappedWp = snapRoutePoint(wp.x, wp.z, activeRouteMode, 2.5, 0.02);
+        if (isRoutePointValid(snappedWp.x, snappedWp.z, activeRouteMode, 0)) {
+          wp.copy(snappedWp);
+          updatePathVisual();
+        } else if (rt.activePath.length > 1) {
+          rt.activePath.shift();
+          updatePathVisual();
+          continue;
+        }
+      }
       const isFinal = rt.activePath.length === 1;
       const reachRadius = isFinal ? steerParams.finalReachRadius : steerParams.reachRadius;
       if (Math.hypot(wp.x - playerPos.x, wp.z - playerPos.z) < reachRadius) {
@@ -1610,23 +1713,40 @@ export function updatePlayerMovement(dt) {
     }
 
     if (activePathMode) {
-      const actualDisp = Math.hypot(playerPos.x - prevPosX, playerPos.z - prevPosZ);
+      const activeWp = rt.activePath[0];
+      const currWpDist = activeWp
+        ? Math.hypot(activeWp.x - playerPos.x, activeWp.z - playerPos.z)
+        : 0;
+      const progressTowardWp = activeWp ? activeWpDist - currWpDist : 0;
+      const progressThreshold = Math.max(0.002, stepLen * 0.16);
       const isAvoidingVehicle =
         vehicleBlockedStep || vehicleAvoidWaiting || (vehicleAvoidSide !== 0 && vehicleAvoidTimer > 0);
       if (isAvoidingVehicle) {
         pathStuckTime = 0;
-      } else if (!moved || actualDisp < stepLen * 0.18) {
+      } else if (!moved || progressTowardWp < progressThreshold) {
         pathStuckTime += safeDt;
-        if (pathStuckTime >= 0.35) {
-          pathStuckTime = 0;
-          if (pathRerouteCount < 3) {
+        if (pathStuckTime >= PATH_STUCK_TIMEOUT_SEC) {
+          const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+          if (
+            pathRerouteCount < PATH_MAX_REROUTES &&
+            nowMs - pathLastRerouteMs >= PATH_REROUTE_COOLDOWN_MS
+          ) {
+            pathStuckTime = 0;
             pathRerouteCount += 1;
+            pathLastRerouteMs = nowMs;
             walkPlayerTo(playerMoveTarget.x, playerMoveTarget.z, rt.isClickSprinting, {
               silentSnap: true,
               resetReroutes: false,
             });
-          } else {
-            clearActivePath();
+          } else if (pathRerouteCount >= PATH_MAX_REROUTES) {
+            pathStuckTime = 0;
+            if (rt.activePath.length > 1) {
+              rt.activePath.shift();
+              pathRerouteCount = 0;
+              updatePathVisual();
+            } else {
+              clearActivePath();
+            }
           }
         }
       } else {

@@ -22,6 +22,7 @@ import {
   getCentralParkSignedDist,
   getRuta207SectorCenterX,
 } from "./geometry.js";
+import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 // ============================================================================
 // 3D VECTOR SIDEWALK & CURB EXTRUSION ENGINE (Option 1 — Ruler-Straight Curbs)
@@ -1198,4 +1199,55 @@ export function buildVectorSidewalkGeometry(
     curbSdfRes: curbField.curbSdfRes,
     sampleCurbSignedDist: curbField.sampleCurbSignedDist,
   };
+}
+
+let cachedCrosswalkMat = null;
+let cachedCrosswalkGeo = null;
+
+/**
+ * White pedestrian crosswalk at the SE corner of Parque El Bosque crossing Bulevar C. 39
+ * (just north of the Av. 66 junction). Rendered as a single InstancedMesh (1 draw call).
+ * Leaves the south sector & curb SDF untouched.
+ */
+export function createBoulevardSoutheastCrosswalk(roadY = 1.122) {
+  const zCross = 1.88;
+  const cx = getBoulevardCenterX(zCross);
+  const slope = (getBoulevardCenterX(zCross + 0.12) - getBoulevardCenterX(zCross - 0.12)) / 0.24;
+  const rotY = Math.atan2(slope, 1);
+
+  if (!cachedCrosswalkGeo) {
+    cachedCrosswalkGeo = new THREE.PlaneGeometry(0.11, 0.44).rotateX(-Math.PI * 0.5);
+  }
+  if (!cachedCrosswalkMat) {
+    cachedCrosswalkMat = new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(WORLD_PALETTE.roads.lineWhite),
+      roughness: 0.88,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+  }
+
+  const stripeCount = 6;
+  const span = 0.96;
+  const mesh = new THREE.InstancedMesh(cachedCrosswalkGeo, cachedCrosswalkMat, stripeCount);
+  mesh.name = "boulevardSeCrosswalk";
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < stripeCount; i++) {
+    const t = i / (stripeCount - 1) - 0.5;
+    const offset = t * span;
+    dummy.position.set(cx + offset * cosR, roadY + 0.004, zCross - offset * sinR);
+    dummy.rotation.set(0, rotY, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
 }

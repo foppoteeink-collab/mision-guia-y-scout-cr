@@ -391,3 +391,100 @@ test("A* bike mode detours around Bulevar C. 39 median via cross-street while wa
     "Walk path should prefer routing around the median via a cross-street opening"
   );
 });
+
+test("Blocked edge destination snaps cleanly to nearest walkable point without dead target", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.08, 0, 0.1, 1.08, 0, 0, 1.08, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const navData = nav.getNavData();
+  navData.obstacleGrid.fill(0);
+  navData.roadGrid.fill(0);
+  navData.parkGrid.fill(0);
+
+  // Stamp a solid commercial block around (0, 0)
+  nav.stampBuildingObstacle(0, 0, 2.0, 2.0);
+  nav.setExactSurfaceSampler(() => 0.10, 1.122, 1.148);
+  nav.invalidateRoutingCache();
+
+  // Destination placed inside the blocked building interior
+  const snapped = nav.findNearestWalkable(0.2, 0.2, 4.5, { mode: "walk", clearance: 0.042 });
+  assert.equal(nav.isWalkable(snapped.x, snapped.z, 0.042), true, "Snapped destination must be walkable");
+  assert.ok(Math.hypot(snapped.x, snapped.z) > 1.8, "Snapped destination must lie outside the building");
+
+  const path = nav.findWalkablePath(-5.0, 0.0, 0.2, 0.2, { mode: "walk" });
+  assert.ok(path.length >= 1, "Path to blocked destination must still produce a valid snapped route");
+  const lastPt = path[path.length - 1];
+  assert.equal(nav.isWalkable(lastPt.x, lastPt.z, 0.02), true, "Final waypoint must never sit inside a blocked wall");
+});
+
+test("Bike mode snaps median-island destinations off the island and avoids median on entire route", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.08, 0, 0.1, 1.08, 0, 0, 1.08, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const navData = nav.getNavData();
+  navData.obstacleGrid.fill(0);
+  navData.roadGrid.fill(0);
+  navData.parkGrid.fill(0);
+  nav.setExactSurfaceSampler(() => -0.25, 1.122, 1.148);
+  nav.invalidateRoutingCache();
+
+  const islandZ = 3.0;
+  const islandX = getBoulevardCenterX(islandZ);
+  assert.equal(isInBoulevardMedian(islandX, islandZ), true);
+
+  const snappedBike = nav.findNearestWalkable(islandX, islandZ, 3.0, { mode: "bike", clearance: 0.042 });
+  assert.equal(isInBoulevardMedian(snappedBike.x, snappedBike.z, 0.04), false, "Bike snap must move target off median");
+
+  const path = nav.findWalkablePath(islandX - 0.8, islandZ, islandX, islandZ, { mode: "bike" });
+  assert.ok(path.length >= 1);
+  for (const pt of path) {
+    assert.equal(
+      isInBoulevardMedian(pt.x, pt.z),
+      false,
+      `Bike path waypoint (${pt.x.toFixed(2)}, ${pt.z.toFixed(2)}) must avoid boulevard median`
+    );
+  }
+});
+
+test("Route recovers cleanly when starting jammed against a blocked corner or median in bike mode", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.08, 0, 0.1, 1.08, 0, 0, 1.08, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const navData = nav.getNavData();
+  navData.obstacleGrid.fill(0);
+  navData.roadGrid.fill(0);
+  navData.parkGrid.fill(0);
+  nav.stampBuildingObstacle(-2.0, 0.0, 1.2, 1.2);
+  nav.setExactSurfaceSampler(() => -0.25, 1.122, 1.148);
+  nav.invalidateRoutingCache();
+
+  // Start stuck right inside the corner of the stamped obstacle and route around to (4, 0)
+  const recoveredPath = nav.findWalkablePath(-1.2, 0.8, 4.0, 0.0, { mode: "bike" });
+  assert.ok(recoveredPath.length >= 1, "Recovered path must contain reachable waypoints");
+  const goalPt = recoveredPath[recoveredPath.length - 1];
+  assert.ok(Math.hypot(goalPt.x - 4.0, goalPt.z - 0.0) < 0.5, "Recovered path must reach the goal");
+  for (const pt of recoveredPath) {
+    assert.equal(nav.isWalkable(pt.x, pt.z, 0), true, "Recovered waypoints must remain walkable");
+  }
+});

@@ -934,8 +934,21 @@ export function createNavigationSystem(options = {}) {
     return getRoutingCellCost(surface128[idx], wallDist128[idx], normMode);
   }
 
-  function findNearestWalkable(wx, wz, maxRadius = 6.0) {
-    if (isWalkable(wx, wz)) return new THREE.Vector3(wx, getWalkableGroundY(wx, wz), wz);
+  function findNearestWalkable(wx, wz, maxRadius = 6.0, options = {}) {
+    const mode = normalizeRoutingMode(options && options.mode);
+    const clearance =
+      options && typeof options.clearance === "number" ? options.clearance : 0.042;
+    const medianPad = mode === "bike" ? 0.06 : 0;
+    const isValid = (cx, cz, clr) => {
+      if (isInSouthCommercialSolidWall(cx, cz, Math.max(0, Math.min(0.03, clr)))) return false;
+      if (isInTiribiWaterwayBlocked(cx, cz, Math.max(0, Math.min(0.04, clr)))) return false;
+      if (mode === "bike" && isInBoulevardMedian(cx, cz, medianPad)) return false;
+      return isWalkable(cx, cz, clr);
+    };
+
+    if (isValid(wx, wz, clearance)) {
+      return new THREE.Vector3(wx, getWalkableGroundY(wx, wz), wz);
+    }
     const step = 0.22;
     for (let r = step; r <= maxRadius; r += step) {
       const samples = Math.max(12, Math.round((Math.PI * 2 * r) / step));
@@ -943,8 +956,21 @@ export function createNavigationSystem(options = {}) {
         const ang = (i / samples) * Math.PI * 2;
         const cx = wx + Math.cos(ang) * r;
         const cz = wz + Math.sin(ang) * r;
-        if (isWalkable(cx, cz)) {
+        if (isValid(cx, cz, clearance)) {
           return new THREE.Vector3(cx, getWalkableGroundY(cx, cz), cz);
+        }
+      }
+    }
+    if (clearance > 0) {
+      for (let r = step; r <= maxRadius; r += step) {
+        const samples = Math.max(12, Math.round((Math.PI * 2 * r) / step));
+        for (let i = 0; i < samples; i++) {
+          const ang = (i / samples) * Math.PI * 2;
+          const cx = wx + Math.cos(ang) * r;
+          const cz = wz + Math.sin(ang) * r;
+          if (isValid(cx, cz, 0)) {
+            return new THREE.Vector3(cx, getWalkableGroundY(cx, cz), cz);
+          }
         }
       }
     }
@@ -1008,9 +1034,18 @@ export function createNavigationSystem(options = {}) {
 
     const s = snapCellToFree(toCell(sx, sz));
     const g = snapCellToFree(toCell(tx, tz));
+    const isRawTargetValid =
+      isWalkable(tx, tz, 0.02) &&
+      !isInSouthCommercialSolidWall(tx, tz, 0.02) &&
+      !isInTiribiWaterwayBlocked(tx, tz, 0.04) &&
+      (mode !== "bike" || !isInBoulevardMedian(tx, tz, bikeMedianPad));
+    const safeGoalPt = isRawTargetValid
+      ? new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)
+      : toWorld(g.gx, g.gz);
+
     const startIdx = s.gz * RES + s.gx;
     const goalIdx = g.gz * RES + g.gx;
-    if (startIdx === goalIdx) return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
+    if (startIdx === goalIdx) return [safeGoalPt];
 
     const gScore = new Float32Array(RES * RES).fill(1e9);
     const cameFrom = new Int32Array(RES * RES).fill(-1);
@@ -1142,7 +1177,7 @@ export function createNavigationSystem(options = {}) {
     rawCells.reverse();
 
     if (rawCells.length === 0) {
-      return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
+      return [safeGoalPt];
     }
 
     // Keep every turning corner intact; only collapse strictly colinear straight runs!
@@ -1150,7 +1185,7 @@ export function createNavigationSystem(options = {}) {
     for (let i = 0; i < rawCells.length; i++) {
       if (i === rawCells.length - 1) {
         if (found) {
-          waypoints.push(new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz));
+          waypoints.push(safeGoalPt);
         } else {
           waypoints.push(toWorld(rawCells[i].gx, rawCells[i].gz));
         }
