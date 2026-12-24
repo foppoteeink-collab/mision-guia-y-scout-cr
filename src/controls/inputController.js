@@ -46,6 +46,20 @@ let pathStuckTime = 0;
 let pathRerouteCount = 0;
 let holdGuidePath = [];
 let holdLastReplanMs = 0;
+let lastVehicleHit = false;
+let lastVehiclePushX = 0;
+let lastVehiclePushZ = 0;
+let vehicleAvoidSide = 0;
+let vehicleAvoidTimer = 0;
+let vehicleAvoidWaiting = false;
+
+const VEHICLE_AVOID_HYSTERESIS_SEC = 0.72;
+const VEHICLE_AVOID_CLEAR_DIST_A = 0.28;
+const VEHICLE_AVOID_CLEAR_DIST_B = 0.62;
+const VEHICLE_AVOID_CLEAR_DIST_C = 0.98;
+const VEHICLE_AVOID_LOOKAHEAD_WALK = 1.25;
+const VEHICLE_AVOID_LOOKAHEAD_BIKE = 1.65;
+let vehicleAvoidUrgency = 0;
 
 function getActiveRoutingMode(sprintOverride = false) {
   if (rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike()) {
@@ -113,6 +127,13 @@ export function clearActivePath() {
   pathStuckTime = 0;
   pathRerouteCount = 0;
   holdGuidePath = [];
+  vehicleAvoidSide = 0;
+  vehicleAvoidTimer = 0;
+  vehicleAvoidWaiting = false;
+  vehicleAvoidUrgency = 0;
+  lastVehicleHit = false;
+  lastVehiclePushX = 0;
+  lastVehiclePushZ = 0;
   if (destRing) destRing.visible = false;
   pathGuide.clear();
 }
@@ -201,6 +222,10 @@ export function walkPlayerTo(
   rt.isClickSprinting = sprint;
   pathStuckTime = 0;
   if (resetReroutes) pathRerouteCount = 0;
+  vehicleAvoidSide = 0;
+  vehicleAvoidTimer = 0;
+  vehicleAvoidWaiting = false;
+  vehicleAvoidUrgency = 0;
   if (destRing) {
     destRing.position.set(finalPt.x, finalPt.y + 0.04, finalPt.z);
     destRing.visible = true;
@@ -880,21 +905,126 @@ function applyBotCollision(prevX, prevZ) {
 }
 
 function applyVehicleCollision(prevX, prevZ) {
+  lastVehicleHit = false;
+  lastVehiclePushX = 0;
+  lastVehiclePushZ = 0;
   if (rt.inMinigameArena) return false;
   const colliders = rt.vehicleColliders;
   if (!Array.isArray(colliders) || colliders.length === 0) return false;
+  const preX = playerPos.x;
+  const preZ = playerPos.z;
   const res = resolvePlayerVehicleCollision(
-    playerPos.x,
-    playerPos.z,
+    preX,
+    preZ,
     getPlayerVehicleRadius(),
     colliders,
     { isWalkable, prevX, prevZ }
   );
   if (res.collided) {
+    lastVehicleHit = true;
+    lastVehiclePushX = res.x - preX;
+    lastVehiclePushZ = res.z - preZ;
     playerPos.x = res.x;
     playerPos.z = res.z;
   }
   return res.collided;
+}
+
+function isSpotBlockedByVehicle(x, z, radius) {
+  if (rt.inMinigameArena) return false;
+  const colliders = rt.vehicleColliders;
+  if (!Array.isArray(colliders) || colliders.length === 0) return false;
+  return resolvePlayerVehicleCollision(x, z, radius, colliders).collided;
+}
+
+function canAutopilotProbe(x, z, isBikeMode, bikeMedianRadius, vehRadius) {
+  return (
+    !isInSouthCommercialSolidWall(x, z, 0.03) &&
+    (!isBikeMode || !isInBoulevardMedian(x, z, bikeMedianRadius)) &&
+    isWalkable(x, z) &&
+    !isSpotBlockedByVehicle(x, z, vehRadius)
+  );
+}
+
+function scoreVehicleDetourSide(side, dirX, dirZ, isBikeMode, bikeMedianRadius, vehRadius, afterWp) {
+  const tanX = -dirZ * side;
+  const tanZ = dirX * side;
+  const step0X = playerPos.x + tanX * 0.18;
+  const step0Z = playerPos.z + tanZ * 0.18;
+  const diag0X = playerPos.x + (tanX * 0.8 + dirX * 0.2) * 0.22;
+  const diag0Z = playerPos.z + (tanZ * 0.8 + dirZ * 0.2) * 0.22;
+  const immediateOk =
+    canAutopilotProbe(step0X, step0Z, isBikeMode, bikeMedianRadius, vehRadius) ||
+    canAutopilotProbe(diag0X, diag0Z, isBikeMode, bikeMedianRadius, vehRadius);
+  if (!immediateOk) return { ok: false, score: -1 };
+
+  let score = 0;
+  const probes = [
+    [0.18, 0.0],
+    [0.34, 0.0],
+    [0.52, 0.0],
+    [0.30, 0.24],
+    [0.46, 0.34],
+  ];
+  for (let i = 0; i < probes.length; i++) {
+    const [tDist, fDist] = probes[i];
+    const px = playerPos.x + tanX * tDist + dirX * fDist;
+    const pz = playerPos.z + tanZ * tDist + dirZ * fDist;
+    if (canAutopilotProbe(px, pz, isBikeMode, bikeMedianRadius, vehRadius)) {
+      score += 1;
+    }
+  }
+  // Small tie-break toward the side aligned with the next waypoint after the current one
+  if (afterWp) {
+    const toAfterX = afterWp.x - playerPos.x;
+    const toAfterZ = afterWp.z - playerPos.z;
+    const afterDot = toAfterX * tanX + toAfterZ * tanZ;
+    if (afterDot > 0.05) score += 0.25;
+  }
+  // Small tie-break aligned with the push-out normal if the vehicle nudged us laterally
+  const pushDot = lastVehiclePushX * tanX + lastVehiclePushZ * tanZ;
+  if (pushDot > 1e-4) score += 0.15;
+  return { ok: true, score };
+}
+
+function findVehicleAheadOnPath(dirX, dirZ, maxLookDist, isBikeMode, bikeMedianRadius, vehRadius) {
+  if (rt.inMinigameArena) return { blocked: false, dist: Infinity };
+  const colliders = rt.vehicleColliders;
+  if (!Array.isArray(colliders) || colliders.length === 0) return { blocked: false, dist: Infinity };
+
+  const probeRadius = vehRadius + (isBikeMode ? 0.09 : 0.07);
+  const stepDists = [0.22, 0.44, 0.68, 0.94, 1.22, 1.50];
+  for (let i = 0; i < stepDists.length; i++) {
+    const d = stepDists[i];
+    if (d > maxLookDist) break;
+    const px = playerPos.x + dirX * d;
+    const pz = playerPos.z + dirZ * d;
+    if (
+      isInSouthCommercialSolidWall(px, pz, 0.03) ||
+      (isBikeMode && isInBoulevardMedian(px, pz, bikeMedianRadius)) ||
+      !isWalkable(px, pz)
+    ) {
+      break;
+    }
+    if (isSpotBlockedByVehicle(px, pz, probeRadius)) {
+      return { blocked: true, dist: d };
+    }
+  }
+  return { blocked: false, dist: Infinity };
+}
+
+function chooseVehicleDetourSide(dirX, dirZ, isBikeMode, bikeMedianRadius, vehRadius, afterWp) {
+  const left = scoreVehicleDetourSide(1, dirX, dirZ, isBikeMode, bikeMedianRadius, vehRadius, afterWp);
+  const right = scoreVehicleDetourSide(-1, dirX, dirZ, isBikeMode, bikeMedianRadius, vehRadius, afterWp);
+  if (!left.ok && !right.ok) return 0;
+  if (left.ok && !right.ok) return 1;
+  if (right.ok && !left.ok) return -1;
+
+  // Hysteresis: keep current detour side while it remains valid to avoid left-right oscillation
+  if (vehicleAvoidSide === 1 && vehicleAvoidTimer > 0) return 1;
+  if (vehicleAvoidSide === -1 && vehicleAvoidTimer > 0) return -1;
+
+  return left.score >= right.score ? 1 : -1;
 }
 
 function applyDynamicCollisions(prevX, prevZ) {
@@ -1044,6 +1174,13 @@ export function updatePlayerMovement(dt) {
   let desiredYawDirZ = 0;
   let pathArrivalClampDist = Infinity;
   let activePathMode = false;
+  let activeWpDirX = 0;
+  let activeWpDirZ = 0;
+  let activeWpDist = Infinity;
+  let activeWpIsFinal = false;
+  let activeAfterWp = null;
+  const activeVehRadius = getPlayerVehicleRadius();
+  const activeBikeMedianRadius = getPlayerBotRadius();
 
   const isScoutCam = Boolean(rt.strategyCamera && rt.strategyCamera.getViewMode() === "scout_cam");
   const scoutSteerRate = isBikeMode ? 1.95 : 2.2;
@@ -1218,12 +1355,172 @@ export function updatePlayerMovement(dt) {
           : 1;
         const dirX = dx / dist;
         const dirZ = dz / dist;
-        targetVx = dirX * maxSpeed * approachScale * cornerScale;
-        targetVz = dirZ * maxSpeed * approachScale * cornerScale;
-        desiredYawDirX = dirX;
-        desiredYawDirZ = dirZ;
-        if (isFinal) pathArrivalClampDist = dist;
-        hasMoveIntent = true;
+        activeWpDirX = dirX;
+        activeWpDirZ = dirZ;
+        activeWpDist = dist;
+        activeWpIsFinal = isFinal;
+        activeAfterWp = afterWp;
+
+        const lookaheadMax = Math.min(
+          isBikeMode ? VEHICLE_AVOID_LOOKAHEAD_BIKE : VEHICLE_AVOID_LOOKAHEAD_WALK,
+          dist
+        );
+        const ahead = findVehicleAheadOnPath(
+          dirX,
+          dirZ,
+          lookaheadMax,
+          isBikeMode,
+          activeBikeMedianRadius,
+          activeVehRadius
+        );
+        const clearProbeRadius = activeVehRadius + (isBikeMode ? 0.06 : 0.05);
+        const clearMax = Math.min(VEHICLE_AVOID_CLEAR_DIST_C, dist);
+        const clearDists = [VEHICLE_AVOID_CLEAR_DIST_A, VEHICLE_AVOID_CLEAR_DIST_B, clearMax];
+        let directClearAhead = true;
+        for (let ci = 0; ci < clearDists.length; ci++) {
+          const cd = clearDists[ci];
+          if (cd > dist) continue;
+          if (
+            !canAutopilotProbe(
+              playerPos.x + dirX * cd,
+              playerPos.z + dirZ * cd,
+              isBikeMode,
+              activeBikeMedianRadius,
+              clearProbeRadius
+            )
+          ) {
+            directClearAhead = false;
+            break;
+          }
+        }
+
+        if (ahead.blocked) {
+          vehicleAvoidUrgency = THREE.MathUtils.clamp(1 - ahead.dist / Math.max(lookaheadMax, 0.5), 0.15, 1);
+        }
+
+        if (vehicleAvoidWaiting) {
+          if (directClearAhead && !ahead.blocked) {
+            vehicleAvoidWaiting = false;
+            vehicleAvoidSide = 0;
+            vehicleAvoidTimer = 0;
+            vehicleAvoidUrgency = 0;
+          } else {
+            const reopenSide = chooseVehicleDetourSide(
+              dirX,
+              dirZ,
+              isBikeMode,
+              activeBikeMedianRadius,
+              activeVehRadius,
+              afterWp
+            );
+            if (reopenSide !== 0) {
+              vehicleAvoidWaiting = false;
+              vehicleAvoidSide = reopenSide;
+              vehicleAvoidTimer = VEHICLE_AVOID_HYSTERESIS_SEC;
+            }
+          }
+        } else if (vehicleAvoidTimer > 0 && vehicleAvoidSide !== 0) {
+          vehicleAvoidTimer = Math.max(0, vehicleAvoidTimer - safeDt);
+          if (directClearAhead && !ahead.blocked) {
+            vehicleAvoidSide = 0;
+            vehicleAvoidTimer = 0;
+            vehicleAvoidUrgency = 0;
+          } else if (ahead.blocked) {
+            // Refresh hysteresis while the vehicle is still ahead in our corridor
+            vehicleAvoidTimer = Math.max(vehicleAvoidTimer, 0.35);
+          }
+        } else if (ahead.blocked) {
+          // Proactive evasion: spot the vehicle from afar and glide sideways before making contact
+          const proactiveSide = chooseVehicleDetourSide(
+            dirX,
+            dirZ,
+            isBikeMode,
+            activeBikeMedianRadius,
+            activeVehRadius,
+            afterWp
+          );
+          if (proactiveSide !== 0) {
+            vehicleAvoidSide = proactiveSide;
+            vehicleAvoidTimer = VEHICLE_AVOID_HYSTERESIS_SEC;
+            vehicleAvoidWaiting = false;
+          } else if (ahead.dist < 0.62) {
+            vehicleAvoidWaiting = true;
+            vehicleAvoidSide = 0;
+            vehicleAvoidTimer = 0;
+          }
+        }
+
+        if (vehicleAvoidWaiting) {
+          // Both sides temporarily blocked by traffic: pause softly without cancelling destination
+          targetVx = 0;
+          targetVz = 0;
+          desiredYawDirX = dirX;
+          desiredYawDirZ = dirZ;
+          hasMoveIntent = false;
+        } else if (vehicleAvoidSide !== 0 && vehicleAvoidTimer > 0) {
+          let side = vehicleAvoidSide;
+          const tanCheckX = -dirZ * side;
+          const tanCheckZ = dirX * side;
+          const keepSideOk = canAutopilotProbe(
+            playerPos.x + tanCheckX * 0.18,
+            playerPos.z + tanCheckZ * 0.18,
+            isBikeMode,
+            activeBikeMedianRadius,
+            activeVehRadius
+          );
+          if (!keepSideOk) {
+            const nextSide = chooseVehicleDetourSide(
+              dirX,
+              dirZ,
+              isBikeMode,
+              activeBikeMedianRadius,
+              activeVehRadius,
+              afterWp
+            );
+            if (nextSide === 0) {
+              vehicleAvoidWaiting = true;
+              vehicleAvoidSide = 0;
+              vehicleAvoidTimer = 0;
+              side = 0;
+            } else {
+              side = nextSide;
+              vehicleAvoidSide = nextSide;
+              vehicleAvoidTimer = VEHICLE_AVOID_HYSTERESIS_SEC;
+            }
+          }
+
+          if (side === 0) {
+            targetVx = 0;
+            targetVz = 0;
+            desiredYawDirX = dirX;
+            desiredYawDirZ = dirZ;
+            hasMoveIntent = false;
+          } else {
+            const tanX = -dirZ * side;
+            const tanZ = dirX * side;
+            // Shallow natural curve when far away; sharper lateral dodge when close
+            const tanWeight = THREE.MathUtils.lerp(0.55, 0.88, vehicleAvoidUrgency);
+            const fwdWeight = 1 - tanWeight;
+            let detourX = tanX * tanWeight + dirX * fwdWeight;
+            let detourZ = tanZ * tanWeight + dirZ * fwdWeight;
+            const dLen = Math.hypot(detourX, detourZ) || 1;
+            detourX /= dLen;
+            detourZ /= dLen;
+            const detourSpeed = maxSpeed * Math.min(0.92, approachScale);
+            targetVx = detourX * detourSpeed;
+            targetVz = detourZ * detourSpeed;
+            desiredYawDirX = detourX;
+            desiredYawDirZ = detourZ;
+            hasMoveIntent = true;
+          }
+        } else {
+          targetVx = dirX * maxSpeed * approachScale * cornerScale;
+          targetVz = dirZ * maxSpeed * approachScale * cornerScale;
+          desiredYawDirX = dirX;
+          desiredYawDirZ = dirZ;
+          if (isFinal) pathArrivalClampDist = dist;
+          hasMoveIntent = true;
+        }
       }
     }
   }
@@ -1262,7 +1559,45 @@ export function updatePlayerMovement(dt) {
     const prevPosX = playerPos.x;
     const prevPosZ = playerPos.z;
     let moved = tryMovePlayer(stepX, stepZ);
-    if (!moved && activePathMode) {
+    const vehicleBlockedStep =
+      activePathMode &&
+      lastVehicleHit &&
+      (!moved ||
+        (playerPos.x - prevPosX) * activeWpDirX + (playerPos.z - prevPosZ) * activeWpDirZ <
+          stepLen * 0.25);
+
+    if (vehicleBlockedStep) {
+      // If the current intermediate waypoint is literally covered by a parked vehicle, advance past it
+      if (
+        !activeWpIsFinal &&
+        activeWpDist < 0.78 &&
+        rt.activePath.length > 1 &&
+        isSpotBlockedByVehicle(rt.activePath[0].x, rt.activePath[0].z, activeVehRadius)
+      ) {
+        rt.activePath.shift();
+        updatePathVisual();
+      }
+      const side = chooseVehicleDetourSide(
+        activeWpDirX,
+        activeWpDirZ,
+        isBikeMode,
+        activeBikeMedianRadius,
+        activeVehRadius,
+        activeAfterWp
+      );
+      pathStuckTime = 0;
+      if (side !== 0) {
+        vehicleAvoidSide = side;
+        vehicleAvoidTimer = VEHICLE_AVOID_HYSTERESIS_SEC;
+        vehicleAvoidWaiting = false;
+      } else {
+        vehicleAvoidWaiting = true;
+        vehicleAvoidSide = 0;
+        vehicleAvoidTimer = 0;
+        playerVelocity.x *= 0.2;
+        playerVelocity.z *= 0.2;
+      }
+    } else if (!moved && activePathMode && !vehicleAvoidWaiting) {
       const baseAng = Math.atan2(stepZ, stepX);
       for (const offset of [0.55, -0.55, 1.1, -1.1, 1.55, -1.55]) {
         const sx = Math.cos(baseAng + offset) * stepLen;
@@ -1276,7 +1611,11 @@ export function updatePlayerMovement(dt) {
 
     if (activePathMode) {
       const actualDisp = Math.hypot(playerPos.x - prevPosX, playerPos.z - prevPosZ);
-      if (!moved || actualDisp < stepLen * 0.18) {
+      const isAvoidingVehicle =
+        vehicleBlockedStep || vehicleAvoidWaiting || (vehicleAvoidSide !== 0 && vehicleAvoidTimer > 0);
+      if (isAvoidingVehicle) {
+        pathStuckTime = 0;
+      } else if (!moved || actualDisp < stepLen * 0.18) {
         pathStuckTime += safeDt;
         if (pathStuckTime >= 0.35) {
           pathStuckTime = 0;
