@@ -1068,21 +1068,28 @@ export function computeVehicleTargetSpeed(
   const speedScale = Math.max(1, baseSpeed / 0.85);
   const speedExcess = Math.max(0, baseSpeed - 0.85);
 
-  // 1) Courtesy stop if the player is crossing directly ahead (NEVER overridden by stuckTimer)
+  // 1) Smart 2-zone courtesy braking strictly inside the vehicle's lane corridor (ignores sidewalk & opposite lane)
   if (playerPos) {
     const toPlayerX = playerPos.x - pose.x;
     const toPlayerZ = playerPos.z - pose.z;
-    const pDist = Math.hypot(toPlayerX, toPlayerZ);
-    const playerStopDist = Math.max(myHalfLen + 0.68, myHalfLen + 0.62 + baseSpeed * 0.24);
-    if (pDist < playerStopDist) {
-      const forwardDot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / Math.max(0.001, pDist);
-      if (forwardDot > 0.45) {
-        return {
-          targetSpeed: 0,
-          blockedByPlayer: true,
-          blockedByVehicle: false,
-          isJamLeader: false,
-        };
+    const longDist = toPlayerX * fwdX + toPlayerZ * fwdZ;
+    const playerStopDist = Math.max(myHalfLen + 0.85, myHalfLen + 0.78 + baseSpeed * 0.34);
+    const playerSlowDist = playerStopDist + Math.max(0.85, baseSpeed * 0.9);
+    if (longDist > 0 && longDist < playerSlowDist) {
+      const latDist = Math.abs(toPlayerX * rightX + toPlayerZ * rightZ);
+      const laneHalfW =
+        (kind === "bus" ? 0.115 : kind === "truck" ? 0.095 : kind === "moto" ? 0.05 : 0.072) + 0.13;
+      if (latDist <= laneHalfW) {
+        if (longDist < playerStopDist) {
+          return {
+            targetSpeed: 0,
+            blockedByPlayer: true,
+            blockedByVehicle: false,
+            isJamLeader: false,
+          };
+        }
+        const ratio = (longDist - playerStopDist) / Math.max(0.01, playerSlowDist - playerStopDist);
+        targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.18, ratio));
       }
     }
   }
