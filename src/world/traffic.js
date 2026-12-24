@@ -4,8 +4,10 @@ import {
   AV66_WEST_SLOPE,
   AV66_EAST_SLOPE,
   AV68_SLOPE,
+  BOULEVARD_END_ENTRANCE_HALF_WIDTH,
   BOULEVARD_END_Z,
   RUTA_207_AV66_X,
+  RUTA_207_HALF_WIDTH,
   createSeededRng,
   getAv60EastCenterZ,
   getAv66WestCenterZ,
@@ -17,7 +19,9 @@ import {
   getCalle45CenterX,
   getCalle45ACenterX,
   getCalle47CenterX,
+  getDiag66CenterX,
   getRuta207SectorCenterX,
+  isInBoulevardMedian,
   isInCalle47Via207Block,
   isInCentralPark,
   isInChurchLot,
@@ -1658,7 +1662,12 @@ export function initTrafficVehicles({
     trafficControls,
     roadGraph,
     sampleCurbSignedDist,
-    getGroundY
+    getGroundY,
+    {
+      roadGrid,
+      obstacleGrid,
+      worldToNavGrid,
+    }
   );
   _activeTrafficSignalState = {
     simTime: 0,
@@ -1817,20 +1826,149 @@ function createLensMaterial(hexOn) {
   });
 }
 
-function nudgeOutsideAsphalt(x, z, dirX, dirZ, sampleCurbSignedDist, minCurbDist, maxStep = 0.75) {
-  if (!sampleCurbSignedDist) return { x, z };
+function getCorridorPerpDist(px, pz, centerXFn) {
+  const slope = (centerXFn(pz + 0.25) - centerXFn(pz - 0.25)) / 0.5;
+  return Math.abs(px - centerXFn(pz)) / Math.hypot(1, slope);
+}
+
+function isOutsideMajorCorridorAsphalt(px, pz, margin = 0.06) {
+  if (pz >= -20.5 && pz <= BOULEVARD_END_Z + 0.35) {
+    if (getCorridorPerpDist(px, pz, getBoulevardCenterX) < BOULEVARD_END_ENTRANCE_HALF_WIDTH + margin) {
+      return false;
+    }
+    if (isInBoulevardMedian(px, pz, margin)) {
+      return false;
+    }
+  }
+  if (pz >= -8.0 && pz <= 21.0) {
+    if (getCorridorPerpDist(px, pz, getRuta207SectorCenterX) < RUTA_207_HALF_WIDTH + margin) {
+      return false;
+    }
+  }
+  if (pz >= 3.0 && pz <= 17.8) {
+    if (getCorridorPerpDist(px, pz, getDiag66CenterX) < 0.245 + margin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isGridCellFlagged(grid, worldToNavGrid, px, pz) {
+  if (!grid || !worldToNavGrid) return false;
+  const { gx, gz } = worldToNavGrid(px, pz);
+  if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return false;
+  return grid[gz * NAV_RES + gx] === 1;
+}
+
+function isInZebraFootprint(px, pz, zebraZones, pad = 0.08) {
+  if (!zebraZones || zebraZones.length === 0) return false;
+  for (let i = 0; i < zebraZones.length; i++) {
+    const zf = zebraZones[i];
+    const dx = px - zf.cx;
+    const dz = pz - zf.cz;
+    const along = Math.abs(dx * zf.ox + dz * zf.oz);
+    const across = Math.abs(dx * zf.rx + dz * zf.rz);
+    if (along <= zf.halfLen + pad && across <= zf.halfW + pad) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSafeSidewalkControlSpot(
+  px,
+  pz,
+  guardCtx,
+  {
+    minCurbDist = 0.08,
+    corridorMargin = 0.06,
+    roadPad = 0.05,
+    obstPad = 0.10,
+    zebraPad = 0.08,
+    minGroundY = 0.90,
+    maxGroundY = 1.24,
+  } = {}
+) {
+  if (!isOutsideMajorCorridorAsphalt(px, pz, corridorMargin)) return false;
+  if (isInZebraFootprint(px, pz, guardCtx.zebraZones, zebraPad)) return false;
+
+  if (guardCtx.sampleCurbSignedDist) {
+    const s = guardCtx.sampleCurbSignedDist(px, pz);
+    if (Number.isFinite(s) && s < minCurbDist) return false;
+  }
+
+  if (guardCtx.getGroundY) {
+    const gy = guardCtx.getGroundY(px, pz);
+    if (!Number.isFinite(gy) || gy < minGroundY || gy > maxGroundY) return false;
+  }
+
+  if (guardCtx.roadGrid && guardCtx.worldToNavGrid) {
+    if (isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px, pz)) return false;
+    if (roadPad > 0) {
+      if (
+        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px + roadPad, pz) ||
+        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px - roadPad, pz) ||
+        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px, pz + roadPad) ||
+        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px, pz - roadPad)
+      ) {
+        return false;
+      }
+    }
+  }
+
+  if (guardCtx.obstacleGrid && guardCtx.worldToNavGrid) {
+    if (isGridCellFlagged(guardCtx.obstacleGrid, guardCtx.worldToNavGrid, px, pz)) return false;
+    if (obstPad > 0) {
+      for (let a = 0; a < 8; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        if (
+          isGridCellFlagged(
+            guardCtx.obstacleGrid,
+            guardCtx.worldToNavGrid,
+            px + Math.cos(ang) * obstPad,
+            pz + Math.sin(ang) * obstPad
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
+function findSafeSidewalkControlSpot(
+  x,
+  z,
+  dirX,
+  dirZ,
+  guardCtx,
+  {
+    minCurbDist = 0.08,
+    corridorMargin = 0.06,
+    roadPad = 0.05,
+    obstPad = 0.10,
+    zebraPad = 0.08,
+    maxStep = 0.85,
+    step = 0.04,
+  } = {}
+) {
+  const opts = { minCurbDist, corridorMargin, roadPad, obstPad, zebraPad };
+  if (isSafeSidewalkControlSpot(x, z, guardCtx, opts)) {
+    return { x, z, moved: false };
+  }
   const len = Math.max(1e-6, Math.hypot(dirX, dirZ));
   const ux = dirX / len;
   const uz = dirZ / len;
-  for (let d = 0; d <= maxStep; d += 0.06) {
+  for (let d = step; d <= maxStep + 1e-6; d += step) {
     const px = x + ux * d;
     const pz = z + uz * d;
-    const s = sampleCurbSignedDist(px, pz);
-    if (Number.isFinite(s) && s >= minCurbDist) {
-      return { x: px, z: pz };
+    if (isSafeSidewalkControlSpot(px, pz, guardCtx, opts)) {
+      return { x: px, z: pz, moved: true };
     }
   }
-  return { x: x + ux * maxStep, z: z + uz * maxStep };
+  return null;
 }
 
 function updateSignalLensColors(axisMats, phaseColor) {
@@ -2024,12 +2162,176 @@ function updatePedLensColors(pedMats, canWalk) {
   pedMats.green.color.setHex(canWalk ? 0x22c55e : 0x10331d);
 }
 
-function buildTrafficControls3D(trafficGroup, trafficControls, roadGraph, sampleCurbSignedDist, getGroundY) {
+function buildTrafficControls3D(
+  trafficGroup,
+  trafficControls,
+  roadGraph,
+  sampleCurbSignedDist,
+  getGroundY,
+  gridCtx = {}
+) {
   const geos = getSharedSignalGeometries();
   const mats = getSharedSignalMaterials();
   const visuals = [];
 
-  // 1) Arterial Traffic Lights + Pedestrian Signals (strictly on sidewalk corners outside asphalt)
+  // Precompute crosswalk zebras + white ALTO stop lines FIRST so poles and ALTO signs never invade them.
+  // Only 2 crosswalks total on Bulevar C. 39 (one at each boulevard traffic light, on the park side,
+  // skipping the raised median island so it runs cleanly from the park sidewalk to the opposite street).
+  const markingItems = [];
+  const zebraZones = [];
+  const ZEBRA_LENGTH = 0.22;
+  const ZEBRA_STRIPE_W = 0.044;
+  const ZEBRA_PITCH = 0.102;
+  const STOP_LINE_LENGTH = 0.052;
+  const CURB_MARGIN = 0.05;
+  const MEDIAN_CLEAR_HALF = 0.10;
+  const parkCx = (CENTRAL_PARK_BOUNDS.minX + CENTRAL_PARK_BOUNDS.maxX) * 0.5;
+  const parkCz = (CENTRAL_PARK_BOUNDS.minZ + CENTRAL_PARK_BOUNDS.maxZ) * 0.5;
+
+  const measureHalfWidth = (cx, cz, ux, uz, fallback) => {
+    if (!sampleCurbSignedDist) return fallback;
+    let best = 0;
+    for (let d = 0.04; d <= 1.25; d += 0.04) {
+      const sd = sampleCurbSignedDist(cx + ux * d, cz + uz * d);
+      if (Number.isFinite(sd) && sd < -0.015) {
+        best = d;
+      } else if (d > 0.16) {
+        // Keep scanning slightly past a thin center median strip on divided boulevards
+        const beyond = sampleCurbSignedDist(cx + ux * (d + 0.16), cz + uz * (d + 0.16));
+        if (!(Number.isFinite(beyond) && beyond < -0.015)) {
+          break;
+        }
+      }
+    }
+    return best > 0.12 ? best : fallback;
+  };
+
+  if (roadGraph && Array.isArray(roadGraph.nodes) && Array.isArray(roadGraph.edges)) {
+    for (const tl of trafficControls.trafficLights || []) {
+      const node = roadGraph.nodes[tl.nodeId];
+      if (!node) continue;
+
+      // Only draw crosswalks on the 2 Bulevar C. 39 traffic lights
+      const hasBoulevard = Array.isArray(tl.streets) && tl.streets.includes("bulevar_c39");
+      if (!hasBoulevard) continue;
+
+      // Group all incident edges (in + out) by unique outward arm direction
+      const arms = [];
+      const addArmEdge = (edge, outX, outZ, isIncoming) => {
+        const len = Math.max(1e-6, Math.hypot(outX, outZ));
+        const ux = outX / len;
+        const uz = outZ / len;
+        let arm = null;
+        for (let a = 0; a < arms.length; a++) {
+          if (arms[a].ux * ux + arms[a].uz * uz > 0.75) {
+            arm = arms[a];
+            break;
+          }
+        }
+        if (!arm) {
+          arm = { ux, uz, streetId: edge.streetId, inEdges: [] };
+          arms.push(arm);
+        }
+        if (isIncoming) arm.inEdges.push(edge);
+      };
+
+      for (const eid of node.inEdges || []) {
+        const edge = roadGraph.edges[eid];
+        if (!edge || !edge.endDir) continue;
+        addArmEdge(edge, -edge.endDir.x, -edge.endDir.z, true);
+      }
+      for (const eid of node.outEdges || []) {
+        const edge = roadGraph.edges[eid];
+        if (!edge || !edge.startDir) continue;
+        addArmEdge(edge, edge.startDir.x, edge.startDir.z, false);
+      }
+
+      // Pick strictly the ONE bulevar_c39 arm facing toward the central park (the other 3 arms are skipped)
+      let parkArm = null;
+      let bestDot = -Infinity;
+      for (const arm of arms) {
+        if (arm.streetId !== "bulevar_c39") continue;
+        const dotPark = (parkCx - tl.x) * arm.ux + (parkCz - tl.z) * arm.uz;
+        if (dotPark > bestDot) {
+          bestDot = dotPark;
+          parkArm = arm;
+        }
+      }
+      if (!parkArm) continue;
+
+      const ox = parkArm.ux;
+      const oz = parkArm.uz;
+      const rx = -oz;
+      const rz = ox;
+      const yaw = Math.atan2(ox, oz);
+
+      const defaultHalfW = 0.62;
+      const crossDist = 0.42;
+      const baseX = tl.x + ox * crossDist;
+      const baseZ = tl.z + oz * crossDist;
+
+      // Measure exact asphalt span from left curb to right curb
+      const posHalf = measureHalfWidth(baseX, baseZ, rx, rz, defaultHalfW);
+      const negHalf = measureHalfWidth(baseX, baseZ, -rx, -rz, defaultHalfW);
+      const shift = (posHalf - negHalf) * 0.5;
+      const totalW = Math.max(0.28, (posHalf + negHalf) - CURB_MARGIN * 2);
+      const centerX = baseX + rx * shift;
+      const centerZ = baseZ + rz * shift;
+
+      const stripeCount = Math.max(4, Math.floor(totalW / ZEBRA_PITCH) + 1);
+      const span = (stripeCount - 1) * ZEBRA_PITCH;
+      zebraZones.push({
+        cx: centerX,
+        cz: centerZ,
+        ox,
+        oz,
+        rx,
+        rz,
+        halfW: span * 0.5 + ZEBRA_STRIPE_W * 0.5,
+        halfLen: ZEBRA_LENGTH * 0.5,
+      });
+
+      for (let s = 0; s < stripeCount; s++) {
+        const off = -span * 0.5 + s * ZEBRA_PITCH;
+        // Leave a clean gap so the crosswalk never paints over the boulevard median island
+        if (Math.abs(off) < MEDIAN_CLEAR_HALF) continue;
+        const px = centerX + rx * off;
+        const pz = centerZ + rz * off;
+        if (sampleCurbSignedDist) {
+          const sd = sampleCurbSignedDist(px, pz);
+          if (Number.isFinite(sd) && sd >= -0.02) continue;
+        }
+        const gy = Math.min(getGroundY(px, pz), 1.124);
+        markingItems.push({ x: px, y: gy + 0.0045, z: pz, yaw, sx: ZEBRA_STRIPE_W, sz: ZEBRA_LENGTH });
+      }
+
+      // White transverse ALTO stop line behind the zebra on each incoming boulevard lane
+      const stopLineDist = crossDist + ZEBRA_LENGTH * 0.5 + 0.11;
+      for (const edge of parkArm.inEdges) {
+        const laneW = 0.44;
+        const halfDistFromCenter = 0.34;
+        const slX = (tl.x + ox * stopLineDist) - rx * halfDistFromCenter + rx * shift;
+        const slZ = (tl.z + oz * stopLineDist) - rz * halfDistFromCenter + rz * shift;
+        if (sampleCurbSignedDist) {
+          const sd = sampleCurbSignedDist(slX, slZ);
+          if (Number.isFinite(sd) && sd >= -0.01) continue;
+        }
+        const slGy = Math.min(getGroundY(slX, slZ), 1.124);
+        markingItems.push({ x: slX, y: slGy + 0.0045, z: slZ, yaw, sx: laneW, sz: STOP_LINE_LENGTH });
+      }
+    }
+  }
+
+  const guardCtx = {
+    sampleCurbSignedDist,
+    getGroundY,
+    roadGrid: gridCtx.roadGrid || null,
+    obstacleGrid: gridCtx.obstacleGrid || null,
+    worldToNavGrid: gridCtx.worldToNavGrid || null,
+    zebraZones,
+  };
+
+  // 1) Arterial Traffic Lights + Pedestrian Signals (strictly on sidewalk corners outside asphalt, obstacles & zebras)
   for (const tl of trafficControls.trafficLights || []) {
     const cornerCandidates = [
       [1, 1],
@@ -2042,15 +2344,22 @@ function buildTrafficControls3D(trafficGroup, trafficControls, roadGraph, sample
     for (const [sx, sz] of cornerCandidates) {
       const startX = tl.x + sx * 0.62;
       const startZ = tl.z + sz * 0.62;
-      const pos = nudgeOutsideAsphalt(startX, startZ, sx, sz, sampleCurbSignedDist, 0.14, 0.72);
-      if (!sampleCurbSignedDist || sampleCurbSignedDist(pos.x, pos.z) >= 0.12) {
+      const pos = findSafeSidewalkControlSpot(startX, startZ, sx, sz, guardCtx, {
+        minCurbDist: 0.12,
+        corridorMargin: 0.08,
+        roadPad: 0.06,
+        obstPad: 0.11,
+        zebraPad: 0.08,
+        maxStep: 0.95,
+      });
+      if (pos) {
         placed = pos;
         placedCorner = [sx, sz];
         break;
       }
     }
     if (!placed) {
-      placed = { x: tl.x + 0.85, z: tl.z + 0.85 };
+      continue;
     }
 
     const gy = getGroundY(placed.x, placed.z);
@@ -2164,23 +2473,32 @@ function buildTrafficControls3D(trafficGroup, trafficControls, roadGraph, sample
     addPedHead(root, 0, 0.30, 0, pedCrossEwMats, 0);
     trafficGroup.add(root);
 
-    // Companion pedestrian signal post on the opposite diagonal sidewalk corner
+    // Companion pedestrian signal post on the opposite diagonal sidewalk corner (omit if no safe sidewalk)
     const oppSx = -placedCorner[0];
     const oppSz = -placedCorner[1];
     const oppStartX = tl.x + oppSx * 0.60;
     const oppStartZ = tl.z + oppSz * 0.60;
-    const oppPos = nudgeOutsideAsphalt(oppStartX, oppStartZ, oppSx, oppSz, sampleCurbSignedDist, 0.14, 0.72);
-    const oppGy = getGroundY(oppPos.x, oppPos.z);
-    const pedRoot = new THREE.Group();
-    pedRoot.name = `pedSignal_${tl.id}`;
-    pedRoot.position.set(oppPos.x, oppGy, oppPos.z);
+    const oppPos = findSafeSidewalkControlSpot(oppStartX, oppStartZ, oppSx, oppSz, guardCtx, {
+      minCurbDist: 0.12,
+      corridorMargin: 0.08,
+      roadPad: 0.06,
+      obstPad: 0.11,
+      zebraPad: 0.08,
+      maxStep: 0.95,
+    });
+    if (oppPos) {
+      const oppGy = getGroundY(oppPos.x, oppPos.z);
+      const pedRoot = new THREE.Group();
+      pedRoot.name = `pedSignal_${tl.id}`;
+      pedRoot.position.set(oppPos.x, oppGy, oppPos.z);
 
-    const pedPost = new THREE.Mesh(geos.pedPost, mats.pole);
-    pedPost.position.y = 0.18;
-    pedRoot.add(pedPost);
-    addPedHead(pedRoot, 0, 0.35, 0, pedCrossNsMats, Math.PI * 0.5);
-    addPedHead(pedRoot, 0, 0.35, 0, pedCrossEwMats, 0);
-    trafficGroup.add(pedRoot);
+      const pedPost = new THREE.Mesh(geos.pedPost, mats.pole);
+      pedPost.position.y = 0.18;
+      pedRoot.add(pedPost);
+      addPedHead(pedRoot, 0, 0.35, 0, pedCrossNsMats, Math.PI * 0.5);
+      addPedHead(pedRoot, 0, 0.35, 0, pedCrossEwMats, 0);
+      trafficGroup.add(pedRoot);
+    }
 
     const initPhase = evaluateTrafficLightPhase(0, tl.phaseOffset);
     updateSignalLensColors(nsMats, initPhase.ns);
@@ -2204,15 +2522,78 @@ function buildTrafficControls3D(trafficGroup, trafficControls, roadGraph, sample
     });
   }
 
-  // 2) Costa Rica octagonal "ALTO" stop signs on right-hand curb of tier-4 approaches
+  // 2) Costa Rica octagonal "ALTO" stop signs on right-hand exterior sidewalk of approaches
+  // Validated outside asphalt (including Bulevar C. 39, Vía 207 & Diag. 66), walls/facades & zebras.
+  // Omitted cleanly if no safe sidewalk spot exists (e.g. narrow Vía 207 junctions).
+  const altoStats = {
+    total: 0,
+    placed: 0,
+    moved: 0,
+    omitted: 0,
+    via207Moved: 0,
+    via207Omitted: 0,
+    blvdMoved: 0,
+    blvdOmitted: 0,
+  };
   for (const s of trafficControls.stopSigns || []) {
+    altoStats.total++;
     const rightX = -s.dirZ;
     const rightZ = s.dirX;
     const baseX = s.approachX - s.dirX * 0.14 + rightX * 0.24;
     const baseZ = s.approachZ - s.dirZ * 0.14 + rightZ * 0.24;
-    const pos = nudgeOutsideAsphalt(baseX, baseZ, rightX, rightZ, sampleCurbSignedDist, 0.08, 0.42);
-    const gy = getGroundY(pos.x, pos.z);
 
+    const nearBlvd =
+      baseZ >= -20.5 &&
+      baseZ <= BOULEVARD_END_Z + 0.5 &&
+      getCorridorPerpDist(baseX, baseZ, getBoulevardCenterX) <= BOULEVARD_END_ENTRANCE_HALF_WIDTH + 1.2;
+    const nearVia207 =
+      baseZ >= -8.0 &&
+      baseZ <= 21.0 &&
+      getCorridorPerpDist(baseX, baseZ, getRuta207SectorCenterX) <= RUTA_207_HALF_WIDTH + 1.2;
+
+    const altoOpts = {
+      minCurbDist: 0.08,
+      corridorMargin: 0.06,
+      roadPad: 0.05,
+      obstPad: 0.09,
+      zebraPad: 0.08,
+      maxStep: 0.88,
+    };
+
+    // Prefer pushing straight out to the right-hand curb; if tight, step slightly further back before the stop line
+    let pos = findSafeSidewalkControlSpot(baseX, baseZ, rightX, rightZ, guardCtx, altoOpts);
+    if (!pos) {
+      for (const backOff of [0.10, 0.20]) {
+        pos = findSafeSidewalkControlSpot(
+          baseX - s.dirX * backOff,
+          baseZ - s.dirZ * backOff,
+          rightX,
+          rightZ,
+          guardCtx,
+          altoOpts
+        );
+        if (pos) {
+          pos.moved = true;
+          break;
+        }
+      }
+    }
+
+    if (!pos) {
+      altoStats.omitted++;
+      if (nearVia207) altoStats.via207Omitted++;
+      if (nearBlvd) altoStats.blvdOmitted++;
+      continue;
+    }
+
+    altoStats.placed++;
+    if (pos.moved) {
+      altoStats.moved++;
+      if (nearVia207) altoStats.via207Moved++;
+      if (nearBlvd) altoStats.blvdMoved++;
+    }
+
+    const gy = getGroundY(pos.x, pos.z);
     const signGroup = new THREE.Group();
     signGroup.name = `altoSign_${s.id}`;
     signGroup.position.set(pos.x, gy, pos.z);
@@ -2233,142 +2614,9 @@ function buildTrafficControls3D(trafficGroup, trafficControls, roadGraph, sample
 
     trafficGroup.add(signGroup);
   }
+  trafficGroup.userData.altoPlacementStats = altoStats;
 
-  // 3) Single shared InstancedMesh for crosswalk zebras + white ALTO stop lines
-  // Only 2 crosswalks total on Bulevar C. 39 (one at each boulevard traffic light, on the park side,
-  // skipping the raised median island so it runs cleanly from the park sidewalk to the opposite street).
-  const markingItems = [];
-  const ZEBRA_LENGTH = 0.22;
-  const ZEBRA_STRIPE_W = 0.044;
-  const ZEBRA_PITCH = 0.102;
-  const STOP_LINE_LENGTH = 0.052;
-  const CURB_MARGIN = 0.05;
-  const MEDIAN_CLEAR_HALF = 0.10;
-  const parkCx = (CENTRAL_PARK_BOUNDS.minX + CENTRAL_PARK_BOUNDS.maxX) * 0.5;
-  const parkCz = (CENTRAL_PARK_BOUNDS.minZ + CENTRAL_PARK_BOUNDS.maxZ) * 0.5;
-
-  const measureHalfWidth = (cx, cz, ux, uz, fallback) => {
-    if (!sampleCurbSignedDist) return fallback;
-    let best = 0;
-    for (let d = 0.04; d <= 1.25; d += 0.04) {
-      const sd = sampleCurbSignedDist(cx + ux * d, cz + uz * d);
-      if (Number.isFinite(sd) && sd < -0.015) {
-        best = d;
-      } else if (d > 0.16) {
-        // Keep scanning slightly past a thin center median strip on divided boulevards
-        const beyond = sampleCurbSignedDist(cx + ux * (d + 0.16), cz + uz * (d + 0.16));
-        if (!(Number.isFinite(beyond) && beyond < -0.015)) {
-          break;
-        }
-      }
-    }
-    return best > 0.12 ? best : fallback;
-  };
-
-  if (roadGraph && Array.isArray(roadGraph.nodes) && Array.isArray(roadGraph.edges)) {
-    for (const tl of trafficControls.trafficLights || []) {
-      const node = roadGraph.nodes[tl.nodeId];
-      if (!node) continue;
-
-      // Only draw crosswalks on the 2 Bulevar C. 39 traffic lights
-      const hasBoulevard = Array.isArray(tl.streets) && tl.streets.includes("bulevar_c39");
-      if (!hasBoulevard) continue;
-
-      // Group all incident edges (in + out) by unique outward arm direction
-      const arms = [];
-      const addArmEdge = (edge, outX, outZ, isIncoming) => {
-        const len = Math.max(1e-6, Math.hypot(outX, outZ));
-        const ux = outX / len;
-        const uz = outZ / len;
-        let arm = null;
-        for (let a = 0; a < arms.length; a++) {
-          if (arms[a].ux * ux + arms[a].uz * uz > 0.75) {
-            arm = arms[a];
-            break;
-          }
-        }
-        if (!arm) {
-          arm = { ux, uz, streetId: edge.streetId, inEdges: [] };
-          arms.push(arm);
-        }
-        if (isIncoming) arm.inEdges.push(edge);
-      };
-
-      for (const eid of node.inEdges || []) {
-        const edge = roadGraph.edges[eid];
-        if (!edge || !edge.endDir) continue;
-        addArmEdge(edge, -edge.endDir.x, -edge.endDir.z, true);
-      }
-      for (const eid of node.outEdges || []) {
-        const edge = roadGraph.edges[eid];
-        if (!edge || !edge.startDir) continue;
-        addArmEdge(edge, edge.startDir.x, edge.startDir.z, false);
-      }
-
-      // Pick strictly the ONE bulevar_c39 arm facing toward the central park (the other 3 arms are skipped)
-      let parkArm = null;
-      let bestDot = -Infinity;
-      for (const arm of arms) {
-        if (arm.streetId !== "bulevar_c39") continue;
-        const dotPark = (parkCx - tl.x) * arm.ux + (parkCz - tl.z) * arm.uz;
-        if (dotPark > bestDot) {
-          bestDot = dotPark;
-          parkArm = arm;
-        }
-      }
-      if (!parkArm) continue;
-
-      const ox = parkArm.ux;
-      const oz = parkArm.uz;
-      const rx = -oz;
-      const rz = ox;
-      const yaw = Math.atan2(ox, oz);
-
-      const defaultHalfW = 0.62;
-      const crossDist = 0.42;
-      const baseX = tl.x + ox * crossDist;
-      const baseZ = tl.z + oz * crossDist;
-
-      // Measure exact asphalt span from left curb to right curb
-      const posHalf = measureHalfWidth(baseX, baseZ, rx, rz, defaultHalfW);
-      const negHalf = measureHalfWidth(baseX, baseZ, -rx, -rz, defaultHalfW);
-      const shift = (posHalf - negHalf) * 0.5;
-      const totalW = Math.max(0.28, (posHalf + negHalf) - CURB_MARGIN * 2);
-      const centerX = baseX + rx * shift;
-      const centerZ = baseZ + rz * shift;
-
-      const stripeCount = Math.max(4, Math.floor(totalW / ZEBRA_PITCH) + 1);
-      const span = (stripeCount - 1) * ZEBRA_PITCH;
-      for (let s = 0; s < stripeCount; s++) {
-        const off = -span * 0.5 + s * ZEBRA_PITCH;
-        // Leave a clean gap so the crosswalk never paints over the boulevard median island
-        if (Math.abs(off) < MEDIAN_CLEAR_HALF) continue;
-        const px = centerX + rx * off;
-        const pz = centerZ + rz * off;
-        if (sampleCurbSignedDist) {
-          const sd = sampleCurbSignedDist(px, pz);
-          if (Number.isFinite(sd) && sd >= -0.02) continue;
-        }
-        const gy = Math.min(getGroundY(px, pz), 1.124);
-        markingItems.push({ x: px, y: gy + 0.0045, z: pz, yaw, sx: ZEBRA_STRIPE_W, sz: ZEBRA_LENGTH });
-      }
-
-      // White transverse ALTO stop line behind the zebra on each incoming boulevard lane
-      const stopLineDist = crossDist + ZEBRA_LENGTH * 0.5 + 0.11;
-      for (const edge of parkArm.inEdges) {
-        const laneW = 0.44;
-        const halfDistFromCenter = 0.34;
-        const slX = (tl.x + ox * stopLineDist) - rx * halfDistFromCenter + rx * shift;
-        const slZ = (tl.z + oz * stopLineDist) - rz * halfDistFromCenter + rz * shift;
-        if (sampleCurbSignedDist) {
-          const sd = sampleCurbSignedDist(slX, slZ);
-          if (Number.isFinite(sd) && sd >= -0.01) continue;
-        }
-        const slGy = Math.min(getGroundY(slX, slZ), 1.124);
-        markingItems.push({ x: slX, y: slGy + 0.0045, z: slZ, yaw, sx: laneW, sz: STOP_LINE_LENGTH });
-      }
-    }
-  }
+  // 3) Single shared InstancedMesh for crosswalk zebras + white ALTO stop lines (computed above)
 
   if (markingItems.length > 0) {
     const markingGeo = new THREE.BoxGeometry(1, 0.004, 1);

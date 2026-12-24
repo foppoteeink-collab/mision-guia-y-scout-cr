@@ -130,83 +130,13 @@ function getFloristeriaSignTexture() {
   return tex;
 }
 
-let cachedParkMuralTex = null;
-let parkMuralTexInit = false;
-
-/**
- * Shared nature-themed mural texture for the Parque El Bosque SE caseta.
- * Node-safe: returns null when document/canvas 2D context is unavailable.
- */
-function getParkCasetaMuralTexture() {
-  if (parkMuralTexInit) return cachedParkMuralTex;
-  parkMuralTexInit = true;
-  if (typeof document === "undefined" || typeof document.createElement !== "function") {
-    return null;
-  }
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext && canvas.getContext("2d");
-  if (!ctx) return null;
-
-  // Soft muted sky background (clamped <= #ded8ce)
-  ctx.fillStyle = "#b8c7d1";
-  ctx.fillRect(0, 0, 256, 128);
-  // Warm sun disc
-  ctx.fillStyle = "#d4ad42";
-  ctx.beginPath();
-  ctx.arc(204, 34, 18, 0, Math.PI * 2);
-  ctx.fill();
-  // Distant hills
-  ctx.fillStyle = "#4d6a50";
-  ctx.beginPath();
-  ctx.moveTo(0, 96);
-  ctx.quadraticCurveTo(64, 52, 138, 88);
-  ctx.quadraticCurveTo(198, 60, 256, 92);
-  ctx.lineTo(256, 128);
-  ctx.lineTo(0, 128);
-  ctx.closePath();
-  ctx.fill();
-  // Foreground lush foliage band
-  ctx.fillStyle = "#2f6a35";
-  ctx.beginPath();
-  ctx.moveTo(0, 108);
-  ctx.quadraticCurveTo(72, 82, 148, 104);
-  ctx.quadraticCurveTo(212, 84, 256, 106);
-  ctx.lineTo(256, 128);
-  ctx.lineTo(0, 128);
-  ctx.closePath();
-  ctx.fill();
-  // Subtle stylized flora dots
-  const blooms = [
-    [42, 98, "#b53c38"],
-    [88, 92, "#d4ad42"],
-    [136, 100, "#c97336"],
-    [186, 94, "#b85f83"],
-    [224, 102, "#d4ad42"],
-  ];
-  for (const [bx, by, col] of blooms) {
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.arc(bx, by, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  cachedParkMuralTex = tex;
-  return tex;
-}
-
 /**
  * Fase B2 context anchors for Bulevar C. 39 & Parque El Bosque SE corner:
  * - Floristería El Bosque (diagonal SE across Bulevar C. 39 × Av. 66, 1 story)
- * - Caseta baja de concreto con murales naturales (SE border of Parque El Bosque)
  * - Casa esquinera de referencia (2 levels, facing Parque El Bosque across Bulevar C. 39)
  * - White pedestrian crosswalk on Bulevar C. 39 at the SE corner of the park
  */
 const B2_FLORISTERIA_POS = { x: 1.76, z: 3.06 };
-const B2_CASETA_POS = { x: -0.34, z: 1.56 };
 const B2_REF_HOUSE_POS = { x: 1.88, z: 1.54 };
 
 function buildBoulevardPhaseB2Landmarks({
@@ -224,7 +154,6 @@ function buildBoulevardPhaseB2Landmarks({
   const terracottaRoofMat = getUnifiedRoofMat("terracotta");
   const brickMat = getUnifiedRoofMat("brick", { textured: false });
   const graphiteMat = getUnifiedRoofMat("graphite", { textured: false });
-  const orangeMat = getUnifiedAccentMat("awningOrange");
   const signFrameMat = getUnifiedAccentMat("signFrame");
   const glassMat = getUnifiedGlassMat("day");
   const barkMat = getUnifiedWallMat(WORLD_PALETTE.nature.bark, { textured: false, roughness: 0.94 });
@@ -371,61 +300,7 @@ function buildBoulevardPhaseB2Landmarks({
     neighborhoodGroup.add(group);
   }
 
-  // 2) CASETA BAJA DE CONCRETO — Borde sureste del Parque El Bosque
-  {
-    const baseY = Math.max(getWalkableGroundY(B2_CASETA_POS.x, B2_CASETA_POS.z), sidewalkY);
-    const group = new THREE.Group();
-    group.name = "parqueElBosqueSeCaseta";
-    group.position.set(B2_CASETA_POS.x, baseY, B2_CASETA_POS.z);
-    group.rotation.y = streetRotY;
-
-    const w = 0.42;
-    const d = 0.28;
-    const h = 0.21;
-
-    group.add(createContactPlinth(w + 0.04, d + 0.04, 0.02, { colorKey: "darkConcrete", skirtMargin: 0.05 }));
-
-    const muralTex = getParkCasetaMuralTexture();
-    // Neutral clamped white base so sky, sun & foliage mural colors stay true (not tinted green)
-    const muralMat = muralTex
-      ? getUnifiedWallMat(clampAlbedoHex(0xffffff), { map: muralTex, textured: false, roughness: 0.9 })
-      : stoneWallMat;
-
-    const body = new THREE.Mesh(unitBoxGeo, stoneWallMat);
-    body.scale.set(w, h, d);
-    body.position.y = 0.02 + h * 0.5;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    group.add(body);
-
-    // Exterior nature-themed mural panels (front & rear faces, offset slightly to avoid z-fighting)
-    const muralFront = new THREE.Mesh(unitBoxGeo, muralMat);
-    muralFront.scale.set(w * 0.92, h * 0.78, 0.012);
-    muralFront.position.set(0, 0.02 + h * 0.5, d * 0.5 + 0.005);
-    group.add(muralFront);
-
-    const muralBack = new THREE.Mesh(unitBoxGeo, muralMat);
-    muralBack.scale.set(w * 0.92, h * 0.78, 0.012);
-    muralBack.position.set(0, 0.02 + h * 0.5, -(d * 0.5 + 0.005));
-    group.add(muralBack);
-
-    // Flat roof with white/orange eave fascia
-    const roofSlab = new THREE.Mesh(unitBoxGeo, creamWallMat);
-    roofSlab.scale.set(w + 0.12, 0.026, d + 0.12);
-    roofSlab.position.y = 0.02 + h + 0.013;
-    roofSlab.castShadow = true;
-    roofSlab.receiveShadow = true;
-    group.add(roofSlab);
-
-    const orangeBand = new THREE.Mesh(unitBoxGeo, orangeMat);
-    orangeBand.scale.set(w + 0.126, 0.016, d + 0.126);
-    orangeBand.position.y = 0.02 + h + 0.034;
-    group.add(orangeBand);
-
-    neighborhoodGroup.add(group);
-  }
-
-  // 3) CASA ESQUINERA DE REFERENCIA (2 niveles, frente al Parque El Bosque)
+  // 2) CASA ESQUINERA DE REFERENCIA (2 niveles, frente al Parque El Bosque)
   {
     const baseY = Math.max(getWalkableGroundY(B2_REF_HOUSE_POS.x, B2_REF_HOUSE_POS.z), sidewalkY);
     const group = new THREE.Group();
@@ -2240,7 +2115,7 @@ export function populateNeighborhoodBuildings({
     neighborhoodGroup.add(shadowMesh);
   }
 
-  // Fase B2: Floristería El Bosque, SE park caseta con murales, casa esquinera de referencia & cruce peatonal blanco
+  // Fase B2: Floristería El Bosque, casa esquinera de referencia & cruce peatonal blanco
   buildBoulevardPhaseB2Landmarks({
     neighborhoodGroup,
     sidewalkY,
