@@ -2047,6 +2047,9 @@ export function populateStreetDetails({
   const planterBoxes = [];   // warm terracotta/brick urban sidewalk planter boxes
   const planterTrunks = [];  // small ornamental street tree trunks
   const planterFoliage = []; // lush sidewalk shrubs, flowering bushes & small street tree crowns
+  const crFlagBands = [];    // Costa Rica flag stripes (blue-white-red-white-blue) on Bulevar C. 39 lamp masts
+  const hydrantBodies = [];  // yellow Costa Rican fire hydrants along Bulevar C. 39 curbs
+  const drainGrates = [];    // double metallic storm drain grates flush at Bulevar C. 39 corners
 
   function isRoadCell(wx, wz) {
     if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.96) return false;
@@ -2377,8 +2380,15 @@ export function populateStreetDetails({
     return false;
   }
 
-  // 2a) Calle 39 Boulevard twin-arm center lamps alternating cleanly half-phase between the uniform Roble de Sabana trees
-  for (let wz = -14.80; wz <= 14.80; wz += 2.96) {
+  // 2a) Calle 39 Boulevard twin-arm center lamps alternating cleanly half-phase between the lush median trees
+  const crFlagStripes = [
+    { dy: 0.044, h: 0.020, color: clampAlbedoHex(0x1f4b99) },
+    { dy: 0.024, h: 0.020, color: clampAlbedoHex(0xd8d4cb) },
+    { dy: 0.000, h: 0.028, color: clampAlbedoHex(0xb82e35) },
+    { dy: -0.024, h: 0.020, color: clampAlbedoHex(0xd8d4cb) },
+    { dy: -0.044, h: 0.020, color: clampAlbedoHex(0x1f4b99) },
+  ];
+  for (let wz = -14.80; wz <= Math.max(14.80, BOULEVARD_END_Z - 0.6); wz += 2.96) {
     const bx = getBoulevardCenterX(wz);
     if (isBlvdCrossStreet(bx, wz)) continue;
     if (
@@ -2389,6 +2399,21 @@ export function populateStreetDetails({
       canPlaceLamp(bx, wz, 2.2)
     ) {
       addStreetLampAt(bx, wz, 0.56, -0.23, true, false);
+      const lgy = getWalkableGroundY(bx, wz);
+      const bandBaseY = lgy + 0.56 * 0.44;
+      for (let s = 0; s < crFlagStripes.length; s++) {
+        const st = crFlagStripes[s];
+        crFlagBands.push({
+          x: bx,
+          y: bandBaseY + st.dy,
+          z: wz,
+          sx: 1,
+          sy: st.h,
+          sz: 1,
+          rotY: 0,
+          color: st.color,
+        });
+      }
       placedLampCoords.push({ x: bx, z: wz });
     }
   }
@@ -2520,6 +2545,144 @@ export function populateStreetDetails({
     poles.push({ x: bx - 0.12 * sR, y: gy + 0.105, z: wz - 0.12 * cR, sx: 0.018, sy: 0.21, sz: 0.018, rotY, color: 0x475569 });
     benchesWood.push({ x: bx, y: gy + 0.055, z: wz, sx: 0.05, sy: 0.018, sz: 0.22, rotY, color: 0x92400e });
   });
+
+  // 3b) Mobiliario tico a lo largo de TODO Bulevar C. 39:
+  //     - Hidrantes amarillos periódicos
+  //     - Rejillas metálicas dobles de alcantarilla en las esquinas
+  //     - Plantas puntuales bajas en el borde de acera (sin invadir asfalto ni paradas de bus)
+  {
+    const blvdRotY = -0.23;
+    const cB = Math.cos(blvdRotY);
+    const sB = Math.sin(blvdRotY);
+    const hydrantYellow = clampAlbedoHex(WORLD_PALETTE.roads.lineYellow);
+    const hydrantCapHex = clampAlbedoHex(0x3a424b);
+    const grateFrameHex = clampAlbedoHex(0x3b444e);
+    const grateSlotHex = clampAlbedoHex(0x1f252c);
+    const blvdEdgeFoliageColors = [
+      clampAlbedoHex(0x286e2d),
+      clampAlbedoHex(0x327d35),
+      clampAlbedoHex(0x3c893c),
+    ];
+    const blvdEdgeBloomColors = [
+      clampAlbedoHex(0xc95a8a),
+      clampAlbedoHex(0xd6a62e),
+      clampAlbedoHex(0xc8642e),
+    ];
+    const blvdEndZ = Math.max(14.80, BOULEVARD_END_Z - 0.5);
+    const placedHydrants = [];
+    const blvdEdgeRng = createSeededRng(42391);
+
+    // Periodic yellow fire hydrants along both sides of the entire C. 39 corridor
+    let hydIdx = 0;
+    for (let wz = -14.4; wz <= blvdEndZ; wz += 3.6) {
+      const dir = hydIdx++ % 2 === 0 ? 1 : -1;
+      const bx = getBoulevardCenterX(wz);
+      if (isBlvdCrossStreet(bx, wz)) continue;
+      if (busStopZs.some((bsz) => Math.abs(wz - bsz) < 0.75)) continue;
+      for (let off = 0.70; off <= 0.90; off += 0.04) {
+        const hx = bx + dir * off;
+        if (Math.hypot(hx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.94) continue;
+        if (isRoadCell(hx, wz) || isObstacleCell(hx, wz)) continue;
+        const gy = getWalkableGroundY(hx, wz);
+        if (gy > 1.24 || gy < 0.94) continue;
+        if (placedLampCoords.some((lp) => Math.hypot(hx - lp.x, wz - lp.z) < 0.45)) continue;
+        hydrantBodies.push({ x: hx, y: gy + 0.056, z: wz, sx: 1, sy: 0.112, sz: 1, rotY: blvdRotY, color: hydrantYellow });
+        hydrantBodies.push({ x: hx, y: gy + 0.116, z: wz, sx: 0.74, sy: 0.022, sz: 0.74, rotY: blvdRotY, color: hydrantYellow });
+        poles.push({ x: hx, y: gy + 0.088, z: wz, sx: 0.068, sy: 0.018, sz: 0.018, rotY: blvdRotY, color: hydrantCapHex });
+        poles.push({ x: hx, y: gy + 0.130, z: wz, sx: 0.018, sy: 0.014, sz: 0.018, rotY: blvdRotY, color: hydrantCapHex });
+        placedHydrants.push({ x: hx, z: wz });
+        break;
+      }
+    }
+
+    // Double metallic storm drain grates flush against the curb at every Bulevar C. 39 corner
+    let prevCross = isBlvdCrossStreet(getBoulevardCenterX(-15.6), -15.6);
+    const placedGrates = [];
+    for (let wz = -15.38; wz <= blvdEndZ; wz += 0.22) {
+      const bx = getBoulevardCenterX(wz);
+      const curCross = isBlvdCrossStreet(bx, wz);
+      if (curCross !== prevCross) {
+        const gzEdge = prevCross ? wz + 0.36 : wz - 0.36;
+        const gbx = getBoulevardCenterX(gzEdge);
+        if (!isBlvdCrossStreet(gbx, gzEdge)) {
+          for (const dir of [-1, 1]) {
+            const gx = gbx + dir * 0.62;
+            if (Math.hypot(gx - mapCenter.x, gzEdge - mapCenter.z) > mapRadius * 0.94) continue;
+            if (!isStrictAsphalt(gx, gzEdge)) continue;
+            if (placedGrates.some((pg) => Math.hypot(gx - pg.x, gzEdge - pg.z) < 0.75)) continue;
+            const gy = getWalkableGroundY(gx, gzEdge);
+            const grateY = THREE.MathUtils.clamp(gy + 0.0024, avgRoadY + 0.0018, avgRoadY + 0.0034);
+            // Outer steel frame for double grate
+            drainGrates.push({ x: gx, y: grateY, z: gzEdge, sx: 0.11, sy: 1, sz: 0.28, rotY: blvdRotY, color: grateFrameHex });
+            // Two dark recessed grate panels with center divider bar
+            for (const sub of [-0.068, 0.068]) {
+              const px = gx + sB * sub;
+              const pz = gzEdge + cB * sub;
+              drainGrates.push({ x: px, y: grateY + 0.0005, z: pz, sx: 0.078, sy: 1, sz: 0.112, rotY: blvdRotY, color: grateSlotHex });
+            }
+            // Twin cross-slat highlights
+            for (const bar of [-0.092, -0.044, 0.044, 0.092]) {
+              const px = gx + sB * bar;
+              const pz = gzEdge + cB * bar;
+              drainGrates.push({ x: px, y: grateY + 0.0008, z: pz, sx: 0.076, sy: 1, sz: 0.012, rotY: blvdRotY, color: grateFrameHex });
+            }
+            placedGrates.push({ x: gx, z: gzEdge });
+          }
+        }
+      }
+      prevCross = curCross;
+    }
+
+    // Small low ornamental plants along the outer sidewalk curb edge (never on asphalt, corners, or bus stops)
+    for (let wz = -15.2; wz <= blvdEndZ; wz += 1.35) {
+      const bx = getBoulevardCenterX(wz);
+      if (
+        isBlvdCrossStreet(bx, wz) ||
+        isBlvdCrossStreet(bx, wz - 0.55) ||
+        isBlvdCrossStreet(bx, wz + 0.55)
+      ) {
+        continue;
+      }
+      if (busStopZs.some((bsz) => Math.abs(wz - bsz) < 0.85)) continue;
+      for (const dir of [-1, 1]) {
+        if (blvdEdgeRng() < 0.28) continue;
+        for (let off = 0.72; off <= 0.86; off += 0.04) {
+          const px = bx + dir * off;
+          if (Math.hypot(px - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.94) continue;
+          if (isRoadCell(px, wz) || isObstacleCell(px, wz)) continue;
+          const gy = getWalkableGroundY(px, wz);
+          if (gy > 1.24 || gy < 0.94) continue;
+          if (placedLampCoords.some((lp) => Math.hypot(px - lp.x, wz - lp.z) < 0.42)) continue;
+          if (placedHydrants.some((hp) => Math.hypot(px - hp.x, wz - hp.z) < 0.42)) continue;
+          const leafColor = blvdEdgeFoliageColors[Math.floor(blvdEdgeRng() * blvdEdgeFoliageColors.length)];
+          planterFoliage.push({
+            x: px,
+            y: gy + 0.036,
+            z: wz,
+            sx: 0.095,
+            sy: 0.062,
+            sz: 0.115,
+            rotY: blvdRotY + blvdEdgeRng() * 0.6,
+            color: leafColor,
+          });
+          planterFoliage.push({
+            x: px + (blvdEdgeRng() - 0.5) * 0.025,
+            y: gy + 0.052,
+            z: wz + (blvdEdgeRng() - 0.5) * 0.035,
+            sx: 0.068,
+            sy: 0.050,
+            sz: 0.072,
+            rotY: blvdEdgeRng() * Math.PI,
+            color:
+              blvdEdgeRng() < 0.42
+                ? blvdEdgeBloomColors[Math.floor(blvdEdgeRng() * blvdEdgeBloomColors.length)]
+                : leafColor,
+          });
+          break;
+        }
+      }
+    }
+  }
 
   // 4) Slatted cedar park benches with iron legs & armrests around Parque El Bosque
   const benchSpots = [
@@ -2812,6 +2975,18 @@ export function populateStreetDetails({
     bumpScale: 0.008,
   });
   const planterFoliageMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02, envMapIntensity: 0.14 });
+  const flagBandGeo = new THREE.CylinderGeometry(0.0112, 0.0120, 1, 8);
+  const flagBandMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.08, envMapIntensity: 0.18 });
+  const hydrantGeo = new THREE.CylinderGeometry(0.022, 0.027, 1, 8);
+  const hydrantMat = new THREE.MeshStandardMaterial({ roughness: 0.46, metalness: 0.32, envMapIntensity: 0.24 });
+  const drainGrateMat = new THREE.MeshStandardMaterial({
+    roughness: 0.55,
+    metalness: 0.68,
+    envMapIntensity: 0.28,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
 
   const streetDetailsGroup = new THREE.Group();
   [
@@ -2829,6 +3004,9 @@ export function populateStreetDetails({
     makeInst(planterBoxes, boxGeo, planterMat, true, true),
     makeInst(planterTrunks, mastGeo, woodInstMat, true, true),
     makeInst(planterFoliage, planterCrownGeo, planterFoliageMat, true, true),
+    makeInst(crFlagBands, flagBandGeo, flagBandMat, false, true),
+    makeInst(hydrantBodies, hydrantGeo, hydrantMat, true, true),
+    makeInst(drainGrates, markPlaneGeo, drainGrateMat, false, true),
   ].forEach((m) => {
     if (m) streetDetailsGroup.add(m);
   });
