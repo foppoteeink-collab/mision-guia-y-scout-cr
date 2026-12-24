@@ -35,7 +35,15 @@ import {
   initTrafficVehicles,
   populateStreetDetails,
   updateTrafficVehicles,
+  getActiveTrafficControlsSnapshot,
 } from "./world/traffic.js";
+import {
+  createRoadSafetyState,
+  recordSafeCrosswalk,
+  recordStopCompliance,
+  recordTrafficHornAlert,
+  getRoadSafetySummary,
+} from "./gameplay/roadSafety.js";
 import { createValleCentralHorizon } from "./world/worldHorizon.js";
 import { createScoutFireworksSystem } from "./world/fireworks.js";
 import { computeCameraPose } from "./world/cameraController.js";
@@ -1335,6 +1343,96 @@ let lastFrameMs = performance.now();
 let elapsed = 0;
 let _rafId = null;
 let _swTimer = null;
+let _lastCrosswalkRewardAt = -10;
+let _lastStopRewardAt = -10;
+
+function ensureRoadSafetyState() {
+  state.roadSafety = createRoadSafetyState(state.roadSafety);
+  return state.roadSafety;
+}
+
+function applyRoadSafetyTransition(nextState, reason = null) {
+  const prev = ensureRoadSafetyState();
+  const prevSummary = getRoadSafetySummary(prev);
+  const nextSummary = getRoadSafetySummary(nextState);
+  state.roadSafety = nextState;
+  saveGroupState();
+
+  if (nextSummary.badgeUnlocked && !prevSummary.badgeUnlocked) {
+    showMapToast("🚦 ¡Insignia Vial desbloqueada: Guía Vial del Bosque!", 3800);
+    renderAllUI();
+  } else if (nextSummary.level > prevSummary.level) {
+    showMapToast(
+      `${nextSummary.icon} ¡Educación Vial Nivel ${nextSummary.level}: ${nextSummary.title}!`,
+      3200
+    );
+    renderAllUI();
+  } else if (
+    reason === "horn" &&
+    prevSummary.counts.cleanStreak > 0 &&
+    nextSummary.counts.cleanStreak === 0
+  ) {
+    showMapToast("⚠️ ¡Atención! Racha vial reiniciada (sin multa).", 2200);
+    renderAllUI();
+  } else if (reason === "progress") {
+    renderAllUI();
+  }
+}
+
+function updateRoadSafetyProximity(playerMoving) {
+  const controls = getActiveTrafficControlsSnapshot();
+  if (!controls || !playerPos) return;
+
+  // 1) Safe green-light crosswalk detection (4s cooldown to avoid standing-still spam)
+  if (playerMoving && elapsed - _lastCrosswalkRewardAt >= 4.0) {
+    const lights = controls.trafficLights || [];
+    for (let i = 0; i < lights.length; i++) {
+      const tl = lights[i];
+      const dx = playerPos.x - tl.x;
+      const dz = playerPos.z - tl.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.58) {
+        const ph = controls.phaseByNodeId?.get(tl.nodeId);
+        if (!ph) continue;
+        const walkGreen =
+          Math.abs(dx) >= Math.abs(dz) ? ph.ew === "green" : ph.ns === "green";
+        if (walkGreen) {
+          _lastCrosswalkRewardAt = elapsed;
+          applyRoadSafetyTransition(
+            recordSafeCrosswalk(ensureRoadSafetyState()),
+            "progress"
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  // 2) ALTO stop-line compliance pause (especially on bicycle for Level 2)
+  if (!playerMoving && elapsed - _lastStopRewardAt >= 4.0) {
+    const stops = controls.stopSigns || [];
+    for (let i = 0; i < stops.length; i++) {
+      const stop = stops[i];
+      const dist = Math.hypot(playerPos.x - stop.approachX, playerPos.z - stop.approachZ);
+      if (dist <= 0.62) {
+        _lastStopRewardAt = elapsed;
+        const bikeBtn = document.getElementById("toggle-bike-btn");
+        const onBike = Boolean(
+          rt.isBikeActive ||
+            rt.bikeActive ||
+            rt.isRidingBike ||
+            bikeBtn?.classList.contains("active") ||
+            bikeBtn?.getAttribute("aria-pressed") === "true"
+        );
+        applyRoadSafetyTransition(
+          recordStopCompliance(ensureRoadSafetyState(), { onBike }),
+          "progress"
+        );
+        break;
+      }
+    }
+  }
+}
 
 function afterDraw(cb) {
   const gl = renderer?.getContext?.();
@@ -1391,7 +1489,17 @@ function animate(nowMs = performance.now()) {
     }
 
     // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
-    updateTrafficVehicles(dt, { trafficVehicles: rt.trafficVehicles, playerPos, nav });
+    updateTrafficVehicles(dt, {
+      trafficVehicles: rt.trafficVehicles,
+      playerPos,
+      nav,
+      onHornAlert: () => {
+        applyRoadSafetyTransition(
+          recordTrafficHornAlert(ensureRoadSafetyState()),
+          "horn"
+        );
+      },
+    });
 
     // Phase 4: Strolling RCT3 Peeps, park fauna, waving flag, wind-swaying trees, fountain spray & fireworks
     updateNeighborhoodWalkers(dt, elapsed);
@@ -1423,6 +1531,7 @@ function animate(nowMs = performance.now()) {
   );
 
   if (!rt.inMinigameArena) {
+    updateRoadSafetyProximity(playerMoving);
     beginFloatingMarkerFrame();
     syncSelfToServer(false, playerMoving);
 

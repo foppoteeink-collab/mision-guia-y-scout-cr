@@ -20,6 +20,7 @@ import {
   normalizeAvatarCustomization,
   normalizePatrolId,
 } from "../gameplay/neighborhoodExploration.js";
+import { getRoadSafetySummary } from "../gameplay/roadSafety.js";
 import { pushGroupUpdate, reviewBitacoraEntry, syncSelfToServer } from "../network/multiplayerClient.js";
 import { openEvidenceModal } from "./evidenceModal.js";
 import { walkPlayerTo } from "../controls/inputController.js";
@@ -493,24 +494,33 @@ export function renderAllUI() {
       .join("");
   }
 
+  const roadSafetySummary = getRoadSafetySummary(state.roadSafety);
   badgesGridEl.innerHTML = [
     ...ZONES.map((z) => ({
       icon: z.icon,
       name: z.badgeName,
       earned: (state.completedZones || []).includes(z.id),
+      status: (state.completedZones || []).includes(z.id) ? "Obtenida" : "Pendiente",
     })),
     ...LANDMARK_QUESTS.map((lm) => ({
       icon: lm.icon,
       name: lm.name,
       earned: (state.completedLandmarks || []).includes(lm.id),
+      status: (state.completedLandmarks || []).includes(lm.id) ? "Obtenida" : "Pendiente",
     })),
+    {
+      icon: roadSafetySummary.icon,
+      name: roadSafetySummary.title,
+      earned: roadSafetySummary.badgeUnlocked || roadSafetySummary.level >= 1,
+      status: roadSafetySummary.progressText,
+    },
   ]
     .map(
       (b) => `
       <div class="badge-tile ${b.earned ? "earned" : ""}">
         <span class="b-icon">${b.icon}</span>
         <div class="b-name">${b.name}</div>
-        <small>${b.earned ? "Obtenida" : "Pendiente"}</small>
+        <small>${b.status}</small>
       </div>
     `
     )

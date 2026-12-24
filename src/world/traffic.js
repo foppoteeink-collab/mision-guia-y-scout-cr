@@ -1946,6 +1946,77 @@ function updateTrafficSignalAudio(dt, signalStateCtx, playerPos) {
   }
 }
 
+// Short synthesized vehicle alert horn (Web Audio API, pitch differentiated by vehicle kind)
+const VEHICLE_HORN_COOLDOWN_S = 3.8;
+const VEHICLE_HORN_MAX_DIST = 4.2;
+const VEHICLE_HORN_SPECS = Object.freeze({
+  bus: { freq: 185, detuneFreq: 233, duration: 0.24, gain: 0.15, type: "sawtooth" },
+  truck: { freq: 205, detuneFreq: 258, duration: 0.22, gain: 0.14, type: "sawtooth" },
+  pickup: { freq: 340, detuneFreq: 428, duration: 0.16, gain: 0.11, type: "triangle" },
+  suv: { freq: 355, detuneFreq: 447, duration: 0.16, gain: 0.11, type: "triangle" },
+  sedan: { freq: 390, detuneFreq: 492, duration: 0.15, gain: 0.10, type: "triangle" },
+  taxi: { freq: 410, detuneFreq: 516, duration: 0.15, gain: 0.10, type: "triangle" },
+  hatchback: { freq: 430, detuneFreq: 540, duration: 0.14, gain: 0.095, type: "triangle" },
+  moto: { freq: 660, detuneFreq: 740, duration: 0.11, gain: 0.08, type: "square" },
+});
+
+function playVehicleHornAlert(kind, distToPlayer) {
+  if (typeof window === "undefined") return false;
+  attachSignalAudioUnlockListeners();
+  const ctx = _signalAudio.ctx;
+  if (!ctx || ctx.state !== "running") return false;
+  if (!Number.isFinite(distToPlayer) || distToPlayer >= VEHICLE_HORN_MAX_DIST) return false;
+
+  const spec = VEHICLE_HORN_SPECS[kind] || VEHICLE_HORN_SPECS.sedan;
+  const norm = Math.max(0, 1 - distToPlayer / VEHICLE_HORN_MAX_DIST);
+  const gainPeak = spec.gain * norm * norm;
+  if (gainPeak <= 0.002) return false;
+
+  try {
+    const now = ctx.currentTime;
+    const masterGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(kind === "bus" || kind === "truck" ? 720 : 1450, now);
+
+    const oscA = ctx.createOscillator();
+    const oscB = ctx.createOscillator();
+    oscA.type = spec.type;
+    oscB.type = spec.type;
+    oscA.frequency.setValueAtTime(spec.freq, now);
+    oscB.frequency.setValueAtTime(spec.detuneFreq, now);
+
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
+    masterGain.gain.setValueAtTime(gainPeak * 0.85, now + spec.duration * 0.65);
+    masterGain.gain.exponentialRampToValueAtTime(0.0001, now + spec.duration);
+
+    oscA.connect(filter);
+    oscB.connect(filter);
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    oscA.start(now);
+    oscB.start(now);
+    const stopAt = now + spec.duration + 0.02;
+    oscA.stop(stopAt);
+    oscB.stop(stopAt);
+    return true;
+  } catch {
+    // Safe fallback if AudioContext is locked, muted or unavailable
+    return false;
+  }
+}
+
+export function getActiveTrafficControlsSnapshot() {
+  if (!_activeTrafficSignalState) return null;
+  return {
+    trafficLights: _activeTrafficSignalState.trafficLights || [],
+    stopSigns: _activeTrafficSignalState.stopSigns || [],
+    phaseByNodeId: _activeTrafficSignalState.phaseByNodeId,
+  };
+}
+
 function updatePedLensColors(pedMats, canWalk) {
   pedMats.red.emissiveIntensity = canWalk ? 0.06 : 2.2;
   pedMats.red.color.setHex(canWalk ? 0x3b1313 : 0xff3b30);
@@ -2332,7 +2403,14 @@ function buildTrafficControls3D(trafficGroup, trafficControls, roadGraph, sample
 
 export function updateTrafficVehicles(
   dt,
-  { trafficVehicles = [], playerPos, nav, getWalkableGroundY: getWalkableGroundYOpt } = {}
+  {
+    trafficVehicles = [],
+    playerPos,
+    nav,
+    getWalkableGroundY: getWalkableGroundYOpt,
+    onHornAlert = null,
+    audioMuted = false,
+  } = {}
 ) {
   if (trafficVehicles.length === 0) return;
 
@@ -2523,6 +2601,27 @@ export function updateTrafficVehicles(
       v._lastSpeedCheck = speedCheck;
     }
     const targetSpeed = speedCheck.targetSpeed;
+
+    // Short synthesized emergency horn when blocked by player inside the short stop zone (never at a red light)
+    v._hornCooldown = Math.max(0, (v._hornCooldown || 0) - dt);
+    if (
+      speedCheck.blockedByPlayer &&
+      !speedCheck.blockedBySignal &&
+      playerPos &&
+      v._hornCooldown <= 0
+    ) {
+      const distToPlayer = Math.hypot(playerPos.x - v.posX, playerPos.z - v.posZ);
+      const emergencyDist = getVehicleColliderDimensions(v.kind).halfL + 0.72;
+      if (distToPlayer <= emergencyDist) {
+        v._hornCooldown = VEHICLE_HORN_COOLDOWN_S;
+        if (!audioMuted) {
+          playVehicleHornAlert(v.kind, distToPlayer);
+        }
+        if (typeof onHornAlert === "function") {
+          onHornAlert({ vehicleId: v.id, kind: v.kind, distance: distToPlayer });
+        }
+      }
+    }
 
     // Real jam-leader drainage: track prolonged vehicle-on-vehicle waits and grant a
     // short release window strictly to the jam leader (NEVER when yielding to the player or red signal)
