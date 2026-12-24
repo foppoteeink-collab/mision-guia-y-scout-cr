@@ -35,6 +35,34 @@ import {
   bitacoraFiltersEl, toggleSoundBtn,
 } from "./domRefs.js";
 
+function getBadgePrefs() {
+  const raw = state.badgePrefs && typeof state.badgePrefs === "object" ? state.badgePrefs : {};
+  return {
+    hidden: Array.isArray(raw.hidden) ? raw.hidden : [],
+    tracked: Array.isArray(raw.tracked) ? raw.tracked : [],
+  };
+}
+
+function setBadgeTracking(key, shouldTrack) {
+  const prefs = getBadgePrefs();
+  const hidden = new Set(prefs.hidden);
+  const tracked = new Set(prefs.tracked);
+  if (shouldTrack) {
+    hidden.delete(key);
+    tracked.add(key);
+  } else {
+    tracked.delete(key);
+    hidden.add(key);
+  }
+  state.badgePrefs = {
+    hidden: Array.from(hidden),
+    tracked: Array.from(tracked),
+  };
+  saveGroupState();
+  playClickPop();
+  renderAllUI();
+}
+
 function cardinalDirectionEs(dx, dz) {
   const angle = (Math.atan2(dx, -dz) * 180) / Math.PI;
   const norm = (angle + 360) % 360;
@@ -82,9 +110,23 @@ export function renderAllUI() {
   eraNameEl.textContent = era.name;
   xpDisplayEl.textContent = `${state.xp} XP`;
   if (communityDisplayEl) communityDisplayEl.textContent = `${state.communityPoints || 0} pts`;
+  const badgePrefs = getBadgePrefs();
+  const hiddenBadges = new Set(badgePrefs.hidden);
+  const trackedBadges = new Set(badgePrefs.tracked);
+  const roadSafetySummary = getRoadSafetySummary(state.roadSafety);
+  const roadSafetyStarted =
+    roadSafetySummary.badgeUnlocked ||
+    roadSafetySummary.level >= 1 ||
+    roadSafetySummary.counts.safeCrosswalks > 0 ||
+    roadSafetySummary.counts.bikeStops > 0 ||
+    roadSafetySummary.counts.stopCompliances > 0;
+  const roadSafetyVisible =
+    roadSafetySummary.badgeUnlocked ||
+    ((roadSafetyStarted || trackedBadges.has("road_safety")) && !hiddenBadges.has("road_safety"));
   const earnedBadgesTotal =
     (state.completedZones || []).length + (state.completedLandmarks || []).length;
-  badgesDisplayEl.textContent = `${earnedBadgesTotal} / ${ZONES.length + LANDMARK_QUESTS.length}`;
+  const roadSafetyBadgeCount = roadSafetySummary.badgeUnlocked ? 1 : 0;
+  badgesDisplayEl.textContent = `${earnedBadgesTotal + roadSafetyBadgeCount} / ${ZONES.length + LANDMARK_QUESTS.length + (roadSafetyVisible ? 1 : 0)}`;
 
   zonePillsEl.innerHTML = "";
   ZONES.forEach((z) => {
@@ -494,37 +536,102 @@ export function renderAllUI() {
       .join("");
   }
 
-  const roadSafetySummary = getRoadSafetySummary(state.roadSafety);
-  badgesGridEl.innerHTML = [
-    ...ZONES.map((z) => ({
-      icon: z.icon,
-      name: z.badgeName,
-      earned: (state.completedZones || []).includes(z.id),
-      status: (state.completedZones || []).includes(z.id) ? "Obtenida" : "Pendiente",
-    })),
-    ...LANDMARK_QUESTS.map((lm) => ({
-      icon: lm.icon,
-      name: lm.name,
-      earned: (state.completedLandmarks || []).includes(lm.id),
-      status: (state.completedLandmarks || []).includes(lm.id) ? "Obtenida" : "Pendiente",
-    })),
+  const allBadgeItems = [
+    ...ZONES.map((z) => {
+      const done = (state.completedZones || []).includes(z.id);
+      const checkedCount = (state.checkedSteps?.[`${z.id}_${session.branch}`] || []).length;
+      return {
+        key: `zone:${z.id}`,
+        icon: z.icon,
+        name: z.badgeName,
+        earned: done,
+        hasProgress: checkedCount > 0 || z.id === rt.selectedZoneId,
+        status: done ? "Obtenida" : "En curso",
+        title: z.badgeName,
+      };
+    }),
+    ...LANDMARK_QUESTS.map((lm) => {
+      const done = (state.completedLandmarks || []).includes(lm.id);
+      return {
+        key: `landmark:${lm.id}`,
+        icon: lm.icon,
+        name: lm.name,
+        earned: done,
+        hasProgress: false,
+        status: done ? "Obtenida" : "Sin iniciar",
+        title: lm.name,
+      };
+    }),
     {
+      key: "road_safety",
       icon: roadSafetySummary.icon,
       name: roadSafetySummary.title,
-      earned: roadSafetySummary.badgeUnlocked || roadSafetySummary.level >= 1,
-      status: roadSafetySummary.progressText,
+      earned: roadSafetySummary.badgeUnlocked,
+      hasProgress: roadSafetyStarted,
+      status: roadSafetySummary.badgeUnlocked
+        ? roadSafetySummary.progressText
+        : `N${roadSafetySummary.level}/3 • ${roadSafetySummary.progressText}`,
+      title: roadSafetySummary.nextLabel
+        ? `Siguiente: ${roadSafetySummary.nextLabel}`
+        : "Insignia de Educación Vial completa",
     },
-  ]
-    .map(
-      (b) => `
-      <div class="badge-tile ${b.earned ? "earned" : ""}">
+  ];
+
+  const activeBadgeTiles = allBadgeItems.filter(
+    (b) => b.earned || ((b.hasProgress || trackedBadges.has(b.key)) && !hiddenBadges.has(b.key))
+  );
+  const trackableBadgeItems = allBadgeItems.filter(
+    (b) => !b.earned && !activeBadgeTiles.some((a) => a.key === b.key)
+  );
+
+  const tilesHtml =
+    activeBadgeTiles.length > 0
+      ? activeBadgeTiles
+          .map(
+            (b) => `
+      <div class="badge-tile ${b.earned ? "earned" : ""}" title="${b.title || b.name}">
         <span class="b-icon">${b.icon}</span>
         <div class="b-name">${b.name}</div>
         <small>${b.status}</small>
+        ${
+          b.earned
+            ? ""
+            : `<button type="button" class="custom-chip" data-untrack-badge="${b.key}" style="margin-top:6px;padding:3px 7px;font-size:10px;">Dejar de seguir</button>`
+        }
       </div>
     `
-    )
-    .join("");
+          )
+          .join("")
+      : `<div class="badge-tile" style="grid-column:1 / -1;"><small>Elige una insignia abajo para seguirla aquí.</small></div>`;
+
+  const pickerHtml =
+    trackableBadgeItems.length > 0
+      ? `
+      <div style="grid-column:1 / -1;margin-top:6px;">
+        <div class="custom-row-label" style="margin-bottom:5px;">Seguir otra insignia</div>
+        <div class="custom-chips">
+          ${trackableBadgeItems
+            .map(
+              (b) =>
+                `<button type="button" class="custom-chip" data-track-badge="${b.key}" style="padding:4px 8px;font-size:11px;">+ ${b.icon} ${b.name}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `
+      : "";
+
+  badgesGridEl.innerHTML = tilesHtml + pickerHtml;
+  badgesGridEl.querySelectorAll("[data-track-badge]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setBadgeTracking(btn.dataset.trackBadge, true);
+    });
+  });
+  badgesGridEl.querySelectorAll("[data-untrack-badge]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setBadgeTracking(btn.dataset.untrackBadge, false);
+    });
+  });
 
   // Sync Settings Tab summary, Avatar Customizer & Demo Mode availability
   const collectedCount = (state.collectedSecrets || []).length;

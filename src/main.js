@@ -1395,7 +1395,9 @@ function updateRoadSafetyProximity(playerMoving) {
         const ph = controls.phaseByNodeId?.get(tl.nodeId);
         if (!ph) continue;
         const walkGreen =
-          Math.abs(dx) >= Math.abs(dz) ? ph.ew === "green" : ph.ns === "green";
+          Math.abs(dx) >= Math.abs(dz)
+            ? ph.ns === "red" && ph.ew === "green"
+            : ph.ew === "red" && ph.ns === "green";
         if (walkGreen) {
           _lastCrosswalkRewardAt = elapsed;
           applyRoadSafetyTransition(
