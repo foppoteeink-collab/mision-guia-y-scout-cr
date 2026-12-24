@@ -4,6 +4,7 @@ import {
   BOULEVARD_END_Z,
   BOULEVARD_MEDIAN_CONFIG,
   BOULEVARD_MEDIAN_HALF_WIDTH,
+  BOULEVARD_MEDIAN_TOP_OFFSET,
   computeBoulevardMedianSegments,
   createSeededRng,
   getBoulevardCenterX,
@@ -1003,7 +1004,10 @@ export function buildCostaRicanArboretum({
     const bodyStart = seg.zStart + BOULEVARD_MEDIAN_HALF_WIDTH;
     const bodyEnd = seg.zEnd - BOULEVARD_MEDIAN_HALF_WIDTH;
     if (bodyEnd - bodyStart < 0.12) return;
-    const baseY = Math.min(getWalkableGroundY(seg.cx, seg.zMid), blvdBaseRoadY + 0.012);
+    const baseY = Math.min(
+      getWalkableGroundY(seg.cx, seg.zMid) - BOULEVARD_MEDIAN_TOP_OFFSET,
+      blvdBaseRoadY + 0.012
+    );
 
     const curbMesh = new THREE.Mesh(
       buildCurvedCapsuleGeo(bodyStart, bodyEnd, BOULEVARD_MEDIAN_HALF_WIDTH, 0.036, true),

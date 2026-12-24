@@ -374,15 +374,20 @@ test("A* bike mode detours around Bulevar C. 39 median via cross-street while wa
     "Bike path should detour to the nearest cross-street opening around the median"
   );
 
-  // Cost API reflects the exact same bike-vs-walk rule
+  // Cost API reflects bike-blocked vs walk-penalized-but-finite rule
   assert.equal(nav.getPathSurfaceCost(cx, crossZ, "bike"), Infinity);
   assert.ok(Number.isFinite(nav.getPathSurfaceCost(cx, crossZ, "walk")));
+  assert.ok(nav.getPathSurfaceCost(cx, crossZ, "walk") > nav.getPathSurfaceCost(cx + 0.5, crossZ, "walk") + 10.0);
 
-  // Walk path stays close to the direct crossing line z = 3.0
-  for (const pt of walkPath) {
-    assert.ok(
-      Math.abs(pt.z - crossZ) < 0.6,
-      `Walk path should cross the median directly near z=${crossZ}, got z=${pt.z.toFixed(2)}`
-    );
-  }
+  // Ground Y rises onto the raised median top so avatars walking across never sink inside it
+  assert.ok(
+    nav.getWalkableGroundY(cx, crossZ) > nav.getWalkableGroundY(cx + 0.5, crossZ) + 0.03,
+    "getWalkableGroundY should lift feet onto the raised yellow-curbed median island"
+  );
+
+  // Walk click-to-move A* avoids walking through the median and prefers the nearby cross-street opening
+  assert.ok(
+    walkPath.some((pt) => pt.z <= 2.48 || pt.z >= 3.48),
+    "Walk path should prefer routing around the median via a cross-street opening"
+  );
 });

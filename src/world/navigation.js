@@ -8,6 +8,7 @@ import {
 } from "../config/constants.js";
 import {
   BOULEVARD_END_Z,
+  BOULEVARD_MEDIAN_TOP_OFFSET,
   OKAYAMA_PARK_CENTER,
   getBoulevardCenterX,
   getPlayableBoundaryRadius,
@@ -737,15 +738,21 @@ export function createNavigationSystem(options = {}) {
   }
 
   function getWalkableGroundY(wx, wz) {
+    let baseY;
     if (exactCurbSampler) {
-      if (isInCentralPark(wx, wz)) return exactSidewalkY;
-      return exactCurbSampler(wx, wz) < 0 ? exactRoadY : exactSidewalkY;
+      if (isInCentralPark(wx, wz)) baseY = exactSidewalkY;
+      else baseY = exactCurbSampler(wx, wz) < 0 ? exactRoadY : exactSidewalkY;
+    } else if (!navGridReady) {
+      baseY = DEFAULT_GROUND_Y;
+    } else {
+      const { gx, gz } = worldToNavGrid(wx, wz);
+      if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) baseY = DEFAULT_GROUND_Y;
+      else baseY = THREE.MathUtils.clamp(groundHeightGrid[gz * NAV_RES + gx], 0.92, 1.31);
     }
-    if (!navGridReady) return DEFAULT_GROUND_Y;
-    const { gx, gz } = worldToNavGrid(wx, wz);
-    if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return DEFAULT_GROUND_Y;
-    const y = groundHeightGrid[gz * NAV_RES + gx];
-    return THREE.MathUtils.clamp(y, 0.92, 1.31);
+    if (isInBoulevardMedian(wx, wz)) {
+      return Math.min(baseY, 1.122 + 0.012) + BOULEVARD_MEDIAN_TOP_OFFSET;
+    }
+    return baseY;
   }
 
   function isNearRoad(wx, wz, radius = 0.55) {
@@ -919,8 +926,12 @@ export function createNavigationSystem(options = {}) {
     );
     const idx = gz * ASTAR_RES + gx;
     if (blocked128[idx] === 1) return Infinity;
-    if (normalizeRoutingMode(mode) === "bike" && isInBoulevardMedian(wx, wz)) return Infinity;
-    return getRoutingCellCost(surface128[idx], wallDist128[idx], mode);
+    const normMode = normalizeRoutingMode(mode);
+    if (isInBoulevardMedian(wx, wz)) {
+      if (normMode === "bike") return Infinity;
+      return getRoutingCellCost(surface128[idx], wallDist128[idx], normMode) + 14.0;
+    }
+    return getRoutingCellCost(surface128[idx], wallDist128[idx], normMode);
   }
 
   function findNearestWalkable(wx, wz, maxRadius = 6.0) {
@@ -1100,10 +1111,17 @@ export function createNavigationSystem(options = {}) {
           if (!cellFree(cx + dx, cz) || !cellFree(cx, cz + dz)) continue;
         }
 
-        const cellCost =
+        const nwx = minX + (nx / (RES - 1)) * mapSize.x;
+        const nwz = minZ + (nz / (RES - 1)) * mapSize.z;
+        const baseCellCost =
           nIdx === goalIdx
             ? 1.0
             : getRoutingCellCost(surface128[nIdx], wallDist128[nIdx], mode);
+        const medianPenalty =
+          nIdx !== goalIdx && mode !== "bike" && isInBoulevardMedian(nwx, nwz, bikeMedianPad)
+            ? 14.0
+            : 0;
+        const cellCost = baseCellCost + medianPenalty;
         const tentativeG = gScore[cur] + dirs[d][2] * cellCost;
         if (tentativeG < gScore[nIdx]) {
           cameFrom[nIdx] = cur;

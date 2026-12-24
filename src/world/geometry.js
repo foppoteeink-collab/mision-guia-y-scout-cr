@@ -35,6 +35,7 @@ export function getBoulevardCenterX(wz) {
 export const BOULEVARD_END_Z = 9.45;
 export const BOULEVARD_END_ENTRANCE_HALF_WIDTH = 0.64; // Matches BOULEVARD_ROAD_HALF_WIDTH (full 1.28 entrance toward Río Tiribí)
 export const BOULEVARD_MEDIAN_HALF_WIDTH = 0.072; // Slightly narrower rounded yellow-curbed grass island (0.144 total vs old 0.176)
+export const BOULEVARD_MEDIAN_TOP_OFFSET = 0.038; // Raised top of grass island relative to road baseY (depth 0.044 - offset 0.006)
 export const BOULEVARD_MEDIAN_CONFIG = {
   startZ: -18.8,
   endZ: BOULEVARD_END_Z - 0.42,
