@@ -2374,10 +2374,7 @@ export function populateStreetDetails({
 
   // Helper to detect cross-street intersections cutting perpendicular across Boulevard Calle 39
   function isBlvdCrossStreet(bx, wz) {
-    for (const dz of [-0.24, 0, 0.24]) {
-      if (isRoadCell(bx + 1.05, wz + dz) || isRoadCell(bx - 1.05, wz + dz)) return true;
-    }
-    return false;
+    return isRoadCell(bx + 1.05, wz) || isRoadCell(bx - 1.05, wz);
   }
 
   // 2a) Calle 39 Boulevard twin-arm center lamps alternating cleanly half-phase between the lush median trees
@@ -2388,7 +2385,7 @@ export function populateStreetDetails({
     { dy: -0.024, h: 0.020, color: clampAlbedoHex(0xd8d4cb) },
     { dy: -0.044, h: 0.020, color: clampAlbedoHex(0x1f4b99) },
   ];
-  for (let wz = -14.80; wz <= Math.max(14.80, BOULEVARD_END_Z - 0.6); wz += 2.96) {
+  for (let wz = -18.4; wz <= Math.max(14.80, BOULEVARD_END_Z - 0.42); wz += 2.96) {
     const bx = getBoulevardCenterX(wz);
     if (isBlvdCrossStreet(bx, wz)) continue;
     if (
@@ -2558,23 +2555,12 @@ export function populateStreetDetails({
     const hydrantCapHex = clampAlbedoHex(0x3a424b);
     const grateFrameHex = clampAlbedoHex(0x3b444e);
     const grateSlotHex = clampAlbedoHex(0x1f252c);
-    const blvdEdgeFoliageColors = [
-      clampAlbedoHex(0x286e2d),
-      clampAlbedoHex(0x327d35),
-      clampAlbedoHex(0x3c893c),
-    ];
-    const blvdEdgeBloomColors = [
-      clampAlbedoHex(0xc95a8a),
-      clampAlbedoHex(0xd6a62e),
-      clampAlbedoHex(0xc8642e),
-    ];
-    const blvdEndZ = Math.max(14.80, BOULEVARD_END_Z - 0.5);
+    const blvdEndZ = Math.max(14.80, BOULEVARD_END_Z - 0.42);
     const placedHydrants = [];
-    const blvdEdgeRng = createSeededRng(42391);
 
     // Periodic yellow fire hydrants along both sides of the entire C. 39 corridor
     let hydIdx = 0;
-    for (let wz = -14.4; wz <= blvdEndZ; wz += 3.6) {
+    for (let wz = -18.2; wz <= blvdEndZ; wz += 3.6) {
       const dir = hydIdx++ % 2 === 0 ? 1 : -1;
       const bx = getBoulevardCenterX(wz);
       if (isBlvdCrossStreet(bx, wz)) continue;
@@ -2596,9 +2582,9 @@ export function populateStreetDetails({
     }
 
     // Double metallic storm drain grates flush against the curb at every Bulevar C. 39 corner
-    let prevCross = isBlvdCrossStreet(getBoulevardCenterX(-15.6), -15.6);
+    let prevCross = isBlvdCrossStreet(getBoulevardCenterX(-18.8), -18.8);
     const placedGrates = [];
-    for (let wz = -15.38; wz <= blvdEndZ; wz += 0.22) {
+    for (let wz = -18.58; wz <= blvdEndZ; wz += 0.22) {
       const bx = getBoulevardCenterX(wz);
       const curCross = isBlvdCrossStreet(bx, wz);
       if (curCross !== prevCross) {
@@ -2631,56 +2617,6 @@ export function populateStreetDetails({
         }
       }
       prevCross = curCross;
-    }
-
-    // Small low ornamental plants along the outer sidewalk curb edge (never on asphalt, corners, or bus stops)
-    for (let wz = -15.2; wz <= blvdEndZ; wz += 1.35) {
-      const bx = getBoulevardCenterX(wz);
-      if (
-        isBlvdCrossStreet(bx, wz) ||
-        isBlvdCrossStreet(bx, wz - 0.55) ||
-        isBlvdCrossStreet(bx, wz + 0.55)
-      ) {
-        continue;
-      }
-      if (busStopZs.some((bsz) => Math.abs(wz - bsz) < 0.85)) continue;
-      for (const dir of [-1, 1]) {
-        if (blvdEdgeRng() < 0.28) continue;
-        for (let off = 0.72; off <= 0.86; off += 0.04) {
-          const px = bx + dir * off;
-          if (Math.hypot(px - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.94) continue;
-          if (isRoadCell(px, wz) || isObstacleCell(px, wz)) continue;
-          const gy = getWalkableGroundY(px, wz);
-          if (gy > 1.24 || gy < 0.94) continue;
-          if (placedLampCoords.some((lp) => Math.hypot(px - lp.x, wz - lp.z) < 0.42)) continue;
-          if (placedHydrants.some((hp) => Math.hypot(px - hp.x, wz - hp.z) < 0.42)) continue;
-          const leafColor = blvdEdgeFoliageColors[Math.floor(blvdEdgeRng() * blvdEdgeFoliageColors.length)];
-          planterFoliage.push({
-            x: px,
-            y: gy + 0.036,
-            z: wz,
-            sx: 0.095,
-            sy: 0.062,
-            sz: 0.115,
-            rotY: blvdRotY + blvdEdgeRng() * 0.6,
-            color: leafColor,
-          });
-          planterFoliage.push({
-            x: px + (blvdEdgeRng() - 0.5) * 0.025,
-            y: gy + 0.052,
-            z: wz + (blvdEdgeRng() - 0.5) * 0.035,
-            sx: 0.068,
-            sy: 0.050,
-            sz: 0.072,
-            rotY: blvdEdgeRng() * Math.PI,
-            color:
-              blvdEdgeRng() < 0.42
-                ? blvdEdgeBloomColors[Math.floor(blvdEdgeRng() * blvdEdgeBloomColors.length)]
-                : leafColor,
-          });
-          break;
-        }
-      }
     }
   }
 
@@ -2727,6 +2663,8 @@ export function populateStreetDetails({
         for (let off = 0.28; off <= 0.56; off += 0.06) {
           const tx = p.x + sTry * off * cR;
           const tz = p.z - sTry * off * sR;
+          // Keep the entire Bulevar C. 39 corridor (including Parque El Bosque -> Av. 68) completely free of street planter boxes
+          if (Math.abs(tx - getBoulevardCenterX(tz)) < 1.15 && tz >= -20.5 && tz <= BOULEVARD_END_Z + 0.6) continue;
           if (!isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, tx, tz, 0.095)) continue;
           if (placedLampCoords.some((lp) => Math.hypot(tx - lp.x, tz - lp.z) < 0.62)) continue;
           if (placedPlanters.some((pp) => Math.hypot(tx - pp.x, tz - pp.z) < 1.15)) continue;

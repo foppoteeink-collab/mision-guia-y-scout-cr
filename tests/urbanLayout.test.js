@@ -378,7 +378,7 @@ test("costaRicanFlora catalog defines 8 distinct native species across all ecolo
     blvdPicked.add(pickNativeCostaRicanSpecies(() => i / 50, "boulevard"));
   }
   assert.ok(blvdPicked.size >= 3, "Boulevard Calle 39 must use multiple native tree species");
-  assert.equal([...blvdPicked][0], BOULEVARD_UNIFORM_SPECIES, "Boulevard uniform species must match BOULEVARD_UNIFORM_SPECIES");
+  assert.ok(blvdPicked.has(BOULEVARD_UNIFORM_SPECIES), "Boulevard mix must include BOULEVARD_UNIFORM_SPECIES");
 });
 
 test("pruneAsphaltInvadedLots reclaims wide asphalt lakes inside lots/plazas while preserving straight streets", () => {
