@@ -377,7 +377,7 @@ test("costaRicanFlora catalog defines 8 distinct native species across all ecolo
   for (let i = 0; i < 50; i++) {
     blvdPicked.add(pickNativeCostaRicanSpecies(() => i / 50, "boulevard"));
   }
-  assert.equal(blvdPicked.size, 1, "Boulevard Calle 39 must use a single uniform tree species");
+  assert.ok(blvdPicked.size >= 3, "Boulevard Calle 39 must use multiple native tree species");
   assert.equal([...blvdPicked][0], BOULEVARD_UNIFORM_SPECIES, "Boulevard uniform species must match BOULEVARD_UNIFORM_SPECIES");
 });
 
