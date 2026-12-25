@@ -43,6 +43,7 @@ import {
   clampPointInsideAsphalt,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
+  evaluateBusStopControl,
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
@@ -1597,6 +1598,10 @@ export function initTrafficVehicles({
       inTurn: false,
       isBus: entry.isBus,
       routeName: entry.routeName || null,
+      routeEdges: Array.isArray(entry.routeEdges) ? entry.routeEdges : null,
+      routeIndex: Number.isFinite(entry.routeIndex) ? entry.routeIndex : 0,
+      routeDirection: entry.routeDirection || null,
+      busStopState: entry.isBus ? { activeStopId: null, dwellTimer: 0, cooldowns: {} } : null,
       kind: entry.kind,
       vehicleScale,
       mesh,
@@ -2875,13 +2880,28 @@ export function updateTrafficVehicles(
 
       v._lastSpeedCheck = speedCheck;
     }
-    const targetSpeed = speedCheck.targetSpeed;
+    let targetSpeed = speedCheck.targetSpeed;
+    let atBusStop = false;
+    if (v.isBus && !v.inTurn && v.edge && v.busStopState) {
+      const stopCtrl = evaluateBusStopControl(
+        { x: v.posX, z: v.posZ, rotY: v.rotY },
+        v.edge.streetId,
+        cruiseSpeed,
+        v.busStopState,
+        dt
+      );
+      atBusStop = stopCtrl.atStop;
+      if (stopCtrl.atStop || stopCtrl.approachingStop) {
+        targetSpeed = Math.min(targetSpeed, stopCtrl.targetSpeed);
+      }
+    }
 
     // Short synthesized emergency horn when blocked by player inside the short stop zone (never at a red light)
     v._hornCooldown = Math.max(0, (v._hornCooldown || 0) - dt);
     if (
       speedCheck.blockedByPlayer &&
       !speedCheck.blockedBySignal &&
+      !atBusStop &&
       playerPos &&
       v._hornCooldown <= 0
     ) {
@@ -2899,8 +2919,8 @@ export function updateTrafficVehicles(
     }
 
     // Real jam-leader drainage: track prolonged vehicle-on-vehicle waits and grant a
-    // short release window strictly to the jam leader (NEVER when yielding to the player or red signal)
-    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal) {
+    // short release window strictly to the jam leader (NEVER when yielding to the player, red signal, or bus stop)
+    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop) {
       v.stuckTimer = 0;
       v.releaseTimer = 0;
     } else if ((v.releaseTimer || 0) > 0) {
@@ -2937,11 +2957,22 @@ export function updateTrafficVehicles(
         v.turnTargetStartDist = 0;
       }
     } else if (v.dist >= v.edge.totalLen && v.graph) {
-      const nextEdge = pickNextEdge(v.graph, v.edge, {
-        isBus: v.isBus,
-        kind: v.kind,
-        rng: () => nextRand(v),
-      });
+      let nextEdge = null;
+      if (v.routeEdges && v.routeEdges.length > 0) {
+        const nextIdx = (v.routeIndex + 1) % v.routeEdges.length;
+        const planned = v.routeEdges[nextIdx];
+        if (planned && planned.from === v.edge.to && (!v.isBus || planned.allowBus)) {
+          nextEdge = planned;
+          v.routeIndex = nextIdx;
+        }
+      }
+      if (!nextEdge) {
+        nextEdge = pickNextEdge(v.graph, v.edge, {
+          isBus: v.isBus,
+          kind: v.kind,
+          rng: () => nextRand(v),
+        });
+      }
       if (nextEdge) {
         const node = v.graph.nodes[v.edge.to];
         const curbFn = sampleCurb || v.sampleCurbSignedDist;

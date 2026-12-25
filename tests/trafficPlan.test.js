@@ -2,12 +2,16 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
+  BUS_STOP_DWELL_S,
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
+  LA_PERI_BUS_STOPS,
   LA_PERI_ROUTE_NAME,
   LANE_OFFSET_RESIDENTIAL,
   LANE_OFFSET_RUTA_207,
   LANE_OFFSET_BOULEVARD,
+  LOS_DORADOS_STREET_IDS,
+  RUTA_207_PERI_BUS_MAX_Z,
   STUCK_RELEASE_THRESHOLD,
   STUCK_RELEASE_WINDOW,
   TRAFFIC_LIGHT_ALL_RED_S,
@@ -16,6 +20,7 @@ import {
   TRAFFIC_LIGHT_GREEN_S,
   TRAFFIC_LIGHT_YELLOW_S,
   VEHICLE_SCALE_BY_KIND,
+  buildLaPeriRoutes,
   buildOffsetLanePoints,
   buildTwoWayStreetCatalog,
   buildConnectedRoadGraph,
@@ -27,6 +32,7 @@ import {
   compareVehiclePriority,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
+  evaluateBusStopControl,
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
@@ -37,7 +43,13 @@ import {
   sharedVehicleGeometries,
 } from "../src/world/traffic.js";
 import { AVATAR_SCALE, BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/config/constants.js";
-import { BOULEVARD_END_Z, createSeededRng } from "../src/world/geometry.js";
+import {
+  AV11_TRIBUTARY_BRIDGE,
+  BOULEVARD_END_Z,
+  SALON_COMUNAL_LOS_DORADOS_CENTER,
+  createSeededRng,
+  isOnAv11TributaryBridge,
+} from "../src/world/geometry.js";
 
 describe("Right-hand lane geometry & sidewalk/curb asphalt clamping", () => {
   it("offsets right-hand lanes accurately in all 4 Costa Rican travel headings", () => {
@@ -779,6 +791,189 @@ describe("Arterial traffic lights & Costa Rica ALTO stop signs (Bloque Vial 1B)"
           prevAng = ang;
         }
       }
+    }
+  });
+});
+
+describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peripheral loop", () => {
+  it("connects ruta_207 -> av11_south (over AV11_TRIBUTARY_BRIDGE) -> Los Dorados closed circuit to Salón Comunal without Calle Damas", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const streetIds = new Set(graph.edges.map((e) => e.streetId));
+
+    // Calle Damas must remain strictly excluded from AI traffic
+    assert.equal(streetIds.has("calle_damas"), false, "CALLE_DAMAS_POLYLINE must not be in AI road graph");
+
+    // South sector & Los Dorados streets must exist in the graph
+    for (const sid of ["av11_south", "los_dorados_north", "los_dorados_mid", "se_plaza_loop"]) {
+      assert.equal(streetIds.has(sid), true, `Expected ${sid} in connected road graph`);
+    }
+
+    // Verify av11_south crosses AV11_TRIBUTARY_BRIDGE cleanly (not pruned by waterway check)
+    const av11Edges = graph.edges.filter((e) => e.streetId === "av11_south");
+    const crossesBridge = av11Edges.some((e) =>
+      e.pts.some((p) => isOnAv11TributaryBridge(p.x, p.z, 0.12))
+    );
+    assert.equal(
+      crossesBridge,
+      true,
+      `av11_south must cross AV11_TRIBUTARY_BRIDGE at (${AV11_TRIBUTARY_BRIDGE.x}, ${AV11_TRIBUTARY_BRIDGE.z})`
+    );
+
+    // Verify los_dorados_north reaches directly in front of Salón Comunal Los Dorados
+    const ldnEdges = graph.edges.filter((e) => e.streetId === "los_dorados_north");
+    let minSalonDist = Infinity;
+    for (const e of ldnEdges) {
+      for (const p of e.pts) {
+        const d = Math.hypot(
+          p.x - SALON_COMUNAL_LOS_DORADOS_CENTER.x,
+          p.z - SALON_COMUNAL_LOS_DORADOS_CENTER.z
+        );
+        if (d < minSalonDist) minSalonDist = d;
+      }
+    }
+    assert.ok(
+      minSalonDist < 1.35,
+      `los_dorados_north must pass in front of Salón Comunal Los Dorados (minDist=${minSalonDist.toFixed(2)})`
+    );
+
+    // Strongly connected (no dead-end sink nodes): from ruta_207 we can reach Los Dorados and return to ruta_207
+    const r207Start = graph.edges.find((e) => e.streetId === "ruta_207").from;
+    const bfs = (startNode) => {
+      const seen = new Set([startNode]);
+      const q = [startNode];
+      while (q.length > 0) {
+        const u = q.shift();
+        for (const eid of graph.nodes[u].outEdges) {
+          const to = graph.edges[eid].to;
+          if (!seen.has(to)) {
+            seen.add(to);
+            q.push(to);
+          }
+        }
+      }
+      return seen;
+    };
+    const fromR207 = bfs(r207Start);
+    const ldnNode = ldnEdges[0].from;
+    assert.equal(fromR207.has(ldnNode), true, "Los Dorados must be reachable from ruta_207");
+    const backFromLdn = bfs(ldnNode);
+    assert.equal(backFromLdn.has(r207Start), true, "Must be able to return from Los Dorados to ruta_207 (no sink)");
+    for (const sid of ["av11_south", "los_dorados_north", "los_dorados_mid", "se_plaza_loop"]) {
+      for (const e of graph.edges.filter((x) => x.streetId === sid)) {
+        assert.ok(graph.nodes[e.to].outEdges.length >= 1, `Node ${e.to} on ${sid} must not be a sink`);
+      }
+    }
+  });
+
+  it("forbids buses and trucks on ALL Los Dorados, av11_south, se_plaza_loop, and tier-4 edges", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const restrictedStreets = new Set([...LOS_DORADOS_STREET_IDS, "se_plaza_loop"]);
+
+    for (const e of graph.edges) {
+      if (restrictedStreets.has(e.streetId) || e.tier === 4) {
+        assert.equal(e.allowBus, false, `Street ${e.streetId} (tier ${e.tier}) must NEVER allow buses`);
+        assert.equal(e.allowTruck, false, `Street ${e.streetId} (tier ${e.tier}) must NEVER allow trucks`);
+      }
+      if (e.streetId === "ruta_207") {
+        const midPt = e.pts[Math.floor(e.pts.length * 0.5)];
+        if (midPt && midPt.z > RUTA_207_PERI_BUS_MAX_Z + 0.05) {
+          assert.equal(e.allowBus, false, "ruta_207 south of Peri San Antonio must NOT allow buses");
+        }
+      }
+    }
+  });
+
+  it("builds opposite closed deterministic peripheral routes for LA PERI up to Peri with stop control at all 5 shelters", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const { clockwise, counterClockwise } = buildLaPeriRoutes(graph);
+    assert.ok(clockwise.length >= 10, `Expected full clockwise LA PERI loop, got ${clockwise.length} edges`);
+    assert.ok(counterClockwise.length >= 10, `Expected full counterClockwise LA PERI loop, got ${counterClockwise.length} edges`);
+    assert.notEqual(clockwise[0].id, counterClockwise[0].id, "Clockwise and counter-clockwise routes must differ");
+
+    const losDoradosSet = new Set([...LOS_DORADOS_STREET_IDS, "se_plaza_loop"]);
+    for (const [label, route] of [["clockwise", clockwise], ["counterClockwise", counterClockwise]]) {
+      const streets = new Set();
+      let uTurns = 0;
+      for (let i = 0; i < route.length; i++) {
+        const cur = route[i];
+        const next = route[(i + 1) % route.length];
+        assert.equal(cur.to, next.from, `${label} route broken between edge ${cur.id} and ${next.id}`);
+        assert.equal(cur.allowBus, true, `${label} edge ${cur.id} (${cur.streetId}) must have allowBus=true`);
+        assert.ok(cur.tier <= 3, `${label} must never enter tier 4 street ${cur.streetId}`);
+        assert.equal(losDoradosSet.has(cur.streetId), false, `${label} must never enter ${cur.streetId}`);
+        streets.add(cur.streetId);
+
+        const isUTurn = cur.streetId === next.streetId && cur.from === next.to;
+        if (isUTurn) {
+          uTurns++;
+          const turnNode = graph.nodes[cur.to];
+          const isNorthTerminal = cur.streetId === "bulevar_c39" && turnNode.z < -6.3;
+          const isPeriTerminal = cur.streetId === "ruta_207" && turnNode.z >= 15.6;
+          assert.ok(
+            isNorthTerminal || isPeriTerminal,
+            `${label} has unjustified U-turn on ${cur.streetId} at (${turnNode.x.toFixed(2)}, ${turnNode.z.toFixed(2)})`
+          );
+        }
+      }
+      // Must cover the full peripheral arterial ring including Peri San Antonio
+      for (const reqStreet of ["bulevar_c39", "av68_east", "ruta_207", "av66_east"]) {
+        assert.equal(streets.has(reqStreet), true, `${label} missing required arterial ${reqStreet}`);
+      }
+      assert.equal(uTurns, 2, `${label} should only reverse at the 2 terminals (Bulevar North & Peri South)`);
+    }
+
+    // Fleet plan assigns the 2 LA PERI buses to opposite deterministic routes
+    const fleet = buildRoamingFleetPlan(graph, DEFAULT_TOTAL_VEHICLES, 40812);
+    const buses = fleet.filter((v) => v.isBus);
+    assert.equal(buses.length, 2);
+    assert.equal(buses[0].routeDirection, "clockwise");
+    assert.equal(buses[1].routeDirection, "counterClockwise");
+    assert.ok(Array.isArray(buses[0].routeEdges) && buses[0].routeEdges.length >= 10);
+    assert.ok(Array.isArray(buses[1].routeEdges) && buses[1].routeEdges.length >= 10);
+
+    // Verify all 5 bus stops trigger approach deceleration and brief dwell
+    assert.equal(LA_PERI_BUS_STOPS.length, 5);
+    for (const stop of LA_PERI_BUS_STOPS) {
+      const state = { activeStopId: null, dwellTimer: 0, cooldowns: {} };
+      // Approaching from 0.8u behind along +Z (facing north-south)
+      const approach = evaluateBusStopControl(
+        { x: stop.x - 0.5, z: stop.z - 0.8, rotY: 0 },
+        stop.streetId,
+        1.34,
+        state,
+        0.05
+      );
+      assert.equal(approach.approachingStop, true, `Bus should decelerate approaching ${stop.id}`);
+      assert.ok(approach.targetSpeed < 1.34 && approach.targetSpeed > 0);
+
+      // Arriving beside the shelter triggers dwell stop
+      const arrive = evaluateBusStopControl(
+        { x: stop.x - 0.5, z: stop.z - 0.1, rotY: 0 },
+        stop.streetId,
+        1.34,
+        state,
+        0.05
+      );
+      assert.equal(arrive.atStop, true, `Bus should pause at ${stop.id}`);
+      assert.equal(arrive.targetSpeed, 0);
+
+      // After BUS_STOP_DWELL_S elapses, bus resumes with cooldown active
+      evaluateBusStopControl(
+        { x: stop.x - 0.5, z: stop.z - 0.1, rotY: 0 },
+        stop.streetId,
+        1.34,
+        state,
+        BUS_STOP_DWELL_S + 0.1
+      );
+      const resume = evaluateBusStopControl(
+        { x: stop.x - 0.5, z: stop.z - 0.1, rotY: 0 },
+        stop.streetId,
+        1.34,
+        state,
+        0.05
+      );
+      assert.equal(resume.atStop, false, `Bus should resume after dwell at ${stop.id}`);
+      assert.equal(resume.targetSpeed, 1.34);
     }
   });
 });

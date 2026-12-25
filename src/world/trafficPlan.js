@@ -26,9 +26,18 @@ import {
   getRuta207SectorCenterX,
   getDiag66CenterX,
   AV64A_POLYLINE,
+  AV11_SOUTH_POLYLINE,
+  LOS_DORADOS_NORTH_POLYLINE,
+  LOS_DORADOS_MID_POLYLINE,
+  SE_PLAZA_LOOP_POLYLINE,
   CALLE_45A_NORTH_POLYLINE,
   CALLE_41_SOUTH_CONNECTOR,
+  RUTA_207_HALF_WIDTH,
   isInTiribiWater,
+  isInTiribiTributaryWater,
+  isOnRuta207Bridge,
+  isOnDiag66Bridge,
+  isOnAv11TributaryBridge,
   createSeededRng,
 } from "./geometry.js";
 
@@ -64,6 +73,67 @@ const VEHICLE_COLORS = [
 const BUS_COLORS = [0x1d4ed8, 0x0284c7, 0x0369a1, 0x1e40af];
 const MOTO_BOX_COLORS = [0xf97316, 0x16a34a, 0xef4444, 0xeab308];
 export const LA_PERI_ROUTE_NAME = "LA PERI";
+export const RUTA_207_PERI_BUS_MAX_Z = 16.05;
+export const LA_PERI_ALLOWED_STREET_IDS = Object.freeze([
+  "ruta_207",
+  "bulevar_c39",
+  "av60_east",
+  "av66_east",
+  "av68_east",
+]);
+export const LOS_DORADOS_STREET_IDS = Object.freeze([
+  "av11_south",
+  "los_dorados_north",
+  "los_dorados_mid",
+]);
+
+export const BUS_STOP_APPROACH_DIST = 1.15;
+export const BUS_STOP_TRIGGER_DIST = 0.34;
+export const BUS_STOP_DWELL_S = 2.4;
+export const BUS_STOP_COOLDOWN_S = 8.0;
+
+export const LA_PERI_BUS_STOPS = Object.freeze([
+  Object.freeze({
+    id: "blvd_north",
+    streetId: "bulevar_c39",
+    x: Number((getBoulevardCenterX(-6.2) + 0.78).toFixed(3)),
+    z: -6.2,
+    label: "Bulevar C. 39 Norte",
+  }),
+  Object.freeze({
+    id: "blvd_park",
+    streetId: "bulevar_c39",
+    x: Number((getBoulevardCenterX(-1.6) - 0.78).toFixed(3)),
+    z: -1.6,
+    label: "Parque El Bosque",
+  }),
+  Object.freeze({
+    id: "blvd_south",
+    streetId: "bulevar_c39",
+    x: Number((getBoulevardCenterX(4.8) + 0.78).toFixed(3)),
+    z: 4.8,
+    label: "Bulevar C. 39 Sur",
+  }),
+  Object.freeze({
+    id: "saucitos_av68",
+    streetId: "av68_east",
+    x: 5.48,
+    z: Number((getAv68CenterZ(5.48) + 0.52).toFixed(3)),
+    label: "Parque Los Saucitos",
+  }),
+  Object.freeze({
+    id: "peri_r207",
+    streetId: "ruta_207",
+    x: Number(
+      (
+        getRuta207SectorCenterX(15.62) -
+        (RUTA_207_HALF_WIDTH + 0.265) * Math.hypot(1, 0.96)
+      ).toFixed(3)
+    ),
+    z: 15.62,
+    label: "Parada La Peri",
+  }),
+]);
 
 /**
  * Shift a centerline polyline laterally to the RIGHT side of its travel direction.
@@ -152,7 +222,7 @@ export function buildTwoWayStreetCatalog() {
       offset: LANE_OFFSET_RUTA_207,
       allowBus: true,
       allowTruck: true,
-      centerPts: sampleZLine(-5.2, 16.0, getRuta207SectorCenterX, 0.55),
+      centerPts: sampleZLine(-5.2, 18.62, getRuta207SectorCenterX, 0.55),
     },
 
     // === TIER 2: SECOND — Bulevar C. 39, Av. 60, Av. 66 (south of Okayama -> Vía 207) ===
@@ -171,7 +241,7 @@ export function buildTwoWayStreetCatalog() {
       tier: 2,
       weight: 3.4,
       offset: LANE_OFFSET_RESIDENTIAL,
-      allowBus: false,
+      allowBus: true,
       allowTruck: true,
       centerPts: sampleXLine(1.48, 18.2, getAv60EastCenterZ, 0.55),
     },
@@ -189,7 +259,7 @@ export function buildTwoWayStreetCatalog() {
       tier: 2,
       weight: 3.4,
       offset: LANE_OFFSET_RESIDENTIAL,
-      allowBus: false,
+      allowBus: true,
       allowTruck: true,
       centerPts: sampleXLine(0.55, 12.88, getAv66EastCenterZ, 0.55),
     },
@@ -209,7 +279,7 @@ export function buildTwoWayStreetCatalog() {
       tier: 3,
       weight: 2.1,
       offset: LANE_OFFSET_RESIDENTIAL,
-      allowBus: false,
+      allowBus: true,
       allowTruck: true,
       centerPts: sampleXLine(-1.03, 7.65, getAv68CenterZ, 0.45),
     },
@@ -417,6 +487,43 @@ export function buildTwoWayStreetCatalog() {
       offset: LANE_OFFSET_RESIDENTIAL,
       centerPts: sampleXLine(-12.8, 1.38, () => -11.15, 0.55),
     },
+    // South Sector & Barrio Los Dorados (tier 4, cars & motos only — NO buses, NO trucks, NO Calle Damas)
+    {
+      id: "av11_south",
+      tier: 4,
+      weight: 0.75,
+      offset: LANE_OFFSET_RESIDENTIAL,
+      allowBus: false,
+      allowTruck: false,
+      centerPts: polyToObjects(AV11_SOUTH_POLYLINE, 5),
+    },
+    {
+      id: "los_dorados_north",
+      tier: 4,
+      weight: 0.7,
+      offset: LANE_OFFSET_RESIDENTIAL,
+      allowBus: false,
+      allowTruck: false,
+      centerPts: polyToObjects(LOS_DORADOS_NORTH_POLYLINE, 5),
+    },
+    {
+      id: "los_dorados_mid",
+      tier: 4,
+      weight: 0.65,
+      offset: LANE_OFFSET_RESIDENTIAL,
+      allowBus: false,
+      allowTruck: false,
+      centerPts: polyToObjects(LOS_DORADOS_MID_POLYLINE, 5),
+    },
+    {
+      id: "se_plaza_loop",
+      tier: 4,
+      weight: 0.7,
+      offset: LANE_OFFSET_RESIDENTIAL,
+      allowBus: false,
+      allowTruck: false,
+      centerPts: polyToObjects(SE_PLAZA_LOOP_POLYLINE, 4),
+    },
   ];
 }
 
@@ -523,12 +630,19 @@ export function buildConnectedRoadGraph({
   const rawCatalog = buildTwoWayStreetCatalog();
   const streets = [];
 
-  // Clip each street cleanly inside the circular barrio rim & outside Río Tiribí water
+  // Clip each street cleanly inside the circular barrio rim & outside waterways (preserving real bridges!)
   for (const st of rawCatalog) {
     let best = [];
     let cur = [];
     for (const p of st.centerPts) {
-      const ok = Math.hypot(p.x - mapCenter.x, p.z - mapCenter.z) <= maxR && !isInTiribiWater(p.x, p.z, 0.04);
+      const onBridge =
+        isOnRuta207Bridge(p.x, p.z, 0.08) ||
+        isOnDiag66Bridge(p.x, p.z, 0.08) ||
+        isOnAv11TributaryBridge(p.x, p.z, 0.08);
+      const inWater =
+        !onBridge &&
+        (isInTiribiWater(p.x, p.z, 0.04) || isInTiribiTributaryWater(p.x, p.z, 0.04));
+      const ok = Math.hypot(p.x - mapCenter.x, p.z - mapCenter.z) <= maxR && !inWater;
       if (ok) {
         cur.push(p);
       } else {
@@ -547,6 +661,24 @@ export function buildConnectedRoadGraph({
 
   // Per-street split fractions (always include start 0 and end 1)
   const splits = streets.map(() => [0, 1]);
+
+  // Pin a clean turnaround split on ruta_207 right after Parada La Peri (z = RUTA_207_PERI_BUS_MAX_Z)
+  // so buses serve Peri San Antonio without continuing south toward Av. 11 / Los Dorados.
+  for (let i = 0; i < streets.length; i++) {
+    const st = streets[i];
+    if (st.id !== "ruta_207") continue;
+    for (let a = 0; a < st.centerPts.length - 1; a++) {
+      const z0 = st.centerPts[a].z;
+      const z1 = st.centerPts[a + 1].z;
+      if ((z0 <= RUTA_207_PERI_BUS_MAX_Z && z1 >= RUTA_207_PERI_BUS_MAX_Z) ||
+          (z1 <= RUTA_207_PERI_BUS_MAX_Z && z0 >= RUTA_207_PERI_BUS_MAX_Z)) {
+        const t = Math.abs(z1 - z0) > 1e-6 ? (RUTA_207_PERI_BUS_MAX_Z - z0) / (z1 - z0) : 0;
+        const f = (st.cum[a] + t * (st.cum[a + 1] - st.cum[a])) / st.totalLen;
+        if (f > 0.02 && f < 0.98) splits[i].push(f);
+        break;
+      }
+    }
+  }
 
   // 1) Detect all pairwise street intersections
   for (let i = 0; i < streets.length; i++) {
@@ -643,13 +775,19 @@ export function buildConnectedRoadGraph({
     const sLen = Math.max(1e-6, Math.hypot(p1.x - p0.x, p1.z - p0.z));
     const eLen = Math.max(1e-6, Math.hypot(pe1.x - pe0.x, pe1.z - pe0.z));
 
+    const midCenterPt = rawCenterPts[Math.floor(rawCenterPts.length * 0.5)] || rawCenterPts[0];
+    // Restrict Ruta 207 bus access strictly to the north + Peri San Antonio section (never south toward Av. 11 / Los Dorados)
+    const edgeAllowBus =
+      Boolean(street.allowBus) &&
+      !(street.id === "ruta_207" && midCenterPt && midCenterPt.z > RUTA_207_PERI_BUS_MAX_Z + 0.05);
+
     const edge = {
       id: edges.length,
       streetId: street.id,
       direction: dirLabel,
       tier: street.tier,
       weight: street.weight,
-      allowBus: Boolean(street.allowBus),
+      allowBus: edgeAllowBus,
       allowTruck: Boolean(street.allowTruck),
       from: fromId,
       to: toId,
@@ -878,8 +1016,28 @@ function resolveForwardEntryOnEdge(p0, fromEndDir, toEdge, minAdvance = 0.04) {
   const dotTo0 = dx0 * dir.x + dz0 * dir.z;
   const dotFrom0 = fromEndDir ? dx0 * fromEndDir.x + dz0 * fromEndDir.z : 1;
 
-  // Already ahead along the target lane (and not strongly reversing along arrival dir)
-  if (dotTo0 >= -0.01 && dotFrom0 >= -0.04) {
+  // Compute exact ray-ray intersection: p0 + s0*dir0 = p2 - s1*dir1  <=>  s0*dir0 + s1*dir1 = p2 - p0
+  const solveCornerRay = (candX, candZ) => {
+    if (!fromEndDir) return null;
+    const det = fromEndDir.x * dir.z - fromEndDir.z * dir.x;
+    if (Math.abs(det) < 0.08) return null;
+    const ddx = candX - p0.x;
+    const ddz = candZ - p0.z;
+    const s0 = (ddx * dir.z - ddz * dir.x) / det;
+    const s1 = (fromEndDir.x * ddz - fromEndDir.z * ddx) / det;
+    return { s0, s1 };
+  };
+
+  const turnDot = fromEndDir ? fromEndDir.x * dir.x + fromEndDir.z * dir.z : 1;
+  const isCornerTurn = Boolean(fromEndDir) && turnDot < 0.85 && turnDot > -0.65;
+  const ray0 = isCornerTurn ? solveCornerRay(fallbackPt.x, fallbackPt.z) : null;
+  const corner0Ok =
+    !isCornerTurn ||
+    !ray0 ||
+    (ray0.s0 >= 0.02 && ray0.s1 >= 0.02 && Math.max(ray0.s0, ray0.s1) <= Math.min(ray0.s0, ray0.s1) * 4.5);
+
+  // Already ahead along the target lane (and forms a clean convex corner if turning)
+  if (dotTo0 >= -0.01 && dotFrom0 >= -0.04 && corner0Ok) {
     return { pt: fallbackPt, startDist: 0 };
   }
 
@@ -891,7 +1049,9 @@ function resolveForwardEntryOnEdge(p0, fromEndDir, toEdge, minAdvance = 0.04) {
   // Compute cumulative lengths on the fly if caller passed a mock edge without `cum`
   let cumDist = 0;
   let firstToForward = null;
-  const maxScan = Math.min(1.8, (toEdge.totalLen || 1.8) * 0.65);
+  let firstConvexCorner = null;
+  let firstOvershootCorner = null;
+  const maxScan = Math.min(2.2, (toEdge.totalLen || 1.8) * 0.72);
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1];
     const b = pts[i];
@@ -911,12 +1071,30 @@ function resolveForwardEntryOnEdge(p0, fromEndDir, toEdge, minAdvance = 0.04) {
       const ddz = candZ - p0.z;
       const dTo = ddx * dir.x + ddz * dir.z;
       const dFrom = fromEndDir ? ddx * fromEndDir.x + ddz * fromEndDir.z : 1;
+      if (isCornerTurn) {
+        const ray = solveCornerRay(candX, candZ);
+        if (ray && ray.s0 >= 0.06 && ray.s1 >= 0.06) {
+          if (!firstConvexCorner) {
+            firstConvexCorner = { pt: { x: candX, z: candZ }, startDist: dCand };
+          }
+          if (Math.max(ray.s0, ray.s1) <= Math.min(ray.s0, ray.s1) * 2.8) {
+            return { pt: { x: candX, z: candZ }, startDist: dCand };
+          }
+        } else if (ray && ray.s0 < 0.06 && dTo >= 0.78 && !firstOvershootCorner) {
+          firstOvershootCorner = { pt: { x: candX, z: candZ }, startDist: dCand };
+        }
+      }
       if (dTo >= adaptiveMinAdvance) {
         if (!firstToForward) {
           firstToForward = { pt: { x: candX, z: candZ }, startDist: dCand };
         }
-        if (dFrom >= -0.02) {
-          return { pt: { x: candX, z: candZ }, startDist: dCand };
+        if (dFrom >= (isCornerTurn ? 0.06 : -0.02)) {
+          if (!isCornerTurn) {
+            return { pt: { x: candX, z: candZ }, startDist: dCand };
+          }
+          if (!firstConvexCorner && dTo >= 0.22) {
+            firstConvexCorner = { pt: { x: candX, z: candZ }, startDist: dCand };
+          }
         }
       }
     }
@@ -924,7 +1102,7 @@ function resolveForwardEntryOnEdge(p0, fromEndDir, toEdge, minAdvance = 0.04) {
     if (cumDist > maxScan) break;
   }
 
-  return firstToForward || { pt: fallbackPt, startDist: 0 };
+  return firstConvexCorner || firstOvershootCorner || firstToForward || { pt: fallbackPt, startDist: 0 };
 }
 
 /**
@@ -983,31 +1161,126 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
   const chordX = p2.x - p0.x;
   const chordZ = p2.z - p0.z;
   const chordLen = Math.hypot(chordX, chordZ);
-  if (isStraightSameStreet || chordLen < 0.08) {
+  if (isStraightSameStreet || chordLen < 0.03) {
     return buildLinearFallback();
   }
 
-  // Control point pulled toward intersection center so corner arcs stay cleanly inside black asphalt
+  // Primary: strictly convex ray-intersection quadratic Bézier (exact tangents at p0 & p2, zero S-curve)
+  const chordUx = chordX / chordLen;
+  const chordUz = chordZ / chordLen;
+  const det = fromEdge.endDir.x * toEdge.startDir.z - fromEdge.endDir.z * toEdge.startDir.x;
+  let quadCtrl = null;
+  if (Math.abs(det) >= 0.08) {
+    const s0 = (chordX * toEdge.startDir.z - chordZ * toEdge.startDir.x) / det;
+    const s1 = (fromEdge.endDir.x * chordZ - fromEdge.endDir.z * chordX) / det;
+    if (s0 > 0.01 && s1 > 0.01 && s0 < chordLen * 3.0 && s1 < chordLen * 3.0) {
+      quadCtrl = { x: p0.x + fromEdge.endDir.x * s0, z: p0.z + fromEdge.endDir.z * s0 };
+    }
+  }
+  if (!quadCtrl) {
+    const d0 = chordUx * fromEdge.endDir.x + chordUz * fromEdge.endDir.z;
+    const d1 = chordUx * toEdge.startDir.x + chordUz * toEdge.startDir.z;
+    if (d0 > 0.05 && d1 > 0.05) {
+      const h = chordLen * 0.48;
+      quadCtrl = { x: p0.x + fromEdge.endDir.x * h, z: p0.z + fromEdge.endDir.z * h };
+    }
+  }
+  if (quadCtrl) {
+    const arcPts = [];
+    let prevP = -Infinity;
+    let ok = true;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const u = 1 - t;
+      const rx = u * u * p0.x + 2 * u * t * quadCtrl.x + t * t * p2.x;
+      const rz = u * u * p0.z + 2 * u * t * quadCtrl.z + t * t * p2.z;
+      const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+      const proj = (cl.x - p0.x) * chordUx + (cl.z - p0.z) * chordUz;
+      if (i > 0 && proj < prevP - 0.015) {
+        ok = false;
+        break;
+      }
+      prevP = proj;
+      arcPts.push({ x: cl.x, z: cl.z });
+    }
+    if (ok) {
+      arcPts.targetStartDist = targetStartDist;
+      return arcPts;
+    }
+  }
+
+  // Smooth convex cubic Bézier resampled at uniform turning-angle intervals for wide-offset overshoot turns
+  const d1Chord = chordUx * toEdge.startDir.x + chordUz * toEdge.startDir.z;
+  if (d1Chord > 0.25 && turnDot > -0.5 && chordLen >= 0.14) {
+    const s = Math.min(Math.max(0.08, chordLen * 0.42), 0.36);
+    const c1x = p0.x + fromEdge.endDir.x * s;
+    const c1z = p0.z + fromEdge.endDir.z * s;
+    const c2x = c1x + toEdge.startDir.x * s;
+    const c2z = c1z + toEdge.startDir.z * s;
+    const denseN = Math.max(24, steps * 6);
+    const dense = [];
+    for (let i = 0; i <= denseN; i++) {
+      const t = i / denseN;
+      const u = 1 - t;
+      const u2 = u * u;
+      const u3 = u2 * u;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const rx = u3 * p0.x + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t3 * p2.x;
+      const rz = u3 * p0.z + 3 * u2 * t * c1z + 3 * u * t2 * c2z + t3 * p2.z;
+      const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+      dense.push({ x: cl.x, z: cl.z });
+    }
+    const cumTurn = [0];
+    let prevAng = Math.atan2(fromEdge.endDir.x, fromEdge.endDir.z);
+    for (let i = 1; i <= denseN; i++) {
+      const dx = dense[i].x - dense[i - 1].x;
+      const dz = dense[i].z - dense[i - 1].z;
+      let delta = 0;
+      if (Math.hypot(dx, dz) > 1e-5) {
+        const ang = Math.atan2(dx, dz);
+        let d = ang - prevAng;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        delta = Math.abs(d);
+        prevAng = ang;
+      }
+      cumTurn.push(cumTurn[i - 1] + delta + 1e-4);
+    }
+    const totalTurn = cumTurn[denseN];
+    const cPts = [dense[0]];
+    let cursor = 1;
+    for (let k = 1; k < steps; k++) {
+      const target = (totalTurn * k) / steps;
+      while (cursor < denseN - 1 && cumTurn[cursor] < target) cursor++;
+      const cPrev = cumTurn[cursor - 1];
+      const cCur = cumTurn[cursor];
+      const frac = cCur > cPrev + 1e-6 ? Math.max(0, Math.min(1, (target - cPrev) / (cCur - cPrev))) : 1;
+      cPts.push({
+        x: dense[cursor - 1].x + (dense[cursor].x - dense[cursor - 1].x) * frac,
+        z: dense[cursor - 1].z + (dense[cursor].z - dense[cursor - 1].z) * frac,
+      });
+    }
+    cPts.push(dense[denseN]);
+    cPts.targetStartDist = targetStartDist;
+    return cPts;
+  }
+
+  // Fallback for near-parallel or tight chords: pulled quadratic Bézier or direct linear interpolation
   const ctrlX = (p0.x + p2.x) * 0.16 + node.x * 0.68;
   const ctrlZ = (p0.z + p2.z) * 0.16 + node.z * 0.68;
-
-  // Verify the control point advances cleanly from p0 toward p2 without reversing or forming a loop
   const v0x = ctrlX - p0.x;
   const v0z = ctrlZ - p0.z;
   const v1x = p2.x - ctrlX;
   const v1z = p2.z - ctrlZ;
-  const chordUx = chordX / chordLen;
-  const chordUz = chordZ / chordLen;
   const ctrlChordProj = v0x * chordUx + v0z * chordUz;
   const dir0Dot = v0x * fromEdge.endDir.x + v0z * fromEdge.endDir.z;
   const dir1Dot = v1x * toEdge.startDir.x + v1z * toEdge.startDir.z;
   if (ctrlChordProj < 0 || ctrlChordProj > chordLen || dir0Dot < -0.01 || dir1Dot < -0.01) {
     return buildLinearFallback();
   }
-
-  const pts = [];
+  const qPts = [];
   let prevProj = -Infinity;
-  let hasBackwardStep = false;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const u = 1 - t;
@@ -1015,16 +1288,12 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
     const rz = u * u * p0.z + 2 * u * t * ctrlZ + t * t * p2.z;
     const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
     const proj = (cl.x - p0.x) * chordUx + (cl.z - p0.z) * chordUz;
-    if (i > 0 && proj < prevProj - 0.015) {
-      hasBackwardStep = true;
-      break;
-    }
+    if (i > 0 && proj < prevProj - 0.015) return buildLinearFallback();
     prevProj = proj;
-    pts.push({ x: cl.x, z: cl.z });
+    qPts.push({ x: cl.x, z: cl.z });
   }
-  if (hasBackwardStep) return buildLinearFallback();
-  pts.targetStartDist = targetStartDist;
-  return pts;
+  qPts.targetStartDist = targetStartDist;
+  return qPts;
 }
 
 /**
@@ -1045,6 +1314,7 @@ export function pickNextEdge(
     const e = graph.edges[eid];
     if (!e) continue;
     if (isBus && !e.allowBus) continue;
+    if (kind === "truck" && e.allowTruck === false) continue;
     candidates.push(e);
   }
   if (candidates.length === 0) return null;
@@ -1597,6 +1867,221 @@ export function computeVehicleTargetSpeed(
   return { targetSpeed, blockedByPlayer, blockedByVehicle, blockedBySignal, isJamLeader };
 }
 
+function findBusPathOnStreets(graph, startNodeId, targetNodeId, allowedStreets) {
+  if (startNodeId === null || startNodeId === undefined || targetNodeId === null || targetNodeId === undefined) {
+    return null;
+  }
+  if (startNodeId === targetNodeId) return [];
+  const visited = new Set([startNodeId]);
+  const parentEdge = new Map();
+  const queue = [startNodeId];
+  while (queue.length > 0) {
+    const nid = queue.shift();
+    const node = graph.nodes[nid];
+    if (!node) continue;
+    for (const eid of node.outEdges) {
+      const e = graph.edges[eid];
+      if (!e || !e.allowBus) continue;
+      if (allowedStreets && !allowedStreets.has(e.streetId)) continue;
+      if (visited.has(e.to)) continue;
+      visited.add(e.to);
+      parentEdge.set(e.to, e);
+      if (e.to === targetNodeId) {
+        const path = [];
+        let cur = targetNodeId;
+        while (cur !== startNodeId) {
+          const pe = parentEdge.get(cur);
+          if (!pe) return null;
+          path.push(pe);
+          cur = pe.from;
+        }
+        return path.reverse();
+      }
+      queue.push(e.to);
+    }
+  }
+  return null;
+}
+
+/**
+ * Build the two opposite deterministic closed arterial routes for "LA PERI"
+ * (clockwise & counter-clockwise), covering Bulevar C. 39, Av. 68 East,
+ * Ruta 207 (up to Peri San Antonio only), and Av. 66 East — never entering
+ * Los Dorados or any tier-4 street.
+ */
+export function buildLaPeriRoutes(graph) {
+  if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
+    return { clockwise: [], counterClockwise: [] };
+  }
+
+  const findJunctionNode = (streetA, streetB) => {
+    for (const n of graph.nodes) {
+      const sts = new Set();
+      for (const eid of n.inEdges) {
+        const e = graph.edges[eid];
+        if (e && e.allowBus) sts.add(e.streetId);
+      }
+      for (const eid of n.outEdges) {
+        const e = graph.edges[eid];
+        if (e && e.allowBus) sts.add(e.streetId);
+      }
+      if (sts.has(streetA) && sts.has(streetB)) return n.id;
+    }
+    return null;
+  };
+
+  const nodeBlvdAv66 = findJunctionNode("bulevar_c39", "av66_east");
+  const nodeBlvdAv68 = findJunctionNode("bulevar_c39", "av68_east");
+  const nodeR207Av68 = findJunctionNode("ruta_207", "av68_east");
+  const nodeR207Av66 = findJunctionNode("ruta_207", "av66_east");
+
+  // North turnaround on Bulevar C. 39 strictly north of the northernmost stop (z = -6.2)
+  let nodeBlvdNorth = null;
+  let bestNorthDist = Infinity;
+  for (const e of graph.edges) {
+    if (!e.allowBus || e.streetId !== "bulevar_c39") continue;
+    for (const nid of [e.from, e.to]) {
+      const n = graph.nodes[nid];
+      if (!n || n.z >= -6.3) continue;
+      const d = Math.abs(n.z - -8.85);
+      if (d < bestNorthDist) {
+        bestNorthDist = d;
+        nodeBlvdNorth = nid;
+      }
+    }
+  }
+
+  // South turnaround on Ruta 207 right at Peri San Antonio (southernmost allowBus node)
+  let nodePeriSouth = null;
+  let maxPeriZ = -Infinity;
+  for (const e of graph.edges) {
+    if (!e.allowBus || e.streetId !== "ruta_207") continue;
+    for (const nid of [e.from, e.to]) {
+      const n = graph.nodes[nid];
+      if (n && n.z > maxPeriZ) {
+        maxPeriZ = n.z;
+        nodePeriSouth = nid;
+      }
+    }
+  }
+
+  if (
+    nodeBlvdAv66 === null ||
+    nodeBlvdAv68 === null ||
+    nodeR207Av68 === null ||
+    nodeR207Av66 === null ||
+    nodeBlvdNorth === null ||
+    nodePeriSouth === null
+  ) {
+    return { clockwise: [], counterClockwise: [] };
+  }
+
+  const stitchLegs = (legs) => {
+    const out = [];
+    for (const [fromId, toId, streetId] of legs) {
+      const seg = findBusPathOnStreets(graph, fromId, toId, new Set([streetId]));
+      if (!seg || seg.length === 0) return [];
+      out.push(...seg);
+    }
+    return out;
+  };
+
+  const clockwise = stitchLegs([
+    [nodeBlvdNorth, nodeBlvdAv68, "bulevar_c39"],
+    [nodeBlvdAv68, nodeR207Av68, "av68_east"],
+    [nodeR207Av68, nodePeriSouth, "ruta_207"],
+    [nodePeriSouth, nodeR207Av66, "ruta_207"],
+    [nodeR207Av66, nodeBlvdAv66, "av66_east"],
+    [nodeBlvdAv66, nodeBlvdNorth, "bulevar_c39"],
+  ]);
+
+  const counterClockwise = stitchLegs([
+    [nodeR207Av66, nodePeriSouth, "ruta_207"],
+    [nodePeriSouth, nodeR207Av68, "ruta_207"],
+    [nodeR207Av68, nodeBlvdAv68, "av68_east"],
+    [nodeBlvdAv68, nodeBlvdNorth, "bulevar_c39"],
+    [nodeBlvdNorth, nodeBlvdAv66, "bulevar_c39"],
+    [nodeBlvdAv66, nodeR207Av66, "av66_east"],
+  ]);
+
+  return { clockwise, counterClockwise };
+}
+
+/**
+ * Pure bus-stop deceleration and brief dwell controller for "LA PERI".
+ * Smoothly slows down as the bus approaches any matching shelter along its street,
+ * pauses briefly for boarding (BUS_STOP_DWELL_S), then applies a per-stop cooldown.
+ */
+export function evaluateBusStopControl(
+  pose,
+  streetId,
+  cruiseSpeed,
+  state = {},
+  dt = 0,
+  stops = LA_PERI_BUS_STOPS
+) {
+  if (!state.cooldowns) state.cooldowns = {};
+  if (dt > 0) {
+    for (const sid of Object.keys(state.cooldowns)) {
+      state.cooldowns[sid] = Math.max(0, state.cooldowns[sid] - dt);
+    }
+  }
+
+  if ((state.dwellTimer || 0) > 0) {
+    state.dwellTimer = Math.max(0, state.dwellTimer - dt);
+    const activeId = state.activeStopId || null;
+    if (state.dwellTimer === 0 && activeId) {
+      state.cooldowns[activeId] = BUS_STOP_COOLDOWN_S;
+      state.activeStopId = null;
+    }
+    return { targetSpeed: 0, atStop: true, approachingStop: false, stopId: activeId };
+  }
+
+  if (!pose || !streetId || !Array.isArray(stops)) {
+    return { targetSpeed: cruiseSpeed, atStop: false, approachingStop: false, stopId: null };
+  }
+
+  const fwdX = Math.sin(pose.rotY);
+  const fwdZ = Math.cos(pose.rotY);
+  const rightX = Math.cos(pose.rotY);
+  const rightZ = -Math.sin(pose.rotY);
+
+  let bestSpeed = cruiseSpeed;
+  let approachingStop = false;
+  let matchedStopId = null;
+
+  for (let i = 0; i < stops.length; i++) {
+    const stop = stops[i];
+    if (!stop || stop.streetId !== streetId) continue;
+    if ((state.cooldowns[stop.id] || 0) > 0) continue;
+
+    const dx = stop.x - pose.x;
+    const dz = stop.z - pose.z;
+    const lat = Math.abs(dx * rightX + dz * rightZ);
+    if (lat > 1.25) continue;
+
+    const along = dx * fwdX + dz * fwdZ;
+    if (along >= -0.18 && along <= BUS_STOP_TRIGGER_DIST) {
+      state.activeStopId = stop.id;
+      state.dwellTimer = BUS_STOP_DWELL_S;
+      return { targetSpeed: 0, atStop: true, approachingStop: false, stopId: stop.id };
+    }
+    if (along > BUS_STOP_TRIGGER_DIST && along <= BUS_STOP_APPROACH_DIST) {
+      const ratio =
+        (along - BUS_STOP_TRIGGER_DIST) /
+        Math.max(0.01, BUS_STOP_APPROACH_DIST - BUS_STOP_TRIGGER_DIST);
+      const capped = cruiseSpeed * Math.max(0.22, ratio);
+      if (capped < bestSpeed) {
+        bestSpeed = capped;
+        approachingStop = true;
+        matchedStopId = stop.id;
+      }
+    }
+  }
+
+  return { targetSpeed: bestSpeed, atStop: false, approachingStop, stopId: matchedStopId };
+}
+
 function sampleEdgePointSimple(edge, dist) {
   const pts = edge.pts;
   const cum = edge.cum;
@@ -1670,26 +2155,49 @@ export function buildRoamingFleetPlan(graph, totalVehicles = DEFAULT_TOTAL_VEHIC
   const usedEdges = new Set();
   let vIdx = 0;
 
-  // 1) Guarantee 2 clean arterial buses (1 on Vía 207, 1 on Bulevar C. 39)
-  const busSeeds = [
-    edgesByTier[1],
-    graph.edges.filter((e) => e.streetId === "bulevar_c39" && e.totalLen >= 1.2),
+  // 1) Guarantee 2 clean arterial "LA PERI" buses on opposite deterministic peripheral loops
+  const laPeriRoutes = buildLaPeriRoutes(graph);
+  const busSpecs = [
+    {
+      route: laPeriRoutes.clockwise,
+      preferredStreet: "bulevar_c39",
+      fallbackPool: graph.edges.filter((e) => e.streetId === "bulevar_c39" && e.allowBus && e.totalLen >= 1.2),
+      directionLabel: "clockwise",
+    },
+    {
+      route: laPeriRoutes.counterClockwise,
+      preferredStreet: "ruta_207",
+      fallbackPool: edgesByTier[1].filter((e) => e.allowBus),
+      directionLabel: "counterClockwise",
+    },
   ];
   let busesPlaced = 0;
-  for (const pool of busSeeds) {
-    if (fleet.length >= totalVehicles || pool.length === 0) break;
-    const e = pool[Math.floor(rng() * pool.length)];
-    const startDist = (0.25 + rng() * 0.5) * e.totalLen;
-    usedEdges.add(e.id);
-    recordSpawn(e, startDist);
+  for (const spec of busSpecs) {
+    if (fleet.length >= totalVehicles) break;
+    let routeIndex = -1;
+    let chosenEdge = null;
+    if (spec.route.length > 0) {
+      routeIndex = spec.route.findIndex((e) => e.streetId === spec.preferredStreet && e.totalLen >= 1.2);
+      if (routeIndex < 0) routeIndex = 0;
+      chosenEdge = spec.route[routeIndex];
+    } else if (spec.fallbackPool.length > 0) {
+      chosenEdge = spec.fallbackPool[Math.floor(rng() * spec.fallbackPool.length)];
+    }
+    if (!chosenEdge) continue;
+    const startDist = (0.25 + rng() * 0.5) * chosenEdge.totalLen;
+    usedEdges.add(chosenEdge.id);
+    recordSpawn(chosenEdge, startDist);
     const busSpeed = 1.30 + rng() * 0.08; // Arterial bus cruise: 1.30–1.38 u/s
     fleet.push({
-      edge: e,
+      edge: chosenEdge,
+      routeEdges: spec.route.length > 0 ? spec.route : null,
+      routeIndex: routeIndex >= 0 ? routeIndex : 0,
+      routeDirection: spec.directionLabel,
       kind: "bus",
       routeName: LA_PERI_ROUTE_NAME,
       color: BUS_COLORS[busesPlaced % BUS_COLORS.length],
       localSpeed: busSpeed,
-      speed: computeEdgeCruiseSpeed(busSpeed, e.tier, true),
+      speed: computeEdgeCruiseSpeed(busSpeed, chosenEdge.tier, true),
       startDist,
       isBus: true,
     });
