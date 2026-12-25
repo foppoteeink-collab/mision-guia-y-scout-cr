@@ -78,7 +78,6 @@ export const LA_PERI_ALLOWED_STREET_IDS = Object.freeze([
   "ruta_207",
   "bulevar_c39",
   "av60_east",
-  "av66_east",
   "av68_east",
 ]);
 export const LOS_DORADOS_STREET_IDS = Object.freeze([
@@ -302,7 +301,7 @@ export function buildTwoWayStreetCatalog() {
       tier: 2,
       weight: 3.4,
       offset: LANE_OFFSET_RESIDENTIAL,
-      allowBus: true,
+      allowBus: false,
       allowTruck: true,
       centerPts: sampleXLine(0.55, 12.88, getAv66EastCenterZ, 0.55),
     },
@@ -1790,12 +1789,16 @@ export function computeVehicleTargetSpeed(
   for (let j = 0; j < vehicles.length; j++) {
     if (j === vIndex) continue;
     const other = vehicles[j];
+    const isBusPair = kind === "bus" && other.kind === "bus";
     const ox = other.posX - pose.x;
     const oz = other.posZ - pose.z;
     const gap = Math.hypot(ox, oz);
-    if (gap <= 0.001 || gap >= maxScanGap + 0.25) continue;
+    const pairScanGap = maxScanGap + (isBusPair ? 0.45 : 0);
+    if (gap <= 0.001 || gap >= pairScanGap + 0.25) continue;
 
     const otherInIntersection = Boolean(other.inIntersection ?? other.inTurn);
+    const busTurnaroundConflict =
+      isBusPair && (inTurn || selfInIntersection || Boolean(other.inTurn) || otherInIntersection);
     const otherMeta = {
       id: Number.isFinite(other.id) ? other.id : j,
       tier: Number.isFinite(other.tier) ? other.tier : 4,
@@ -1815,7 +1818,7 @@ export function computeVehicleTargetSpeed(
       hasHigherPriorityStuckPeer = true;
     }
 
-    if (gap >= maxScanGap) continue;
+    if (gap >= pairScanGap) continue;
 
     const along = ox * fwdX + oz * fwdZ;
     if (along <= 0.04) continue; // Behind or strictly alongside us
@@ -1855,17 +1858,19 @@ export function computeVehicleTargetSpeed(
         targetSpeed = Math.min(targetSpeed, Math.max(0.08, followCap));
       }
     } else if (headingDot >= -0.35) {
-      // Case B: Crossing / merging vehicle at an intersection or T-junction
-      const effectiveCrossBuffer =
-        otherInIntersection && !selfInIntersection ? crossBuffer + 0.12 : crossBuffer;
-      if (lat > crossLaneWidth || along > stopGap + effectiveCrossBuffer) continue;
+      // Case B: Crossing / merging vehicle at an intersection, T-junction, or bus turnaround
+      const effectiveCrossLaneWidth = busTurnaroundConflict ? 0.78 : crossLaneWidth;
+      const effectiveCrossBuffer = busTurnaroundConflict
+        ? crossBuffer + 0.34
+        : (otherInIntersection && !selfInIntersection ? crossBuffer + 0.12 : crossBuffer);
+      if (lat > effectiveCrossLaneWidth || along > stopGap + effectiveCrossBuffer) continue;
 
       if (selfInIntersection && !otherInIntersection) {
-        // Absolute priority to clear the intersection box
+        // Absolute priority to clear the intersection/turnaround box
         continue;
       }
       if (!selfInIntersection && otherInIntersection) {
-        // Always wait outside the box while a crossing vehicle clears it
+        // Always wait outside the box while a crossing/turning vehicle clears it
         targetSpeed = 0;
         blockedByVehicle = true;
         continue;
@@ -1884,8 +1889,19 @@ export function computeVehicleTargetSpeed(
       }
     } else {
       // Case C: Oncoming / opposite-direction vehicle
-      // Never lock on opposite lanes (residential lane spacing is 0.25, arterial is 0.38+)
-      if (lat >= 0.145 || along > stopGap + 0.08) continue;
+      // Never lock on straight opposite lanes (residential 0.25, arterial 0.38+),
+      // but guard bus-vs-bus head-on overlap inside tight turnaround arcs (Peri & Bulevar North).
+      const oncomingLatLimit = busTurnaroundConflict ? 0.36 : 0.145;
+      const oncomingAlongLimit = stopGap + (busTurnaroundConflict ? 0.34 : 0.08);
+      if (lat >= oncomingLatLimit || along > oncomingAlongLimit) continue;
+      if (busTurnaroundConflict) {
+        if (selfInIntersection && !otherInIntersection) continue;
+        if (!selfInIntersection && otherInIntersection) {
+          targetSpeed = 0;
+          blockedByVehicle = true;
+          continue;
+        }
+      }
       // Rare exact head-on bottleneck inside tight U-turn/turn arc: strict priority tie-break
       if (selfReleaseTimer > 0 && iHavePriority) continue;
       if (!iHavePriority) {
@@ -2055,6 +2071,26 @@ export function buildLaPeriRoutes(graph) {
   ]);
 
   return { clockwise, counterClockwise };
+}
+
+/**
+ * Returns true if `nodeId` connects at least 2 distinct streets (a real intersection/T-junction),
+ * and false for single-street terminal turnaround nodes (such as Peri San Antonio or Bulevar North).
+ */
+export function isMultiStreetJunction(graph, nodeId) {
+  if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) return false;
+  const node = graph.nodes[nodeId];
+  if (!node) return false;
+  const streets = new Set();
+  for (const eid of node.inEdges) {
+    const e = graph.edges[eid];
+    if (e) streets.add(e.streetId);
+  }
+  for (const eid of node.outEdges) {
+    const e = graph.edges[eid];
+    if (e) streets.add(e.streetId);
+  }
+  return streets.size >= 2;
 }
 
 /**
@@ -2237,12 +2273,18 @@ export function buildRoamingFleetPlan(graph, totalVehicles = DEFAULT_TOTAL_VEHIC
     {
       route: laPeriRoutes.clockwise,
       preferredStreet: "bulevar_c39",
+      preferredEdgeMatch: (e) =>
+        e.streetId === "bulevar_c39" &&
+        e.direction === "fwd" &&
+        e.totalLen >= 1.2 &&
+        e.pts.some((p) => p.z >= -2.5 && p.z <= 0.5),
       fallbackPool: graph.edges.filter((e) => e.streetId === "bulevar_c39" && e.allowBus && e.totalLen >= 1.2),
       directionLabel: "clockwise",
     },
     {
       route: laPeriRoutes.counterClockwise,
       preferredStreet: "ruta_207",
+      preferredEdgeMatch: (e) => e.streetId === "ruta_207" && e.totalLen >= 1.2,
       fallbackPool: edgesByTier[1].filter((e) => e.allowBus),
       directionLabel: "counterClockwise",
     },
@@ -2253,7 +2295,12 @@ export function buildRoamingFleetPlan(graph, totalVehicles = DEFAULT_TOTAL_VEHIC
     let routeIndex = -1;
     let chosenEdge = null;
     if (spec.route.length > 0) {
-      routeIndex = spec.route.findIndex((e) => e.streetId === spec.preferredStreet && e.totalLen >= 1.2);
+      routeIndex = spec.preferredEdgeMatch
+        ? spec.route.findIndex(spec.preferredEdgeMatch)
+        : -1;
+      if (routeIndex < 0) {
+        routeIndex = spec.route.findIndex((e) => e.streetId === spec.preferredStreet && e.totalLen >= 1.2);
+      }
       if (routeIndex < 0) routeIndex = 0;
       chosenEdge = spec.route[routeIndex];
     } else if (spec.fallbackPool.length > 0) {

@@ -51,6 +51,7 @@ import {
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
+  isMultiStreetJunction,
   resolvePlayerVehicleCollision,
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
@@ -3038,6 +3039,8 @@ export function updateTrafficVehicles(
     let targetBusCurbPull = 0;
     if (v.isBus && !v.inTurn && v.edge && v.busStopState) {
       const remEdgeDist = Math.max(0, (v.edge.totalLen || 0) - v.dist);
+      const toIsJunction = !v.graph || isMultiStreetJunction(v.graph, v.edge.to);
+      const fromIsJunction = !v.graph || isMultiStreetJunction(v.graph, v.edge.from);
       const stopCtrl = evaluateBusStopControl(
         { x: v.posX, z: v.posZ, rotY: v.rotY },
         v.edge.streetId,
@@ -3045,7 +3048,10 @@ export function updateTrafficVehicles(
         v.busStopState,
         dt,
         LA_PERI_BUS_STOPS,
-        { distToIntersection: remEdgeDist, distFromIntersection: v.dist }
+        {
+          distToIntersection: toIsJunction ? remEdgeDist : Infinity,
+          distFromIntersection: fromIsJunction ? v.dist : Infinity,
+        }
       );
       atBusStop = stopCtrl.atStop;
       targetBusCurbPull = stopCtrl.curbPullOffset || 0;

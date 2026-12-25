@@ -8,6 +8,7 @@ import {
   BUS_STOP_MIN_SPACING,
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
+  LA_PERI_ALLOWED_STREET_IDS,
   LA_PERI_BUS_STOPS,
   LA_PERI_ROUTE_NAME,
   LANE_OFFSET_RESIDENTIAL,
@@ -40,6 +41,7 @@ import {
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
+  isMultiStreetJunction,
   resolvePlayerVehicleCollision,
 } from "../src/world/trafficPlan.js";
 import {
@@ -877,14 +879,22 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     }
   });
 
-  it("forbids buses and trucks on ALL Los Dorados, av11_south, se_plaza_loop, and tier-4 edges", () => {
+  it("forbids buses and trucks on ALL Los Dorados, av11_south, se_plaza_loop, and tier-4 edges, and restricts allowBus strictly to the 4 LA PERI arterials", () => {
     const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
     const restrictedStreets = new Set([...LOS_DORADOS_STREET_IDS, "se_plaza_loop"]);
+    const allowedBusSet = new Set(["bulevar_c39", "av68_east", "ruta_207", "av60_east"]);
+    assert.deepEqual([...LA_PERI_ALLOWED_STREET_IDS].sort(), [...allowedBusSet].sort());
 
     for (const e of graph.edges) {
       if (restrictedStreets.has(e.streetId) || e.tier === 4) {
         assert.equal(e.allowBus, false, `Street ${e.streetId} (tier ${e.tier}) must NEVER allow buses`);
         assert.equal(e.allowTruck, false, `Street ${e.streetId} (tier ${e.tier}) must NEVER allow trucks`);
+      }
+      if (!allowedBusSet.has(e.streetId)) {
+        assert.equal(e.allowBus, false, `Non-peripheral street ${e.streetId} must have allowBus=false`);
+      }
+      if (e.streetId === "av66_okayama" || e.streetId === "av66_east") {
+        assert.equal(e.allowBus, false, `Okayama corridor ${e.streetId} must have allowBus=false`);
       }
       if (e.streetId === "ruta_207") {
         const midPt = e.pts[Math.floor(e.pts.length * 0.5)];
@@ -917,6 +927,7 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
         assert.ok(cur.tier <= 3, `${label} must never enter tier 4 street ${cur.streetId}`);
         assert.equal(losDoradosSet.has(cur.streetId), false, `${label} must never enter ${cur.streetId}`);
         assert.notEqual(cur.streetId, "av66_okayama", `${label} must NOT enter Parque Okayama (av66_okayama)`);
+        assert.notEqual(cur.streetId, "av66_east", `${label} must NOT enter av66_east`);
         streets.add(cur.streetId);
 
         if (cur.streetId === "ruta_207" && next.streetId === "av60_east") hasR207ToAv60 = true;
@@ -940,14 +951,113 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
         assert.equal(streets.has(reqStreet), true, `${label} missing required arterial ${reqStreet}`);
       }
       assert.equal(streets.has("av66_okayama"), false, `${label} must exclude Parque Okayama (av66_okayama)`);
+      assert.equal(streets.has("av66_east"), false, `${label} must exclude av66_east`);
       assert.equal(hasNorthReturn, true, `${label} must make a clean turnaround at the north end of Bulevar C. 39`);
+      // Exact compressed street sequence around the peripheral ring
+      const collapsed = [];
+      for (const e of route) {
+        if (collapsed.length === 0 || collapsed[collapsed.length - 1] !== e.streetId) {
+          collapsed.push(e.streetId);
+        }
+      }
       if (label === "clockwise") {
         assert.equal(hasR207ToAv60, true, "clockwise must link ruta_207 -> av60_east");
+        assert.deepEqual(collapsed, ["bulevar_c39", "av68_east", "ruta_207", "av60_east", "bulevar_c39"]);
       } else {
         assert.equal(hasAv60ToR207, true, "counterClockwise must link av60_east -> ruta_207");
+        assert.deepEqual(collapsed, ["ruta_207", "av68_east", "bulevar_c39", "av60_east"]);
       }
       assert.equal(uTurns, 2, `${label} should only reverse at the 2 terminals (Bulevar North & Peri South)`);
     }
+
+    // Verify counterClockwise visits the exact reverse edge sequence of clockwise (on opposite lanes)
+    assert.equal(clockwise.length, counterClockwise.length);
+    const cwNodeCycle = clockwise.map((e) => e.from);
+    const ccwNodeCycleRev = counterClockwise.map((e) => e.to).reverse();
+    const rotStart = ccwNodeCycleRev.indexOf(cwNodeCycle[0]);
+    assert.ok(rotStart >= 0, "counterClockwise must traverse the exact same node ring in reverse");
+    for (let i = 0; i < cwNodeCycle.length; i++) {
+      assert.equal(
+        ccwNodeCycleRev[(rotStart + i) % ccwNodeCycleRev.length],
+        cwNodeCycle[i],
+        `counterClockwise diverged from exact reverse of clockwise at step ${i}`
+      );
+    }
+
+    // Verify real graph-edge stop activation for Parque El Bosque, Parque Los Saucitos, and Peri San Antonio
+    for (const stopId of ["blvd_park", "saucitos_av68", "peri_r207"]) {
+      const stop = LA_PERI_BUS_STOPS.find((s) => s.id === stopId);
+      assert.ok(stop, `Missing required stop ${stopId}`);
+      const matchingEdge = clockwise.find((e) => {
+        if (e.streetId !== stop.streetId) return false;
+        return e.pts.some((p) => Math.hypot(p.x - stop.x, p.z - stop.z) < 1.15);
+      });
+      assert.ok(matchingEdge, `No clockwise edge passes stop ${stopId}`);
+      // Sample closest point on that real edge and check evaluateBusStopControl with isMultiStreetJunction
+      let bestDistAlong = 0;
+      let bestD = Infinity;
+      let bestPose = null;
+      for (let i = 0; i < matchingEdge.pts.length - 1; i++) {
+        const a = matchingEdge.pts[i];
+        const b = matchingEdge.pts[i + 1];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const l2 = Math.max(1e-8, dx * dx + dz * dz);
+        const t = Math.max(0, Math.min(1, ((stop.x - a.x) * dx + (stop.z - a.z) * dz) / l2));
+        const px = a.x + dx * t;
+        const pz = a.z + dz * t;
+        const d = Math.hypot(stop.x - px, stop.z - pz);
+        if (d < bestD) {
+          bestD = d;
+          bestDistAlong = matchingEdge.cum[i] + Math.sqrt(l2) * t;
+          bestPose = { x: px, z: pz, rotY: Math.atan2(dx, dz) };
+        }
+      }
+      const rem = matchingEdge.totalLen - bestDistAlong;
+      const toIsJunction = isMultiStreetJunction(graph, matchingEdge.to);
+      const fromIsJunction = isMultiStreetJunction(graph, matchingEdge.from);
+      const ctrl = evaluateBusStopControl(
+        bestPose,
+        matchingEdge.streetId,
+        1.34,
+        { activeStopId: null, dwellTimer: 0, cooldowns: {} },
+        0.05,
+        LA_PERI_BUS_STOPS,
+        {
+          distToIntersection: toIsJunction ? rem : Infinity,
+          distFromIntersection: fromIsJunction ? bestDistAlong : Infinity,
+        }
+      );
+      assert.equal(ctrl.atStop, true, `Bus on real graph edge must dwell at ${stopId} (toIsJunction=${toIsJunction}, rem=${rem.toFixed(2)})`);
+      assert.equal(ctrl.stopId, stopId);
+    }
+
+    // Verify bus-vs-bus turnaround priority prevents head-on lock/collision at Peri & Bulevar North
+    const busAtTurnaround = [
+      { id: 0, posX: 1.0, posZ: -16.82, rotY: Math.PI * 0.5, curSpeed: 0.72, kind: "bus", tier: 2, inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 0, releaseTimer: 0 },
+      { id: 1, posX: 1.35, posZ: -16.20, rotY: Math.PI, curSpeed: 0.9, kind: "bus", tier: 2, inTurn: false, inIntersection: false, distToIntersection: 0.62, stuckTimer: 0, releaseTimer: 0 },
+    ];
+    const turningBusRes = computeVehicleTargetSpeed(0, busAtTurnaround, { x: 1.0, z: -16.82, rotY: Math.PI * 0.5 }, 1.34, {
+      kind: "bus", tier: 2, id: 0, inTurn: true, inIntersection: true, distToIntersection: 0,
+    });
+    const approachingBusRes = computeVehicleTargetSpeed(1, busAtTurnaround, { x: 1.35, z: -16.20, rotY: Math.PI }, 1.34, {
+      kind: "bus", tier: 2, id: 1, inTurn: false, inIntersection: false, distToIntersection: 0.62,
+    });
+    assert.ok(turningBusRes.targetSpeed > 0.5, "Turning LA PERI bus must have priority to clear turnaround");
+    assert.equal(approachingBusRes.targetSpeed, 0, "Approaching LA PERI bus must hold cleanly outside turnaround");
+
+    const periHeadOn = [
+      { id: 0, posX: 2.95, posZ: 16.08, rotY: Math.PI * 0.75, curSpeed: 0.7, kind: "bus", tier: 1, inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 0, releaseTimer: 0 },
+      { id: 1, posX: 3.45, posZ: 15.55, rotY: -Math.PI * 0.25, curSpeed: 0.85, kind: "bus", tier: 1, inTurn: false, inIntersection: false, distToIntersection: 0.7, stuckTimer: 0, releaseTimer: 0 },
+    ];
+    const periTurning = computeVehicleTargetSpeed(0, periHeadOn, { x: 2.95, z: 16.08, rotY: Math.PI * 0.75 }, 1.34, {
+      kind: "bus", tier: 1, id: 0, inTurn: true, inIntersection: true, distToIntersection: 0,
+    });
+    const periApproaching = computeVehicleTargetSpeed(1, periHeadOn, { x: 3.45, z: 15.55, rotY: -Math.PI * 0.25 }, 1.34, {
+      kind: "bus", tier: 1, id: 1, inTurn: false, inIntersection: false, distToIntersection: 0.7,
+    });
+    assert.ok(periTurning.targetSpeed > 0.5, "Bus turning at Peri must clear cleanly without head-on lock");
+    assert.equal(periApproaching.targetSpeed, 0, "Approaching bus at Peri must wait until turning bus clears");
 
     // Fleet plan assigns the 2 LA PERI buses to opposite deterministic routes
     const fleet = buildRoamingFleetPlan(graph, DEFAULT_TOTAL_VEHICLES, 40812);
