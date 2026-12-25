@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { deterministicHash2D, generateTileableNoiseGrid } from "../src/world/proceduralTextures.js";
 import { createFireworkBurstSpec } from "../src/world/fireworks.js";
-import { computeCameraPose } from "../src/world/cameraController.js";
+import {
+  SATELLITE_MAX_ZOOM,
+  computeCameraPose,
+  computeSoftWorldPanClamp,
+} from "../src/world/cameraController.js";
 
 test("deterministicHash2D returns normalized [0, 1) values deterministically", () => {
   const a = deterministicHash2D(12, 34, 99);
@@ -107,4 +111,20 @@ test("computeCameraPose interpolates verticality smoothly with clamped pitchDeg"
   const rLow = Math.hypot(low.camX - focus.x, low.camY - focus.y, low.camZ - focus.z);
   const rHigh = Math.hypot(high.camX - focus.x, high.camY - focus.y, high.camZ - focus.z);
   assert.ok(Math.abs(rLow - rHigh) < 0.01, "pitch change preserves radial distance");
+});
+
+test("SATELLITE_MAX_ZOOM widens satellite framing safely and computeSoftWorldPanClamp softens vertical edge panning", () => {
+  assert.ok(SATELLITE_MAX_ZOOM >= 0.75 && SATELLITE_MAX_ZOOM <= 0.85, "Satellite max zoom should widen framing safely within horizon");
+
+  const center = { x: 0, z: 0 };
+  const radius = 21;
+  const lowPitch = computeSoftWorldPanClamp(16, 0, center, radius, { viewMode: "strategy", zoom: 0.95, pitchDeg: 45 });
+  const vertPitch = computeSoftWorldPanClamp(16, 0, center, radius, { viewMode: "strategy", zoom: 0.95, pitchDeg: 86 });
+  assert.ok(vertPitch.maxPanR > lowPitch.maxPanR + 5, "Vertical pitch must allow wider rim panning");
+  assert.ok(vertPitch.x > lowPitch.x + 4, "Vertical view near edge must not feel locked to a small inner radius");
+
+  const nearRim = computeSoftWorldPanClamp(18.5, 0, center, radius, { viewMode: "satellite", zoom: SATELLITE_MAX_ZOOM });
+  const farRim = computeSoftWorldPanClamp(25.0, 0, center, radius, { viewMode: "satellite", zoom: SATELLITE_MAX_ZOOM });
+  assert.ok(farRim.x > nearRim.x, "Soft edge clamp should remain monotonic near border");
+  assert.ok(farRim.x <= nearRim.maxPanR * 1.04 + 1e-6, "Soft edge clamp must never exceed outer horizon hard bound");
 });

@@ -1,11 +1,56 @@
 import * as THREE from "three";
 
 const EDGE_SCROLL_STORAGE_KEY = "escultismocraft_edge_scroll_v1";
-export const SATELLITE_MAX_ZOOM = 0.65;
+export const SATELLITE_MAX_ZOOM = 0.78;
 export const STRATEGY_MAX_ZOOM = 1.05;
 export const MIN_PITCH_DEG = 30;
 export const MAX_PITCH_DEG = 88;
 export const DEFAULT_STRATEGY_PITCH_DEG = (Math.atan2(14.5, 14) * 180) / Math.PI;
+
+/**
+ * Pure soft-edge world pan clamp for vertical / satellite / strategy camera modes.
+ * Widens usable rim radius in vertical/high-pitch & satellite views and cushions
+ * radial overshoot smoothly so panning near map edges never feels abruptly stuck.
+ */
+export function computeSoftWorldPanClamp(
+  wx,
+  wz,
+  center,
+  radius = 21,
+  { viewMode = "strategy", zoom = 0.4, pitchDeg = DEFAULT_STRATEGY_PITCH_DEG } = {}
+) {
+  if (!center) return { x: wx, z: wz, maxPanR: radius, clamped: false };
+  const isSat = viewMode === "satellite";
+  const maxZ = isSat ? SATELLITE_MAX_ZOOM : STRATEGY_MAX_ZOOM;
+  const zoomT = THREE.MathUtils.clamp((zoom - 0.27) / Math.max(0.1, maxZ - 0.27), 0, 1);
+  const pitchT = THREE.MathUtils.clamp(
+    ((Number.isFinite(pitchDeg) ? pitchDeg : DEFAULT_STRATEGY_PITCH_DEG) - 45) /
+      Math.max(1, MAX_PITCH_DEG - 45),
+    0,
+    1
+  );
+  const zoomedOutFactor = isSat ? 0.86 : THREE.MathUtils.lerp(0.45, 0.88, pitchT);
+  const maxPanR = radius * THREE.MathUtils.lerp(0.96, zoomedOutFactor, zoomT);
+  const softR = maxPanR * 0.9;
+  const hardR = maxPanR * 1.04;
+
+  const dx = wx - center.x;
+  const dz = wz - center.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= softR || dist <= 1e-5) {
+    return { x: wx, z: wz, maxPanR, clamped: false };
+  }
+  const excess = dist - softR;
+  const span = Math.max(1e-4, hardR - softR);
+  const easedDist = softR + span * Math.tanh(excess / span);
+  const s = easedDist / dist;
+  return {
+    x: center.x + dx * s,
+    z: center.z + dz * s,
+    maxPanR,
+    clamped: dist > maxPanR,
+  };
+}
 
 function isCoarsePointerDevice() {
   return (
@@ -316,16 +361,27 @@ export function createStrategyCameraController({
     const radius = typeof getMapRadius === "function" ? getMapRadius() : 21;
     if (!center) return;
     const z = typeof getCameraZoom === "function" ? getCameraZoom() : 0.4;
-    const maxZ = viewMode === "satellite" ? SATELLITE_MAX_ZOOM : STRATEGY_MAX_ZOOM;
-    const zoomT = THREE.MathUtils.clamp((z - 0.27) / Math.max(0.1, maxZ - 0.27), 0, 1);
-    const maxPanR = radius * THREE.MathUtils.lerp(0.95, viewMode === "satellite" ? 0.8 : 0.3, zoomT);
-    const dx = vec.x - center.x;
-    const dz = vec.z - center.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist > maxPanR && dist > 1e-5) {
-      const s = maxPanR / dist;
-      vec.x = center.x + dx * s;
-      vec.z = center.z + dz * s;
+    const res = computeSoftWorldPanClamp(vec.x, vec.z, center, radius, {
+      viewMode,
+      zoom: z,
+      pitchDeg: currentPitchDeg,
+    });
+    vec.x = res.x;
+    vec.z = res.z;
+    // Damp only outward radial inertia at the soft edge while preserving smooth tangential sliding
+    if (res.clamped && (Math.abs(velX) > 1e-4 || Math.abs(velZ) > 1e-4)) {
+      const dx = vec.x - center.x;
+      const dz = vec.z - center.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-5) {
+        const nx = dx / len;
+        const nz = dz / len;
+        const outward = velX * nx + velZ * nz;
+        if (outward > 0) {
+          velX -= nx * outward;
+          velZ -= nz * outward;
+        }
+      }
     }
   }
 

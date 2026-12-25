@@ -1499,6 +1499,7 @@ function dismountLaPeriBus({ forced = false, silent = false, stop = null } = {})
   const bus = rt.ridingLaPeriBus;
   if (!bus) return false;
   rt.ridingLaPeriBus = null;
+  rt.laPeriRiding = false;
   if (!forced) {
     const spot = resolveSafeBusAlightPosition(bus, {
       stop,
@@ -1538,6 +1539,7 @@ function handleLaPeriBusAction(action = "toggle") {
     if (res.disableBike) setBikeActive(false, { silent: true });
     clearActivePath();
     rt.ridingLaPeriBus = boardable.bus;
+    rt.laPeriRiding = true;
     playerGroup.visible = false;
     if (rt.strategyCamera && typeof rt.strategyCamera.focusOnPlayer === "function") {
       rt.strategyCamera.focusOnPlayer({ snap: false });
@@ -1656,8 +1658,17 @@ function animate(nowMs = performance.now()) {
 
   syncLaPeriBusUiAndPose();
 
+  // Keep camera azimuth interpolation active while riding LA PERI so Scout/Vert/Sat & zoom stay 100% responsive
+  if (rt.laPeriRiding && !rt.inMinigameArena) {
+    cameraState.currentAzimuth = THREE.MathUtils.lerp(
+      cameraState.currentAzimuth,
+      cameraState.targetAzimuth,
+      1 - Math.exp(-10.5 * Math.max(dt, 0.001))
+    );
+  }
+
   // Player movement (Q/E rotation, compass, joystick/WASD, A* tap-to-walk)
-  const { playerMoving, playerSprinting } = rt.ridingLaPeriBus
+  const { playerMoving, playerSprinting } = rt.laPeriRiding
     ? { playerMoving: false, playerSprinting: false }
     : updatePlayerMovement(dt);
   rt.isPlayerSprinting = Boolean(playerSprinting || rt.minigameSprinting);
