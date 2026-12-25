@@ -102,8 +102,10 @@ import { isRotatedRectClear, measureSpanEdgeStretch } from "../src/world/neighbo
 import {
   isFootprintRoadClear,
   isBoulevardMedianClear,
+  isPlanterSpotSafe,
   isStreetlightSpotSafe,
 } from "../src/world/traffic.js";
+import { LA_PERI_BUS_STOPS } from "../src/world/trafficPlan.js";
 import {
   COSTA_RICAN_TREE_SPECIES,
   COSTA_RICAN_SPECIES_LIST,
@@ -1614,4 +1616,49 @@ test("Diag. 66 / Vía 207 median talud blocks traversal while adjacent Diagonal 
   assert.equal(isInDiag66MedianIsland(taludMidX, wz), true, "Sample point must lie inside the Diag. 66 / Vía 207 talud");
   assert.equal(nav.isWalkable(taludMidX, wz), false, "Median talud must not be walkable");
   assert.equal(nav.isWalkable(diagCenterX, wz), true, "Adjacent Diagonal 66 roadway must stay walkable");
+});
+
+test("South sector LA PERI shelters (Saucitos & Peri) sync with LA_PERI_BUS_STOPS, stay off asphalt, and use centered Diorama signs", () => {
+  const scene = new THREE.Scene();
+  const sector = createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.148 });
+  const root = sector.group;
+
+  const saucStopDef = LA_PERI_BUS_STOPS.find((s) => s.id === "saucitos_av68");
+  const periStopDef = LA_PERI_BUS_STOPS.find((s) => s.id === "peri_r207");
+  assert.ok(saucStopDef && periStopDef);
+
+  const saucShelter = root.getObjectByName("saucitosBusStop");
+  const periShelter = root.getObjectByName("laPeriBusStop");
+  assert.ok(saucShelter, "saucitosBusStop shelter must exist");
+  assert.ok(periShelter, "laPeriBusStop shelter must exist");
+
+  // Exact synchronization with LA_PERI_BUS_STOPS centers
+  assert.ok(
+    Math.hypot(saucShelter.position.x - saucStopDef.x, saucShelter.position.z - saucStopDef.z) < 0.02,
+    `saucitosBusStop must match saucitos_av68 (${saucStopDef.x}, ${saucStopDef.z}), got (${saucShelter.position.x.toFixed(3)}, ${saucShelter.position.z.toFixed(3)})`
+  );
+  assert.ok(
+    Math.hypot(periShelter.position.x - periStopDef.x, periShelter.position.z - periStopDef.z) < 0.02,
+    `laPeriBusStop must match peri_r207 (${periStopDef.x}, ${periStopDef.z}), got (${periShelter.position.x.toFixed(3)}, ${periShelter.position.z.toFixed(3)})`
+  );
+
+  // Off-asphalt setback verification
+  assert.ok(
+    saucShelter.position.z - getAv68CenterZ(saucShelter.position.x) >= 0.48,
+    "saucitosBusStop must sit cleanly on Av. 68 south sidewalk outside asphalt"
+  );
+  const periPerp = Math.abs(periShelter.position.x - getRuta207SectorCenterX(periShelter.position.z)) / Math.hypot(1, 0.96);
+  assert.ok(
+    periPerp >= RUTA_207_HALF_WIDTH + 0.24,
+    `laPeriBusStop must sit cleanly off Ruta 207 asphalt (perp=${periPerp.toFixed(3)})`
+  );
+
+  // Centered Diorama signs exist on both shelters + Clavelones ALTO sign has base/collar/dark back
+  assert.ok(root.getObjectByName("saucitosBusStopSign"), "Saucitos shelter must include centered PARADA LA PERI sign");
+  assert.ok(root.getObjectByName("laPeriBusStopSign"), "Peri shelter must include centered PARADA LA PERI sign");
+  const clavAlto = root.getObjectByName("clavelonesAltoSign");
+  assert.ok(clavAlto && clavAlto.children.length >= 5, "Clavelones ALTO sign must include base, post, collar, face, and dark back");
+
+  // Planter guard exported and active across neighborhood
+  assert.equal(typeof isPlanterSpotSafe, "function");
 });

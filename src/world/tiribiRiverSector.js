@@ -446,31 +446,44 @@ function createRibbedTerracottaRoofTexture() {
   return tex;
 }
 
-function createSignTexture(title, subtitle = "", bg = "#15803d", fg = "#ffffff", border = "#fde047") {
+function normalizeSignCss(color, fallbackHex) {
+  if (typeof color === "number") return hexToCss(color);
+  if (typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color)) {
+    return hexToCss(parseInt(color.slice(1), 16));
+  }
+  return hexToCss(fallbackHex);
+}
+
+function createSignTexture(title, subtitle = "", bg = "#15803d", fg = "#ded8ce", border = "#d6ae38") {
   if (typeof document === "undefined") return null;
   const c = document.createElement("canvas");
   c.width = 512;
   c.height = 160;
   const ctx = c.getContext("2d");
+  if (!ctx) return null;
 
-  ctx.fillStyle = bg;
+  const bgCss = normalizeSignCss(bg, 0x15803d);
+  const fgCss = normalizeSignCss(fg, 0xded8ce);
+  const borderCss = normalizeSignCss(border, 0xd6ae38);
+
+  ctx.fillStyle = bgCss;
   ctx.fillRect(0, 0, 512, 160);
-  ctx.strokeStyle = border;
+  ctx.strokeStyle = borderCss;
   ctx.lineWidth = 10;
   ctx.strokeRect(10, 10, 492, 140);
 
-  ctx.fillStyle = fg;
+  ctx.fillStyle = fgCss;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   if (subtitle) {
     ctx.font = "bold 40px system-ui, sans-serif";
-    ctx.fillText(title, 256, 62);
+    ctx.fillText(title, 256, 58);
     ctx.font = "600 26px system-ui, sans-serif";
-    ctx.fillStyle = border;
-    ctx.fillText(subtitle, 256, 112);
+    ctx.fillStyle = borderCss;
+    ctx.fillText(subtitle, 256, 108);
   } else {
     ctx.font = "bold 44px system-ui, sans-serif";
-    ctx.fillText(title, 256, 82);
+    ctx.fillText(title, 256, 80);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -518,31 +531,36 @@ function createAltoSignTexture() {
   c.width = 128;
   c.height = 128;
   const ctx = c.getContext("2d");
+  if (!ctx) return null;
   ctx.clearRect(0, 0, 128, 128);
 
   const cx = 64;
   const cy = 64;
-  const r = 56;
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-    const x = cx + Math.cos(a) * r;
-    const y = cy + Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.closePath();
-  ctx.fillStyle = "#dc2626";
-  ctx.fill();
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = "#f8fafc";
-  ctx.stroke();
+  const drawOct = (r, fill) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
 
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 36px system-ui, sans-serif";
+  const redCss = hexToCss(0xb82424);
+  const offWhiteCss = hexToCss(0xe6e2d8);
+  drawOct(60, redCss);
+  drawOct(54, offWhiteCss);
+  drawOct(47, redCss);
+
+  ctx.fillStyle = offWhiteCss;
+  ctx.font = "bold 34px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("ALTO", cx, cy + 2);
+  ctx.fillText("ALTO", cx, cy);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -3154,7 +3172,7 @@ export function createTiribiRiverSector({
   }
   periGroup.add(totemGroup);
 
-  // Bus stop shelter cleanly on the outer sidewalk edge facing Ruta 207 for "La Peri"
+  // Bus stop shelter cleanly centered on the outer sidewalk edge facing Ruta 207 for "La Peri"
   const laPeriBusStop = new THREE.Group();
   laPeriBusStop.name = "laPeriBusStop";
   const busStopZ = 15.62;
@@ -3162,6 +3180,7 @@ export function createTiribiRiverSector({
   const r207SlopeBus = getRuta207SectorCenterX(busStopZ + 0.5) - getRuta207SectorCenterX(busStopZ - 0.5);
   laPeriBusStop.position.set(busStopX, sidewalkY, busStopZ);
   laPeriBusStop.rotation.y = Math.atan2(r207SlopeBus, 1.0) + Math.PI * 0.5;
+  const lpDarkFrameMat = getUnifiedAccentMat("signFrame");
   const lpBack = new THREE.Mesh(sharedUnitBox, periSidewalkMat);
   lpBack.scale.set(0.46, 0.25, 0.032);
   lpBack.position.set(0, 0.125, -0.08);
@@ -3172,18 +3191,39 @@ export function createTiribiRiverSector({
   lpRoof.position.set(0, 0.26, -0.01);
   lpRoof.castShadow = true;
   laPeriBusStop.add(lpRoof);
+  for (const sx of [-0.22, 0.22]) {
+    const post = new THREE.Mesh(sharedUnitBox, lpDarkFrameMat);
+    post.scale.set(0.026, 0.25, 0.026);
+    post.position.set(sx, 0.125, 0.07);
+    laPeriBusStop.add(post);
+    const collar = new THREE.Mesh(sharedUnitBox, lpDarkFrameMat);
+    collar.scale.set(0.044, 0.022, 0.044);
+    collar.position.set(sx, 0.011, 0.07);
+    laPeriBusStop.add(collar);
+  }
   const lpBench = new THREE.Mesh(sharedUnitBox, periBenchMat);
   lpBench.scale.set(0.36, 0.04, 0.085);
   lpBench.position.set(0, 0.068, -0.02);
   laPeriBusStop.add(lpBench);
-  const lpSignTex = createSignTexture("PARADA LA PERI", "RUTA 207", hexToCss(0x20262e), hexToCss(0xded8ce), hexToCss(0xe0b73a));
-  const lpSign = new THREE.Mesh(
-    sharedUnitBox,
-    getUnifiedAccentMat("signFrame", { map: lpSignTex || null })
+  const lpSignGroup = new THREE.Group();
+  lpSignGroup.name = "laPeriBusStopSign";
+  lpSignGroup.position.set(0, 0.31, 0.09);
+  const lpSignBack = new THREE.Mesh(sharedUnitBox, lpDarkFrameMat);
+  lpSignBack.scale.set(0.36, 0.09, 0.02);
+  lpSignGroup.add(lpSignBack);
+  const lpSignTex = createSignTexture("PARADA LA PERI", "RUTA 207", hexToCss(0x20262e), hexToCss(0xded8ce), hexToCss(0xd6ae38));
+  const lpSignFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.348, 0.080),
+    new THREE.MeshStandardMaterial({
+      map: lpSignTex || null,
+      color: clampAlbedoHex(lpSignTex ? 0xffffff : 0x20262e),
+      roughness: 0.55,
+      metalness: 0.08,
+    })
   );
-  lpSign.scale.set(0.36, 0.09, 0.02);
-  lpSign.position.set(0, 0.31, 0.09);
-  laPeriBusStop.add(lpSign);
+  lpSignFace.position.set(0, 0, 0.011);
+  lpSignGroup.add(lpSignFace);
+  laPeriBusStop.add(lpSignGroup);
   periGroup.add(laPeriBusStop);
 
   // Phase 3: superBateriasSouthCap removed — absorbed by the extended Peri nave (south edge z = 18.10)
@@ -3957,21 +3997,45 @@ export function createTiribiRiverSector({
   clavGroup.name = "parqueLosClavelones";
   buildChainLinkFenceSpan(clavGroup, -11.05, 7.98, -9.22, 8.26, sidewalkY, 0.24, postMat, fenceMeshMat);
 
-  const clavSignTex = createSignTexture("PARQUE LOS CLAVELONES", "BARRIO EL BOSQUE", "#f8fafc", "#14532d", "#16a34a");
-  const clavSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.54, 0.17, 0.024),
-    new THREE.MeshStandardMaterial({ map: clavSignTex || null, color: clavSignTex ? 0xffffff : 0xf8fafc, roughness: 0.45 })
-  );
-  clavSign.position.set(-10.18, sidewalkY + 0.26, 8.08);
-  clavSign.rotation.y = 0.15;
-  clavGroup.add(clavSign);
-  for (const sx of [-0.22, 0.22]) {
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.28, 6), postMat);
-    p.position.set(-10.18 + sx, sidewalkY + 0.14, 8.08);
-    clavGroup.add(p);
-  }
+  const sharedSignPostGeo = new THREE.CylinderGeometry(0.012, 0.014, 0.28, 8);
+  const sharedSignBaseGeo = new THREE.CylinderGeometry(0.024, 0.030, 0.024, 8);
+  const sharedSignCollarGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.024, 8);
+  const sharedSignBackMat = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(0x272e38),
+    roughness: 0.72,
+    metalness: 0.32,
+  });
 
-  const gateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.65 });
+  const clavSignGroup = new THREE.Group();
+  clavSignGroup.name = "clavelonesParkSign";
+  clavSignGroup.position.set(-10.18, sidewalkY, 8.08);
+  clavSignGroup.rotation.y = 0.15;
+  const clavSignBack = new THREE.Mesh(sharedUnitBox, sharedSignBackMat);
+  clavSignBack.scale.set(0.54, 0.17, 0.024);
+  clavSignBack.position.set(0, 0.26, 0);
+  clavSignGroup.add(clavSignBack);
+  const clavSignTex = createSignTexture("PARQUE LOS CLAVELONES", "BARRIO EL BOSQUE", "#ded8ce", "#1d5232", "#287a43");
+  const clavSignFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.525, 0.158),
+    new THREE.MeshStandardMaterial({
+      map: clavSignTex || null,
+      color: clampAlbedoHex(clavSignTex ? 0xffffff : 0xded8ce),
+      roughness: 0.52,
+    })
+  );
+  clavSignFace.position.set(0, 0.26, 0.013);
+  clavSignGroup.add(clavSignFace);
+  for (const sx of [-0.22, 0.22]) {
+    const p = new THREE.Mesh(sharedSignPostGeo, postMat);
+    p.position.set(sx, 0.14, 0);
+    clavSignGroup.add(p);
+    const b = new THREE.Mesh(sharedSignBaseGeo, sharedSignBackMat);
+    b.position.set(sx, 0.012, 0);
+    clavSignGroup.add(b);
+  }
+  clavGroup.add(clavSignGroup);
+
+  const gateMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x334155), roughness: 0.5, metalness: 0.65 });
   const deadEndGate = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.68), gateMat);
   deadEndGate.position.set(-10.88, avgRoadY + 0.17, 7.52);
   deadEndGate.rotation.y = -0.18;
@@ -3979,16 +4043,39 @@ export function createTiribiRiverSector({
   clavGroup.add(deadEndGate);
 
   const altoTex = createAltoSignTexture();
-  const altoPole = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.34, 6), postMat);
-  altoPole.position.set(-9.08, sidewalkY + 0.17, 8.18);
-  clavGroup.add(altoPole);
+  const altoSignGroup = new THREE.Group();
+  altoSignGroup.name = "clavelonesAltoSign";
+  altoSignGroup.position.set(-9.08, sidewalkY, 8.18);
+  altoSignGroup.rotation.y = 0.22;
+  const altoBase = new THREE.Mesh(sharedSignBaseGeo, sharedSignBackMat);
+  altoBase.position.y = 0.012;
+  altoSignGroup.add(altoBase);
+  const altoPole = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.34, 8), postMat);
+  altoPole.position.y = 0.17;
+  altoSignGroup.add(altoPole);
+  const altoCollar = new THREE.Mesh(sharedSignCollarGeo, sharedSignBackMat);
+  altoCollar.position.y = 0.34;
+  altoSignGroup.add(altoCollar);
+  const altoFaceGeo = new THREE.CircleGeometry(0.075, 8);
+  altoFaceGeo.rotateZ(Math.PI / 8);
+  const altoBackGeo = new THREE.CircleGeometry(0.078, 8);
+  altoBackGeo.rotateZ(Math.PI / 8);
+  altoBackGeo.rotateY(Math.PI);
   const altoPlate = new THREE.Mesh(
-    new THREE.CircleGeometry(0.075, 8),
-    new THREE.MeshStandardMaterial({ map: altoTex || null, color: altoTex ? 0xffffff : 0xdc2626, side: THREE.DoubleSide })
+    altoFaceGeo,
+    new THREE.MeshStandardMaterial({
+      map: altoTex || null,
+      color: clampAlbedoHex(altoTex ? 0xffffff : 0xb82424),
+      roughness: 0.52,
+      metalness: 0.08,
+    })
   );
-  altoPlate.position.set(-9.08, sidewalkY + 0.34, 8.18);
-  altoPlate.rotation.y = 0.22;
-  clavGroup.add(altoPlate);
+  altoPlate.position.set(0, 0.34, 0.008);
+  altoSignGroup.add(altoPlate);
+  const altoPlateBack = new THREE.Mesh(altoBackGeo, sharedSignBackMat);
+  altoPlateBack.position.set(0, 0.34, -0.008);
+  altoSignGroup.add(altoPlateBack);
+  clavGroup.add(altoSignGroup);
 
   const pinkMat = new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.42, metalness: 0.15 });
   const slideTower = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.24), yellowRailMat);
@@ -4048,14 +4135,14 @@ export function createTiribiRiverSector({
   saucGroup.name = "parqueLosSaucitos";
 
   // Low waist-height yellow tubular pedestrian safety railing strictly along the Av. 68 / Ruta 207
-  // corner curb (leaves Parque Los Saucitos wide open toward the Río Tiribí canyon overlook)
+  // corner curb (east of the centered LA PERI shelter so boarding stays wide open)
   const av68RotY = -Math.atan2(AV68_SLOPE, 1.0);
   const saucitosYellowRail = new THREE.Group();
   saucitosYellowRail.name = "saucitosYellowPedestrianRail";
   buildYellowTubularPedestrianRail(
     saucitosYellowRail,
     [
-      [6.15, getAv68CenterZ(6.15) + 0.46],
+      [6.52, getAv68CenterZ(6.52) + 0.46],
       [6.78, getAv68CenterZ(6.78) + 0.46],
       [getRuta207SectorCenterX(11.55) - RUTA_207_HALF_WIDTH - 0.14, 11.55],
       [getRuta207SectorCenterX(11.98) - RUTA_207_HALF_WIDTH - 0.14, 11.98],
@@ -4067,26 +4154,59 @@ export function createTiribiRiverSector({
   );
   saucGroup.add(saucitosYellowRail);
 
-  // Open bus stop shelter cleanly behind straightened Av. 68's south sidewalk
+  // Open bus stop shelter synchronized with LA_PERI_BUS_STOPS ("saucitos_av68": x=6.2, z=11.435)
+  // parallel to straightened Av. 68's south sidewalk with uniform 0.265 curb setback
+  const saucStopX = 6.2;
+  const saucStopZ = getAv68CenterZ(saucStopX) + 0.52;
   const busStop = new THREE.Group();
-  busStop.position.set(5.48, sidewalkY, getAv68CenterZ(5.48) + 0.52);
+  busStop.name = "saucitosBusStop";
+  busStop.position.set(saucStopX, sidewalkY, saucStopZ);
   busStop.rotation.y = av68RotY;
-  const bsBack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.035), concreteMat);
+  const bsBack = new THREE.Mesh(sharedUnitBox, concreteMat);
+  bsBack.scale.set(0.46, 0.26, 0.035);
   bsBack.position.set(0, 0.13, 0.08);
   bsBack.castShadow = true;
   busStop.add(bsBack);
-  const bsRoof = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.035, 0.26), darkConcreteMat);
+  const bsRoof = new THREE.Mesh(sharedUnitBox, darkConcreteMat);
+  bsRoof.scale.set(0.54, 0.035, 0.26);
   bsRoof.position.set(0, 0.27, 0.02);
   bsRoof.castShadow = true;
   busStop.add(bsRoof);
   for (const sx of [-0.22, 0.22]) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.26, 0.032), concreteMat);
+    const p = new THREE.Mesh(sharedUnitBox, concreteMat);
+    p.scale.set(0.032, 0.26, 0.032);
     p.position.set(sx, 0.13, -0.07);
     busStop.add(p);
+    const b = new THREE.Mesh(sharedUnitBox, sharedSignBackMat);
+    b.scale.set(0.048, 0.022, 0.048);
+    b.position.set(sx, 0.011, -0.07);
+    busStop.add(b);
   }
-  const bsBench = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.045, 0.09), greenBenchMat);
+  const bsBench = new THREE.Mesh(sharedUnitBox, greenBenchMat);
+  bsBench.scale.set(0.36, 0.045, 0.09);
   bsBench.position.set(0, 0.07, 0.02);
   busStop.add(bsBench);
+  // Centered "PARADA LA PERI" sign plaque facing Av. 68 (-Z in shelter frame) with dark back housing
+  const bsSignGroup = new THREE.Group();
+  bsSignGroup.name = "saucitosBusStopSign";
+  bsSignGroup.position.set(0, 0.32, -0.09);
+  bsSignGroup.rotation.y = Math.PI;
+  const bsSignBack = new THREE.Mesh(sharedUnitBox, sharedSignBackMat);
+  bsSignBack.scale.set(0.36, 0.09, 0.02);
+  bsSignGroup.add(bsSignBack);
+  const bsSignTex = createSignTexture("PARADA LA PERI", "LOS SAUCITOS", hexToCss(0x20262e), hexToCss(0xded8ce), hexToCss(0xd6ae38));
+  const bsSignFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.348, 0.080),
+    new THREE.MeshStandardMaterial({
+      map: bsSignTex || null,
+      color: clampAlbedoHex(bsSignTex ? 0xffffff : 0x20262e),
+      roughness: 0.55,
+      metalness: 0.08,
+    })
+  );
+  bsSignFace.position.set(0, 0, 0.011);
+  bsSignGroup.add(bsSignFace);
+  busStop.add(bsSignGroup);
   saucGroup.add(busStop);
 
   // Playground decks
@@ -4111,14 +4231,34 @@ export function createTiribiRiverSector({
 
   queueCanyonTree("guanacaste", 1.18, 1.35, 6.52, sidewalkY, 11.72);
 
-  const saucSignTex = createSignTexture("PARQUE LOS SAUCITOS", "MIRADOR DEL CAÑÓN", "#15803d", "#ffffff", "#fde047");
-  const saucSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.46, 0.14, 0.024),
-    new THREE.MeshStandardMaterial({ map: saucSignTex || null, color: saucSignTex ? 0xffffff : 0x15803d, roughness: 0.48 })
+  const saucSignGroup = new THREE.Group();
+  saucSignGroup.name = "saucitosParkSign";
+  saucSignGroup.position.set(5.55, sidewalkY, getAv68CenterZ(5.55) + 0.54);
+  saucSignGroup.rotation.y = av68RotY + Math.PI;
+  const saucSignBack = new THREE.Mesh(sharedUnitBox, sharedSignBackMat);
+  saucSignBack.scale.set(0.46, 0.14, 0.024);
+  saucSignBack.position.set(0, 0.25, 0);
+  saucSignGroup.add(saucSignBack);
+  const saucSignTex = createSignTexture("PARQUE LOS SAUCITOS", "MIRADOR DEL CAÑÓN", "#1f733f", "#ded8ce", "#d6ae38");
+  const saucSignFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.445, 0.128),
+    new THREE.MeshStandardMaterial({
+      map: saucSignTex || null,
+      color: clampAlbedoHex(saucSignTex ? 0xffffff : 0x1f733f),
+      roughness: 0.52,
+    })
   );
-  saucSign.position.set(6.05, sidewalkY + 0.25, getAv68CenterZ(6.05) + 0.54);
-  saucSign.rotation.y = av68RotY;
-  saucGroup.add(saucSign);
+  saucSignFace.position.set(0, 0.25, 0.013);
+  saucSignGroup.add(saucSignFace);
+  for (const sx of [-0.18, 0.18]) {
+    const p = new THREE.Mesh(sharedSignPostGeo, postMat);
+    p.position.set(sx, 0.14, 0);
+    saucSignGroup.add(p);
+    const b = new THREE.Mesh(sharedSignBaseGeo, sharedSignBackMat);
+    b.position.set(sx, 0.012, 0);
+    saucSignGroup.add(b);
+  }
+  saucGroup.add(saucSignGroup);
 
   // Concrete canyon staircase descending cleanly from Parque Los Saucitos into Río Tiribí (well clear of Ruta 207 bridge)
   const saucStairX = 5.68;

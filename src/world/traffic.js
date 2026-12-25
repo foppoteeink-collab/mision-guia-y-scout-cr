@@ -536,6 +536,10 @@ export function setTrafficTimeOfDay(mode = "day") {
   }
 }
 
+function hexToCss(hex) {
+  return `#${clampAlbedoHex(hex).toString(16).padStart(6, "0")}`;
+}
+
 function createLaPeriSignTexture() {
   if (typeof document === "undefined" || typeof document.createElement !== "function") {
     return null;
@@ -546,25 +550,70 @@ function createLaPeriSignTexture() {
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  // Dark LED destination board background
-  ctx.fillStyle = "#0f172a";
+  // Dark LED destination board background (clamped diorama albedo)
+  ctx.fillStyle = hexToCss(0x141b29);
   ctx.fillRect(0, 0, 256, 64);
 
-  // Subtle amber frame
-  ctx.strokeStyle = "#f59e0b";
+  // Centered amber frame
+  ctx.strokeStyle = hexToCss(0xd99b26);
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, 248, 56);
 
-  // Crisp glowing "LA PERI" route title
-  ctx.fillStyle = "#fde047";
+  // Centered "LA PERI" route title
+  ctx.fillStyle = hexToCss(0xe6cf5a);
   ctx.font = "900 38px system-ui, -apple-system, 'Segoe UI', sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(LA_PERI_ROUTE_NAME, 128, 34);
+  ctx.fillText(LA_PERI_ROUTE_NAME, canvas.width * 0.5, canvas.height * 0.5);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
+  return tex;
+}
+
+const _busStopSignTexCache = new Map();
+function getBusStopSignTexture(title = "PARADA LA PERI", subtitle = "BULEVAR C. 39") {
+  const key = `${title}|${subtitle}`;
+  if (_busStopSignTexCache.has(key)) return _busStopSignTexCache.get(key);
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    _busStopSignTexCache.set(key, null);
+    return null;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) {
+    _busStopSignTexCache.set(key, null);
+    return null;
+  }
+
+  ctx.fillStyle = hexToCss(0x20262e);
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = hexToCss(0xd6ae38);
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, 492, 140);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (subtitle) {
+    ctx.fillStyle = hexToCss(0xded8ce);
+    ctx.font = "900 40px system-ui, -apple-system, 'Segoe UI', sans-serif";
+    ctx.fillText(title, 256, 58);
+    ctx.fillStyle = hexToCss(0xd6ae38);
+    ctx.font = "700 26px system-ui, -apple-system, 'Segoe UI', sans-serif";
+    ctx.fillText(subtitle, 256, 108);
+  } else {
+    ctx.fillStyle = hexToCss(0xded8ce);
+    ctx.font = "900 44px system-ui, -apple-system, 'Segoe UI', sans-serif";
+    ctx.fillText(title, 256, 80);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _busStopSignTexCache.set(key, tex);
   return tex;
 }
 
@@ -1753,9 +1802,14 @@ function getSharedSignalGeometries() {
     pedPost: new THREE.CylinderGeometry(0.013, 0.016, 0.36, 6),
     pedHead: new THREE.BoxGeometry(0.056, 0.115, 0.046),
     pedLens: new THREE.CircleGeometry(0.018, 10),
-    altoPost: new THREE.CylinderGeometry(0.013, 0.016, 0.44, 6),
+    altoPost: new THREE.CylinderGeometry(0.013, 0.016, 0.44, 8),
+    altoBase: new THREE.CylinderGeometry(0.026, 0.034, 0.028, 8),
+    altoCollar: new THREE.CylinderGeometry(0.020, 0.020, 0.026, 8),
     altoDisc,
     altoBack,
+    shelterSignFrame: new THREE.BoxGeometry(0.34, 0.085, 0.020),
+    shelterSignFace: new THREE.PlaneGeometry(0.328, 0.075),
+    shelterPostBase: new THREE.CylinderGeometry(0.018, 0.024, 0.022, 8),
   };
   return _sharedSignalGeos;
 }
@@ -1792,16 +1846,18 @@ function getAltoSignTexture() {
     ctx.fill();
   };
 
+  const redCss = hexToCss(0xb82424);
+  const offWhiteCss = hexToCss(0xe6e2d8);
   ctx.clearRect(0, 0, size, size);
-  drawOctagon(124, "#c81e1e");
-  drawOctagon(114, "#f8fafc");
-  drawOctagon(100, "#c81e1e");
+  drawOctagon(124, redCss);
+  drawOctagon(114, offWhiteCss);
+  drawOctagon(100, redCss);
 
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = offWhiteCss;
   ctx.font = "900 66px system-ui, -apple-system, 'Segoe UI', Arial, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("ALTO", cx, cy + 4);
+  ctx.fillText("ALTO", cx, cy);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1814,14 +1870,14 @@ function getSharedSignalMaterials() {
   if (_sharedSignalMats) return _sharedSignalMats;
   const altoTex = getAltoSignTexture();
   _sharedSignalMats = {
-    pole: new THREE.MeshStandardMaterial({ color: 0x2f3540, roughness: 0.65, metalness: 0.55 }),
-    housing: new THREE.MeshStandardMaterial({ color: 0x1e232b, roughness: 0.6, metalness: 0.4 }),
-    altoBack: new THREE.MeshStandardMaterial({ color: 0x8b95a5, roughness: 0.6, metalness: 0.5 }),
+    pole: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x2f3540), roughness: 0.65, metalness: 0.55 }),
+    housing: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e232b), roughness: 0.62, metalness: 0.38 }),
+    altoBack: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x272e38), roughness: 0.72, metalness: 0.35 }),
     altoFace: new THREE.MeshStandardMaterial({
-      color: altoTex ? 0xffffff : 0xc81e1e,
+      color: clampAlbedoHex(altoTex ? 0xffffff : 0xb82424),
       map: altoTex || null,
-      roughness: 0.45,
-      metalness: 0.1,
+      roughness: 0.52,
+      metalness: 0.08,
     }),
   };
   return _sharedSignalMats;
@@ -1901,11 +1957,37 @@ function isSafeSidewalkControlSpot(
   } = {}
 ) {
   if (!isOutsideMajorCorridorAsphalt(px, pz, corridorMargin)) return false;
+  if (isInTiribiWaterwayBlocked(px, pz, 0.14)) return false;
   if (isInZebraFootprint(px, pz, guardCtx.zebraZones, zebraPad)) return false;
+
+  const diagPad = roadPad * Math.SQRT1_2;
+  const footprintRing = roadPad > 0
+    ? [
+        [roadPad, 0],
+        [-roadPad, 0],
+        [0, roadPad],
+        [0, -roadPad],
+        [diagPad, diagPad],
+        [-diagPad, diagPad],
+        [diagPad, -diagPad],
+        [-diagPad, -diagPad],
+      ]
+    : [];
+
+  for (let i = 0; i < footprintRing.length; i++) {
+    const rx = px + footprintRing[i][0];
+    const rz = pz + footprintRing[i][1];
+    if (!isOutsideMajorCorridorAsphalt(rx, rz, Math.max(0.02, corridorMargin - 0.02))) return false;
+  }
 
   if (guardCtx.sampleCurbSignedDist) {
     const s = guardCtx.sampleCurbSignedDist(px, pz);
     if (Number.isFinite(s) && s < minCurbDist) return false;
+    const edgeMinCurb = Math.min(0.035, minCurbDist * 0.5);
+    for (let i = 0; i < footprintRing.length; i++) {
+      const se = guardCtx.sampleCurbSignedDist(px + footprintRing[i][0], pz + footprintRing[i][1]);
+      if (Number.isFinite(se) && se < edgeMinCurb) return false;
+    }
   }
 
   if (guardCtx.getGroundY) {
@@ -1915,12 +1997,14 @@ function isSafeSidewalkControlSpot(
 
   if (guardCtx.roadGrid && guardCtx.worldToNavGrid) {
     if (isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px, pz)) return false;
-    if (roadPad > 0) {
+    for (let i = 0; i < footprintRing.length; i++) {
       if (
-        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px + roadPad, pz) ||
-        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px - roadPad, pz) ||
-        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px, pz + roadPad) ||
-        isGridCellFlagged(guardCtx.roadGrid, guardCtx.worldToNavGrid, px, pz - roadPad)
+        isGridCellFlagged(
+          guardCtx.roadGrid,
+          guardCtx.worldToNavGrid,
+          px + footprintRing[i][0],
+          pz + footprintRing[i][1]
+        )
       ) {
         return false;
       }
@@ -2503,6 +2587,10 @@ function buildTrafficControls3D(
       pedRoot.name = `pedSignal_${tl.id}`;
       pedRoot.position.set(oppPos.x, oppGy, oppPos.z);
 
+      const pedBase = new THREE.Mesh(geos.altoBase, mats.housing);
+      pedBase.position.y = 0.014;
+      pedRoot.add(pedBase);
+
       const pedPost = new THREE.Mesh(geos.pedPost, mats.pole);
       pedPost.position.y = 0.18;
       pedRoot.add(pedPost);
@@ -2611,16 +2699,24 @@ function buildTrafficControls3D(
     // Face oncoming traffic traveling along (dirX, dirZ)
     signGroup.rotation.y = Math.atan2(-s.dirX, -s.dirZ);
 
+    const base = new THREE.Mesh(geos.altoBase, mats.housing);
+    base.position.y = 0.014;
+    signGroup.add(base);
+
     const post = new THREE.Mesh(geos.altoPost, mats.pole);
     post.position.y = 0.22;
     signGroup.add(post);
+
+    const collar = new THREE.Mesh(geos.altoCollar, mats.housing);
+    collar.position.set(0, 0.46, 0);
+    signGroup.add(collar);
 
     const face = new THREE.Mesh(geos.altoDisc, mats.altoFace);
     face.position.set(0, 0.46, 0.008);
     signGroup.add(face);
 
     const back = new THREE.Mesh(geos.altoBack, mats.altoBack);
-    back.position.set(0, 0.46, -0.006);
+    back.position.set(0, 0.46, -0.008);
     signGroup.add(back);
 
     trafficGroup.add(signGroup);
@@ -3386,19 +3482,131 @@ export function resolveSafeBusAlightPosition(
   return { x: fx, y: groundFn(fx, fz), z: fz, safe: isSpotSafe(fx, fz, false), onSidewalk: false };
 }
 
-export function isFootprintRoadClear(isRoadFn, isObstacleFn, isParkFn, px, pz, halfR = 0.06) {
+export function isFootprintRoadClear(
+  isRoadFn,
+  isObstacleFn,
+  isParkFn,
+  px,
+  pz,
+  halfR = 0.06,
+  {
+    sampleCurbSignedDist = null,
+    minCurbDist = 0.04,
+    allowPark = false,
+    halfX = 0,
+    halfZ = 0,
+    rotY = 0,
+  } = {}
+) {
+  const diag = halfR * Math.SQRT1_2;
   const probes = [
     [0, 0],
     [halfR, 0],
     [-halfR, 0],
     [0, halfR],
     [0, -halfR],
+    [diag, diag],
+    [-diag, diag],
+    [diag, -diag],
+    [-diag, -diag],
   ];
+  if (halfX > 0 && halfZ > 0) {
+    const cR = Math.cos(rotY);
+    const sR = Math.sin(rotY);
+    for (const [lx, lz] of [
+      [-halfX, -halfZ],
+      [halfX, -halfZ],
+      [-halfX, halfZ],
+      [halfX, halfZ],
+      [0, halfZ],
+      [0, -halfZ],
+      [halfX, 0],
+      [-halfX, 0],
+    ]) {
+      probes.push([lx * cR + lz * sR, -lx * sR + lz * cR]);
+    }
+  }
   for (let i = 0; i < probes.length; i++) {
     const x = px + probes[i][0];
     const z = pz + probes[i][1];
-    if (isRoadFn(x, z) || isObstacleFn(x, z) || isParkFn(x, z)) return false;
+    if (isRoadFn(x, z) || isObstacleFn(x, z) || (!allowPark && isParkFn(x, z))) return false;
+    if (typeof sampleCurbSignedDist === "function") {
+      const sd = sampleCurbSignedDist(x, z);
+      if (Number.isFinite(sd) && sd < (i === 0 ? minCurbDist : Math.min(0.035, minCurbDist * 0.5))) {
+        return false;
+      }
+    }
   }
+  return true;
+}
+
+/**
+ * Strict sidewalk planter guard: verifies full footprint radius (>= 0.17) + oriented box corners,
+ * curb SDF margin, major arterial asphalt clearance, corner/turning-radius clearance, and bus stops.
+ */
+export function isPlanterSpotSafe(
+  isRoadFn,
+  isObstacleFn,
+  isParkFn,
+  getGroundYFn,
+  px,
+  pz,
+  {
+    rotY = 0,
+    radius = 0.175,
+    halfX = 0.115,
+    halfZ = 0.145,
+    sampleCurbSignedDist = null,
+    minCurbDist = 0.14,
+    corridorMargin = 0.16,
+    maxGroundY = 1.24,
+    minGroundY = 0.92,
+    busStops = LA_PERI_BUS_STOPS,
+    minBusStopDist = 1.20,
+    isZebraFn = null,
+  } = {}
+) {
+  if (!Number.isFinite(px) || !Number.isFinite(pz)) return false;
+  if (!isOutsideMajorCorridorAsphalt(px, pz, corridorMargin)) return false;
+  if (isInTiribiWaterwayBlocked(px, pz, 0.22)) return false;
+  if (isInChurchLot(px, pz, 0.22) || isInCalle47Via207Block(px, pz, 0.18)) return false;
+  if (typeof isZebraFn === "function" && isZebraFn(px, pz)) return false;
+
+  if (Array.isArray(busStops)) {
+    for (let i = 0; i < busStops.length; i++) {
+      const st = busStops[i];
+      if (st && Math.hypot(px - st.x, pz - st.z) < minBusStopDist) return false;
+    }
+  }
+
+  const gy = typeof getGroundYFn === "function" ? getGroundYFn(px, pz) : 1.15;
+  if (!Number.isFinite(gy) || gy > maxGroundY || gy < minGroundY) return false;
+
+  if (
+    !isFootprintRoadClear(isRoadFn, isObstacleFn, isParkFn, px, pz, radius, {
+      sampleCurbSignedDist,
+      minCurbDist,
+      halfX,
+      halfZ,
+      rotY,
+    })
+  ) {
+    return false;
+  }
+
+  // Verify corner/turning-radius clearance along street direction so planters never sit on intersection corners
+  const fwdX = Math.sin(rotY);
+  const fwdZ = Math.cos(rotY);
+  for (const ahead of [-0.52, 0.52]) {
+    const ax = px + fwdX * ahead;
+    const az = pz + fwdZ * ahead;
+    if (isRoadFn(ax, az)) return false;
+    if (typeof sampleCurbSignedDist === "function") {
+      const sdA = sampleCurbSignedDist(ax, az);
+      if (Number.isFinite(sdA) && sdA < 0.03) return false;
+    }
+  }
+
   return true;
 }
 
@@ -3429,6 +3637,8 @@ export function isStreetlightSpotSafe(
     obstPad = 0.18,
     allowRoadCenter = false,
     allowPark = false,
+    sampleCurbSignedDist = null,
+    minCurbDist = 0.08,
   } = {}
 ) {
   const gy = getGroundYFn(px, pz);
@@ -3446,15 +3656,28 @@ export function isStreetlightSpotSafe(
   }
 
   if (!allowRoadCenter) {
+    const diagPad = roadPad * Math.SQRT1_2;
     const rProbes = [
       [0, 0],
       [roadPad, 0],
       [-roadPad, 0],
       [0, roadPad],
       [0, -roadPad],
+      [diagPad, diagPad],
+      [-diagPad, diagPad],
+      [diagPad, -diagPad],
+      [-diagPad, -diagPad],
     ];
     for (let i = 0; i < rProbes.length; i++) {
-      if (isRoadFn(px + rProbes[i][0], pz + rProbes[i][1])) return false;
+      const rx = px + rProbes[i][0];
+      const rz = pz + rProbes[i][1];
+      if (isRoadFn(rx, rz)) return false;
+      if (typeof sampleCurbSignedDist === "function") {
+        const sd = sampleCurbSignedDist(rx, rz);
+        if (Number.isFinite(sd) && sd < (i === 0 ? minCurbDist : Math.min(0.03, minCurbDist * 0.45))) {
+          return false;
+        }
+      }
     }
   }
 
@@ -3486,6 +3709,7 @@ export function populateStreetDetails({
   worldToNavGrid: worldToNavGridOpt,
   isInAnyPark: isInAnyParkOpt,
   getWalkableGroundY: getWalkableGroundYOpt,
+  sampleCurbSignedDist: sampleCurbSignedDistOpt = null,
 } = {}) {
   const navData = nav ? nav.getNavData() : {};
   const mapCenter = mapCenterOpt || navData.mapCenter;
@@ -3496,6 +3720,12 @@ export function populateStreetDetails({
   const worldToNavGrid = worldToNavGridOpt || nav.worldToNavGrid;
   const isInAnyPark = isInAnyParkOpt || (nav && nav.isInAnyPark) || ((x, z) => isInCentralPark(x, z));
   const getWalkableGroundY = getWalkableGroundYOpt || nav.getWalkableGroundY;
+  const sampleCurbSignedDist =
+    typeof sampleCurbSignedDistOpt === "function"
+      ? sampleCurbSignedDistOpt
+      : nav && typeof nav.getCurbSignedDist === "function"
+        ? (x, z) => nav.getCurbSignedDist(x, z)
+        : null;
 
   const markings = [];       // dashed lane lines & white zebra crosswalks (flush on asphalt)
   const poles = [];          // bus-stop posts & park bench iron frames
@@ -3898,9 +4128,14 @@ export function populateStreetDetails({
           const tx = p.x + sTry * off * cR;
           const tz = p.z - sTry * off * sR;
           if (
+            !isStrictAsphalt(tx, tz) &&
+            isOutsideMajorCorridorAsphalt(tx, tz, 0.06) &&
+            !LA_PERI_BUS_STOPS.some((st) => Math.hypot(tx - st.x, tz - st.z) < 0.72) &&
             isStreetlightSpotSafe(isRoadCell, isObstacleCell, isParkCell, getWalkableGroundY, tx, tz, {
               roadPad: 0.08,
               obstPad: 0.18,
+              sampleCurbSignedDist,
+              minCurbDist: 0.08,
             })
           ) {
             curbX = tx;
@@ -3938,9 +4173,14 @@ export function populateStreetDetails({
           const tx = wx + dx * off;
           const tz = wz + dz * off;
           if (
+            !isStrictAsphalt(tx, tz) &&
+            isOutsideMajorCorridorAsphalt(tx, tz, 0.06) &&
+            !LA_PERI_BUS_STOPS.some((st) => Math.hypot(tx - st.x, tz - st.z) < 0.72) &&
             isStreetlightSpotSafe(isRoadCell, isObstacleCell, isParkCell, getWalkableGroundY, tx, tz, {
               roadPad: 0.08,
               obstPad: 0.18,
+              sampleCurbSignedDist,
+              minCurbDist: 0.08,
             })
           ) {
             curbPos = { x: tx, z: tz };
@@ -3983,28 +4223,115 @@ export function populateStreetDetails({
     placedLampCoords.push({ x: sp.x, z: sp.z });
   });
 
-  // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly mid-block on Calle 39's outer sidewalks
-  const busStopZs = [-1.6, 4.8];
-  busStopZs.forEach((wz, idx) => {
-    const dir = idx % 2 === 0 ? 1 : -1;
+  // 3) Costa Rican "LA PERI" bus stop shelters synchronized with LA_PERI_BUS_STOPS on Bulevar C. 39
+  //    Aligned parallel to the real boulevard tangent at each stop with uniform sidewalk setback & centered sign plaques
+  const blvdStops = LA_PERI_BUS_STOPS.filter((s) => s.streetId === "bulevar_c39");
+  const busStopZs = blvdStops.map((s) => s.z);
+  const placedShelters = [];
+  const shelterSignMeshes = [];
+  const signalGeos = getSharedSignalGeometries();
+  const signalMats = getSharedSignalMaterials();
+
+  blvdStops.forEach((stop) => {
+    const wz = stop.z;
+    const centerX = getBoulevardCenterX(wz);
+    const dir = stop.x >= centerX ? 1 : -1;
+    const slope = getBoulevardCenterX(wz + 0.5) - getBoulevardCenterX(wz - 0.5);
+    const rotY = Math.atan2(slope, 1.0);
+    const cR = Math.cos(rotY);
+    const sR = Math.sin(rotY);
+
     let bx = null;
-    for (let stepOut = 0.74; stepOut <= 0.88; stepOut += 0.04) {
-      const testX = getBoulevardCenterX(wz) + dir * stepOut;
+    const candidateOffsets = [0, 0.03, 0.06, 0.09];
+    for (let oi = 0; oi < candidateOffsets.length; oi++) {
+      const testX = stop.x + dir * candidateOffsets[oi];
       const gyTest = getWalkableGroundY(testX, wz);
-      if (!isRoadCell(testX, wz) && !isObstacleCell(testX, wz) && gyTest <= 1.24) {
+      if (!Number.isFinite(gyTest) || gyTest > 1.24 || gyTest < 0.92) continue;
+      if (isStrictAsphalt(testX, wz)) continue;
+      if (
+        isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, testX, wz, 0.075, {
+          sampleCurbSignedDist,
+          minCurbDist: 0.06,
+          allowPark: stop.id === "blvd_park",
+          halfX: 0.07,
+          halfZ: 0.17,
+          rotY,
+        })
+      ) {
         bx = testX;
         break;
       }
     }
-    if (bx === null) return;
+    if (bx === null) {
+      // Fallback strictly anchored to stop center if sidewalk SDF is unavailable in minimal mocks
+      if (!isStrictAsphalt(stop.x, wz) && !isObstacleCell(stop.x, wz)) {
+        bx = stop.x;
+      } else {
+        return;
+      }
+    }
+
     const gy = getWalkableGroundY(bx, wz);
-    const rotY = -0.23;
-    const cR = Math.cos(rotY);
-    const sR = Math.sin(rotY);
-    canopies.push({ x: bx, y: gy + 0.21, z: wz, sx: 0.12, sy: 0.018, sz: 0.32, rotY, color: 0x1d4ed8 });
-    poles.push({ x: bx + 0.12 * sR, y: gy + 0.105, z: wz + 0.12 * cR, sx: 0.018, sy: 0.21, sz: 0.018, rotY, color: 0x475569 });
-    poles.push({ x: bx - 0.12 * sR, y: gy + 0.105, z: wz - 0.12 * cR, sx: 0.018, sy: 0.21, sz: 0.018, rotY, color: 0x475569 });
-    benchesWood.push({ x: bx, y: gy + 0.055, z: wz, sx: 0.05, sy: 0.018, sz: 0.22, rotY, color: 0x92400e });
+    const backSign = dir; // back wall sits on outer side away from street (+X on east side, -X on west side)
+    const canopyHex = clampAlbedoHex(0x28568f);
+    const postHex = clampAlbedoHex(0x3f4a59);
+    const backHex = clampAlbedoHex(0xc8c2b6);
+    const benchHex = clampAlbedoHex(0x8a4b1f);
+
+    canopies.push({ x: bx, y: gy + 0.24, z: wz, sx: 0.15, sy: 0.022, sz: 0.42, rotY, color: canopyHex });
+    // Back windscreen panel on the outer edge away from asphalt
+    poles.push({
+      x: bx + backSign * 0.055 * cR,
+      y: gy + 0.125,
+      z: wz - backSign * 0.055 * sR,
+      sx: 0.022,
+      sy: 0.23,
+      sz: 0.36,
+      rotY,
+      color: backHex,
+    });
+    // Twin support posts + base plinth collars
+    for (const lz of [-0.15, 0.15]) {
+      const px = bx + lz * sR;
+      const pz = wz + lz * cR;
+      poles.push({ x: px, y: gy + 0.12, z: pz, sx: 0.020, sy: 0.24, sz: 0.020, rotY, color: postHex });
+      lampBases.push({ x: px, y: gy + 0.014, z: pz, sx: 0.036, sy: 0.028, sz: 0.036, rotY: 0, color: clampAlbedoHex(0x272e38) });
+    }
+    benchesWood.push({
+      x: bx + backSign * 0.015 * cR,
+      y: gy + 0.062,
+      z: wz - backSign * 0.015 * sR,
+      sx: 0.065,
+      sy: 0.022,
+      sz: 0.28,
+      rotY,
+      color: benchHex,
+    });
+
+    // Centered Diorama "PARADA LA PERI" sign plaque facing the boulevard roadway with dark back housing
+    const signGroup = new THREE.Group();
+    signGroup.name = `laPeriShelterSign_${stop.id}`;
+    const frontOffset = -backSign * 0.058;
+    signGroup.position.set(bx + frontOffset * cR, gy + 0.295, wz - frontOffset * sR);
+    // Local +Z faces toward the boulevard centerline (-dir along X in shelter frame)
+    signGroup.rotation.y = rotY + (dir > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+
+    const frame = new THREE.Mesh(signalGeos.shelterSignFrame, signalMats.housing);
+    signGroup.add(frame);
+
+    const signTex = getBusStopSignTexture("PARADA LA PERI", stop.label.toUpperCase());
+    const faceMat = new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(signTex ? 0xffffff : 0x20262e),
+      map: signTex || null,
+      roughness: 0.55,
+      metalness: 0.08,
+    });
+    const face = new THREE.Mesh(signalGeos.shelterSignFace, faceMat);
+    face.position.set(0, 0, 0.011);
+    signGroup.add(face);
+
+    shelterSignMeshes.push(signGroup);
+    placedShelters.push({ id: stop.id, x: bx, z: wz, rotY });
   });
 
   // 3b) Mobiliario tico a lo largo de TODO Bulevar C. 39:
@@ -4029,13 +4356,23 @@ export function populateStreetDetails({
       const bx = getBoulevardCenterX(wz);
       if (isBlvdCrossStreet(bx, wz)) continue;
       if (busStopZs.some((bsz) => Math.abs(wz - bsz) < 0.75)) continue;
-      for (let off = 0.70; off <= 0.90; off += 0.04) {
+      for (let off = 0.74; off <= 0.92; off += 0.04) {
         const hx = bx + dir * off;
         if (Math.hypot(hx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.94) continue;
-        if (isRoadCell(hx, wz) || isObstacleCell(hx, wz)) continue;
+        if (isStrictAsphalt(hx, wz) || !isOutsideMajorCorridorAsphalt(hx, wz, 0.06)) continue;
+        if (
+          !isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, hx, wz, 0.08, {
+            sampleCurbSignedDist,
+            minCurbDist: 0.06,
+            allowPark: true,
+          })
+        ) {
+          continue;
+        }
         const gy = getWalkableGroundY(hx, wz);
         if (gy > 1.24 || gy < 0.94) continue;
         if (placedLampCoords.some((lp) => Math.hypot(hx - lp.x, wz - lp.z) < 0.45)) continue;
+        if (LA_PERI_BUS_STOPS.some((st) => Math.hypot(hx - st.x, wz - st.z) < 0.85)) continue;
         hydrantBodies.push({ x: hx, y: gy + 0.056, z: wz, sx: 1, sy: 0.112, sz: 1, rotY: blvdRotY, color: hydrantYellow });
         hydrantBodies.push({ x: hx, y: gy + 0.116, z: wz, sx: 0.74, sy: 0.022, sz: 0.74, rotY: blvdRotY, color: hydrantYellow });
         poles.push({ x: hx, y: gy + 0.088, z: wz, sx: 0.068, sy: 0.018, sz: 0.018, rotY: blvdRotY, color: hydrantCapHex });
@@ -4109,14 +4446,16 @@ export function populateStreetDetails({
   });
 
   // 5) Urban sidewalk planter boxes (jardineras urbanas) & small ornamental street trees along wide sidewalks
+  //    Strict anti-invasion guard: full footprint radius >= 0.175 + oriented corners + curb SDF + corner/turning guard.
+  //    Any planter touching asphalt, crosswalks, corners, turning radii, or narrow sidewalks is omitted.
   const planterRng = createSeededRng(73109);
   const placedPlanters = [];
   const planterShrubPalette = [0x266e2c, 0x307d36, 0x3b8a3f, 0x225f34];
   const planterFlowerPalette = [0xd6244b, 0xe08a14, 0xd9468f, 0xea6718, 0x9c4be0];
   trafficLanes.forEach((lane) => {
-    if (lane.isMain || lane.totalLen < 2.6) return;
+    if (lane.isMain || lane.totalLen < 3.4) return;
     let sideFlip = 1;
-    for (let d = 1.1; d < lane.totalLen - 1.1; d += 1.65) {
+    for (let d = 1.65; d < lane.totalLen - 1.65; d += 1.85) {
       const p = sampleLanePoint(lane, d);
       const cR = Math.cos(p.rotY);
       const sR = Math.sin(p.rotY);
@@ -4124,14 +4463,27 @@ export function populateStreetDetails({
       sideFlip *= -1;
       for (const sTry of [side, -side]) {
         let placed = false;
-        for (let off = 0.28; off <= 0.56; off += 0.06) {
+        for (let off = 0.36; off <= 0.58; off += 0.05) {
           const tx = p.x + sTry * off * cR;
           const tz = p.z - sTry * off * sR;
           // Keep the entire Bulevar C. 39 corridor (including Parque El Bosque -> Av. 68) completely free of street planter boxes
-          if (Math.abs(tx - getBoulevardCenterX(tz)) < 1.15 && tz >= -20.5 && tz <= BOULEVARD_END_Z + 0.6) continue;
-          if (!isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, tx, tz, 0.095)) continue;
-          if (placedLampCoords.some((lp) => Math.hypot(tx - lp.x, tz - lp.z) < 0.62)) continue;
-          if (placedPlanters.some((pp) => Math.hypot(tx - pp.x, tz - pp.z) < 1.15)) continue;
+          if (Math.abs(tx - getBoulevardCenterX(tz)) < 1.18 && tz >= -20.5 && tz <= BOULEVARD_END_Z + 0.6) continue;
+          if (isStrictAsphalt(tx, tz)) continue;
+          if (
+            !isPlanterSpotSafe(isRoadCell, isObstacleCell, isParkCell, getWalkableGroundY, tx, tz, {
+              rotY: p.rotY,
+              radius: 0.175,
+              halfX: 0.115,
+              halfZ: 0.145,
+              sampleCurbSignedDist,
+              minCurbDist: 0.14,
+              corridorMargin: 0.16,
+            })
+          ) {
+            continue;
+          }
+          if (placedLampCoords.some((lp) => Math.hypot(tx - lp.x, tz - lp.z) < 0.68)) continue;
+          if (placedPlanters.some((pp) => Math.hypot(tx - pp.x, tz - pp.z) < 1.25)) continue;
 
           const gy = getWalkableGroundY(tx, tz);
           if (gy > 1.24 || gy < 0.92) continue;
@@ -4190,16 +4542,47 @@ export function populateStreetDetails({
   const plazaMinZ = mapCenter.z - mapRadius * 0.82;
   const plazaMaxZ = mapCenter.z + mapRadius * 0.82;
 
-  function isOpenUrbanPocket(px, pz, rad = 0.42) {
-    if (isRoadCell(px, pz) || isObstacleCell(px, pz) || isParkCell(px, pz) || isInAnyPark(px, pz) || isInChurchLot(px, pz, 0.45) || isInCalle47Via207Block(px, pz, 0.35)) return false;
-    if (Math.abs(px - getBoulevardCenterX(pz)) < 1.05) return false;
+  function isOpenUrbanPocket(px, pz, rad = 0.48) {
+    if (
+      isStrictAsphalt(px, pz) ||
+      isRoadCell(px, pz) ||
+      isObstacleCell(px, pz) ||
+      isParkCell(px, pz) ||
+      isInAnyPark(px, pz) ||
+      isInChurchLot(px, pz, 0.45) ||
+      isInCalle47Via207Block(px, pz, 0.35) ||
+      isInTiribiWaterwayBlocked(px, pz, 0.35) ||
+      !isOutsideMajorCorridorAsphalt(px, pz, 0.42)
+    ) {
+      return false;
+    }
+    if (Math.abs(px - getBoulevardCenterX(pz)) < 1.18) return false;
+    if (sampleCurbSignedDist) {
+      const s0 = sampleCurbSignedDist(px, pz);
+      if (Number.isFinite(s0) && s0 < 0.46) return false;
+    }
     for (let ring = 1; ring <= 2; ring++) {
       const r = rad * (ring * 0.5);
       for (let a = 0; a < 8; a++) {
         const ang = (a / 8) * Math.PI * 2;
         const tx = px + Math.cos(ang) * r;
         const tz = pz + Math.sin(ang) * r;
-        if (isRoadCell(tx, tz) || isObstacleCell(tx, tz) || isParkCell(tx, tz) || isInAnyPark(tx, tz) || isInChurchLot(tx, tz, 0.35) || isInCalle47Via207Block(tx, tz, 0.25)) return false;
+        if (
+          isStrictAsphalt(tx, tz) ||
+          isRoadCell(tx, tz) ||
+          isObstacleCell(tx, tz) ||
+          isParkCell(tx, tz) ||
+          isInAnyPark(tx, tz) ||
+          isInChurchLot(tx, tz, 0.35) ||
+          isInCalle47Via207Block(tx, tz, 0.25) ||
+          !isOutsideMajorCorridorAsphalt(tx, tz, 0.14)
+        ) {
+          return false;
+        }
+        if (sampleCurbSignedDist) {
+          const sr = sampleCurbSignedDist(tx, tz);
+          if (Number.isFinite(sr) && sr < 0.08) return false;
+        }
       }
     }
     return true;
@@ -4391,6 +4774,8 @@ export function populateStreetDetails({
   });
 
   const streetDetailsGroup = new THREE.Group();
+  streetDetailsGroup.userData.placedPlanters = placedPlanters;
+  streetDetailsGroup.userData.placedShelters = placedShelters;
   [
     makeInst(markings, markPlaneGeo, markMat, false, true),
     makeInst(poles, boxGeo, poleMat, true, true),
@@ -4412,21 +4797,27 @@ export function populateStreetDetails({
   ].forEach((m) => {
     if (m) streetDetailsGroup.add(m);
   });
+  shelterSignMeshes.forEach((sg) => streetDetailsGroup.add(sg));
 
   // Soft warm radial glow pools on streets/park paths + glowing lamp halos (1 draw call each, toggled at Dusk/Night!)
-  const glowCanvas = document.createElement("canvas");
-  glowCanvas.width = 128;
-  glowCanvas.height = 128;
-  const gctx = glowCanvas.getContext("2d");
-  const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 62);
-  grad.addColorStop(0.0, "rgba(255, 232, 163, 0.95)");
-  grad.addColorStop(0.32, "rgba(255, 200, 102, 0.55)");
-  grad.addColorStop(0.70, "rgba(255, 175, 70, 0.16)");
-  grad.addColorStop(1.0, "rgba(255, 160, 50, 0.0)");
-  gctx.fillStyle = grad;
-  gctx.fillRect(0, 0, 128, 128);
-  const glowTex = new THREE.CanvasTexture(glowCanvas);
-  glowTex.colorSpace = THREE.SRGBColorSpace;
+  let glowTex = null;
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    const glowCanvas = document.createElement("canvas");
+    glowCanvas.width = 128;
+    glowCanvas.height = 128;
+    const gctx = glowCanvas.getContext && glowCanvas.getContext("2d");
+    if (gctx) {
+      const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+      grad.addColorStop(0.0, "rgba(255, 232, 163, 0.95)");
+      grad.addColorStop(0.32, "rgba(255, 200, 102, 0.55)");
+      grad.addColorStop(0.70, "rgba(255, 175, 70, 0.16)");
+      grad.addColorStop(1.0, "rgba(255, 160, 50, 0.0)");
+      gctx.fillStyle = grad;
+      gctx.fillRect(0, 0, 128, 128);
+      glowTex = new THREE.CanvasTexture(glowCanvas);
+      glowTex.colorSpace = THREE.SRGBColorSpace;
+    }
+  }
 
   const streetLightHaloMat = new THREE.MeshBasicMaterial({
     map: glowTex,

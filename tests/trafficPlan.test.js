@@ -46,6 +46,8 @@ import {
   canAlightLaPeriBus,
   createTrafficVehicleMesh,
   findBoardableLaPeriBus,
+  isPlanterSpotSafe,
+  populateStreetDetails,
   resolveLaPeriRideTransition,
   resolveSafeBusAlightPosition,
   sharedVehicleGeometries,
@@ -1115,6 +1117,119 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
         { x: stoppedBus.posX, z: stoppedBus.posZ, yaw: 0, halfW: dims.halfW, halfL: dims.halfL, kind: "bus" },
       ]);
       assert.equal(obbHit.collided, false, `Alight spot at ${stop.id} must not overlap bus OBB`);
+    }
+  });
+
+  it("Limpieza Vial: enforces !isStrictAsphalt & full-radius curb clearance for planters, centers Bulevar C. 39 LA PERI shelters, and builds Diorama signs", () => {
+    // 1) isPlanterSpotSafe rejects asphalt, narrow sidewalks, corners/turning radii, zebras, and bus stops
+    const isRoad = (_x, z) => Math.abs(z) <= 0.245;
+    const isObst = (_x, z) => z >= 0.90;
+    const isPark = () => false;
+    const getGroundY = () => 1.15;
+    const curbSdf = (_x, z) => Math.abs(z) - 0.245;
+
+    assert.equal(
+      isPlanterSpotSafe(isRoad, isObst, isPark, getGroundY, 5.0, 0.20, { sampleCurbSignedDist: curbSdf }),
+      false,
+      "Planter on asphalt must be rejected"
+    );
+    assert.equal(
+      isPlanterSpotSafe(isRoad, isObst, isPark, getGroundY, 5.0, 0.34, { sampleCurbSignedDist: curbSdf }),
+      false,
+      "Planter overlapping curb within 0.14 margin / 0.175 radius must be rejected"
+    );
+    assert.equal(
+      isPlanterSpotSafe(isRoad, isObst, isPark, getGroundY, 5.0, 0.56, {
+        rotY: Math.PI * 0.5,
+        sampleCurbSignedDist: curbSdf,
+        isZebraFn: () => true,
+      }),
+      false,
+      "Planter on zebra crosswalk must be rejected"
+    );
+    // Cross street at x=5.45 (corner/turning radius) rejects planter at x=5.0
+    const isRoadWithCorner = (x, z) => Math.abs(z) <= 0.245 || Math.abs(x - 5.45) <= 0.245;
+    assert.equal(
+      isPlanterSpotSafe(isRoadWithCorner, isObst, isPark, getGroundY, 5.0, 0.56, {
+        rotY: Math.PI * 0.5,
+        sampleCurbSignedDist: (x, z) => Math.min(Math.abs(z), Math.abs(x - 5.45)) - 0.245,
+      }),
+      false,
+      "Planter near corner/turning radius must be rejected"
+    );
+    assert.equal(
+      isPlanterSpotSafe(isRoad, isObst, isPark, getGroundY, 5.0, 0.56, {
+        rotY: Math.PI * 0.5,
+        sampleCurbSignedDist: curbSdf,
+      }),
+      true,
+      "Planter cleanly centered on wide mid-block sidewalk must be accepted"
+    );
+
+    // 2) populateStreetDetails synchronizes Bulevar C. 39 shelters with LA_PERI_BUS_STOPS and keeps all planters off asphalt
+    const res = 256;
+    const roadGrid = new Uint8Array(res * res);
+    const parkGrid = new Uint8Array(res * res);
+    const obstacleGrid = new Uint8Array(res * res);
+    const mapCenter = { x: 0, y: 0, z: 0 };
+    const mapSize = { x: 42, y: 4, z: 42 };
+    const worldToNavGrid = (wx, wz) => ({
+      gx: Math.round(((wx - (mapCenter.x - mapSize.x * 0.5)) / mapSize.x) * (res - 1)),
+      gz: Math.round(((wz - (mapCenter.z - mapSize.z * 0.5)) / mapSize.z) * (res - 1)),
+    });
+    // Mark a horizontal residential street at z=5.0 (x in [-8, -2]) as road
+    for (let gz = 0; gz < res; gz++) {
+      const wz = -21 + (gz / (res - 1)) * 42;
+      for (let gx = 0; gx < res; gx++) {
+        const wx = -21 + (gx / (res - 1)) * 42;
+        if (wx >= -8 && wx <= -2 && Math.abs(wz - 5.0) <= 0.25) {
+          roadGrid[gz * res + gx] = 1;
+        }
+      }
+    }
+    const sampleCurbSignedDist = (wx, wz) => {
+      if (wx >= -8.5 && wx <= -1.5 && Math.abs(wz - 5.0) < 1.2) {
+        return Math.abs(wz - 5.0) - 0.25;
+      }
+      return 0.30;
+    };
+    const pts = [{ x: -7.5, z: 5.0 }, { x: -2.5, z: 5.0 }];
+    const lane = { pts, cum: [0, 5.0], totalLen: 5.0, isMain: false };
+    const { streetDetailsGroup } = populateStreetDetails({
+      trafficLanes: [lane],
+      mapCenter,
+      mapRadius: 21,
+      roadGrid,
+      parkGrid,
+      obstacleGrid,
+      worldToNavGrid,
+      isInAnyPark: () => false,
+      getWalkableGroundY: () => 1.15,
+      sampleCurbSignedDist,
+    });
+
+    const blvdStops = LA_PERI_BUS_STOPS.filter((s) => s.streetId === "bulevar_c39");
+    const shelters = streetDetailsGroup.userData.placedShelters || [];
+    assert.equal(shelters.length, blvdStops.length, "All Bulevar C. 39 LA PERI shelters must be placed");
+    for (const stop of blvdStops) {
+      const sh = shelters.find((s) => s.id === stop.id);
+      assert.ok(sh, `Shelter ${stop.id} must be placed`);
+      assert.ok(
+        Math.hypot(sh.x - stop.x, sh.z - stop.z) <= 0.12,
+        `Shelter ${stop.id} must be centered at LA_PERI_BUS_STOPS (${stop.x}, ${stop.z}), got (${sh.x}, ${sh.z})`
+      );
+      const sign = streetDetailsGroup.getObjectByName(`laPeriShelterSign_${stop.id}`);
+      assert.ok(sign, `Shelter ${stop.id} must include a centered PARADA LA PERI sign`);
+    }
+
+    const planters = streetDetailsGroup.userData.placedPlanters || [];
+    for (const pl of planters) {
+      const { gx, gz } = worldToNavGrid(pl.x, pl.z);
+      assert.equal(roadGrid[gz * res + gx], 0, `Planter at (${pl.x.toFixed(2)}, ${pl.z.toFixed(2)}) must never sit on asphalt`);
+      assert.ok(
+        sampleCurbSignedDist(pl.x, pl.z) >= 0.14 - 1e-6,
+        `Planter at (${pl.x.toFixed(2)}, ${pl.z.toFixed(2)}) must respect curb margin`
+      );
     }
   });
 });

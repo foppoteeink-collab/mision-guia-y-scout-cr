@@ -5,9 +5,14 @@ import {
   PARQUE_BAMBOO_ACCESS_POINT,
   PARQUE_BAMBOO_CENTER,
   PARQUE_LOS_DORADOS_CENTER,
+  RUTA_207_HALF_WIDTH,
   SALON_COMUNAL_LOS_DORADOS_CENTER,
+  SE_PLAZA_LOOP_POLYLINE,
   TIRIBI_CORRIDOR_ACCESS_POINTS,
   createSeededRng,
+  getDiag66CenterX,
+  getPolylineDistance,
+  getRuta207SectorCenterX,
 } from "./geometry.js";
 import {
   WORLD_PALETTE,
@@ -680,16 +685,38 @@ export function buildLosDoradosDistrictGroup({
   const plumes = [];
   const culmPalette = [0x4b7a34, 0x5c8c3d, 0x3f6e2d, 0x6a9646];
   const plumePalette = [0x2f6a35, 0x3b7b3c, 0x4b8a38, 0x265c2c];
+  const isBambooSpotRoadClear = (wx, wz) => {
+    const r207Perp = Math.abs(wx - getRuta207SectorCenterX(wz)) / Math.hypot(1, 0.96);
+    if (r207Perp < RUTA_207_HALF_WIDTH + 0.16) return false;
+    if (getPolylineDistance(wx, wz, SE_PLAZA_LOOP_POLYLINE) < 0.245 + 0.16) return false;
+    if (nav && typeof nav.isRoadCell === "function" && nav.isRoadCell(wx, wz)) return false;
+    if (nav && typeof nav.getCurbSignedDist === "function") {
+      const sd = nav.getCurbSignedDist(wx, wz);
+      if (Number.isFinite(sd) && sd < 0.08) return false;
+    }
+    return true;
+  };
   for (const [cx, cz, count] of bambooClustersWorld) {
     for (let k = 0; k < count; k++) {
       const ang = bambooRng() * Math.PI * 2;
       const rad = 0.03 + bambooRng() * 0.22;
-      const lx = cx - PARQUE_BAMBOO_CENTER.x + Math.cos(ang) * rad;
-      const lz = cz - PARQUE_BAMBOO_CENTER.z + Math.sin(ang) * rad;
+      const wx = cx + Math.cos(ang) * rad;
+      const wz = cz + Math.sin(ang) * rad;
+      const lx = wx - PARQUE_BAMBOO_CENTER.x;
+      const lz = wz - PARQUE_BAMBOO_CENTER.z;
       const h = 0.42 + bambooRng() * 0.44;
       const leanX = (bambooRng() - 0.5) * 0.22;
       const leanZ = (bambooRng() - 0.5) * 0.22;
       const thick = 0.011 + bambooRng() * 0.008;
+      const culmColor = culmPalette[Math.floor(bambooRng() * culmPalette.length)];
+      const plumeSx = 0.11 + bambooRng() * 0.07;
+      const plumeSy = 0.07 + bambooRng() * 0.05;
+      const plumeSz = 0.11 + bambooRng() * 0.07;
+      const plumeRx = (bambooRng() - 0.5) * 0.4;
+      const plumeRy = bambooRng() * Math.PI * 2;
+      const plumeRz = (bambooRng() - 0.5) * 0.4;
+      const plumeColor = plumePalette[Math.floor(bambooRng() * plumePalette.length)];
+      if (!isBambooSpotRoadClear(wx, wz)) continue;
       culms.push({
         x: lx,
         y: h * 0.5,
@@ -700,20 +727,20 @@ export function buildLosDoradosDistrictGroup({
         rotX: leanX,
         rotY: bambooRng() * Math.PI,
         rotZ: leanZ,
-        color: culmPalette[Math.floor(bambooRng() * culmPalette.length)],
+        color: culmColor,
       });
       // Delicate arching bamboo leaf canopy cluster near the upper third
       plumes.push({
         x: lx + Math.sin(leanZ) * -h * 0.42,
         y: h * 0.84,
         z: lz + Math.sin(leanX) * h * 0.42,
-        sx: 0.11 + bambooRng() * 0.07,
-        sy: 0.07 + bambooRng() * 0.05,
-        sz: 0.11 + bambooRng() * 0.07,
-        rotX: (bambooRng() - 0.5) * 0.4,
-        rotY: bambooRng() * Math.PI * 2,
-        rotZ: (bambooRng() - 0.5) * 0.4,
-        color: plumePalette[Math.floor(bambooRng() * plumePalette.length)],
+        sx: plumeSx,
+        sy: plumeSy,
+        sz: plumeSz,
+        rotX: plumeRx,
+        rotY: plumeRy,
+        rotZ: plumeRz,
+        color: plumeColor,
       });
     }
   }
@@ -850,16 +877,22 @@ export function buildLosDoradosDistrictGroup({
       frontWalk.receiveShadow = true;
       hGroup.add(frontWalk);
 
-      const planter = new THREE.Mesh(unitBox, curbMat);
-      planter.scale.set(0.055, 0.055, d * 0.52);
-      planter.position.set(-w * 0.5 - 0.045, 0.028, d * 0.18);
-      planter.castShadow = true;
-      hGroup.add(planter);
+      const cBox = Math.cos(box.rotY || 0);
+      const sBox = Math.sin(box.rotY || 0);
+      const plWorldX = box.x + (-w * 0.5 - 0.045) * cBox + (d * 0.18) * sBox;
+      const plWorldZ = box.z - (-w * 0.5 - 0.045) * sBox + (d * 0.18) * cBox;
+      if (Math.abs(plWorldX - getDiag66CenterX(plWorldZ)) >= 0.245 + 0.14) {
+        const planter = new THREE.Mesh(unitBox, curbMat);
+        planter.scale.set(0.055, 0.055, d * 0.52);
+        planter.position.set(-w * 0.5 - 0.045, 0.028, d * 0.18);
+        planter.castShadow = true;
+        hGroup.add(planter);
 
-      const shrub = new THREE.Mesh(unitBox, flowerMats[idx % flowerMats.length]);
-      shrub.scale.set(0.045, 0.045, d * 0.44);
-      shrub.position.set(-w * 0.5 - 0.045, 0.068, d * 0.18);
-      hGroup.add(shrub);
+        const shrub = new THREE.Mesh(unitBox, flowerMats[idx % flowerMats.length]);
+        shrub.scale.set(0.045, 0.045, d * 0.44);
+        shrub.position.set(-w * 0.5 - 0.045, 0.068, d * 0.18);
+        hGroup.add(shrub);
+      }
 
       const door = new THREE.Mesh(unitBox, doorMat);
       door.scale.set(0.018, 0.16, 0.075);

@@ -1339,6 +1339,28 @@ export function populateNeighborhoodBuildings({
   const doorBoxes = [];       // { x, y, z, sx, sy, sz, rotY, color }
   const garageDoorBoxes = []; // { x, y, z, sx, sy, sz, rotY, color }
 
+  function isFrontPropRoadClear(px, pz, halfR = 0.085) {
+    const minCurb = hasExactCurbSdf ? 0.08 : 0.02;
+    const diag = halfR * Math.SQRT1_2;
+    const probes = [
+      [0, 0],
+      [halfR, 0],
+      [-halfR, 0],
+      [0, halfR],
+      [0, -halfR],
+      [diag, diag],
+      [-diag, diag],
+      [diag, -diag],
+      [-diag, -diag],
+    ];
+    for (let i = 0; i < probes.length; i++) {
+      if (!isRoadFreePoint(px + probes[i][0], pz + probes[i][1], i === 0 ? minCurb : Math.min(0.04, minCurb * 0.5))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // Helper to convert local (lx, lz) in building's street-facing space into world (wx, wz)
   function localToWorld(b, lx, lz) {
     const c = Math.cos(b.facingRotY);
@@ -1634,11 +1656,13 @@ export function populateNeighborhoodBuildings({
       if (!b.tightFront) {
         const pSign = b.seed > 0.5 ? 1 : -1;
         const pPos = localToWorld(b, pSign * b.fw * 0.24, frontZ + 0.032);
-        trimBoxes.push({ x: pPos.x, y: b.y + 0.022, z: pPos.z, sx: Math.min(0.16, b.fw * 0.36), sy: 0.044, sz: 0.048, rotY: b.facingRotY, color: 0x9c553b });
-        pushShrubCluster(pPos.x, b.y + 0.058, pPos.z, 0.082, 0.066, 0.072, b.seed2, {
-          puffs: 3,
-          flowerColor: b.seed2 > 0.45 ? flowerColors[Math.floor(b.seed * flowerColors.length)] : null,
-        });
+        if (isFrontPropRoadClear(pPos.x, pPos.z, 0.09)) {
+          trimBoxes.push({ x: pPos.x, y: b.y + 0.022, z: pPos.z, sx: Math.min(0.16, b.fw * 0.36), sy: 0.044, sz: 0.048, rotY: b.facingRotY, color: 0x9c553b });
+          pushShrubCluster(pPos.x, b.y + 0.058, pPos.z, 0.082, 0.066, 0.072, b.seed2, {
+            puffs: 3,
+            flowerColor: b.seed2 > 0.45 ? flowerColors[Math.floor(b.seed * flowerColors.length)] : null,
+          });
+        }
       }
     } else if (b.type === "casa_jardin") {
       // Set back from street with front lawn, low tapia/verja, walkway, door, windows & garden shrubs/flowers
@@ -1794,8 +1818,10 @@ export function populateNeighborhoodBuildings({
       trimBoxes.push({ x: railPos.x, y: b.y + h1 + 0.055, z: railPos.z, sx: b.fw * 0.94, sy: 0.07, sz: 0.022, rotY: b.facingRotY, color: 0x475569 });
       if (!b.tightFront) {
         const p2Pos = localToWorld(b, b.fw * 0.24, frontZ + 0.030);
-        trimBoxes.push({ x: p2Pos.x, y: b.y + 0.022, z: p2Pos.z, sx: Math.min(0.15, b.fw * 0.32), sy: 0.044, sz: 0.046, rotY: b.facingRotY, color: 0x9c553b });
-        pushShrubCluster(p2Pos.x, b.y + 0.058, p2Pos.z, 0.078, 0.062, 0.070, b.seed, { puffs: 3 });
+        if (isFrontPropRoadClear(p2Pos.x, p2Pos.z, 0.085)) {
+          trimBoxes.push({ x: p2Pos.x, y: b.y + 0.022, z: p2Pos.z, sx: Math.min(0.15, b.fw * 0.32), sy: 0.044, sz: 0.046, rotY: b.facingRotY, color: 0x9c553b });
+          pushShrubCluster(p2Pos.x, b.y + 0.058, p2Pos.z, 0.078, 0.062, 0.070, b.seed, { puffs: 3 });
+        }
       }
     } else if (b.type === "comercio") {
       // Pulpería / Soda / Panadería / Floristería with plinth, cornice, signboard, colorful awning, display window & door
@@ -1846,18 +1872,22 @@ export function populateNeighborhoodBuildings({
       }
 
       // Floristería gets clustered front flower planters kept cleanly inside curb line
-      if (b.shopKind === "floristeria") {
-        const planterOff = b.tightFront ? 0.024 : 0.04;
+      if (b.shopKind === "floristeria" && !b.tightFront) {
+        const planterOff = 0.04;
         const fl1 = localToWorld(b, -b.fw * 0.3, b.fd * 0.5 + planterOff);
         const fl2 = localToWorld(b, b.fw * 0.3, b.fd * 0.5 + planterOff);
-        pushShrubCluster(fl1.x, b.y + 0.048, fl1.z, 0.076, 0.068, 0.074, b.seed, {
-          puffs: 2,
-          flowerColor: 0xb34758,
-        });
-        pushShrubCluster(fl2.x, b.y + 0.048, fl2.z, 0.076, 0.068, 0.074, b.seed2, {
-          puffs: 2,
-          flowerColor: 0xc98b32,
-        });
+        if (isFrontPropRoadClear(fl1.x, fl1.z, 0.085)) {
+          pushShrubCluster(fl1.x, b.y + 0.048, fl1.z, 0.076, 0.068, 0.074, b.seed, {
+            puffs: 2,
+            flowerColor: 0xb34758,
+          });
+        }
+        if (isFrontPropRoadClear(fl2.x, fl2.z, 0.085)) {
+          pushShrubCluster(fl2.x, b.y + 0.048, fl2.z, 0.076, 0.068, 0.074, b.seed2, {
+            puffs: 2,
+            flowerColor: 0xc98b32,
+          });
+        }
       }
     } else if (b.type === "apartamentos") {
       // 2-3 story apartment building with plinth, cornice, floor bands, parapet, rooftop box & ordered window grid
@@ -1907,6 +1937,7 @@ export function populateNeighborhoodBuildings({
       if (!b.tightFront) {
         [-0.24, 0.24].forEach((fx, fi) => {
           const ep = localToWorld(b, fx * b.fw, frontZ + 0.032);
+          if (!isFrontPropRoadClear(ep.x, ep.z, 0.085)) return;
           trimBoxes.push({ x: ep.x, y: b.y + 0.024, z: ep.z, sx: 0.08, sy: 0.048, sz: 0.052, rotY: b.facingRotY, color: 0x9c553b });
           pushShrubCluster(ep.x, b.y + 0.064, ep.z, 0.074, 0.066, 0.072, (b.seed + fi * 0.37) % 1, { puffs: 3 });
         });
