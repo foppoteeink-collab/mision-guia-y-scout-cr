@@ -2716,7 +2716,7 @@ export function updateTrafficVehicles(
     return v.rngSeed / 4294967296;
   };
 
-  const samplePolylinePose = (pts, cum, totalLen, dist, fallbackRotY = 0) => {
+  const samplePolylinePointAt = (pts, cum, totalLen, dist) => {
     const d = Math.max(0, Math.min(totalLen, dist));
     let seg = 0;
     for (let i = 1; i < cum.length; i++) {
@@ -2729,9 +2729,61 @@ export function updateTrafficVehicles(
     const t = (d - cum[seg]) / segLen;
     const p0 = pts[seg];
     const p1 = pts[seg + 1];
-    let dx = p1.x - p0.x;
-    let dz = p1.z - p0.z;
+    return {
+      x: p0.x + (p1.x - p0.x) * t,
+      z: p0.z + (p1.z - p0.z) * t,
+      seg,
+    };
+  };
+
+  const samplePolylinePose = (
+    pts,
+    cum,
+    totalLen,
+    dist,
+    fallbackRotY = 0,
+    lookahead = 0,
+    nextEdge = null,
+    nextStartDist = 0
+  ) => {
+    const base = samplePolylinePointAt(pts, cum, totalLen, dist);
     let rotY = fallbackRotY;
+
+    if (lookahead > 0.01) {
+      const targetD = dist + lookahead;
+      let lx = base.x;
+      let lz = base.z;
+      if (targetD <= totalLen) {
+        const ahead = samplePolylinePointAt(pts, cum, totalLen, targetD);
+        lx = ahead.x;
+        lz = ahead.z;
+      } else if (nextEdge && nextEdge.pts && nextEdge.cum) {
+        const overflow = targetD - totalLen;
+        const ahead = samplePolylinePointAt(
+          nextEdge.pts,
+          nextEdge.cum,
+          nextEdge.totalLen,
+          Math.min(nextEdge.totalLen, (nextStartDist || 0) + overflow)
+        );
+        lx = ahead.x;
+        lz = ahead.z;
+      } else {
+        const ahead = samplePolylinePointAt(pts, cum, totalLen, totalLen);
+        lx = ahead.x;
+        lz = ahead.z;
+      }
+      const ldx = lx - base.x;
+      const ldz = lz - base.z;
+      if (Math.hypot(ldx, ldz) >= 0.015) {
+        return { x: base.x, z: base.z, rotY: Math.atan2(ldx, ldz) };
+      }
+    }
+
+    const seg = base.seg;
+    const p0 = pts[seg];
+    const p1 = pts[seg + 1];
+    const dx = p1.x - p0.x;
+    const dz = p1.z - p0.z;
     if (Math.hypot(dx, dz) >= 1e-4) {
       rotY = Math.atan2(dx, dz);
     } else {
@@ -2755,11 +2807,7 @@ export function updateTrafficVehicles(
         }
       }
     }
-    return {
-      x: p0.x + dx * t,
-      z: p0.z + dz * t,
-      rotY,
-    };
+    return { x: base.x, z: base.z, rotY };
   };
 
   const shortestAngleDiff = (a, b) => {
@@ -2886,6 +2934,10 @@ export function updateTrafficVehicles(
       v._lastSpeedCheck = speedCheck;
     }
     let targetSpeed = speedCheck.targetSpeed;
+    const isLargeVeh = v.isBus || v.kind === "truck";
+    if (v.inTurn && targetSpeed > 0) {
+      targetSpeed = Math.min(targetSpeed, cruiseSpeed * (isLargeVeh ? 0.56 : 0.62));
+    }
     let atBusStop = false;
     let targetBusCurbPull = 0;
     if (v.isBus && !v.inTurn && v.edge && v.busStopState) {
@@ -2956,6 +3008,7 @@ export function updateTrafficVehicles(
     v.dist += v.curSpeed * dt;
 
     // Seamlessly transition edge -> smooth Bézier turn arc -> next connected street edge!
+    v._turnExitTimer = Math.max(0, (v._turnExitTimer || 0) - dt);
     if (v.inTurn) {
       if (v.dist >= v.turnTotalLen) {
         const overflow = Math.max(0, v.dist - v.turnTotalLen);
@@ -2969,6 +3022,7 @@ export function updateTrafficVehicles(
         v.turnTotalLen = 0;
         v.turnTargetEdge = null;
         v.turnTargetStartDist = 0;
+        v._turnExitTimer = isLargeVeh ? 0.55 : 0.40;
       }
     } else if (v.dist >= v.edge.totalLen && v.graph) {
       let nextEdge = null;
@@ -3020,7 +3074,19 @@ export function updateTrafficVehicles(
     const nextPts = v.inTurn ? v.turnPts : v.edge.pts;
     const nextCum = v.inTurn ? v.turnCum : v.edge.cum;
     const nextLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
-    const nextPose = samplePolylinePose(nextPts, nextCum, nextLen, v.dist, v.rotY);
+    const lookaheadDist = v.inTurn
+      ? (isLargeVeh ? 0.34 : 0.24)
+      : (isLargeVeh ? 0.28 : 0.18);
+    const nextPose = samplePolylinePose(
+      nextPts,
+      nextCum,
+      nextLen,
+      v.dist,
+      v.rotY,
+      lookaheadDist,
+      v.inTurn ? v.turnTargetEdge : null,
+      v.inTurn ? v.turnTargetStartDist : 0
+    );
 
     // Extra runtime curb safeguard: ensure vehicle tires never climb onto concrete sidewalk
     let drawX = nextPose.x;
@@ -3058,9 +3124,13 @@ export function updateTrafficVehicles(
       drawZ = v.posZ + (drawZ - v.posZ) * posAlpha;
     }
     if (v.curSpeed > 0.04 || v.inTurn) {
-      const isLargeVeh = v.isBus || v.kind === "truck";
-      const rotRate = isLargeVeh ? 4.8 : 6.5;
-      const maxTurnRateRad = isLargeVeh ? 2.4 : 3.6;
+      const inCurveOrExit = v.inTurn || (v._turnExitTimer || 0) > 0;
+      const rotRate = isLargeVeh
+        ? (inCurveOrExit ? 3.2 : 4.2)
+        : (inCurveOrExit ? 4.6 : 5.8);
+      const maxTurnRateRad = isLargeVeh
+        ? (inCurveOrExit ? 1.65 : 2.1)
+        : (inCurveOrExit ? 2.45 : 3.1);
       const rawStep = shortestAngleDiff(v.rotY, nextPose.rotY) * (1 - Math.exp(-dt * rotRate));
       const maxStep = maxTurnRateRad * Math.max(0.001, dt);
       v.rotY = v.rotY + Math.max(-maxStep, Math.min(maxStep, rawStep));
