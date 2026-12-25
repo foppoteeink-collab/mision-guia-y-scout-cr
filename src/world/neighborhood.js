@@ -1502,7 +1502,7 @@ export function populateNeighborhoodBuildings({
       return;
     }
 
-    // Detect Bulevar C. 39 frontage for modular sidewalk aprons & residential variation
+    // Detect Bulevar C. 39 frontage for residential height, eave & zócalo variation
     const isBlvdFrontage =
       Math.abs(b.x - getBoulevardCenterX(b.z)) < 2.05 &&
       b.z >= -12.0 &&
@@ -1512,54 +1512,6 @@ export function populateNeighborhoodBuildings({
       // Diversify heights, eaves & zócalos along Bulevar C. 39 to avoid cloning
       if (b.type === "casa_clasica" || b.type === "casa_jardin" || b.type === "casa_cochera") {
         b.h = Math.max(0.24, Math.min(0.42, b.h + ((blvdLotHash % 5) - 2) * 0.025));
-      }
-      const modIdx = blvdLotHash % 4;
-      const apronColor =
-        modIdx === 0
-          ? WORLD_PALETTE.roads.sidewalk // concreto gris
-          : modIdx === 1
-            ? clampAlbedoHex(0x7c3737) // baldosa rojo vino
-            : modIdx === 2
-              ? clampAlbedoHex(WORLD_PALETTE.walls.sky) // celeste
-              : WORLD_PALETTE.roads.sidewalk; // concreto gris base + parche puntual
-      const apPos = localToWorld(b, 0, b.fd * 0.5 + 0.085);
-      // Kept cleanly below contactShadows (b.y + 0.008) to prevent z-fighting
-      groundPads.push({
-        x: apPos.x,
-        y: b.y + 0.003,
-        z: apPos.z,
-        sx: b.fw * 0.99,
-        sy: 0.006,
-        sz: 0.16,
-        rotY: b.facingRotY,
-        color: apronColor,
-      });
-      if (modIdx === 2) {
-        // Celeste / blanco alternating band
-        const stripPos = localToWorld(b, 0, b.fd * 0.5 + 0.085);
-        groundPads.push({
-          x: stripPos.x,
-          y: b.y + 0.0036,
-          z: stripPos.z,
-          sx: b.fw * 0.44,
-          sy: 0.006,
-          sz: 0.155,
-          rotY: b.facingRotY,
-          color: WORLD_PALETTE.walls.cream,
-        });
-      } else if (modIdx === 3) {
-        // Parche puntual de concreto oscuro
-        const patchPos = localToWorld(b, (b.seed - 0.5) * b.fw * 0.35, b.fd * 0.5 + 0.09);
-        groundPads.push({
-          x: patchPos.x,
-          y: b.y + 0.004,
-          z: patchPos.z,
-          sx: Math.min(0.22, b.fw * 0.42),
-          sy: 0.006,
-          sz: 0.11,
-          rotY: b.facingRotY,
-          color: WORLD_PALETTE.plinths.darkConcrete,
-        });
       }
     }
 
