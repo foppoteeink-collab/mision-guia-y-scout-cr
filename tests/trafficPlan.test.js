@@ -43,6 +43,7 @@ import {
   getVehicleScale,
   isMultiStreetJunction,
   resolvePlayerVehicleCollision,
+  testObbOverlap2D,
 } from "../src/world/trafficPlan.js";
 import {
   canAlightLaPeriBus,
@@ -58,11 +59,24 @@ import { AVATAR_SCALE, BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/confi
 import {
   AV11_TRIBUTARY_BRIDGE,
   BOULEVARD_END_Z,
+  BOULEVARD_MEDIAN_CONFIG,
+  RUTA_207_HALF_WIDTH,
   SALON_COMUNAL_LOS_DORADOS_CENTER,
+  computeBoulevardMedianSegments,
   createSeededRng,
+  getAv56NeCenterZ,
+  getAv58ANeCenterZ,
+  getAv58NeCenterZ,
+  getAv60EastCenterZ,
+  getAv66EastCenterZ,
+  getAv68CenterZ,
+  getBoulevardCenterX,
+  getRuta207SectorCenterX,
   isInBoulevardMedian,
   isInTiribiWaterwayBlocked,
   isOnAv11TributaryBridge,
+  resetBoulevardMedianSegments,
+  setBoulevardMedianSegments,
 } from "../src/world/geometry.js";
 
 describe("Right-hand lane geometry & sidewalk/curb asphalt clamping", () => {
@@ -1470,5 +1484,201 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
         `Planter at (${pl.x.toFixed(2)}, ${pl.z.toFixed(2)}) must respect curb margin`
       );
     }
+  });
+
+  it("keeps all LA PERI turn arcs at Bulevar C. 39 intersections and both 180° U-turns outside isInBoulevardMedian and inside asphalt", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const { clockwise, counterClockwise } = buildLaPeriRoutes(graph);
+    const busDims = getVehicleColliderDimensions("bus");
+    const medianPad = busDims.halfW + 0.04;
+
+    // Realistic asphalt curb SDF covering Bulevar C. 39, Av. 60, Av. 68, and Ruta 207
+    const asphaltCurbSdf = (x, z) => {
+      const dBlvd = z >= -20.2 && z <= BOULEVARD_END_Z + 0.45
+        ? Math.abs(x - getBoulevardCenterX(z)) - 0.64
+        : Infinity;
+      const dAv60 = x >= 0.6 && x <= 18.8
+        ? Math.abs(z - getAv60EastCenterZ(x)) - 0.245
+        : Infinity;
+      const dAv68 = x >= -1.8 && x <= 8.2
+        ? Math.abs(z - getAv68CenterZ(x)) - 0.245
+        : Infinity;
+      const dR207 = z >= -8.0 && z <= 18.5
+        ? Math.abs(x - getRuta207SectorCenterX(z)) - RUTA_207_HALF_WIDTH
+        : Infinity;
+      return Math.min(dBlvd, dAv60, dAv68, dR207);
+    };
+
+    // Build runtime-equivalent boulevard median segments broken cleanly at cross-streets
+    const isCrossStreetAtBoulevard = (bx, wz) =>
+      Math.abs(wz - getAv56NeCenterZ(bx)) <= 0.245 ||
+      Math.abs(wz - getAv58NeCenterZ(bx)) <= 0.245 ||
+      Math.abs(wz - getAv58ANeCenterZ(bx)) <= 0.245 ||
+      Math.abs(wz - getAv60EastCenterZ(bx)) <= 0.245 ||
+      Math.abs(wz - getAv66EastCenterZ(bx)) <= 0.245 ||
+      Math.abs(wz - getAv68CenterZ(bx)) <= 0.245;
+    const runtimeSegments = computeBoulevardMedianSegments(isCrossStreetAtBoulevard, BOULEVARD_MEDIAN_CONFIG);
+
+    try {
+      setBoulevardMedianSegments(runtimeSegments);
+
+      let checkedBlvdIntersections = 0;
+      let checkedUTurns = 0;
+
+      for (const route of [clockwise, counterClockwise]) {
+        for (let i = 0; i < route.length; i++) {
+          const cur = route[i];
+          const next = route[(i + 1) % route.length];
+          const node = graph.nodes[cur.to];
+          const dot = cur.endDir.x * next.startDir.x + cur.endDir.z * next.startDir.z;
+          const isStraight = cur.streetId === next.streetId && dot > 0.7;
+          if (isStraight) continue;
+
+          const isUturn = cur.streetId === next.streetId && cur.from === next.to;
+          const isBlvdIntersection = !isUturn && (cur.streetId === "bulevar_c39" || next.streetId === "bulevar_c39");
+          if (!isUturn && !isBlvdIntersection) continue;
+
+          const arc = buildTurnTransitionPoints(cur, next, node, 14, asphaltCurbSdf, { kind: "bus" });
+          assert.ok(arc.length >= 12, `Expected >= 12 points on ${cur.streetId}->${next.streetId}`);
+
+          for (let k = 0; k < arc.length; k++) {
+            const p = arc[k];
+            assert.equal(
+              isInBoulevardMedian(p.x, p.z, medianPad),
+              false,
+              `LA PERI ${cur.streetId}->${next.streetId} (isUturn=${isUturn}) point ${k} (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) entered boulevard median (pad=${medianPad.toFixed(3)})`
+            );
+            const curbD = asphaltCurbSdf(p.x, p.z);
+            assert.ok(
+              curbD <= -busDims.halfW + 0.005,
+              `LA PERI ${cur.streetId}->${next.streetId} (isUturn=${isUturn}) point ${k} (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) left asphalt (curbD=${curbD.toFixed(3)})`
+            );
+          }
+
+          if (isUturn) checkedUTurns++;
+          if (isBlvdIntersection) checkedBlvdIntersections++;
+        }
+      }
+
+      assert.equal(checkedUTurns, 4, "Expected 4 total LA PERI 180° U-turns (Bulevar North + Peri South, CW + CCW)");
+      assert.ok(checkedBlvdIntersections >= 4, `Expected >= 4 Bulevar C. 39 LA PERI intersections, got ${checkedBlvdIntersections}`);
+
+      // Also verify both 180° U-turns clear isInBoulevardMedian even under default (unbroken north) median segments
+      resetBoulevardMedianSegments();
+      for (const route of [clockwise, counterClockwise]) {
+        for (let i = 0; i < route.length; i++) {
+          const cur = route[i];
+          const next = route[(i + 1) % route.length];
+          if (!(cur.streetId === next.streetId && cur.from === next.to)) continue;
+          const node = graph.nodes[cur.to];
+          const arc = buildTurnTransitionPoints(cur, next, node, 14, asphaltCurbSdf, { kind: "bus" });
+          for (let k = 0; k < arc.length; k++) {
+            assert.equal(
+              isInBoulevardMedian(arc[k].x, arc[k].z, medianPad),
+              false,
+              `Default-median U-turn on ${cur.streetId} hit boulevard median at pt ${k}`
+            );
+          }
+        }
+      }
+    } finally {
+      resetBoulevardMedianSegments();
+    }
+  });
+
+  it("brakes cars behind or crossing a LA PERI bus (halfL ≈ 0.358) before OBBs overlap and forbids ghosting through the bus", () => {
+    const busDims = getVehicleColliderDimensions("bus");
+    const sedanDims = getVehicleColliderDimensions("sedan");
+    assert.ok(Math.abs(busDims.halfL - 0.358) < 0.005, `Expected bus halfL ≈ 0.358, got ${busDims.halfL}`);
+
+    const makeObb = (v, dims) => ({
+      x: v.posX,
+      z: v.posZ,
+      fwdX: Math.sin(v.rotY),
+      fwdZ: Math.cos(v.rotY),
+      rightX: Math.cos(v.rotY),
+      rightZ: -Math.sin(v.rotY),
+      halfL: dims.halfL,
+      halfW: dims.halfW,
+    });
+
+    // 1) Sedan following directly behind a bus stopped at a bus stop (even with stuckTimer & releaseTimer active)
+    const stoppedBus = {
+      id: 0, posX: 0, posZ: 0.65, rotY: 0, curSpeed: 0, kind: "bus", tier: 2,
+      inTurn: false, atBusStop: true, inIntersection: false, stuckTimer: 0, releaseTimer: 0,
+    };
+    const followingCar = {
+      id: 1, posX: 0, posZ: 0.0, rotY: 0, curSpeed: 1.2, kind: "sedan", tier: 2,
+      inTurn: false, inIntersection: false, stuckTimer: 5.0, releaseTimer: 1.0,
+    };
+    assert.equal(testObbOverlap2D(makeObb(followingCar, sedanDims), makeObb(stoppedBus, busDims)), false);
+    const followCheck = computeVehicleTargetSpeed(
+      1,
+      [stoppedBus, followingCar],
+      { x: followingCar.posX, z: followingCar.posZ, rotY: followingCar.rotY },
+      1.35,
+      { kind: "sedan", tier: 2, id: 1, stuckTimer: 5.0, releaseTimer: 1.0 }
+    );
+    assert.equal(followCheck.targetSpeed, 0, "Car behind stopped bus must brake to 0 and never ghost through it");
+    assert.equal(followCheck.imminentCollision, true);
+
+    // 2) Sedan crossing perpendicular toward the flank/tail of a turning bus (rotated 90° across car's lane)
+    const turningBus = {
+      id: 0, posX: -0.22, posZ: 0.36, rotY: Math.PI * 0.5, curSpeed: 0.55, kind: "bus", tier: 2,
+      inTurn: true, inIntersection: true, stuckTimer: 0, releaseTimer: 0,
+    };
+    const crossingCar = {
+      id: 1, posX: 0.0, posZ: 0.0, rotY: 0, curSpeed: 1.15, kind: "sedan", tier: 2,
+      inTurn: false, inIntersection: true, stuckTimer: 4.5, releaseTimer: 1.2,
+    };
+    assert.equal(testObbOverlap2D(makeObb(crossingCar, sedanDims), makeObb(turningBus, busDims)), false);
+    const crossCheck = computeVehicleTargetSpeed(
+      1,
+      [turningBus, crossingCar],
+      { x: crossingCar.posX, z: crossingCar.posZ, rotY: crossingCar.rotY },
+      1.35,
+      { kind: "sedan", tier: 2, id: 1, inIntersection: true, stuckTimer: 4.5, releaseTimer: 1.2 }
+    );
+    assert.equal(crossCheck.targetSpeed, 0, "Car approaching turning bus flank must brake to 0 even with releaseTimer");
+    assert.equal(crossCheck.imminentCollision, true);
+
+    // 3) Closed-loop braking simulation: car cruising at 1.35 u/s toward stopped bus stops with zero OBB overlap
+    const simCar = {
+      id: 1, posX: 0, posZ: -1.1, rotY: 0, curSpeed: 1.35, kind: "sedan", tier: 2,
+      inTurn: false, inIntersection: false, stuckTimer: 0, releaseTimer: 0,
+    };
+    const simBus = {
+      id: 0, posX: 0, posZ: 0.5, rotY: 0, curSpeed: 0, kind: "bus", tier: 2,
+      inTurn: false, atBusStop: true, inIntersection: false, stuckTimer: 0, releaseTimer: 0,
+    };
+    const dt = 0.05;
+    for (let step = 0; step < 80; step++) {
+      const check = computeVehicleTargetSpeed(
+        1,
+        [simBus, simCar],
+        { x: simCar.posX, z: simCar.posZ, rotY: simCar.rotY },
+        1.35,
+        { kind: "sedan", tier: 2, id: 1, stuckTimer: simCar.stuckTimer, releaseTimer: simCar.releaseTimer }
+      );
+      if (check.imminentCollision && check.targetSpeed === 0) {
+        simCar.curSpeed = 0;
+        simCar.stuckTimer = 0;
+        simCar.releaseTimer = 0;
+      } else {
+        const rate = check.targetSpeed < simCar.curSpeed ? 11.0 : 2.8;
+        simCar.curSpeed = Math.max(0, simCar.curSpeed + (check.targetSpeed - simCar.curSpeed) * Math.min(1, dt * rate));
+      }
+      simCar.posZ += simCar.curSpeed * dt;
+      assert.equal(
+        testObbOverlap2D(makeObb(simCar, sedanDims), makeObb(simBus, busDims)),
+        false,
+        `Sedan OBB overlapped bus OBB at step ${step} (carZ=${simCar.posZ.toFixed(3)}, busZ=${simBus.posZ.toFixed(3)})`
+      );
+    }
+    assert.equal(simCar.curSpeed, 0, "Sedan should come to a complete stop behind stopped bus");
+    assert.ok(
+      simBus.posZ - simCar.posZ > sedanDims.halfL + busDims.halfL + 0.05,
+      "Sedan must maintain positive bumper-to-bumper clearance behind bus"
+    );
   });
 });

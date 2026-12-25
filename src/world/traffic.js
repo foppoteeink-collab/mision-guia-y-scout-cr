@@ -3042,6 +3042,8 @@ export function updateTrafficVehicles(
           kind: tv.kind,
           tier: tv.edge?.tier ?? 4,
           inTurn: Boolean(tv.inTurn),
+          isUturn: Boolean(tv.inTurn && tv.activeTurnIsUturn),
+          atBusStop: Boolean(tv.isBus && (tv.busStopState?.dwellTimer || 0) > 0),
           inIntersection,
           distToIntersection: remEdgeDist,
           stuckTimer: tv.stuckTimer || 0,
@@ -3064,7 +3066,11 @@ export function updateTrafficVehicles(
       const activePts = v.inTurn ? v.turnPts : v.edge.pts;
       const activeCum = v.inTurn ? v.turnCum : v.edge.cum;
       const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
-      const pose = samplePolylinePose(activePts, activeCum, activeLen, v.dist, v.rotY);
+      const sampledPose = samplePolylinePose(activePts, activeCum, activeLen, v.dist, v.rotY);
+      const pose =
+        Number.isFinite(v.posX) && Number.isFinite(v.posZ) && Number.isFinite(v.rotY)
+          ? { x: v.posX, z: v.posZ, rotY: v.rotY }
+          : sampledPose;
       const snapSelf = vehicleSnapshot ? vehicleSnapshot[i] : null;
       let vehicleSignalState = null;
       if (
@@ -3223,8 +3229,9 @@ export function updateTrafficVehicles(
     }
 
     // Real jam-leader drainage: track prolonged vehicle-on-vehicle waits and grant a
-    // short release window strictly to the jam leader (NEVER when yielding to the player, red signal, or bus stop)
-    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop) {
+    // short release window strictly to the jam leader (NEVER when yielding to the player,
+    // red signal, bus stop, or imminent physical OBB overlap — zero ghost mode!)
+    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop || speedCheck.imminentCollision) {
       v.stuckTimer = 0;
       v.releaseTimer = 0;
     } else if ((v.releaseTimer || 0) > 0) {
@@ -3240,9 +3247,13 @@ export function updateTrafficVehicles(
       v.stuckTimer = Math.max(0, (v.stuckTimer || 0) - dt * 1.8);
     }
 
-    const speedLerpRate = targetSpeed < v.curSpeed ? 5.8 : 2.8;
-    const speedAlpha = 1 - Math.exp(-dt * speedLerpRate);
-    v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, speedAlpha));
+    if (speedCheck.imminentCollision && targetSpeed === 0) {
+      v.curSpeed = 0;
+    } else {
+      const speedLerpRate = targetSpeed < v.curSpeed ? (speedCheck.blockedByVehicle ? 11.0 : 5.8) : 2.8;
+      const speedAlpha = 1 - Math.exp(-dt * speedLerpRate);
+      v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, speedAlpha));
+    }
     v.dist += v.curSpeed * dt;
 
     // Seamlessly transition edge -> C¹ cubic Bézier turn arc -> next connected street edge!
@@ -3292,6 +3303,7 @@ export function updateTrafficVehicles(
           const curbFn = sampleCurb || v.sampleCurbSignedDist;
           const turnPts = buildTurnTransitionPoints(v.edge, nextEdge, node, 14, curbFn, {
             sourceTrimDist: entryTrim,
+            kind: v.kind,
           });
           const actualTrim = turnPts.sourceTrimDist || 0;
           const turnArc = computeLaneArcLengths(turnPts);

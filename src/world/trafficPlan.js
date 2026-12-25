@@ -1,6 +1,8 @@
 import {
   getBoulevardCenterX,
   BOULEVARD_END_Z,
+  BOULEVARD_MEDIAN_HALF_WIDTH,
+  isInBoulevardMedian,
   getAv68CenterZ,
   getAv66WestCenterZ,
   getAv66EastCenterZ,
@@ -1264,9 +1266,98 @@ function resamplePolylineUniform(densePts, steps) {
 }
 
 /**
- * Gently smooth clamped interior points without leaving asphalt so hard curb clamps never cause kinks.
+ * Compute median clearance padding for a turn based on the vehicle's half-width
+ * (always >= halfW + 0.04 so neither the chassis nor rear overhang clips the island).
  */
-function smoothClampedArc(pts, sampleCurbSignedDist, minDepth, passes = 2) {
+function getTurnMedianPad(fromEdge, toEdge, options = null) {
+  let halfW;
+  if (options?.kind) {
+    halfW = getVehicleHalfWidth(options.kind);
+  } else if (fromEdge?.allowBus || toEdge?.allowBus) {
+    halfW = getVehicleHalfWidth("bus");
+  } else if (fromEdge?.allowTruck || toEdge?.allowTruck) {
+    halfW = getVehicleHalfWidth("truck");
+  } else {
+    halfW = getVehicleHalfWidth("sedan");
+  }
+  return halfW + 0.045;
+}
+
+/**
+ * Returns true iff every point and segment midpoint of `pts` stays outside
+ * `isInBoulevardMedian(x, z, medianPad)`.
+ */
+function isArcClearOfBoulevardMedian(pts, medianPad) {
+  if (!pts || pts.length === 0) return true;
+  for (let i = 0; i < pts.length; i++) {
+    if (isInBoulevardMedian(pts[i].x, pts[i].z, medianPad)) return false;
+    if (i > 0) {
+      const mx = (pts[i - 1].x + pts[i].x) * 0.5;
+      const mz = (pts[i - 1].z + pts[i].z) * 0.5;
+      if (isInBoulevardMedian(mx, mz, medianPad)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Push a point outside `isInBoulevardMedian(x, z, medianPad)` while keeping it inside asphalt.
+ * Prefers sliding into the intersection clearing along Z toward `anchorZ` before pushing laterally
+ * onto the carriageway.
+ */
+function pushPointOutsideBoulevardMedian(
+  px,
+  pz,
+  anchorX,
+  anchorZ,
+  medianPad,
+  sampleCurbSignedDist = null,
+  minDepth = 0.078
+) {
+  if (!isInBoulevardMedian(px, pz, medianPad)) return { x: px, z: pz };
+  const targetDepth = -Math.abs(minDepth);
+  const fitsAsphalt = (cx, cz) => {
+    if (typeof sampleCurbSignedDist !== "function") return true;
+    const d = sampleCurbSignedDist(cx, cz);
+    return !Number.isFinite(d) || d <= targetDepth;
+  };
+
+  // 1) Slide along Z toward the intersection clearing center (anchorZ)
+  if (Number.isFinite(anchorZ)) {
+    const dz = anchorZ - pz;
+    const dirZ = Math.abs(dz) > 1e-4 ? Math.sign(dz) : 1;
+    for (let s = 1; s <= 12; s++) {
+      const cz = pz + dirZ * (0.06 * s);
+      if (!isInBoulevardMedian(px, cz, medianPad) && fitsAsphalt(px, cz)) {
+        return { x: px, z: cz };
+      }
+      const czOpp = pz - dirZ * (0.06 * s);
+      if (!isInBoulevardMedian(px, czOpp, medianPad) && fitsAsphalt(px, czOpp)) {
+        return { x: px, z: czOpp };
+      }
+    }
+  }
+
+  // 2) Push laterally outside the boulevard median onto the nearest open carriageway
+  const bx = getBoulevardCenterX(pz);
+  const sign = px >= bx ? 1 : -1;
+  const latOffset = BOULEVARD_MEDIAN_HALF_WIDTH + medianPad + 0.025;
+  const candX = bx + sign * latOffset;
+  if (!isInBoulevardMedian(candX, pz, medianPad) && fitsAsphalt(candX, pz)) {
+    return { x: candX, z: pz };
+  }
+  const oppX = bx - sign * latOffset;
+  if (!isInBoulevardMedian(oppX, pz, medianPad) && fitsAsphalt(oppX, pz)) {
+    return { x: oppX, z: pz };
+  }
+  return { x: candX, z: pz };
+}
+
+/**
+ * Gently smooth clamped interior points without leaving asphalt or entering the boulevard median
+ * so hard clamps never cause kinks.
+ */
+function smoothClampedArc(pts, sampleCurbSignedDist, minDepth, passes = 2, medianPad = 0) {
   if (!pts || pts.length < 4) return pts;
   const target = -Math.abs(minDepth);
   let cur = pts;
@@ -1275,6 +1366,10 @@ function smoothClampedArc(pts, sampleCurbSignedDist, minDepth, passes = 2) {
     for (let i = 1; i < cur.length - 1; i++) {
       const sx = cur[i - 1].x * 0.22 + cur[i].x * 0.56 + cur[i + 1].x * 0.22;
       const sz = cur[i - 1].z * 0.22 + cur[i].z * 0.56 + cur[i + 1].z * 0.22;
+      if (medianPad > 0 && isInBoulevardMedian(sx, sz, medianPad)) {
+        next.push(cur[i]);
+        continue;
+      }
       if (typeof sampleCurbSignedDist === "function") {
         const d = sampleCurbSignedDist(sx, sz);
         next.push(Number.isFinite(d) && d <= target ? { x: sx, z: sz } : cur[i]);
@@ -1292,6 +1387,8 @@ function smoothClampedArc(pts, sampleCurbSignedDist, minDepth, passes = 2) {
  * Compute how far before the end of `fromEdge` a corner turn arc should begin so that
  * right-hand turns (whose offset lane endpoint overshoots the inner corner apex) and tight
  * junctions start slightly before the corner and form a strictly convex C¹ cubic arc.
+ * On Bulevar C. 39 left turns, returns 0 so vehicles enter the open intersection clearing
+ * past the median tip before starting to curve.
  */
 export function computeTurnEntryTrim(fromEdge, toEdge) {
   if (!fromEdge || !toEdge || !fromEdge.pts || !toEdge.pts || fromEdge.pts.length < 2) return 0;
@@ -1305,18 +1402,78 @@ export function computeTurnEntryTrim(fromEdge, toEdge) {
     (fromEdge.streetId === toEdge.streetId && fromEdge.from === toEdge.to) ||
     (fromEdge.streetId === toEdge.streetId && dot <= -0.82);
   if (isUturn) {
+    if (fromEdge.streetId === "bulevar_c39") {
+      // Check if an open median-free clearing exists just before the terminal node (e.g. Av. 56 gap)
+      const medianPad = getTurnMedianPad(fromEdge, toEdge);
+      const maxTrim = Math.min(0.95, fromLen * 0.45);
+      const testFwdR = fromEdge.allowBus || toEdge.allowBus ? 0.40 : 0.24;
+      for (let trim = 0.08; trim <= maxTrim + 1e-4; trim += 0.08) {
+        const startSample = sampleEdgeAtDist(fromEdge, fromLen - trim);
+        const endSample = sampleEdgeAtDist(toEdge, Math.min(trim, (toEdge.totalLen ?? fromLen) * 0.45));
+        const mx = (startSample.pt.x + endSample.pt.x) * 0.5;
+        const mz = (startSample.pt.z + endSample.pt.z) * 0.5;
+        const fxRaw = startSample.dir.x - endSample.dir.x;
+        const fzRaw = startSample.dir.z - endSample.dir.z;
+        const fLen = Math.hypot(fxRaw, fzRaw);
+        const fx = fLen > 1e-5 ? fxRaw / fLen : startSample.dir.x;
+        const fz = fLen > 1e-5 ? fzRaw / fLen : startSample.dir.z;
+        const dx = endSample.pt.x - startSample.pt.x;
+        const dz = endSample.pt.z - startSample.pt.z;
+        const longShift = dx * fx + dz * fz;
+        const perpX = dx - longShift * fx;
+        const perpZ = dz - longShift * fz;
+        const laneSep = Math.hypot(perpX, perpZ);
+        const lx = laneSep > 0.03 ? perpX / laneSep : -fz;
+        const lz = laneSep > 0.03 ? perpZ / laneSep : fx;
+        let clear = true;
+        for (let k = 1; k <= 7; k++) {
+          const frac = k / 8;
+          const th = frac * Math.PI;
+          const cx = mx - lx * (laneSep * 0.5) * Math.cos(th) + fx * (testFwdR * Math.sin(th) + longShift * (frac - 0.5));
+          const cz = mz - lz * (laneSep * 0.5) * Math.cos(th) + fz * (testFwdR * Math.sin(th) + longShift * (frac - 0.5));
+          if (isInBoulevardMedian(cx, cz, medianPad)) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) return trim;
+      }
+      return 0;
+    }
     return Math.min(0.08, fromLen * 0.12);
   }
   if (fromEdge.streetId === toEdge.streetId && dot > 0.7) return 0;
 
   const det = tOut.x * tIn.z - tOut.z * tIn.x;
   if (Math.abs(det) < 0.08) return 0;
+
+  // On Bulevar C. 39 left turns, only allow minimal trim if it stays completely clear of the median tip
+  if (fromEdge.streetId === "bulevar_c39" && det < 0) {
+    const p0Check = fromEdge.pts[fromEdge.pts.length - 1];
+    const p1Check = toEdge.pts[0];
+    const s0Check = ((p1Check.x - p0Check.x) * tIn.z - (p1Check.z - p0Check.z) * tIn.x) / det;
+    const isBusLeft = Boolean(fromEdge.allowBus || toEdge.allowBus);
+    const desiredR = isBusLeft ? 0.24 : 0.16;
+    if (s0Check < desiredR) {
+      const medianPad = getTurnMedianPad(fromEdge, toEdge);
+      const wantTrim = Math.min(desiredR - s0Check, fromLen * 0.25, 0.18);
+      const cand = sampleEdgeAtDist(fromEdge, fromLen - wantTrim);
+      if (!isInBoulevardMedian(getBoulevardCenterX(cand.pt.z), cand.pt.z, medianPad)) {
+        return wantTrim;
+      }
+    }
+    return 0;
+  }
+
   const p0 = fromEdge.pts[fromEdge.pts.length - 1];
   const p1 = toEdge.pts[0];
   const s0 = ((p1.x - p0.x) * tIn.z - (p1.z - p0.z) * tIn.x) / det;
   const isBusTurn = Boolean(fromEdge.allowBus || toEdge.allowBus);
   const desiredCornerR = isBusTurn ? 0.26 : 0.18;
-  const maxTrim = isBusTurn ? 0.64 : 0.42;
+  let maxTrim = isBusTurn ? 0.64 : 0.42;
+  if (toEdge.streetId === "bulevar_c39" && det < 0) {
+    maxTrim = Math.min(maxTrim, 0.10);
+  }
   const maxFrac = s0 < 0 ? 0.68 : 0.45;
   if (s0 < desiredCornerR) {
     return Math.max(0, Math.min(desiredCornerR - s0, fromLen * maxFrac, maxTrim));
@@ -1327,9 +1484,9 @@ export function computeTurnEntryTrim(fromEdge, toEdge) {
 /**
  * Build a smooth C¹ cubic Bézier turn arc (or clean semicircular 180° U-turn arc)
  * connecting `fromEdge` to `toEdge`.
- * Uses exact exit/entry tangents (c1 = p0 + tOut * h1, c2 = p1 - tIn * h2) and
- * uniform arc-length resampling (default 14 subdivisions -> 15 points) so vehicles
- * glide through corners with bounded heading steps and zero kinks or loops.
+ * Uses exact exit/entry tangents (c1 = p0 + tOut * h1, c2 = p1 - tIn * h2),
+ * uniform arc-length resampling (default 14 subdivisions -> 15 points), and strict
+ * boulevard median + asphalt curb clearance so vehicles never cut over the central island.
  */
 export function buildTurnTransitionPoints(
   fromEdge,
@@ -1357,19 +1514,31 @@ export function buildTurnTransitionPoints(
     }
   }
 
-  const rawP1 = toEdge.pts[0];
-  const tIn = toEdge.startDir;
+  let rawP1 = toEdge.pts[0];
+  let tIn = toEdge.startDir;
   const turnDot = Math.max(-1, Math.min(1, tOut.x * tIn.x + tOut.z * tIn.z));
   const isUturn =
     (fromEdge.streetId === toEdge.streetId && fromEdge.from === toEdge.to) ||
     (fromEdge.streetId === toEdge.streetId && turnDot <= -0.82);
+  const isBusTurn = Boolean(options?.kind === "bus" || fromEdge.allowBus || toEdge.allowBus);
+  const isBoulevardTurn = fromEdge.streetId === "bulevar_c39" || toEdge.streetId === "bulevar_c39";
+  const medianPad = getTurnMedianPad(fromEdge, toEdge, options);
   const minDepth =
-    fromEdge.allowBus || toEdge.allowBus
+    isBusTurn
       ? 0.114
       : (fromEdge.allowTruck || toEdge.allowTruck ? 0.096 : 0.078);
 
   if (isUturn) {
-    // Clean semicircular 180° turnaround arc with wide, continuous turning radius between lanes
+    // Clean semicircular 180° turnaround arc completely over open asphalt (outside boulevard median & curbs)
+    let uTargetStartDist = 0;
+    if (isBoulevardTurn && sourceTrimDist > 0.10 && toEdge.pts && toEdge.pts.length >= 2) {
+      const toLen = toEdge.totalLen ?? computeLaneArcLengths(toEdge.pts).totalLen;
+      uTargetStartDist = Math.min(sourceTrimDist, toLen * 0.45);
+      const endSample = sampleEdgeAtDist(toEdge, uTargetStartDist);
+      rawP1 = endSample.pt;
+      tIn = endSample.dir;
+    }
+
     const fxRaw = tOut.x - tIn.x;
     const fzRaw = tOut.z - tIn.z;
     const fLen = Math.hypot(fxRaw, fzRaw);
@@ -1389,54 +1558,148 @@ export function buildTurnTransitionPoints(
     const midX = (p0.x + rawP1.x) * 0.5;
     const midZ = (p0.z + rawP1.z) * 0.5;
 
-    // Choose a generous semicircular forward radius that fits inside asphalt without curb jerks
-    const baseFwdR = Math.max(latHalf, fromEdge.allowBus || toEdge.allowBus ? 0.30 : 0.22);
-    let fwdRadius = baseFwdR;
-    if (typeof sampleCurbSignedDist === "function") {
-      const targetDepth = -Math.abs(minDepth);
-      for (const scale of [1.0, 0.85, 0.72, 0.58, 0.45]) {
-        const candR = Math.max(0.12, baseFwdR * scale);
-        let fits = true;
-        for (const frac of [0.25, 0.5, 0.75]) {
-          const th = frac * Math.PI;
-          const tx = midX - latX * latHalf * Math.cos(th) + fwdX * (candR * Math.sin(th) + longShift * (frac - 0.5));
-          const tz = midZ - latZ * latHalf * Math.cos(th) + fwdZ * (candR * Math.sin(th) + longShift * (frac - 0.5));
+    // Generous semicircular forward radius realistic for bus length without sharp apex elongation
+    const maxAspectFwdR = Math.max(0.28, latHalf * 1.5);
+    const baseFwdR = Math.min(maxAspectFwdR, Math.max(latHalf, isBusTurn ? 0.44 : 0.24));
+    const targetDepth = -Math.abs(minDepth);
+
+    const evaluateSemicircleCandidate = (shiftAlong, candR) => {
+      const sMidX = midX + fwdX * shiftAlong;
+      const sMidZ = midZ + fwdZ * shiftAlong;
+      for (let k = 1; k <= 9; k++) {
+        const frac = k / 10;
+        const th = frac * Math.PI;
+        const tx =
+          sMidX -
+          latX * (laneSep > 0.03 ? laneSep * 0.5 : 0) * Math.cos(th) +
+          fwdX * (candR * Math.sin(th) + longShift * (frac - 0.5));
+        const tz =
+          sMidZ -
+          latZ * (laneSep > 0.03 ? laneSep * 0.5 : 0) * Math.cos(th) +
+          fwdZ * (candR * Math.sin(th) + longShift * (frac - 0.5));
+        if (isBoulevardTurn && isInBoulevardMedian(tx, tz, medianPad)) {
+          return false;
+        }
+        if (typeof sampleCurbSignedDist === "function") {
           const d = sampleCurbSignedDist(tx, tz);
           if (Number.isFinite(d) && d > targetDepth) {
-            fits = false;
-            break;
+            return false;
           }
         }
+      }
+      return true;
+    };
+
+    let chosenShift = 0;
+    let fwdRadius = baseFwdR;
+    let foundClean = false;
+
+    for (const scale of [1.0, 0.88, 0.76, 0.64, 0.52]) {
+      const candR = Math.max(0.14, baseFwdR * scale);
+      if (evaluateSemicircleCandidate(0, candR)) {
         fwdRadius = candR;
-        if (fits) break;
+        chosenShift = 0;
+        foundClean = true;
+        break;
+      }
+    }
+
+    // If on Bulevar C. 39 and the median still reaches the terminal node, advance straight
+    // along the arrival lane into the first median-free open clearing past the island tip.
+    if (!foundClean && isBoulevardTurn) {
+      outerShift: for (let shift = 0.16; shift <= 2.65; shift += 0.12) {
+        for (const scale of [1.0, 0.86, 0.74]) {
+          const candR = Math.max(0.24, baseFwdR * scale);
+          if (evaluateSemicircleCandidate(shift, candR)) {
+            chosenShift = shift;
+            fwdRadius = candR;
+            foundClean = true;
+            break outerShift;
+          }
+        }
       }
     }
 
     const denseN = Math.max(32, safeSteps * 4);
     const dense = [];
+    const anchorX = midX + fwdX * chosenShift;
+    const anchorZ = midZ + fwdZ * chosenShift;
+
+    // Optional straight lead-in along the east/arrival carriageway (outside the median)
+    if (chosenShift > 0.02) {
+      const leadSteps = Math.max(4, Math.ceil(chosenShift / 0.18));
+      for (let i = 0; i < leadSteps; i++) {
+        const f = i / leadSteps;
+        const lx = p0.x + fwdX * (chosenShift * f);
+        const lz = p0.z + fwdZ * (chosenShift * f);
+        dense.push({ x: lx, z: lz });
+      }
+    }
+
+    const sMidX = midX + fwdX * chosenShift;
+    const sMidZ = midZ + fwdZ * chosenShift;
     for (let i = 0; i <= denseN; i++) {
       const frac = i / denseN;
       const theta = frac * Math.PI;
       const rx =
-        midX -
+        sMidX -
         latX * (laneSep > 0.03 ? laneSep * 0.5 : 0) * Math.cos(theta) +
         fwdX * (fwdRadius * Math.sin(theta) + longShift * (frac - 0.5));
       const rz =
-        midZ -
+        sMidZ -
         latZ * (laneSep > 0.03 ? laneSep * 0.5 : 0) * Math.cos(theta) +
         fwdZ * (fwdRadius * Math.sin(theta) + longShift * (frac - 0.5));
-      if (i === 0 || i === denseN) {
+      if (chosenShift <= 0.02 && (i === 0 || i === denseN)) {
         dense.push(i === 0 ? { x: p0.x, z: p0.z } : { x: rawP1.x, z: rawP1.z });
       } else {
-        const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+        let cl = clampPointInsideAsphalt(rx, rz, anchorX, anchorZ, sampleCurbSignedDist, minDepth);
+        if (isBoulevardTurn) {
+          cl = pushPointOutsideBoulevardMedian(
+            cl.x,
+            cl.z,
+            anchorX,
+            anchorZ,
+            medianPad,
+            sampleCurbSignedDist,
+            minDepth
+          );
+        }
         dense.push({ x: cl.x, z: cl.z });
       }
     }
+
+    // Optional straight lead-out along the west/departure carriageway back to rawP1
+    if (chosenShift > 0.02) {
+      const leadSteps = Math.max(4, Math.ceil(chosenShift / 0.18));
+      for (let i = 1; i <= leadSteps; i++) {
+        const f = 1 - i / leadSteps;
+        const lx = rawP1.x + fwdX * (chosenShift * f);
+        const lz = rawP1.z + fwdZ * (chosenShift * f);
+        dense.push({ x: lx, z: lz });
+      }
+    }
+
     const smoothed = typeof sampleCurbSignedDist === "function"
-      ? smoothClampedArc(dense, sampleCurbSignedDist, minDepth, 1)
+      ? smoothClampedArc(dense, sampleCurbSignedDist, minDepth, 1, isBoulevardTurn ? medianPad : 0)
       : dense;
-    const pts = resamplePolylineUniform(smoothed, safeSteps);
-    pts.targetStartDist = 0;
+    const uSteps = chosenShift > 0.02
+      ? Math.max(safeSteps, Math.ceil((2 * chosenShift + Math.PI * fwdRadius) / 0.12))
+      : safeSteps;
+    const pts = resamplePolylineUniform(smoothed, uSteps);
+    if (isBoulevardTurn && !isArcClearOfBoulevardMedian(pts, medianPad)) {
+      for (let i = 1; i < pts.length - 1; i++) {
+        pts[i] = pushPointOutsideBoulevardMedian(
+          pts[i].x,
+          pts[i].z,
+          anchorX,
+          anchorZ,
+          medianPad,
+          sampleCurbSignedDist,
+          minDepth
+        );
+      }
+    }
+    pts.targetStartDist = uTargetStartDist;
     pts.sourceTrimDist = sourceTrimDist;
     pts.isUturn = true;
     return pts;
@@ -1447,8 +1710,30 @@ export function buildTurnTransitionPoints(
 
   // Ensure the target entry point lies cleanly ahead along `toEdge` (never backward across the node)
   const entry = resolveForwardEntryOnEdge(p0, tOut, toEdge, isStraightSameStreet ? 0.02 : 0.04);
-  const p1 = entry.pt;
-  const targetStartDist = entry.startDist;
+  let p1 = entry.pt;
+  let targetStartDist = entry.startDist;
+
+  // On Bulevar C. 39 left turns (crossing the boulevard centerline), only advance `p1` along
+  // the destination street if `s1` is shorter than `s0`, keeping `s0` and `s1` balanced for a smooth arc.
+  const turnDet = tOut.x * tIn.z - tOut.z * tIn.x;
+  const isBoulevardLeftTurn = isBoulevardTurn && !isStraightSameStreet && turnDet < -0.08;
+  const nodeHasMedianGap = !isBoulevardTurn || !isInBoulevardMedian(node.x, node.z, 0);
+  if (isBoulevardLeftTurn && fromEdge.streetId === "bulevar_c39" && toEdge.pts && toEdge.pts.length >= 2 && Math.abs(turnDet) >= 0.08) {
+    const s0Init = ((p1.x - p0.x) * tIn.z - (p1.z - p0.z) * tIn.x) / turnDet;
+    const s1Init = (tOut.x * (p1.z - p0.z) - tOut.z * (p1.x - p0.x)) / turnDet;
+    if (s0Init > 0.05 && s1Init < s0Init * 0.9) {
+      const toLen = toEdge.totalLen ?? computeLaneArcLengths(toEdge.pts).totalLen;
+      const desiredAdvance = Math.min(toLen * 0.42, targetStartDist + (s0Init - s1Init));
+      if (desiredAdvance > targetStartDist + 0.02) {
+        const advSample = sampleEdgeAtDist(toEdge, desiredAdvance);
+        if (!nodeHasMedianGap || !isInBoulevardMedian(advSample.pt.x, advSample.pt.z, medianPad)) {
+          p1 = advSample.pt;
+          tIn = advSample.dir;
+          targetStartDist = desiredAdvance;
+        }
+      }
+    }
+  }
 
   // Helper to build a direct clamped linear interpolation fallback (guaranteed loop-free)
   const buildLinearFallback = () => {
@@ -1457,7 +1742,18 @@ export function buildTurnTransitionPoints(
       const t = i / safeSteps;
       const rx = p0.x + (p1.x - p0.x) * t;
       const rz = p0.z + (p1.z - p0.z) * t;
-      const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+      let cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+      if (isBoulevardTurn && nodeHasMedianGap && i > 0 && i < safeSteps) {
+        cl = pushPointOutsideBoulevardMedian(
+          cl.x,
+          cl.z,
+          node.x,
+          node.z,
+          medianPad,
+          sampleCurbSignedDist,
+          minDepth
+        );
+      }
       pts.push({ x: cl.x, z: cl.z });
     }
     pts.targetStartDist = targetStartDist;
@@ -1465,8 +1761,33 @@ export function buildTurnTransitionPoints(
     return pts;
   };
 
-  const chordX = p1.x - p0.x;
-  const chordZ = p1.z - p0.z;
+  // On Bulevar C. 39 intersections, if `p0` has not yet cleared the median tip, advance straight
+  // into the open intersection clearing before starting the cubic turn arc.
+  let pCurveStart = p0;
+  let straightLeadDist = 0;
+  if (isBoulevardLeftTurn && nodeHasMedianGap && fromEdge.streetId === "bulevar_c39") {
+    const detCheck = tOut.x * tIn.z - tOut.z * tIn.x;
+    const s0Max = Math.abs(detCheck) >= 0.08
+      ? ((p1.x - p0.x) * tIn.z - (p1.z - p0.z) * tIn.x) / detCheck
+      : 0;
+    if (s0Max > 0.08) {
+      const bx0 = getBoulevardCenterX(p0.z);
+      if (isInBoulevardMedian(bx0, p0.z, medianPad)) {
+        const maxLead = Math.min(s0Max * 0.55, 0.45);
+        for (let lead = 0.05; lead <= maxLead + 1e-4; lead += 0.04) {
+          const cz = p0.z + tOut.z * lead;
+          if (!isInBoulevardMedian(getBoulevardCenterX(cz), cz, medianPad)) {
+            straightLeadDist = lead;
+            pCurveStart = { x: p0.x + tOut.x * lead, z: cz };
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const chordX = p1.x - pCurveStart.x;
+  const chordZ = p1.z - pCurveStart.z;
   const chordLen = Math.hypot(chordX, chordZ);
   if (isStraightSameStreet || chordLen < 0.03) {
     return buildLinearFallback();
@@ -1474,10 +1795,10 @@ export function buildTurnTransitionPoints(
 
   const chordUx = chordX / chordLen;
   const chordUz = chordZ / chordLen;
-  const turnAngle = Math.acos(turnDot);
+  const turnAngle = Math.acos(Math.max(-1, Math.min(1, tOut.x * tIn.x + tOut.z * tIn.z)));
 
-  // Compute C¹ cubic Bézier handles: c1 = p0 + tOut * h1, c2 = p1 - tIn * h2
-  // When the outgoing and incoming tangent rays intersect cleanly in front of p0 and behind p1,
+  // Compute C¹ cubic Bézier handles: c1 = pCurveStart + tOut * h1, c2 = p1 - tIn * h2
+  // When the outgoing and incoming tangent rays intersect cleanly in front of pCurveStart and behind p1,
   // use the exact circular-arc Bézier handle ratio k(theta) = (4/3 * tan(theta/4)) / tan(theta/2),
   // which guarantees a strictly convex control polygon (zero loops, zero S-curves, exact C¹ tangency).
   const det = tOut.x * tIn.z - tOut.z * tIn.x;
@@ -1491,10 +1812,17 @@ export function buildTurnTransitionPoints(
     if (s0 > 0.01 && s1 > 0.01 && s0 < chordLen * 3.0 && s1 < chordLen * 3.0) {
       const tanHalf = Math.tan(Math.min(Math.PI * 0.48, turnAngle * 0.5));
       const k = tanHalf > 1e-4
-        ? Math.max(0.38, Math.min(0.68, ((4 / 3) * Math.tan(turnAngle * 0.25)) / tanHalf))
+        ? Math.max(0.42, Math.min(0.64, ((4 / 3) * Math.tan(turnAngle * 0.25)) / tanHalf))
         : 0.5523;
-      h1 = Math.min(s0 * k, chordLen * 0.72);
-      h2 = Math.min(s1 * k, chordLen * 0.72);
+      h1 = Math.min(s0 * k, chordLen * 0.68);
+      h2 = Math.min(s1 * k, chordLen * 0.68);
+      // Keep cubic Bézier handles balanced so curvature never spikes at one end
+      if (h1 > 1e-4 && h2 > 1e-4) {
+        const minH = Math.min(h1, h2);
+        const capH = Math.max(0.14, minH * 1.85);
+        if (h1 > capH) h1 = capH;
+        if (h2 > capH) h2 = capH;
+      }
       hasConvexHandles = true;
     }
   }
@@ -1511,13 +1839,24 @@ export function buildTurnTransitionPoints(
   }
 
   if (hasConvexHandles && h1 > 1e-4 && h2 > 1e-4) {
-    const c1x = p0.x + tOut.x * h1;
-    const c1z = p0.z + tOut.z * h1;
+    const c1x = pCurveStart.x + tOut.x * h1;
+    const c1z = pCurveStart.z + tOut.z * h1;
     const c2x = p1.x - tIn.x * h2;
     const c2z = p1.z - tIn.z * h2;
 
     const denseN = Math.max(36, safeSteps * 4);
     const dense = [];
+    if (straightLeadDist > 1e-3) {
+      const leadSteps = Math.max(3, Math.ceil(straightLeadDist / 0.08));
+      for (let i = 0; i < leadSteps; i++) {
+        const f = i / leadSteps;
+        dense.push({
+          x: p0.x + (pCurveStart.x - p0.x) * f,
+          z: p0.z + (pCurveStart.z - p0.z) * f,
+        });
+      }
+    }
+
     let prevProj = -Infinity;
     let monotonic = true;
     for (let i = 0; i <= denseN; i++) {
@@ -1527,10 +1866,21 @@ export function buildTurnTransitionPoints(
       const u3 = u2 * u;
       const t2 = t * t;
       const t3 = t2 * t;
-      const rx = u3 * p0.x + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t3 * p1.x;
-      const rz = u3 * p0.z + 3 * u2 * t * c1z + 3 * u * t2 * c2z + t3 * p1.z;
-      const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
-      const proj = (cl.x - p0.x) * chordUx + (cl.z - p0.z) * chordUz;
+      const rx = u3 * pCurveStart.x + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t3 * p1.x;
+      const rz = u3 * pCurveStart.z + 3 * u2 * t * c1z + 3 * u * t2 * c2z + t3 * p1.z;
+      let cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+      if (isBoulevardTurn && nodeHasMedianGap && i > 0 && i < denseN) {
+        cl = pushPointOutsideBoulevardMedian(
+          cl.x,
+          cl.z,
+          node.x,
+          node.z,
+          medianPad,
+          sampleCurbSignedDist,
+          minDepth
+        );
+      }
+      const proj = (cl.x - pCurveStart.x) * chordUx + (cl.z - pCurveStart.z) * chordUz;
       if (i > 0 && proj < prevProj - 0.025) {
         monotonic = false;
         break;
@@ -1540,9 +1890,22 @@ export function buildTurnTransitionPoints(
     }
     if (monotonic) {
       const smoothed = typeof sampleCurbSignedDist === "function"
-        ? smoothClampedArc(dense, sampleCurbSignedDist, minDepth, 1)
+        ? smoothClampedArc(dense, sampleCurbSignedDist, minDepth, 1, isBoulevardTurn && nodeHasMedianGap ? medianPad : 0)
         : dense;
       const cPts = resamplePolylineUniform(smoothed, safeSteps);
+      if (isBoulevardTurn && nodeHasMedianGap && !isArcClearOfBoulevardMedian(cPts, medianPad)) {
+        for (let i = 1; i < cPts.length - 1; i++) {
+          cPts[i] = pushPointOutsideBoulevardMedian(
+            cPts[i].x,
+            cPts[i].z,
+            node.x,
+            node.z,
+            medianPad,
+            sampleCurbSignedDist,
+            minDepth
+          );
+        }
+      }
       cPts.targetStartDist = targetStartDist;
       cPts.sourceTrimDist = sourceTrimDist;
       return cPts;
@@ -1866,14 +2229,64 @@ export function compareVehiclePriority(a, b) {
 }
 
 /**
+ * Lightweight 2D Oriented Bounding Box (OBB) overlap check (4-axis SAT, zero allocations).
+ * Each box: { x, z, fwdX, fwdZ, rightX, rightZ, halfL, halfW }.
+ */
+export function testObbOverlap2D(a, b) {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+
+  // Axis 1: a.fwd
+  if (
+    Math.abs(dx * a.fwdX + dz * a.fwdZ) >
+    a.halfL +
+      b.halfL * Math.abs(b.fwdX * a.fwdX + b.fwdZ * a.fwdZ) +
+      b.halfW * Math.abs(b.rightX * a.fwdX + b.rightZ * a.fwdZ)
+  ) {
+    return false;
+  }
+  // Axis 2: a.right
+  if (
+    Math.abs(dx * a.rightX + dz * a.rightZ) >
+    a.halfW +
+      b.halfL * Math.abs(b.fwdX * a.rightX + b.fwdZ * a.rightZ) +
+      b.halfW * Math.abs(b.rightX * a.rightX + b.rightZ * a.rightZ)
+  ) {
+    return false;
+  }
+  // Axis 3: b.fwd
+  if (
+    Math.abs(dx * b.fwdX + dz * b.fwdZ) >
+    b.halfL +
+      a.halfL * Math.abs(a.fwdX * b.fwdX + a.fwdZ * b.fwdZ) +
+      a.halfW * Math.abs(a.rightX * b.fwdX + a.rightZ * b.fwdZ)
+  ) {
+    return false;
+  }
+  // Axis 4: b.right
+  if (
+    Math.abs(dx * b.rightX + dz * b.rightZ) >
+    b.halfW +
+      a.halfL * Math.abs(a.fwdX * b.rightX + a.fwdZ * b.rightZ) +
+      a.halfW * Math.abs(a.rightX * b.rightX + a.rightZ * b.rightZ)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Pure, deadlock-free target speed calculator for a vehicle at `vIndex`.
  * - Always yields unconditionally to the player.
- * - Gives absolute priority to vehicles already inside the intersection box to clear it,
- *   and holds approaching vehicles outside the box when the exit lane is occupied.
+ * - Uses real bumper-to-bumper spacing (myHalfL + otherHalfL + safetyGap) and a lightweight
+ *   2D frontal projected box vs rotated OBB check so vehicles brake cleanly before touching
+ *   a turning, stopped, or U-turning bus or car.
+ * - Gives priority to vehicles already inside the intersection box to clear it, and holds
+ *   approaching vehicles outside the box when the exit lane is occupied.
  * - Uses strict total-order multi-vehicle priority (tier -> progress -> id) so 3-4 car
  *   intersection cycles cannot form.
- * - Grants a short jam-release window strictly to the jam leader after sustained waits
- *   (> STUCK_RELEASE_THRESHOLD) without rear-end overlaps.
+ * - Prohibits "ghost mode" through another vehicle during stuckTimer/releaseTimer whenever
+ *   physical OBB overlap is imminent (especially against a bus).
  */
 export function computeVehicleTargetSpeed(
   vIndex,
@@ -1898,11 +2311,13 @@ export function computeVehicleTargetSpeed(
   const rightX = Math.cos(pose.rotY);
   const rightZ = -Math.sin(pose.rotY);
   const myHalfLen = getVehicleHalfLength(kind);
+  const myHalfW = getVehicleHalfWidth(kind);
 
   let targetSpeed = inTurn ? baseSpeed * 0.68 : baseSpeed;
   const blockedByPlayer = false;
   let blockedByVehicle = false;
   let blockedBySignal = false;
+  let imminentCollision = false;
 
   // Scale lookahead and braking buffers proportionally with cruise speed so faster traffic never overlaps
   const speedScale = Math.max(1, baseSpeed / 0.85);
@@ -1927,6 +2342,7 @@ export function computeVehicleTargetSpeed(
             blockedByVehicle: false,
             blockedBySignal: false,
             isJamLeader: false,
+            imminentCollision: false,
           };
         }
         const ratio = (longDist - playerStopDist) / Math.max(0.01, playerSlowDist - playerStopDist);
@@ -1972,6 +2388,7 @@ export function computeVehicleTargetSpeed(
         blockedByVehicle: false,
         blockedBySignal: true,
         isJamLeader: false,
+        imminentCollision: false,
       };
     }
     if (selfDistToIntersection <= SIGNAL_SLOW_DIST) {
@@ -1983,31 +2400,47 @@ export function computeVehicleTargetSpeed(
     }
   }
 
-  // 2) Heading-aware, corridor-scoped vehicle spacing & acyclic multi-vehicle tie-breaking
+  // 2) Heading-aware, bumper-to-bumper & 2D frontal-OBB vehicle spacing + acyclic tie-breaking
   const isLarge = kind === "bus" || kind === "truck";
   const sameLaneWidth = isLarge ? 0.22 : 0.18;
   const crossLaneWidth = isLarge ? 0.38 : 0.32;
-  const maxScanGap = Math.max(0.94 + myHalfLen, 0.70 + myHalfLen + baseSpeed * 0.50);
+  const baseScanGap = Math.max(0.94 + myHalfLen, 0.70 + myHalfLen + baseSpeed * 0.50);
   const followZone = 0.48 * speedScale;
   const crossBuffer = 0.14 + speedExcess * 0.18;
 
+  const selfBodyObb = {
+    x: pose.x,
+    z: pose.z,
+    fwdX,
+    fwdZ,
+    rightX,
+    rightZ,
+    halfL: myHalfLen,
+    halfW: myHalfW,
+  };
+
   let hasSameLaneBlockerAhead = false;
-  let hasImminentRearEnd = false;
+  let hasImminentPhysicalOverlap = false;
   let hasHigherPriorityStuckPeer = false;
 
   for (let j = 0; j < vehicles.length; j++) {
     if (j === vIndex) continue;
     const other = vehicles[j];
+    const otherHalfLen = getVehicleHalfLength(other.kind);
+    const otherHalfW = getVehicleHalfWidth(other.kind);
+    const involvesBus = kind === "bus" || other.kind === "bus";
     const isBusPair = kind === "bus" && other.kind === "bus";
     const ox = other.posX - pose.x;
     const oz = other.posZ - pose.z;
     const gap = Math.hypot(ox, oz);
-    const pairScanGap = maxScanGap + (isBusPair ? 0.45 : 0);
+    const pairScanGap = baseScanGap + otherHalfLen + (isBusPair ? 0.45 : involvesBus ? 0.18 : 0);
     if (gap <= 0.001 || gap >= pairScanGap + 0.25) continue;
 
-    const otherInIntersection = Boolean(other.inIntersection ?? other.inTurn);
+    const otherInTurn = Boolean(other.inTurn);
+    const otherAtBusStop = Boolean(other.atBusStop);
+    const otherInIntersection = Boolean(other.inIntersection ?? otherInTurn);
     const busTurnaroundConflict =
-      isBusPair && (inTurn || selfInIntersection || Boolean(other.inTurn) || otherInIntersection);
+      isBusPair && (inTurn || selfInIntersection || otherInTurn || otherInIntersection);
     const otherMeta = {
       id: Number.isFinite(other.id) ? other.id : j,
       tier: Number.isFinite(other.tier) ? other.tier : 4,
@@ -2030,23 +2463,111 @@ export function computeVehicleTargetSpeed(
     if (gap >= pairScanGap) continue;
 
     const along = ox * fwdX + oz * fwdZ;
-    if (along <= 0.04) continue; // Behind or strictly alongside us
-
     const lat = Math.abs(ox * rightX + oz * rightZ);
     const otherFwdX = Math.sin(other.rotY);
     const otherFwdZ = Math.cos(other.rotY);
+    const otherRightX = Math.cos(other.rotY);
+    const otherRightZ = -Math.sin(other.rotY);
     const headingDot = fwdX * otherFwdX + fwdZ * otherFwdZ;
-    const otherHalfLen = getVehicleHalfLength(other.kind);
-    const stopGap = myHalfLen + otherHalfLen + 0.17 + speedExcess * 0.08;
+    const safetyGap = (involvesBus ? 0.22 : 0.17) + speedExcess * 0.09;
+    const stopGap = myHalfLen + otherHalfLen + safetyGap;
     const otherSpeed = Number.isFinite(other.curSpeed) ? other.curSpeed : 0;
+
+    // 2a) Lightweight 2D frontal projected box vs rotated OBB check:
+    // Detects any vehicle (especially a turning, U-turning, or bus-stop bus) intruding
+    // directly in front of our nose before bumper/flank contact can occur.
+    const otherObb = {
+      x: other.posX,
+      z: other.posZ,
+      fwdX: otherFwdX,
+      fwdZ: otherFwdZ,
+      rightX: otherRightX,
+      rightZ: otherRightZ,
+      halfL: otherHalfLen,
+      halfW: otherHalfW,
+    };
+
+    const frontStopProbeLen = involvesBus
+      ? 0.22 + (otherInTurn || otherAtBusStop ? 0.05 : 0) + Math.min(0.08, selfSpeed * 0.06)
+      : 0.12 + (otherInTurn ? 0.04 : 0);
+    const frontStopBox = {
+      x: pose.x + fwdX * (myHalfLen + frontStopProbeLen * 0.5),
+      z: pose.z + fwdZ * (myHalfLen + frontStopProbeLen * 0.5),
+      fwdX,
+      fwdZ,
+      rightX,
+      rightZ,
+      halfL: frontStopProbeLen * 0.5,
+      halfW: myHalfW + (involvesBus ? 0.025 : 0.005),
+    };
+
+    const bodyAlreadyOverlapping = along > -0.02 && testObbOverlap2D(selfBodyObb, otherObb);
+    const frontStopHit = testObbOverlap2D(frontStopBox, otherObb);
+
+    // For non-bus exact head-on tie-breaks (e.g. two sedans nose-to-nose with non-overlapping bodies),
+    // let Case C's acyclic priority resolve who moves first; for ANY bus, turning/stopped vehicle,
+    // same-lane or crossing conflict, or actual body overlap, brake immediately with zero ghosting!
+    const isNonBusHeadOnTieBreak =
+      !involvesBus && !otherInTurn && !otherAtBusStop && headingDot < -0.35 && !bodyAlreadyOverlapping;
+    const isBusClearingTurnaround =
+      isBusPair && selfInIntersection && !otherInIntersection && !bodyAlreadyOverlapping;
+
+    if (bodyAlreadyOverlapping || (frontStopHit && !isNonBusHeadOnTieBreak && !isBusClearingTurnaround)) {
+      if (along > -0.02 || frontStopHit) {
+        hasImminentPhysicalOverlap = true;
+        imminentCollision = true;
+        if (headingDot > 0.35 || otherAtBusStop) {
+          hasSameLaneBlockerAhead = true;
+        }
+        targetSpeed = 0;
+        blockedByVehicle = true;
+        continue;
+      }
+    }
+
+    // Gradual frontal slowdown probe ahead of the hard-stop zone so cars decelerate smoothly behind/beside a bus
+    if (
+      !isNonBusHeadOnTieBreak &&
+      !isBusClearingTurnaround &&
+      along > 0 &&
+      (headingDot > 0.35 || involvesBus || !iHavePriority || otherInIntersection)
+    ) {
+      const slowProbeLen = frontStopProbeLen + (involvesBus ? 0.42 : 0.28) * speedScale;
+      const frontSlowBox = {
+        x: pose.x + fwdX * (myHalfLen + slowProbeLen * 0.5),
+        z: pose.z + fwdZ * (myHalfLen + slowProbeLen * 0.5),
+        fwdX,
+        fwdZ,
+        rightX,
+        rightZ,
+        halfL: slowProbeLen * 0.5,
+        halfW: myHalfW + (involvesBus ? 0.028 : 0.018),
+      };
+      if (testObbOverlap2D(frontSlowBox, otherObb)) {
+        const bumperDist = Math.max(0, gap - myHalfLen - otherHalfLen);
+        const blend = Math.max(0, Math.min(1, bumperDist / Math.max(0.08, slowProbeLen)));
+        const slowCap = Math.max(0.08, otherSpeed * 0.85 + (baseSpeed - otherSpeed * 0.85) * blend);
+        targetSpeed = Math.min(targetSpeed, slowCap);
+      }
+    }
+
+    if (along <= 0.04) continue; // Behind or strictly alongside us
+
+    // Account for the other vehicle's real projected lateral half-extent (crucial for long buses!)
+    const otherProjLat =
+      otherHalfLen * Math.abs(otherFwdX * rightX + otherFwdZ * rightZ) +
+      otherHalfW * Math.abs(otherRightX * rightX + otherRightZ * rightZ);
+    const effSameLaneWidth = Math.max(sameLaneWidth, myHalfW + otherProjLat + 0.04);
+    const effCrossLaneWidth = Math.max(crossLaneWidth, myHalfW + otherProjLat + 0.14);
 
     if (headingDot > 0.35) {
       // Case A: Same-direction vehicle ahead in our lane corridor
-      if (lat > sameLaneWidth) continue;
+      if (lat > effSameLaneWidth) continue;
       if (along <= stopGap) {
         hasSameLaneBlockerAhead = true;
-        if (along <= myHalfLen + otherHalfLen + 0.09) {
-          hasImminentRearEnd = true;
+        if (along <= myHalfLen + otherHalfLen + (involvesBus ? 0.18 : 0.10)) {
+          hasImminentPhysicalOverlap = true;
+          imminentCollision = true;
         }
         targetSpeed = 0;
         blockedByVehicle = true;
@@ -2068,14 +2589,14 @@ export function computeVehicleTargetSpeed(
       }
     } else if (headingDot >= -0.35) {
       // Case B: Crossing / merging vehicle at an intersection, T-junction, or bus turnaround
-      const effectiveCrossLaneWidth = busTurnaroundConflict ? 0.78 : crossLaneWidth;
+      const effectiveCrossLaneWidth = busTurnaroundConflict ? 0.78 : effCrossLaneWidth;
       const effectiveCrossBuffer = busTurnaroundConflict
         ? crossBuffer + 0.34
-        : (otherInIntersection && !selfInIntersection ? crossBuffer + 0.12 : crossBuffer);
+        : (otherInIntersection && !selfInIntersection ? crossBuffer + 0.14 : crossBuffer);
       if (lat > effectiveCrossLaneWidth || along > stopGap + effectiveCrossBuffer) continue;
 
       if (selfInIntersection && !otherInIntersection) {
-        // Absolute priority to clear the intersection/turnaround box
+        // Priority to clear the intersection/turnaround box (frontal OBB check above already guards physical overlap)
         continue;
       }
       if (!selfInIntersection && otherInIntersection) {
@@ -2099,11 +2620,13 @@ export function computeVehicleTargetSpeed(
     } else {
       // Case C: Oncoming / opposite-direction vehicle
       // Never lock on straight opposite lanes (residential 0.25, arterial 0.38+),
-      // but guard bus-vs-bus head-on overlap inside tight turnaround arcs (Peri & Bulevar North).
-      const oncomingLatLimit = busTurnaroundConflict ? 0.36 : 0.145;
+      // but guard bus-vs-bus and car-vs-turning-bus head-on overlap inside turnaround arcs.
+      const oncomingLatLimit = busTurnaroundConflict
+        ? 0.36
+        : (involvesBus && (otherInTurn || inTurn) ? myHalfW + otherProjLat + 0.08 : 0.145);
       const oncomingAlongLimit = stopGap + (busTurnaroundConflict ? 0.34 : 0.08);
       if (lat >= oncomingLatLimit || along > oncomingAlongLimit) continue;
-      if (busTurnaroundConflict) {
+      if (busTurnaroundConflict || (involvesBus && otherInTurn)) {
         if (selfInIntersection && !otherInIntersection) continue;
         if (!selfInIntersection && otherInIntersection) {
           targetSpeed = 0;
@@ -2121,15 +2644,16 @@ export function computeVehicleTargetSpeed(
   }
 
   // 3) Real jam-leader drainage: only the local jam leader receives a release window
-  // (never when blocked by the player, and never overriding imminent rear-end overlap)
+  // (NEVER when blocked by the player, and NEVER allowing ghosting through imminent physical overlap)
   const isJamLeader =
     !blockedByPlayer &&
     !hasSameLaneBlockerAhead &&
+    !hasImminentPhysicalOverlap &&
     !hasHigherPriorityStuckPeer;
 
   const releaseActive =
     !blockedByPlayer &&
-    !hasImminentRearEnd &&
+    !hasImminentPhysicalOverlap &&
     (selfReleaseTimer > 0 || (stuckTimer > STUCK_RELEASE_THRESHOLD && isJamLeader));
 
   if (releaseActive) {
@@ -2137,7 +2661,7 @@ export function computeVehicleTargetSpeed(
     blockedByVehicle = false;
   }
 
-  return { targetSpeed, blockedByPlayer, blockedByVehicle, blockedBySignal, isJamLeader };
+  return { targetSpeed, blockedByPlayer, blockedByVehicle, blockedBySignal, isJamLeader, imminentCollision };
 }
 
 function findBusPathOnStreets(graph, startNodeId, targetNodeId, allowedStreets) {
