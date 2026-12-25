@@ -2887,18 +2887,27 @@ export function updateTrafficVehicles(
     }
     let targetSpeed = speedCheck.targetSpeed;
     let atBusStop = false;
+    let targetBusCurbPull = 0;
     if (v.isBus && !v.inTurn && v.edge && v.busStopState) {
+      const remEdgeDist = Math.max(0, (v.edge.totalLen || 0) - v.dist);
       const stopCtrl = evaluateBusStopControl(
         { x: v.posX, z: v.posZ, rotY: v.rotY },
         v.edge.streetId,
         cruiseSpeed,
         v.busStopState,
-        dt
+        dt,
+        LA_PERI_BUS_STOPS,
+        { distToIntersection: remEdgeDist, distFromIntersection: v.dist }
       );
       atBusStop = stopCtrl.atStop;
+      targetBusCurbPull = stopCtrl.curbPullOffset || 0;
       if (stopCtrl.atStop || stopCtrl.approachingStop) {
         targetSpeed = Math.min(targetSpeed, stopCtrl.targetSpeed);
       }
+    }
+    if (v.isBus) {
+      const pullAlpha = 1 - Math.exp(-dt * 5.0);
+      v._busCurbPull = THREE.MathUtils.lerp(v._busCurbPull || 0, targetBusCurbPull, pullAlpha);
     }
 
     // Short synthesized emergency horn when blocked by player inside the short stop zone (never at a red light)
@@ -3016,6 +3025,12 @@ export function updateTrafficVehicles(
     // Extra runtime curb safeguard: ensure vehicle tires never climb onto concrete sidewalk
     let drawX = nextPose.x;
     let drawZ = nextPose.z;
+    if (v.isBus && (v._busCurbPull || 0) > 1e-4) {
+      // Pull cleanly toward the right-hand outer curb when approaching/stopping at a bus shelter
+      const pull = v._busCurbPull;
+      drawX += Math.cos(nextPose.rotY) * pull;
+      drawZ += -Math.sin(nextPose.rotY) * pull;
+    }
     const curbFn = sampleCurb || v.sampleCurbSignedDist;
     if (curbFn) {
       const halfW = v.collider ? v.collider.halfW : getVehicleColliderDimensions(v.kind).halfW;
@@ -3898,8 +3913,8 @@ export function populateStreetDetails({
     placedLampCoords.push({ x: sp.x, z: sp.z });
   });
 
-  // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly on Calle 39's normal outer sidewalks (0.74..0.86)
-  const busStopZs = [-6.2, -1.6, 4.8];
+  // 3) Costa Rican bus stop shelters (paradas de bus) placed cleanly mid-block on Calle 39's outer sidewalks
+  const busStopZs = [-1.6, 4.8];
   busStopZs.forEach((wz, idx) => {
     const dir = idx % 2 === 0 ? 1 : -1;
     let bx = null;

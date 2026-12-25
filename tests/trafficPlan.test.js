@@ -2,7 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
+  BUS_STOP_CURB_PULL_OFFSET,
   BUS_STOP_DWELL_S,
+  BUS_STOP_MIN_JUNCTION_CLEARANCE,
+  BUS_STOP_MIN_SPACING,
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
   LA_PERI_BUS_STOPS,
@@ -25,6 +28,7 @@ import {
   buildTwoWayStreetCatalog,
   buildConnectedRoadGraph,
   buildTurnTransitionPoints,
+  filterValidBusStops,
   getTurnMaxAngleDot,
   pickNextEdge,
   buildRoamingFleetPlan,
@@ -938,10 +942,38 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     assert.ok(Array.isArray(buses[0].routeEdges) && buses[0].routeEdges.length >= 10);
     assert.ok(Array.isArray(buses[1].routeEdges) && buses[1].routeEdges.length >= 10);
 
-    // Verify all 6 bus stops (including Parque Okayama) trigger approach deceleration and brief dwell
-    assert.equal(LA_PERI_BUS_STOPS.length, 6);
+    // Verify all 5 audited bus stops (including Parque Okayama) respect min spacing, junction clearance, approach deceleration & curb pull-in
+    assert.equal(LA_PERI_BUS_STOPS.length, 5);
+    const validatedStops = filterValidBusStops(LA_PERI_BUS_STOPS, graph);
+    assert.equal(validatedStops.length, LA_PERI_BUS_STOPS.length, "All active LA PERI stops must pass spacing & junction clearance guard");
+    for (let i = 0; i < LA_PERI_BUS_STOPS.length; i++) {
+      for (let j = i + 1; j < LA_PERI_BUS_STOPS.length; j++) {
+        const d = Math.hypot(
+          LA_PERI_BUS_STOPS[i].x - LA_PERI_BUS_STOPS[j].x,
+          LA_PERI_BUS_STOPS[i].z - LA_PERI_BUS_STOPS[j].z
+        );
+        assert.ok(
+          d >= BUS_STOP_MIN_SPACING,
+          `Stops ${LA_PERI_BUS_STOPS[i].id} and ${LA_PERI_BUS_STOPS[j].id} too close (${d.toFixed(2)} < ${BUS_STOP_MIN_SPACING})`
+        );
+      }
+    }
     const okayamaStop = LA_PERI_BUS_STOPS.find((s) => s.id === "okayama_av66");
     assert.ok(okayamaStop && Math.hypot(okayamaStop.x, okayamaStop.z) <= 19.2, "Parque Okayama stop must sit inside playable radius");
+    assert.ok(BUS_STOP_MIN_JUNCTION_CLEARANCE >= 1.0);
+    // Turn-zone guard blocks stopping inside an intersection
+    const inTurnZone = evaluateBusStopControl(
+      { x: okayamaStop.x - 0.5, z: okayamaStop.z - 0.1, rotY: 0 },
+      okayamaStop.streetId,
+      1.34,
+      { activeStopId: null, dwellTimer: 0, cooldowns: {} },
+      0.05,
+      LA_PERI_BUS_STOPS,
+      { distToIntersection: 0.3, distFromIntersection: 1.5 }
+    );
+    assert.equal(inTurnZone.atStop, false, "Bus must not stop inside intersection turn zone");
+    assert.equal(inTurnZone.curbPullOffset, 0);
+
     for (const stop of LA_PERI_BUS_STOPS) {
       const state = { activeStopId: null, dwellTimer: 0, cooldowns: {} };
       // Approaching from 0.8u behind along +Z (facing north-south)
@@ -954,8 +986,9 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
       );
       assert.equal(approach.approachingStop, true, `Bus should decelerate approaching ${stop.id}`);
       assert.ok(approach.targetSpeed < 1.34 && approach.targetSpeed > 0);
+      assert.ok(approach.curbPullOffset > 0 && approach.curbPullOffset <= BUS_STOP_CURB_PULL_OFFSET);
 
-      // Arriving beside the shelter triggers dwell stop
+      // Arriving beside the shelter triggers dwell stop with full curb pull-in offset
       const arrive = evaluateBusStopControl(
         { x: stop.x - 0.5, z: stop.z - 0.1, rotY: 0 },
         stop.streetId,
@@ -965,6 +998,7 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
       );
       assert.equal(arrive.atStop, true, `Bus should pause at ${stop.id}`);
       assert.equal(arrive.targetSpeed, 0);
+      assert.equal(arrive.curbPullOffset, BUS_STOP_CURB_PULL_OFFSET);
 
       // After BUS_STOP_DWELL_S elapses, bus resumes with cooldown active
       evaluateBusStopControl(

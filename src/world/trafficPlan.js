@@ -92,15 +92,13 @@ export const BUS_STOP_APPROACH_DIST = 1.15;
 export const BUS_STOP_TRIGGER_DIST = 0.34;
 export const BUS_STOP_DWELL_S = 2.4;
 export const BUS_STOP_COOLDOWN_S = 8.0;
+export const BUS_STOP_MIN_SPACING = 4.5;
+export const BUS_STOP_MIN_JUNCTION_CLEARANCE = 1.1;
+export const BUS_STOP_CURB_PULL_OFFSET = 0.085;
 
+// Audited active LA PERI stops: mid-block, well-spaced (>= 4.5u), and clear of intersections/turn zones (>= 1.1u).
+// (Removed former blvd_north at z = -6.2 which sat only 0.82u from the Av. 60 × Bulevar signalized intersection.)
 export const LA_PERI_BUS_STOPS = Object.freeze([
-  Object.freeze({
-    id: "blvd_north",
-    streetId: "bulevar_c39",
-    x: Number((getBoulevardCenterX(-6.2) + 0.78).toFixed(3)),
-    z: -6.2,
-    label: "Bulevar C. 39 Norte",
-  }),
   Object.freeze({
     id: "blvd_park",
     streetId: "bulevar_c39",
@@ -118,8 +116,8 @@ export const LA_PERI_BUS_STOPS = Object.freeze([
   Object.freeze({
     id: "saucitos_av68",
     streetId: "av68_east",
-    x: 5.48,
-    z: Number((getAv68CenterZ(5.48) + 0.52).toFixed(3)),
+    x: 6.2,
+    z: Number((getAv68CenterZ(6.2) + 0.52).toFixed(3)),
     label: "Parque Los Saucitos",
   }),
   Object.freeze({
@@ -137,11 +135,56 @@ export const LA_PERI_BUS_STOPS = Object.freeze([
   Object.freeze({
     id: "okayama_av66",
     streetId: "av66_okayama",
-    x: 15.6,
-    z: Number((getAv66OkayamaCenterZ(15.6) + 0.38).toFixed(3)),
+    x: 15.48,
+    z: Number((getAv66OkayamaCenterZ(15.48) + 0.38).toFixed(3)),
     label: "Parque Okayama",
   }),
 ]);
+
+/**
+ * Filter candidate bus stops enforcing minimum inter-stop spacing and intersection clearance
+ * so LA PERI never stops inside turn zones or clusters stops too closely.
+ */
+export function filterValidBusStops(
+  stops = LA_PERI_BUS_STOPS,
+  graph = null,
+  {
+    minSpacing = BUS_STOP_MIN_SPACING,
+    minJunctionClearance = BUS_STOP_MIN_JUNCTION_CLEARANCE,
+  } = {}
+) {
+  if (!Array.isArray(stops)) return [];
+  const junctions = [];
+  if (graph && Array.isArray(graph.nodes) && Array.isArray(graph.edges)) {
+    for (const n of graph.nodes) {
+      const sts = new Set();
+      for (const eid of n.inEdges) {
+        const e = graph.edges[eid];
+        if (e) sts.add(e.streetId);
+      }
+      for (const eid of n.outEdges) {
+        const e = graph.edges[eid];
+        if (e) sts.add(e.streetId);
+      }
+      if (sts.size >= 2) junctions.push(n);
+    }
+  }
+
+  const accepted = [];
+  for (const stop of stops) {
+    if (!stop || !Number.isFinite(stop.x) || !Number.isFinite(stop.z)) continue;
+    const tooCloseToStop = accepted.some(
+      (other) => Math.hypot(stop.x - other.x, stop.z - other.z) < minSpacing
+    );
+    if (tooCloseToStop) continue;
+    const tooCloseToJunction = junctions.some(
+      (jn) => Math.hypot(stop.x - jn.x, stop.z - jn.z) < minJunctionClearance
+    );
+    if (tooCloseToJunction) continue;
+    accepted.push(stop);
+  }
+  return accepted;
+}
 
 /**
  * Shift a centerline polyline laterally to the RIGHT side of its travel direction.
@@ -2051,7 +2094,8 @@ export function evaluateBusStopControl(
   cruiseSpeed,
   state = {},
   dt = 0,
-  stops = LA_PERI_BUS_STOPS
+  stops = LA_PERI_BUS_STOPS,
+  { distToIntersection = Infinity, distFromIntersection = Infinity } = {}
 ) {
   if (!state.cooldowns) state.cooldowns = {};
   if (dt > 0) {
@@ -2067,11 +2111,22 @@ export function evaluateBusStopControl(
       state.cooldowns[activeId] = BUS_STOP_COOLDOWN_S;
       state.activeStopId = null;
     }
-    return { targetSpeed: 0, atStop: true, approachingStop: false, stopId: activeId };
+    return {
+      targetSpeed: 0,
+      atStop: true,
+      approachingStop: false,
+      stopId: activeId,
+      curbPullOffset: BUS_STOP_CURB_PULL_OFFSET,
+    };
   }
 
   if (!pose || !streetId || !Array.isArray(stops)) {
-    return { targetSpeed: cruiseSpeed, atStop: false, approachingStop: false, stopId: null };
+    return { targetSpeed: cruiseSpeed, atStop: false, approachingStop: false, stopId: null, curbPullOffset: 0 };
+  }
+
+  // Turn-zone guard: never initiate a stop right inside an intersection or turn transition zone
+  if (distToIntersection < 0.72 || distFromIntersection < 0.55) {
+    return { targetSpeed: cruiseSpeed, atStop: false, approachingStop: false, stopId: null, curbPullOffset: 0 };
   }
 
   const fwdX = Math.sin(pose.rotY);
@@ -2082,6 +2137,7 @@ export function evaluateBusStopControl(
   let bestSpeed = cruiseSpeed;
   let approachingStop = false;
   let matchedStopId = null;
+  let bestCurbPull = 0;
 
   for (let i = 0; i < stops.length; i++) {
     const stop = stops[i];
@@ -2097,7 +2153,13 @@ export function evaluateBusStopControl(
     if (along >= -0.18 && along <= BUS_STOP_TRIGGER_DIST) {
       state.activeStopId = stop.id;
       state.dwellTimer = BUS_STOP_DWELL_S;
-      return { targetSpeed: 0, atStop: true, approachingStop: false, stopId: stop.id };
+      return {
+        targetSpeed: 0,
+        atStop: true,
+        approachingStop: false,
+        stopId: stop.id,
+        curbPullOffset: BUS_STOP_CURB_PULL_OFFSET,
+      };
     }
     if (along > BUS_STOP_TRIGGER_DIST && along <= BUS_STOP_APPROACH_DIST) {
       const ratio =
@@ -2108,11 +2170,18 @@ export function evaluateBusStopControl(
         bestSpeed = capped;
         approachingStop = true;
         matchedStopId = stop.id;
+        bestCurbPull = BUS_STOP_CURB_PULL_OFFSET * (1 - ratio);
       }
     }
   }
 
-  return { targetSpeed: bestSpeed, atStop: false, approachingStop, stopId: matchedStopId };
+  return {
+    targetSpeed: bestSpeed,
+    atStop: false,
+    approachingStop,
+    stopId: matchedStopId,
+    curbPullOffset: bestCurbPull,
+  };
 }
 
 function sampleEdgePointSimple(edge, dist) {
