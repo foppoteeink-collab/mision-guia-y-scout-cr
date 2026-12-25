@@ -893,7 +893,7 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     }
   });
 
-  it("builds opposite closed deterministic peripheral routes for LA PERI up to Peri with stop control at all 5 shelters", () => {
+  it("builds opposite closed perimeter routes for LA PERI via Vía 207 <-> Av. 60 <-> Bulevar North (excluding Parque Okayama) with stop control", () => {
     const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
     const { clockwise, counterClockwise } = buildLaPeriRoutes(graph);
     assert.ok(clockwise.length >= 10, `Expected full clockwise LA PERI loop, got ${clockwise.length} edges`);
@@ -904,6 +904,9 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     for (const [label, route] of [["clockwise", clockwise], ["counterClockwise", counterClockwise]]) {
       const streets = new Set();
       let uTurns = 0;
+      let hasNorthReturn = false;
+      let hasR207ToAv60 = false;
+      let hasAv60ToR207 = false;
       for (let i = 0; i < route.length; i++) {
         const cur = route[i];
         const next = route[(i + 1) % route.length];
@@ -911,26 +914,37 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
         assert.equal(cur.allowBus, true, `${label} edge ${cur.id} (${cur.streetId}) must have allowBus=true`);
         assert.ok(cur.tier <= 3, `${label} must never enter tier 4 street ${cur.streetId}`);
         assert.equal(losDoradosSet.has(cur.streetId), false, `${label} must never enter ${cur.streetId}`);
+        assert.notEqual(cur.streetId, "av66_okayama", `${label} must NOT enter Parque Okayama (av66_okayama)`);
         streets.add(cur.streetId);
+
+        if (cur.streetId === "ruta_207" && next.streetId === "av60_east") hasR207ToAv60 = true;
+        if (cur.streetId === "av60_east" && next.streetId === "ruta_207") hasAv60ToR207 = true;
 
         const isUTurn = cur.streetId === next.streetId && cur.from === next.to;
         if (isUTurn) {
           uTurns++;
           const turnNode = graph.nodes[cur.to];
-          const isNorthTerminal = cur.streetId === "bulevar_c39" && turnNode.z < -6.3;
+          const isNorthTerminal = cur.streetId === "bulevar_c39" && turnNode.z <= -15.0;
           const isPeriTerminal = cur.streetId === "ruta_207" && turnNode.z >= 15.6;
-          const isOkayamaTerminal = cur.streetId === "av66_okayama" && turnNode.x > 15.7;
+          if (isNorthTerminal) hasNorthReturn = true;
           assert.ok(
-            isNorthTerminal || isPeriTerminal || isOkayamaTerminal,
+            isNorthTerminal || isPeriTerminal,
             `${label} has unjustified U-turn on ${cur.streetId} at (${turnNode.x.toFixed(2)}, ${turnNode.z.toFixed(2)})`
           );
         }
       }
-      // Must cover the full peripheral arterial ring including Peri San Antonio & Parque Okayama
-      for (const reqStreet of ["bulevar_c39", "av68_east", "ruta_207", "av66_east", "av66_okayama"]) {
+      // Must cover the outer peripheral ring via Av. 60 and exclude Parque Okayama
+      for (const reqStreet of ["bulevar_c39", "av68_east", "ruta_207", "av60_east"]) {
         assert.equal(streets.has(reqStreet), true, `${label} missing required arterial ${reqStreet}`);
       }
-      assert.equal(uTurns, 3, `${label} should only reverse at the 3 terminals (Bulevar North, Peri South & Okayama East)`);
+      assert.equal(streets.has("av66_okayama"), false, `${label} must exclude Parque Okayama (av66_okayama)`);
+      assert.equal(hasNorthReturn, true, `${label} must make a clean turnaround at the north end of Bulevar C. 39`);
+      if (label === "clockwise") {
+        assert.equal(hasR207ToAv60, true, "clockwise must link ruta_207 -> av60_east");
+      } else {
+        assert.equal(hasAv60ToR207, true, "counterClockwise must link av60_east -> ruta_207");
+      }
+      assert.equal(uTurns, 2, `${label} should only reverse at the 2 terminals (Bulevar North & Peri South)`);
     }
 
     // Fleet plan assigns the 2 LA PERI buses to opposite deterministic routes
@@ -942,8 +956,9 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     assert.ok(Array.isArray(buses[0].routeEdges) && buses[0].routeEdges.length >= 10);
     assert.ok(Array.isArray(buses[1].routeEdges) && buses[1].routeEdges.length >= 10);
 
-    // Verify all 5 audited bus stops (including Parque Okayama) respect min spacing, junction clearance, approach deceleration & curb pull-in
-    assert.equal(LA_PERI_BUS_STOPS.length, 5);
+    // Verify all 4 audited bus stops (Parque Okayama removed) respect min spacing, junction clearance, approach deceleration & curb pull-in
+    assert.equal(LA_PERI_BUS_STOPS.length, 4);
+    assert.equal(LA_PERI_BUS_STOPS.some((s) => s.streetId === "av66_okayama" || s.id === "okayama_av66"), false);
     const validatedStops = filterValidBusStops(LA_PERI_BUS_STOPS, graph);
     assert.equal(validatedStops.length, LA_PERI_BUS_STOPS.length, "All active LA PERI stops must pass spacing & junction clearance guard");
     for (let i = 0; i < LA_PERI_BUS_STOPS.length; i++) {
@@ -958,13 +973,13 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
         );
       }
     }
-    const okayamaStop = LA_PERI_BUS_STOPS.find((s) => s.id === "okayama_av66");
-    assert.ok(okayamaStop && Math.hypot(okayamaStop.x, okayamaStop.z) <= 19.2, "Parque Okayama stop must sit inside playable radius");
+    const periStop = LA_PERI_BUS_STOPS.find((s) => s.id === "peri_r207");
+    assert.ok(periStop && Math.hypot(periStop.x, periStop.z) <= 19.2, "Parada La Peri must sit inside playable radius");
     assert.ok(BUS_STOP_MIN_JUNCTION_CLEARANCE >= 1.0);
     // Turn-zone guard blocks stopping inside an intersection
     const inTurnZone = evaluateBusStopControl(
-      { x: okayamaStop.x - 0.5, z: okayamaStop.z - 0.1, rotY: 0 },
-      okayamaStop.streetId,
+      { x: periStop.x - 0.5, z: periStop.z - 0.1, rotY: 0 },
+      periStop.streetId,
       1.34,
       { activeStopId: null, dwellTimer: 0, cooldowns: {} },
       0.05,
