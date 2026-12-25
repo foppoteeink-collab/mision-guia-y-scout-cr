@@ -39,7 +39,11 @@ import {
   resolvePlayerVehicleCollision,
 } from "../src/world/trafficPlan.js";
 import {
+  canAlightLaPeriBus,
   createTrafficVehicleMesh,
+  findBoardableLaPeriBus,
+  resolveLaPeriRideTransition,
+  resolveSafeBusAlightPosition,
   sharedVehicleGeometries,
 } from "../src/world/traffic.js";
 import { AVATAR_SCALE, BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/config/constants.js";
@@ -48,6 +52,8 @@ import {
   BOULEVARD_END_Z,
   SALON_COMUNAL_LOS_DORADOS_CENTER,
   createSeededRng,
+  isInBoulevardMedian,
+  isInTiribiWaterwayBlocked,
   isOnAv11TributaryBridge,
 } from "../src/world/geometry.js";
 
@@ -974,6 +980,89 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
       );
       assert.equal(resume.atStop, false, `Bus should resume after dwell at ${stop.id}`);
       assert.equal(resume.targetSpeed, 1.34);
+    }
+  });
+
+  it("Fase T2: boards/alights LA PERI only at stops, disables bike, enforces safe sidewalk alighting, and dismounts/blocks in minigames", () => {
+    const periStop = LA_PERI_BUS_STOPS.find((s) => s.id === "peri_r207");
+    const bus = {
+      id: 0,
+      isBus: true,
+      kind: "bus",
+      posX: periStop.x + 0.55,
+      posZ: periStop.z,
+      rotY: 0,
+      curSpeed: 0,
+      busStopState: { activeStopId: periStop.id, dwellTimer: 1.8, cooldowns: {} },
+    };
+
+    // Boardable at stop when bus is stopped and player is nearby
+    const boardable = findBoardableLaPeriBus([bus], { x: periStop.x, z: periStop.z });
+    assert.ok(boardable && boardable.stop.id === periStop.id);
+
+    // Blocked when inMinigameArena is true
+    assert.equal(findBoardableLaPeriBus([bus], { x: periStop.x, z: periStop.z }, { inMinigameArena: true }), null);
+
+    // Boarding transition disables Bici Scout
+    const boardRes = resolveLaPeriRideTransition({
+      ridingBusId: null,
+      action: "toggle",
+      inMinigameArena: false,
+      boardable,
+    });
+    assert.equal(boardRes.boarded, true);
+    assert.equal(boardRes.disableBike, true);
+    assert.equal(boardRes.ridingBusId, 0);
+
+    // Cannot manually alight while bus is cruising between stops
+    const movingBus = { ...bus, curSpeed: 1.32, busStopState: { dwellTimer: 0 } };
+    const movingAlight = canAlightLaPeriBus(movingBus, { inMinigameArena: false });
+    assert.equal(movingAlight.allowed, false);
+    const stayRes = resolveLaPeriRideTransition({
+      ridingBusId: 0,
+      action: "toggle",
+      inMinigameArena: false,
+      alightCheck: movingAlight,
+    });
+    assert.equal(stayRes.dismounted, false);
+    assert.equal(stayRes.reason, "bus_in_motion");
+
+    // Entering a minigame forces automatic dismount
+    const mgRes = resolveLaPeriRideTransition({
+      ridingBusId: 0,
+      action: "toggle",
+      inMinigameArena: true,
+    });
+    assert.equal(mgRes.dismounted, true);
+    assert.equal(mgRes.ridingBusId, null);
+    assert.equal(mgRes.reason, "minigame_dismount");
+
+    // Safe sidewalk alighting across all 5 shelters: never on water, boulevard median, or vehicle OBB
+    for (const stop of LA_PERI_BUS_STOPS) {
+      const stoppedBus = {
+        id: 1,
+        isBus: true,
+        kind: "bus",
+        posX: stop.x + (stop.streetId === "bulevar_c39" ? -0.45 : 0.45),
+        posZ: stop.z,
+        rotY: 0,
+        curSpeed: 0,
+        busStopState: { activeStopId: stop.id, dwellTimer: 2.0, cooldowns: {} },
+      };
+      const spot = resolveSafeBusAlightPosition(stoppedBus, {
+        stop,
+        trafficVehicles: [stoppedBus],
+        isWalkable: () => true,
+        isRoad: (x, z) => Math.hypot(x - stoppedBus.posX, z - stoppedBus.posZ) < 0.32,
+      });
+      assert.equal(spot.safe, true, `Expected safe alight spot at ${stop.id}`);
+      assert.equal(isInTiribiWaterwayBlocked(spot.x, spot.z, 0.10), false, `Alight spot at ${stop.id} must not be in water`);
+      assert.equal(isInBoulevardMedian(spot.x, spot.z, 0.08), false, `Alight spot at ${stop.id} must not be on boulevard median`);
+      const dims = getVehicleColliderDimensions("bus");
+      const obbHit = resolvePlayerVehicleCollision(spot.x, spot.z, 0.06, [
+        { x: stoppedBus.posX, z: stoppedBus.posZ, yaw: 0, halfW: dims.halfW, halfL: dims.halfL, kind: "bus" },
+      ]);
+      assert.equal(obbHit.collided, false, `Alight spot at ${stop.id} must not overlap bus OBB`);
     }
   });
 });

@@ -26,10 +26,14 @@ import {
   isInCentralPark,
   isInChurchLot,
   isInMiniPlanche,
+  isInTiribiTributaryWater,
+  isInTiribiWater,
+  isInTiribiWaterwayBlocked,
 } from "./geometry.js";
 import {
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
+  LA_PERI_BUS_STOPS,
   LA_PERI_ROUTE_NAME,
   SIGNAL_SLOW_DIST,
   STOP_SIGN_PAUSE_S,
@@ -47,6 +51,7 @@ import {
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
+  resolvePlayerVehicleCollision,
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
 import { isCoarsePointerDevice } from "./sceneSetup.js";
@@ -3076,6 +3081,224 @@ export function updateTrafficVehicles(
   if (sharedBeamMesh) {
     sharedBeamMesh.instanceMatrix.needsUpdate = true;
   }
+}
+
+// =========================================================================
+// FASE T2: "LA PERI" BUS BOARDING, SAFE SIDEWALK ALIGHTING & MINIGAME GUARD
+// =========================================================================
+export const BUS_BOARDING_STOP_RADIUS = 1.65;
+export const BUS_BOARDING_PLAYER_RADIUS = 1.75;
+export const BUS_BOARDING_MAX_SPEED = 0.45;
+
+export function findBoardableLaPeriBus(
+  trafficVehicles,
+  playerPos,
+  { stops = LA_PERI_BUS_STOPS, inMinigameArena = false } = {}
+) {
+  if (inMinigameArena || !Array.isArray(trafficVehicles) || !playerPos) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < trafficVehicles.length; i++) {
+    const bus = trafficVehicles[i];
+    if (!bus || !bus.isBus) continue;
+    const busSlowOrDwelling =
+      (bus.busStopState?.dwellTimer || 0) > 0 || (bus.curSpeed ?? 0) <= BUS_BOARDING_MAX_SPEED;
+    if (!busSlowOrDwelling) continue;
+
+    for (let s = 0; s < stops.length; s++) {
+      const stop = stops[s];
+      const dBusStop = Math.hypot(bus.posX - stop.x, bus.posZ - stop.z);
+      if (dBusStop > BUS_BOARDING_STOP_RADIUS) continue;
+      const dPlayerStop = Math.hypot(playerPos.x - stop.x, playerPos.z - stop.z);
+      const dPlayerBus = Math.hypot(playerPos.x - bus.posX, playerPos.z - bus.posZ);
+      if (dPlayerStop > BUS_BOARDING_PLAYER_RADIUS && dPlayerBus > BUS_BOARDING_PLAYER_RADIUS) continue;
+      const score = Math.min(dPlayerStop, dPlayerBus) + dBusStop * 0.25;
+      if (score < bestDist) {
+        bestDist = score;
+        best = { bus, stop };
+      }
+    }
+  }
+  return best;
+}
+
+export function canAlightLaPeriBus(
+  bus,
+  { stops = LA_PERI_BUS_STOPS, inMinigameArena = false } = {}
+) {
+  if (inMinigameArena) {
+    return { allowed: true, forced: true, stop: null };
+  }
+  if (!bus || !bus.isBus) {
+    return { allowed: false, forced: false, stop: null };
+  }
+  const busSlowOrDwelling =
+    (bus.busStopState?.dwellTimer || 0) > 0 || (bus.curSpeed ?? 0) <= BUS_BOARDING_MAX_SPEED;
+  if (!busSlowOrDwelling) {
+    return { allowed: false, forced: false, stop: null };
+  }
+  let nearestStop = null;
+  let nearestDist = Infinity;
+  for (let s = 0; s < stops.length; s++) {
+    const stop = stops[s];
+    const d = Math.hypot(bus.posX - stop.x, bus.posZ - stop.z);
+    if (d <= BUS_BOARDING_STOP_RADIUS + 0.25 && d < nearestDist) {
+      nearestDist = d;
+      nearestStop = stop;
+    }
+  }
+  return { allowed: Boolean(nearestStop), forced: false, stop: nearestStop };
+}
+
+export function resolveLaPeriRideTransition({
+  ridingBusId = null,
+  action = "toggle",
+  inMinigameArena = false,
+  boardable = null,
+  alightCheck = null,
+} = {}) {
+  if (inMinigameArena) {
+    return {
+      ridingBusId: null,
+      changed: ridingBusId !== null,
+      dismounted: ridingBusId !== null,
+      boarded: false,
+      disableBike: false,
+      reason: ridingBusId !== null ? "minigame_dismount" : "minigame_blocked",
+    };
+  }
+  if (ridingBusId === null) {
+    if ((action === "board" || action === "toggle") && boardable && boardable.bus) {
+      return {
+        ridingBusId: boardable.bus.id ?? 0,
+        changed: true,
+        boarded: true,
+        dismounted: false,
+        disableBike: true,
+        stop: boardable.stop || null,
+        reason: "boarded",
+      };
+    }
+    return { ridingBusId: null, changed: false, boarded: false, dismounted: false, disableBike: false, reason: "no_bus_at_stop" };
+  }
+  if (action === "alight" || action === "toggle") {
+    if (alightCheck && alightCheck.allowed) {
+      return {
+        ridingBusId: null,
+        changed: true,
+        boarded: false,
+        dismounted: true,
+        disableBike: false,
+        stop: alightCheck.stop || null,
+        reason: "alighted",
+      };
+    }
+    return { ridingBusId, changed: false, boarded: false, dismounted: false, disableBike: false, reason: "bus_in_motion" };
+  }
+  return { ridingBusId, changed: false, boarded: false, dismounted: false, disableBike: false, reason: "noop" };
+}
+
+export function resolveSafeBusAlightPosition(
+  bus,
+  {
+    stop = null,
+    nav = null,
+    trafficVehicles = [],
+    playerRadius = 0.06,
+    isWalkable = null,
+    isRoad = null,
+    getGroundY = null,
+  } = {}
+) {
+  const bx = Number.isFinite(bus?.posX) ? bus.posX : (stop?.x ?? 0);
+  const bz = Number.isFinite(bus?.posZ) ? bus.posZ : (stop?.z ?? 0);
+  const yaw = Number.isFinite(bus?.rotY) ? bus.rotY : 0;
+  const rightX = Math.cos(yaw);
+  const rightZ = -Math.sin(yaw);
+  const fwdX = Math.sin(yaw);
+  const fwdZ = Math.cos(yaw);
+
+  const walkFn = typeof isWalkable === "function" ? isWalkable : (nav && typeof nav.isWalkable === "function" ? (x, z) => nav.isWalkable(x, z) : null);
+  const roadFn = typeof isRoad === "function" ? isRoad : (nav && typeof nav.isRoadCell === "function" ? (x, z) => nav.isRoadCell(x, z) : null);
+  const groundFn = typeof getGroundY === "function" ? getGroundY : (nav && typeof nav.getWalkableGroundY === "function" ? (x, z) => nav.getWalkableGroundY(x, z) : () => 1.16);
+
+  const colliders = [];
+  if (Array.isArray(trafficVehicles)) {
+    for (let i = 0; i < trafficVehicles.length; i++) {
+      const v = trafficVehicles[i];
+      if (!v) continue;
+      if (v.collider) colliders.push(v.collider);
+      else if (Number.isFinite(v.posX) && Number.isFinite(v.posZ)) {
+        const dims = getVehicleColliderDimensions(v.kind || (v.isBus ? "bus" : "sedan"));
+        colliders.push({ x: v.posX, z: v.posZ, yaw: v.rotY || 0, halfW: dims.halfW, halfL: dims.halfL, kind: v.kind || "bus" });
+      }
+    }
+  }
+  if (bus && !colliders.some((c) => c === bus.collider)) {
+    const dims = getVehicleColliderDimensions("bus");
+    colliders.push({ x: bx, z: bz, yaw, halfW: dims.halfW, halfL: dims.halfL, kind: "bus" });
+  }
+
+  const isSpotSafe = (cx, cz, requireSidewalk = true) => {
+    if (!Number.isFinite(cx) || !Number.isFinite(cz)) return false;
+    if (
+      isInTiribiWaterwayBlocked(cx, cz, 0.14) ||
+      isInTiribiWater(cx, cz, 0.14) ||
+      isInTiribiTributaryWater(cx, cz, 0.14) ||
+      isInBoulevardMedian(cx, cz, 0.10)
+    ) {
+      return false;
+    }
+    if (colliders.length > 0) {
+      const hit = resolvePlayerVehicleCollision(cx, cz, playerRadius + 0.04, colliders);
+      if (hit.collided) return false;
+    }
+    if (walkFn && !walkFn(cx, cz)) return false;
+    if (requireSidewalk && roadFn && roadFn(cx, cz)) return false;
+    return true;
+  };
+
+  const candidates = [];
+  if (stop && Number.isFinite(stop.x) && Number.isFinite(stop.z)) {
+    candidates.push({ x: stop.x, z: stop.z });
+    for (const rOff of [0.22, -0.22, 0.40, -0.40]) {
+      candidates.push({ x: stop.x + rightX * rOff, z: stop.z + rightZ * rOff });
+      candidates.push({ x: stop.x + fwdX * rOff, z: stop.z + fwdZ * rOff });
+    }
+  }
+  for (const lat of [0.58, 0.78, 0.98, -0.58, -0.78, -0.98]) {
+    for (const lng of [0, 0.35, -0.35]) {
+      candidates.push({
+        x: bx + rightX * lat + fwdX * lng,
+        z: bz + rightZ * lat + fwdZ * lng,
+      });
+    }
+  }
+
+  // Pass 1: strictly off-road safe sidewalk spot
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (isSpotSafe(c.x, c.z, true)) {
+      return { x: c.x, y: groundFn(c.x, c.z), z: c.z, safe: true, onSidewalk: true };
+    }
+  }
+  // Pass 2: any walkable safe spot clear of water, median, and vehicle OBBs
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (isSpotSafe(c.x, c.z, false)) {
+      return { x: c.x, y: groundFn(c.x, c.z), z: c.z, safe: true, onSidewalk: !(roadFn && roadFn(c.x, c.z)) };
+    }
+  }
+  // Pass 3: nav.findNearestWalkable fallback
+  if (nav && typeof nav.findNearestWalkable === "function") {
+    const fb = nav.findNearestWalkable(stop ? stop.x : bx + rightX * 0.75, stop ? stop.z : bz + rightZ * 0.75, 3.0);
+    if (fb && isSpotSafe(fb.x, fb.z, false)) {
+      return { x: fb.x, y: fb.y ?? groundFn(fb.x, fb.z), z: fb.z, safe: true, onSidewalk: !(roadFn && roadFn(fb.x, fb.z)) };
+    }
+  }
+  const fx = bx + rightX * 0.78;
+  const fz = bz + rightZ * 0.78;
+  return { x: fx, y: groundFn(fx, fz), z: fz, safe: isSpotSafe(fx, fz, false), onSidewalk: false };
 }
 
 export function isFootprintRoadClear(isRoadFn, isObstacleFn, isParkFn, px, pz, halfR = 0.06) {

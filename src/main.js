@@ -36,6 +36,10 @@ import {
   populateStreetDetails,
   updateTrafficVehicles,
   getActiveTrafficControlsSnapshot,
+  findBoardableLaPeriBus,
+  canAlightLaPeriBus,
+  resolveLaPeriRideTransition,
+  resolveSafeBusAlightPosition,
 } from "./world/traffic.js";
 import {
   createRoadSafetyState,
@@ -626,6 +630,7 @@ export function enterMinigameArena(bounds = {}, cameraPreset = {}) {
 
   clearActivePath();
   setBikeActive(false, { silent: true });
+  dismountLaPeriBus({ forced: true, silent: true });
 
   setMarkersLayerVisible(false);
   if (rt.exploration) rt.exploration.setVisible(false);
@@ -1469,6 +1474,134 @@ function afterDraw(cb) {
   _swTimer = window.setTimeout(poll, 5);
 }
 
+// =========================================================================
+// FASE T2: ABORDAJE Y DESCENSO DE "LA PERI" EN PARADAS
+// =========================================================================
+let _laPeriBusBtn = null;
+function ensureLaPeriBusButton() {
+  if (_laPeriBusBtn || typeof document === "undefined") return _laPeriBusBtn;
+  const host = document.querySelector(".hud-bottom-bike") || document.querySelector("footer");
+  if (!host) return null;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "la-peri-bus-btn";
+  btn.className = "hud-pill-btn";
+  btn.style.display = "none";
+  btn.title = "Subir o bajar de La Peri en parada (F)";
+  btn.textContent = "🚌 La Peri";
+  btn.addEventListener("click", () => handleLaPeriBusAction("toggle"));
+  host.appendChild(btn);
+  _laPeriBusBtn = btn;
+  return btn;
+}
+
+function dismountLaPeriBus({ forced = false, silent = false, stop = null } = {}) {
+  const bus = rt.ridingLaPeriBus;
+  if (!bus) return false;
+  rt.ridingLaPeriBus = null;
+  if (!forced) {
+    const spot = resolveSafeBusAlightPosition(bus, {
+      stop,
+      nav,
+      trafficVehicles: rt.trafficVehicles,
+    });
+    playerPos.set(spot.x, spot.y, spot.z);
+    playerGroup.position.copy(playerPos);
+  }
+  playerGroup.visible = true;
+  if (!silent) {
+    const label = stop?.label ? ` en ${stop.label}` : "";
+    showMapToast(`🚏 Bajaste de La Peri${label}`, 2800);
+  }
+  return true;
+}
+
+function handleLaPeriBusAction(action = "toggle") {
+  const currentBus = rt.ridingLaPeriBus || null;
+  const boardable = currentBus
+    ? null
+    : findBoardableLaPeriBus(rt.trafficVehicles, playerPos, {
+        inMinigameArena: rt.inMinigameArena,
+      });
+  const alightCheck = currentBus
+    ? canAlightLaPeriBus(currentBus, { inMinigameArena: rt.inMinigameArena })
+    : null;
+  const res = resolveLaPeriRideTransition({
+    ridingBusId: currentBus ? currentBus.id : null,
+    action,
+    inMinigameArena: rt.inMinigameArena,
+    boardable,
+    alightCheck,
+  });
+
+  if (res.boarded && boardable?.bus) {
+    if (res.disableBike) setBikeActive(false, { silent: true });
+    clearActivePath();
+    rt.ridingLaPeriBus = boardable.bus;
+    playerGroup.visible = false;
+    if (rt.strategyCamera && typeof rt.strategyCamera.focusOnPlayer === "function") {
+      rt.strategyCamera.focusOnPlayer({ snap: false });
+    }
+    showMapToast(`🚌 Abordaste La Peri (${boardable.stop?.label || "Parada"}) • Bajá en parada (F)`, 3200);
+    return true;
+  }
+  if (res.dismounted) {
+    return dismountLaPeriBus({ forced: Boolean(alightCheck?.forced), stop: res.stop });
+  }
+  if (res.reason === "bus_in_motion") {
+    showMapToast("🚌 Esperá a que La Peri se detenga en una parada para bajar", 2200);
+  }
+  return false;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", (ev) => {
+    if (ev.repeat) return;
+    const tag = ev.target && ev.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (ev.key === "f" || ev.key === "F") {
+      handleLaPeriBusAction("toggle");
+    }
+  });
+}
+
+function syncLaPeriBusUiAndPose() {
+  const btn = ensureLaPeriBusButton();
+  if (rt.inMinigameArena) {
+    if (rt.ridingLaPeriBus) dismountLaPeriBus({ forced: true, silent: true });
+    if (btn) btn.style.display = "none";
+    return;
+  }
+  const ridingBus = rt.ridingLaPeriBus;
+  if (ridingBus) {
+    const by = ridingBus.mesh ? ridingBus.mesh.position.y : DEFAULT_GROUND_Y;
+    playerPos.set(ridingBus.posX, by, ridingBus.posZ);
+    playerGroup.position.copy(playerPos);
+    playerGroup.visible = false;
+    const alight = canAlightLaPeriBus(ridingBus, { inMinigameArena: false });
+    if (btn) {
+      btn.style.display = "";
+      btn.classList.toggle("active", true);
+      btn.textContent = alight.allowed ? "🚏 Bajar (F)" : "🚌 En ruta";
+      btn.disabled = !alight.allowed;
+    }
+    return;
+  }
+  const boardable = findBoardableLaPeriBus(rt.trafficVehicles, playerPos, {
+    inMinigameArena: false,
+  });
+  if (btn) {
+    if (boardable) {
+      btn.style.display = "";
+      btn.classList.remove("active");
+      btn.disabled = false;
+      btn.textContent = "🚌 Subir (F)";
+    } else {
+      btn.style.display = "none";
+    }
+  }
+}
+
 function animate(nowMs = performance.now()) {
   _rafId = null;
   if (window.__capturePause) return;
@@ -1493,7 +1626,7 @@ function animate(nowMs = performance.now()) {
     // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
     updateTrafficVehicles(dt, {
       trafficVehicles: rt.trafficVehicles,
-      playerPos,
+      playerPos: rt.ridingLaPeriBus ? null : playerPos,
       nav,
       onHornAlert: () => {
         applyRoadSafetyTransition(
@@ -1521,8 +1654,12 @@ function animate(nowMs = performance.now()) {
     }
   }
 
+  syncLaPeriBusUiAndPose();
+
   // Player movement (Q/E rotation, compass, joystick/WASD, A* tap-to-walk)
-  const { playerMoving, playerSprinting } = updatePlayerMovement(dt);
+  const { playerMoving, playerSprinting } = rt.ridingLaPeriBus
+    ? { playerMoving: false, playerSprinting: false }
+    : updatePlayerMovement(dt);
   rt.isPlayerSprinting = Boolean(playerSprinting || rt.minigameSprinting);
   animateScoutAvatar(
     rt.playerAvatarMesh,
