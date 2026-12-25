@@ -984,8 +984,8 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
       );
     }
 
-    // Verify real graph-edge stop activation for Parque El Bosque, Parque Los Saucitos, and Peri San Antonio
-    for (const stopId of ["blvd_park", "saucitos_av68", "peri_r207"]) {
+    // Verify real graph-edge stop activation for all strategic stops around the full peripheral ring
+    for (const stopId of ["blvd_park", "saucitos_av68", "peri_r207", "okayama_r207", "av60_bosque3", "blvd_north_arpoza"]) {
       const stop = LA_PERI_BUS_STOPS.find((s) => s.id === stopId);
       assert.ok(stop, `Missing required stop ${stopId}`);
       const matchingEdge = clockwise.find((e) => {
@@ -1068,8 +1068,8 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     assert.ok(Array.isArray(buses[0].routeEdges) && buses[0].routeEdges.length >= 10);
     assert.ok(Array.isArray(buses[1].routeEdges) && buses[1].routeEdges.length >= 10);
 
-    // Verify all 4 audited bus stops (Parque Okayama removed) respect min spacing, junction clearance, approach deceleration & curb pull-in
-    assert.equal(LA_PERI_BUS_STOPS.length, 4);
+    // Verify all 7 audited bus stops (including Parque Okayama on Vía 207, Bosque Tres on Av. 60, and Parque Arpoza on Bulevar Norte; av66_okayama excluded)
+    assert.equal(LA_PERI_BUS_STOPS.length, 7);
     assert.equal(LA_PERI_BUS_STOPS.some((s) => s.streetId === "av66_okayama" || s.id === "okayama_av66"), false);
     const validatedStops = filterValidBusStops(LA_PERI_BUS_STOPS, graph);
     assert.equal(validatedStops.length, LA_PERI_BUS_STOPS.length, "All active LA PERI stops must pass spacing & junction clearance guard");
@@ -1318,16 +1318,20 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
       sampleCurbSignedDist,
     });
 
-    const blvdStops = LA_PERI_BUS_STOPS.filter((s) => s.streetId === "bulevar_c39");
+    const streetDetailStops = LA_PERI_BUS_STOPS.filter(
+      (s) => s.id !== "saucitos_av68" && s.id !== "peri_r207"
+    );
     const shelters = streetDetailsGroup.userData.placedShelters || [];
-    assert.equal(shelters.length, blvdStops.length, "All Bulevar C. 39 LA PERI shelters must be placed");
-    for (const stop of blvdStops) {
+    assert.equal(shelters.length, streetDetailStops.length, "All Bulevar, Okayama (Vía 207) & Av. 60 LA PERI shelters must be placed on sidewalks");
+    for (const stop of streetDetailStops) {
       const sh = shelters.find((s) => s.id === stop.id);
       assert.ok(sh, `Shelter ${stop.id} must be placed`);
       assert.ok(
-        Math.hypot(sh.x - stop.x, sh.z - stop.z) <= 0.12,
+        Math.hypot(sh.x - stop.x, sh.z - stop.z) <= 0.14,
         `Shelter ${stop.id} must be centered at LA_PERI_BUS_STOPS (${stop.x}, ${stop.z}), got (${sh.x}, ${sh.z})`
       );
+      const { gx: sgx, gz: sgz } = worldToNavGrid(sh.x, sh.z);
+      assert.equal(roadGrid[sgz * res + sgx], 0, `Shelter ${stop.id} must sit strictly on sidewalk, never on asphalt`);
       const sign = streetDetailsGroup.getObjectByName(`laPeriShelterSign_${stop.id}`);
       assert.ok(sign, `Shelter ${stop.id} must include a centered PARADA LA PERI sign`);
     }

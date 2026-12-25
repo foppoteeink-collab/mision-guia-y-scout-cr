@@ -95,7 +95,20 @@ export const BUS_STOP_MIN_JUNCTION_CLEARANCE = 1.1;
 export const BUS_STOP_CURB_PULL_OFFSET = 0.085;
 
 // Audited active LA PERI stops: mid-block, well-spaced (>= 4.5u), and clear of intersections/turn zones (>= 1.1u).
-// (Removed former blvd_north at z = -6.2 which sat only 0.82u from the Av. 60 × Bulevar signalized intersection.)
+// Covers the full outer peripheral ring (Parque El Bosque, Bulevar Sur, Los Saucitos, La Peri,
+// Parque Okayama on Vía 207 without entering av66_okayama, Parque Bosque Tres on Av. 60, and Parque Arpoza on Bulevar Norte).
+const OKAYAMA_R207_Z = 0.8;
+const OKAYAMA_R207_SLOPE =
+  getRuta207SectorCenterX(OKAYAMA_R207_Z + 0.5) - getRuta207SectorCenterX(OKAYAMA_R207_Z - 0.5);
+const OKAYAMA_R207_NORM = Math.hypot(1, OKAYAMA_R207_SLOPE);
+const OKAYAMA_R207_SETBACK = RUTA_207_HALF_WIDTH + 0.165; // strictly on east sidewalk facing Parque Okayama
+
+const AV60_BOSQUE3_X = 11.3;
+const AV60_BOSQUE3_SLOPE =
+  getAv60EastCenterZ(AV60_BOSQUE3_X + 0.5) - getAv60EastCenterZ(AV60_BOSQUE3_X - 0.5);
+const AV60_BOSQUE3_NORM = Math.hypot(1, AV60_BOSQUE3_SLOPE);
+const AV60_BOSQUE3_SETBACK = 0.245 + 0.18; // strictly on south sidewalk facing Parque Bosque Tres
+
 export const LA_PERI_BUS_STOPS = Object.freeze([
   Object.freeze({
     id: "blvd_park",
@@ -129,6 +142,35 @@ export const LA_PERI_BUS_STOPS = Object.freeze([
     ),
     z: 15.62,
     label: "Parada La Peri",
+  }),
+  Object.freeze({
+    id: "okayama_r207",
+    streetId: "ruta_207",
+    x: Number(
+      (getRuta207SectorCenterX(OKAYAMA_R207_Z) + (1 / OKAYAMA_R207_NORM) * OKAYAMA_R207_SETBACK).toFixed(3)
+    ),
+    z: Number(
+      (OKAYAMA_R207_Z + (-OKAYAMA_R207_SLOPE / OKAYAMA_R207_NORM) * OKAYAMA_R207_SETBACK).toFixed(3)
+    ),
+    label: "Parque Okayama",
+  }),
+  Object.freeze({
+    id: "av60_bosque3",
+    streetId: "av60_east",
+    x: Number(
+      (AV60_BOSQUE3_X + (-AV60_BOSQUE3_SLOPE / AV60_BOSQUE3_NORM) * AV60_BOSQUE3_SETBACK).toFixed(3)
+    ),
+    z: Number(
+      (getAv60EastCenterZ(AV60_BOSQUE3_X) + (1 / AV60_BOSQUE3_NORM) * AV60_BOSQUE3_SETBACK).toFixed(3)
+    ),
+    label: "Parque Bosque Tres",
+  }),
+  Object.freeze({
+    id: "blvd_north_arpoza",
+    streetId: "bulevar_c39",
+    x: Number((getBoulevardCenterX(-13.8) - 0.78).toFixed(3)),
+    z: -13.8,
+    label: "Parque Arpoza",
   }),
 ]);
 

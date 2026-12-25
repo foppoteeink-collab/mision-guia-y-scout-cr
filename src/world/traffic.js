@@ -4229,67 +4229,95 @@ export function populateStreetDetails({
     placedLampCoords.push({ x: sp.x, z: sp.z });
   });
 
-  // 3) Costa Rican "LA PERI" bus stop shelters synchronized with LA_PERI_BUS_STOPS on Bulevar C. 39
-  //    Aligned parallel to the real boulevard tangent at each stop with uniform sidewalk setback & centered sign plaques
+  // 3) Costa Rican "LA PERI" bus stop shelters synchronized with LA_PERI_BUS_STOPS
+  //    (Bulevar C. 39, Vía 207 Parque Okayama, Av. 60 Parque Bosque Tres; Saucitos & Peri are built in losDoradosDistrict.js)
+  //    Aligned parallel to the real street tangent at each stop with strict sidewalk setback & centered sign plaques
   const blvdStops = LA_PERI_BUS_STOPS.filter((s) => s.streetId === "bulevar_c39");
   const busStopZs = blvdStops.map((s) => s.z);
+  const streetDetailStops = LA_PERI_BUS_STOPS.filter(
+    (s) => s.id !== "saucitos_av68" && s.id !== "peri_r207"
+  );
   const placedShelters = [];
   const shelterSignMeshes = [];
   const signalGeos = getSharedSignalGeometries();
   const signalMats = getSharedSignalMaterials();
 
-  blvdStops.forEach((stop) => {
-    const wz = stop.z;
-    const centerX = getBoulevardCenterX(wz);
-    const dir = stop.x >= centerX ? 1 : -1;
-    const slope = getBoulevardCenterX(wz + 0.5) - getBoulevardCenterX(wz - 0.5);
-    const rotY = Math.atan2(slope, 1.0);
+  streetDetailStops.forEach((stop) => {
+    let rotY = 0;
+    let centerX = stop.x;
+    let centerZ = stop.z;
+    if (stop.streetId === "bulevar_c39") {
+      centerX = getBoulevardCenterX(stop.z);
+      centerZ = stop.z;
+      const slope = getBoulevardCenterX(stop.z + 0.5) - getBoulevardCenterX(stop.z - 0.5);
+      rotY = Math.atan2(slope, 1.0);
+    } else if (stop.streetId === "ruta_207") {
+      centerX = getRuta207SectorCenterX(stop.z);
+      centerZ = stop.z;
+      const slope = getRuta207SectorCenterX(stop.z + 0.5) - getRuta207SectorCenterX(stop.z - 0.5);
+      rotY = Math.atan2(slope, 1.0);
+    } else if (stop.streetId === "av60_east") {
+      centerX = stop.x;
+      centerZ = getAv60EastCenterZ(stop.x);
+      const slope = getAv60EastCenterZ(stop.x + 0.5) - getAv60EastCenterZ(stop.x - 0.5);
+      rotY = Math.atan2(1.0, slope);
+    }
+
     const cR = Math.cos(rotY);
     const sR = Math.sin(rotY);
+    // Local +X = (cR, -sR); dot with (stop - streetCenter) gives outward sidewalk side (+1 or -1)
+    const sideDot = (stop.x - centerX) * cR + (stop.z - centerZ) * -sR;
+    const dir = sideDot >= 0 ? 1 : -1;
+    const outX = dir * cR;
+    const outZ = -dir * sR;
 
     let bx = null;
-    const candidateOffsets = [0, 0.03, 0.06, 0.09];
+    let bz = null;
+    const candidateOffsets = [0, 0.03, 0.06, 0.09, 0.12];
     for (let oi = 0; oi < candidateOffsets.length; oi++) {
-      const testX = stop.x + dir * candidateOffsets[oi];
-      const gyTest = getWalkableGroundY(testX, wz);
+      const testX = stop.x + outX * candidateOffsets[oi];
+      const testZ = stop.z + outZ * candidateOffsets[oi];
+      const gyTest = getWalkableGroundY(testX, testZ);
       if (!Number.isFinite(gyTest) || gyTest > 1.24 || gyTest < 0.92) continue;
-      if (isStrictAsphalt(testX, wz)) continue;
+      if (isStrictAsphalt(testX, testZ)) continue;
       if (
-        isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, testX, wz, 0.075, {
+        isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, testX, testZ, 0.075, {
           sampleCurbSignedDist,
           minCurbDist: 0.06,
-          allowPark: stop.id === "blvd_park",
+          allowPark: stop.id === "blvd_park" || stop.id === "okayama_r207",
           halfX: 0.07,
           halfZ: 0.17,
           rotY,
         })
       ) {
         bx = testX;
+        bz = testZ;
         break;
       }
     }
     if (bx === null) {
       // Fallback strictly anchored to stop center if sidewalk SDF is unavailable in minimal mocks
-      if (!isStrictAsphalt(stop.x, wz) && !isObstacleCell(stop.x, wz)) {
+      if (!isStrictAsphalt(stop.x, stop.z) && !isObstacleCell(stop.x, stop.z)) {
         bx = stop.x;
+        bz = stop.z;
       } else {
         return;
       }
     }
 
-    const gy = getWalkableGroundY(bx, wz);
-    const backSign = dir; // back wall sits on outer side away from street (+X on east side, -X on west side)
+    const gy = getWalkableGroundY(bx, bz);
+    const backSign = dir; // back wall sits on outer side away from street
     const canopyHex = clampAlbedoHex(0x28568f);
     const postHex = clampAlbedoHex(0x3f4a59);
     const backHex = clampAlbedoHex(0xc8c2b6);
     const benchHex = clampAlbedoHex(0x8a4b1f);
 
-    canopies.push({ x: bx, y: gy + 0.24, z: wz, sx: 0.15, sy: 0.022, sz: 0.42, rotY, color: canopyHex });
+    canopies.push({ x: bx, y: gy + 0.24, z: bz, sx: 0.15, sy: 0.022, sz: 0.42, rotY, color: canopyHex });
     // Back windscreen panel on the outer edge away from asphalt
     poles.push({
       x: bx + backSign * 0.055 * cR,
       y: gy + 0.125,
-      z: wz - backSign * 0.055 * sR,
+      z: bz - backSign * 0.055 * sR,
       sx: 0.022,
       sy: 0.23,
       sz: 0.36,
@@ -4299,14 +4327,14 @@ export function populateStreetDetails({
     // Twin support posts + base plinth collars
     for (const lz of [-0.15, 0.15]) {
       const px = bx + lz * sR;
-      const pz = wz + lz * cR;
+      const pz = bz + lz * cR;
       poles.push({ x: px, y: gy + 0.12, z: pz, sx: 0.020, sy: 0.24, sz: 0.020, rotY, color: postHex });
       lampBases.push({ x: px, y: gy + 0.014, z: pz, sx: 0.036, sy: 0.028, sz: 0.036, rotY: 0, color: clampAlbedoHex(0x272e38) });
     }
     benchesWood.push({
       x: bx + backSign * 0.015 * cR,
       y: gy + 0.062,
-      z: wz - backSign * 0.015 * sR,
+      z: bz - backSign * 0.015 * sR,
       sx: 0.065,
       sy: 0.022,
       sz: 0.28,
@@ -4314,12 +4342,12 @@ export function populateStreetDetails({
       color: benchHex,
     });
 
-    // Centered Diorama "PARADA LA PERI" sign plaque facing the boulevard roadway with dark back housing
+    // Centered Diorama "PARADA LA PERI" sign plaque facing the street roadway with dark back housing
     const signGroup = new THREE.Group();
     signGroup.name = `laPeriShelterSign_${stop.id}`;
     const frontOffset = -backSign * 0.058;
-    signGroup.position.set(bx + frontOffset * cR, gy + 0.295, wz - frontOffset * sR);
-    // Local +Z faces toward the boulevard centerline (-dir along X in shelter frame)
+    signGroup.position.set(bx + frontOffset * cR, gy + 0.295, bz - frontOffset * sR);
+    // Local +Z faces toward the street centerline (-dir along local X)
     signGroup.rotation.y = rotY + (dir > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
 
     const frame = new THREE.Mesh(signalGeos.shelterSignFrame, signalMats.housing);
@@ -4337,7 +4365,7 @@ export function populateStreetDetails({
     signGroup.add(face);
 
     shelterSignMeshes.push(signGroup);
-    placedShelters.push({ id: stop.id, x: bx, z: wz, rotY });
+    placedShelters.push({ id: stop.id, x: bx, z: bz, rotY });
   });
 
   // 3b) Mobiliario tico a lo largo de TODO Bulevar C. 39:
