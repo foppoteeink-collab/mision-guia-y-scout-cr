@@ -73,7 +73,7 @@ const VEHICLE_COLORS = [
 const BUS_COLORS = [0x1d4ed8, 0x0284c7, 0x0369a1, 0x1e40af];
 const MOTO_BOX_COLORS = [0xf97316, 0x16a34a, 0xef4444, 0xeab308];
 export const LA_PERI_ROUTE_NAME = "LA PERI";
-export const RUTA_207_PERI_BUS_MAX_Z = 16.05;
+export const RUTA_207_PERI_BUS_MAX_Z = 16.45;
 export const LA_PERI_ALLOWED_STREET_IDS = Object.freeze([
   "ruta_207",
   "bulevar_c39",
@@ -87,7 +87,7 @@ export const LOS_DORADOS_STREET_IDS = Object.freeze([
 ]);
 
 export const BUS_STOP_APPROACH_DIST = 1.15;
-export const BUS_STOP_TRIGGER_DIST = 0.34;
+export const BUS_STOP_TRIGGER_DIST = 0.14;
 export const BUS_STOP_DWELL_S = 2.4;
 export const BUS_STOP_COOLDOWN_S = 8.0;
 export const BUS_STOP_MIN_SPACING = 4.5;
@@ -136,11 +136,11 @@ export const LA_PERI_BUS_STOPS = Object.freeze([
     streetId: "ruta_207",
     x: Number(
       (
-        getRuta207SectorCenterX(15.62) -
+        getRuta207SectorCenterX(15.95) -
         (RUTA_207_HALF_WIDTH + 0.265) * Math.hypot(1, 0.96)
       ).toFixed(3)
     ),
-    z: 15.62,
+    z: 15.95,
     label: "Parada La Peri",
   }),
   Object.freeze({

@@ -3348,8 +3348,8 @@ export function updateTrafficVehicles(
     if (v.isBus && (v._busCurbPull || 0) > 1e-4) {
       // Pull cleanly toward the right-hand outer curb when approaching/stopping at a bus shelter
       const pull = v._busCurbPull;
-      drawX += Math.cos(axleRotY) * pull;
-      drawZ += -Math.sin(axleRotY) * pull;
+      drawX += -Math.cos(axleRotY) * pull;
+      drawZ += Math.sin(axleRotY) * pull;
     }
     const curbFn = sampleCurb || v.sampleCurbSignedDist;
     if (curbFn) {

@@ -3175,7 +3175,7 @@ export function createTiribiRiverSector({
   // Bus stop shelter cleanly centered on the outer sidewalk edge facing Ruta 207 for "La Peri"
   const laPeriBusStop = new THREE.Group();
   laPeriBusStop.name = "laPeriBusStop";
-  const busStopZ = 15.62;
+  const busStopZ = 15.95;
   const busStopX = getRuta207SectorCenterX(busStopZ) - (RUTA_207_HALF_WIDTH + 0.265) * Math.hypot(1, 0.96);
   const r207SlopeBus = getRuta207SectorCenterX(busStopZ + 0.5) - getRuta207SectorCenterX(busStopZ - 0.5);
   laPeriBusStop.position.set(busStopX, sidewalkY, busStopZ);
