@@ -3,6 +3,7 @@ import * as THREE from "three";
 const EDGE_SCROLL_STORAGE_KEY = "escultismocraft_edge_scroll_v1";
 export const SATELLITE_MAX_ZOOM = 0.78;
 export const STRATEGY_MAX_ZOOM = 1.05;
+export const SCOUT_CAM_BUS_MIN_ZOOM = 0.34;
 export const MIN_PITCH_DEG = 30;
 export const MAX_PITCH_DEG = 88;
 export const DEFAULT_STRATEGY_PITCH_DEG = (Math.atan2(14.5, 14) * 180) / Math.PI;
@@ -94,24 +95,46 @@ export function computeCameraPose({
   isoHorizDist = 14,
   isoHeight = 14.5,
   pitchDeg = null,
+  laPeriRiding = false,
+  laPeriRideBlend = null,
 }) {
   const focus = camTarget || playerPos || { x: 0, y: 0, z: 0 };
   const activeScoutCam = viewMode === "scout_cam" && cameraMode !== "minigame";
   if (activeScoutCam) {
     const p = playerPos || focus;
-    const distScale = THREE.MathUtils.clamp(zoom / 0.25, 0.65, 1.45);
-    const backDist = 0.58 * distScale;
-    const camHeight = 0.195 + 0.055 * (distScale - 0.65);
+    const rideT = THREE.MathUtils.clamp(
+      typeof laPeriRideBlend === "number" && Number.isFinite(laPeriRideBlend)
+        ? laPeriRideBlend
+        : laPeriRiding
+          ? 1
+          : 0,
+      0,
+      1
+    );
+    const footScale = THREE.MathUtils.clamp(zoom / 0.25, 0.65, 1.45);
+    const footBackDist = 0.58 * footScale;
+    const footCamHeight = 0.195 + 0.055 * (footScale - 0.65);
+
+    // Wider, roof-clearing framing proportional to the 1.48x LA PERI bus with anti-clipping min zoom
+    const busZoom = Math.max(zoom, SCOUT_CAM_BUS_MIN_ZOOM);
+    const busScale = THREE.MathUtils.clamp(busZoom / 0.25, 1.36, 2.35);
+    const busBackDist = 1.12 * busScale;
+    const busCamHeight = 0.64 + 0.22 * (busScale - 1.36);
+
+    const backDist = THREE.MathUtils.lerp(footBackDist, busBackDist, rideT);
+    const camHeight = THREE.MathUtils.lerp(footCamHeight, busCamHeight, rideT);
+    const lookAhead = THREE.MathUtils.lerp(3.8, 4.6, rideT);
+    const lookY = THREE.MathUtils.lerp(0.19, 0.30, rideT);
     const sinAz = Math.sin(currentAzimuth);
     const cosAz = Math.cos(currentAzimuth);
-    // Centered directly behind the avatar (no shoulder offset)
+    // Centered directly behind the avatar or LA PERI bus (no shoulder offset)
     return {
       camX: p.x + sinAz * backDist,
       camY: p.y + camHeight,
       camZ: p.z + cosAz * backDist,
-      lookX: p.x - sinAz * 3.8,
-      lookY: p.y + 0.19,
-      lookZ: p.z - cosAz * 3.8,
+      lookX: p.x - sinAz * lookAhead,
+      lookY: p.y + lookY,
+      lookZ: p.z - cosAz * lookAhead,
     };
   }
   if (viewMode === "satellite" && pitchDeg === null) {

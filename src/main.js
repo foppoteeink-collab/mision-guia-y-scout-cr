@@ -555,6 +555,8 @@ function snapCameraImmediate() {
     zoom: cameraState.zoom,
     isoHorizDist: ISO_HORIZ_DIST,
     isoHeight: ISO_HEIGHT,
+    laPeriRiding: Boolean(rt.laPeriRiding && !rt.inMinigameArena),
+    laPeriRideBlend: rt.inMinigameArena ? 0 : (rt.laPeriCamBlend || 0),
   });
   camera.position.set(pose.camX, pose.camY, pose.camZ);
   _currentLook.set(pose.lookX, pose.lookY, pose.lookZ);
@@ -1703,6 +1705,17 @@ function animate(nowMs = performance.now()) {
   }
   const activeViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
   const activeCamMode = rt.strategyCamera ? rt.strategyCamera.getCameraMode() : (rt.inMinigameArena ? "minigame" : "exploration");
+  const isRidingBusExplore = Boolean(rt.laPeriRiding && !rt.inMinigameArena);
+  if (rt.inMinigameArena) {
+    rt.laPeriCamBlend = 0;
+  } else {
+    const rideTarget = isRidingBusExplore ? 1 : 0;
+    rt.laPeriCamBlend = THREE.MathUtils.lerp(
+      rt.laPeriCamBlend || 0,
+      rideTarget,
+      1 - Math.exp(-5.5 * Math.max(dt, 0.001))
+    );
+  }
   const camPose = computeCameraPose({
     viewMode: activeViewMode,
     cameraMode: activeCamMode,
@@ -1713,6 +1726,8 @@ function animate(nowMs = performance.now()) {
     isoHorizDist: ISO_HORIZ_DIST,
     isoHeight: ISO_HEIGHT,
     pitchDeg: rt.strategyCamera ? rt.strategyCamera.getPitchDeg() : null,
+    laPeriRiding: isRidingBusExplore,
+    laPeriRideBlend: rt.laPeriCamBlend,
   });
   _desiredCam.set(camPose.camX, camPose.camY, camPose.camZ);
   _desiredLook.set(camPose.lookX, camPose.lookY, camPose.lookZ);

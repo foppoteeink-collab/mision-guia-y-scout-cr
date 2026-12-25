@@ -88,6 +88,33 @@ test("computeCameraPose places Scout Cam behind player looking forward along azi
     isoHeight: 14.5,
   });
   assert.deepEqual(minigame, strategy);
+
+  // Riding LA PERI widens Scout Cam back distance & roof-clearing height and returns to base on dismount
+  const scoutOnBus = computeCameraPose({
+    viewMode: "scout_cam",
+    cameraMode: "exploration",
+    camTarget: playerPos,
+    playerPos,
+    currentAzimuth: 0,
+    zoom: 0.16, // tight zoom still respects bus anti-clipping floor
+    laPeriRiding: true,
+  });
+  const footDist = Math.hypot(scout.camX - playerPos.x, scout.camZ - playerPos.z);
+  const busDist = Math.hypot(scoutOnBus.camX - playerPos.x, scoutOnBus.camZ - playerPos.z);
+  assert.ok(busDist > footDist + 0.7, `Bus Scout Cam distance (${busDist.toFixed(2)}) must exceed on-foot (${footDist.toFixed(2)})`);
+  assert.ok(scoutOnBus.camY > playerPos.y + 0.55, "Bus Scout Cam must sit cleanly above the 1.48x bus roof");
+  assert.ok(scoutOnBus.lookZ < scout.lookZ, "Bus Scout Cam lookAt must look slightly further ahead on the street");
+
+  const scoutAfterDismount = computeCameraPose({
+    viewMode: "scout_cam",
+    cameraMode: "exploration",
+    camTarget: playerPos,
+    playerPos,
+    currentAzimuth: 0,
+    zoom: 0.25,
+    laPeriRiding: false,
+  });
+  assert.deepEqual(scoutAfterDismount, scout);
 });
 
 test("computeCameraPose interpolates verticality smoothly with clamped pitchDeg", () => {
