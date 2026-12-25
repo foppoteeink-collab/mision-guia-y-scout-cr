@@ -79,6 +79,7 @@ export const LA_PERI_ALLOWED_STREET_IDS = Object.freeze([
   "bulevar_c39",
   "av60_east",
   "av66_east",
+  "av66_okayama",
   "av68_east",
 ]);
 export const LOS_DORADOS_STREET_IDS = Object.freeze([
@@ -132,6 +133,13 @@ export const LA_PERI_BUS_STOPS = Object.freeze([
     ),
     z: 15.62,
     label: "Parada La Peri",
+  }),
+  Object.freeze({
+    id: "okayama_av66",
+    streetId: "av66_okayama",
+    x: 15.6,
+    z: Number((getAv66OkayamaCenterZ(15.6) + 0.38).toFixed(3)),
+    label: "Parque Okayama",
   }),
 ]);
 
@@ -268,7 +276,7 @@ export function buildTwoWayStreetCatalog() {
       tier: 2,
       weight: 3.4,
       offset: LANE_OFFSET_RESIDENTIAL,
-      allowBus: false,
+      allowBus: true,
       allowTruck: true,
       centerPts: sampleXLine(14.32, 18.45, getAv66OkayamaCenterZ, 0.45),
     },
@@ -1934,6 +1942,22 @@ export function buildLaPeriRoutes(graph) {
   const nodeBlvdAv68 = findJunctionNode("bulevar_c39", "av68_east");
   const nodeR207Av68 = findJunctionNode("ruta_207", "av68_east");
   const nodeR207Av66 = findJunctionNode("ruta_207", "av66_east");
+  const nodeR207Okayama = findJunctionNode("ruta_207", "av66_okayama");
+
+  // East turnaround on Av. 66 Okayama just past the Parque Okayama stop (x = 15.6) inside playable rim
+  let nodeOkayamaEast = null;
+  let bestOkX = Infinity;
+  for (const e of graph.edges) {
+    if (!e.allowBus || e.streetId !== "av66_okayama") continue;
+    for (const nid of [e.from, e.to]) {
+      const n = graph.nodes[nid];
+      if (!n || n.x <= 15.7) continue;
+      if (n.x < bestOkX) {
+        bestOkX = n.x;
+        nodeOkayamaEast = nid;
+      }
+    }
+  }
 
   // North turnaround on Bulevar C. 39 strictly north of the northernmost stop (z = -6.2)
   let nodeBlvdNorth = null;
@@ -1970,6 +1994,8 @@ export function buildLaPeriRoutes(graph) {
     nodeBlvdAv68 === null ||
     nodeR207Av68 === null ||
     nodeR207Av66 === null ||
+    nodeR207Okayama === null ||
+    nodeOkayamaEast === null ||
     nodeBlvdNorth === null ||
     nodePeriSouth === null
   ) {
@@ -1990,7 +2016,10 @@ export function buildLaPeriRoutes(graph) {
     [nodeBlvdNorth, nodeBlvdAv68, "bulevar_c39"],
     [nodeBlvdAv68, nodeR207Av68, "av68_east"],
     [nodeR207Av68, nodePeriSouth, "ruta_207"],
-    [nodePeriSouth, nodeR207Av66, "ruta_207"],
+    [nodePeriSouth, nodeR207Okayama, "ruta_207"],
+    [nodeR207Okayama, nodeOkayamaEast, "av66_okayama"],
+    [nodeOkayamaEast, nodeR207Okayama, "av66_okayama"],
+    [nodeR207Okayama, nodeR207Av66, "ruta_207"],
     [nodeR207Av66, nodeBlvdAv66, "av66_east"],
     [nodeBlvdAv66, nodeBlvdNorth, "bulevar_c39"],
   ]);
@@ -2002,6 +2031,10 @@ export function buildLaPeriRoutes(graph) {
     [nodeBlvdAv68, nodeBlvdNorth, "bulevar_c39"],
     [nodeBlvdNorth, nodeBlvdAv66, "bulevar_c39"],
     [nodeBlvdAv66, nodeR207Av66, "av66_east"],
+    [nodeR207Av66, nodeR207Okayama, "ruta_207"],
+    [nodeR207Okayama, nodeOkayamaEast, "av66_okayama"],
+    [nodeOkayamaEast, nodeR207Okayama, "av66_okayama"],
+    [nodeR207Okayama, nodeR207Av66, "ruta_207"],
   ]);
 
   return { clockwise, counterClockwise };

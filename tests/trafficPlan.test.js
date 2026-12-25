@@ -915,17 +915,18 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
           const turnNode = graph.nodes[cur.to];
           const isNorthTerminal = cur.streetId === "bulevar_c39" && turnNode.z < -6.3;
           const isPeriTerminal = cur.streetId === "ruta_207" && turnNode.z >= 15.6;
+          const isOkayamaTerminal = cur.streetId === "av66_okayama" && turnNode.x > 15.7;
           assert.ok(
-            isNorthTerminal || isPeriTerminal,
+            isNorthTerminal || isPeriTerminal || isOkayamaTerminal,
             `${label} has unjustified U-turn on ${cur.streetId} at (${turnNode.x.toFixed(2)}, ${turnNode.z.toFixed(2)})`
           );
         }
       }
-      // Must cover the full peripheral arterial ring including Peri San Antonio
-      for (const reqStreet of ["bulevar_c39", "av68_east", "ruta_207", "av66_east"]) {
+      // Must cover the full peripheral arterial ring including Peri San Antonio & Parque Okayama
+      for (const reqStreet of ["bulevar_c39", "av68_east", "ruta_207", "av66_east", "av66_okayama"]) {
         assert.equal(streets.has(reqStreet), true, `${label} missing required arterial ${reqStreet}`);
       }
-      assert.equal(uTurns, 2, `${label} should only reverse at the 2 terminals (Bulevar North & Peri South)`);
+      assert.equal(uTurns, 3, `${label} should only reverse at the 3 terminals (Bulevar North, Peri South & Okayama East)`);
     }
 
     // Fleet plan assigns the 2 LA PERI buses to opposite deterministic routes
@@ -937,8 +938,10 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     assert.ok(Array.isArray(buses[0].routeEdges) && buses[0].routeEdges.length >= 10);
     assert.ok(Array.isArray(buses[1].routeEdges) && buses[1].routeEdges.length >= 10);
 
-    // Verify all 5 bus stops trigger approach deceleration and brief dwell
-    assert.equal(LA_PERI_BUS_STOPS.length, 5);
+    // Verify all 6 bus stops (including Parque Okayama) trigger approach deceleration and brief dwell
+    assert.equal(LA_PERI_BUS_STOPS.length, 6);
+    const okayamaStop = LA_PERI_BUS_STOPS.find((s) => s.id === "okayama_av66");
+    assert.ok(okayamaStop && Math.hypot(okayamaStop.x, okayamaStop.z) <= 19.2, "Parque Okayama stop must sit inside playable radius");
     for (const stop of LA_PERI_BUS_STOPS) {
       const state = { activeStopId: null, dwellTimer: 0, cooldowns: {} };
       // Approaching from 0.8u behind along +Z (facing north-south)
