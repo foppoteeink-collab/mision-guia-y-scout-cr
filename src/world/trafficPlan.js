@@ -1166,7 +1166,7 @@ function resolveForwardEntryOnEdge(p0, fromEndDir, toEdge, minAdvance = 0.04) {
           if (!firstConvexCorner) {
             firstConvexCorner = { pt: { x: candX, z: candZ }, startDist: dCand };
           }
-          if (Math.max(ray.s0, ray.s1) <= Math.min(ray.s0, ray.s1) * 2.8) {
+          if (ray.s1 >= Math.min(ray.s0 * 0.72, 0.20) && Math.max(ray.s0, ray.s1) <= Math.min(ray.s0, ray.s1) * 1.65) {
             return { pt: { x: candX, z: candZ }, startDist: dCand };
           }
         } else if (ray && ray.s0 < 0.06 && dTo >= 0.78 && !firstOvershootCorner) {
@@ -1195,119 +1195,331 @@ function resolveForwardEntryOnEdge(p0, fromEndDir, toEdge, minAdvance = 0.04) {
 }
 
 /**
- * Build a smooth quadratic Bézier turn arc connecting the end of `fromEdge` to the start of `toEdge`.
- * Prevents sharp teleporting angles AND gives smooth Costa Rican street-corner steering!
+ * Sample a point and unit tangent at distance `dist` along an edge's polyline.
  */
-export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sampleCurbSignedDist = null) {
+function sampleEdgeAtDist(edge, dist) {
+  const pts = edge.pts;
+  if (!pts || pts.length < 2) {
+    return {
+      pt: pts && pts[0] ? { x: pts[0].x, z: pts[0].z } : { x: 0, z: 0 },
+      dir: edge.endDir || edge.startDir || { x: 0, z: 1 },
+    };
+  }
+  const cum = edge.cum || computeLaneArcLengths(pts).cum;
+  const totalLen = edge.totalLen ?? cum[cum.length - 1];
+  const d = Math.max(0, Math.min(totalLen, dist));
+  let seg = 0;
+  for (let i = 1; i < cum.length; i++) {
+    if (cum[i] >= d) {
+      seg = i - 1;
+      break;
+    }
+  }
+  const segLen = Math.max(1e-6, cum[seg + 1] - cum[seg]);
+  const t = (d - cum[seg]) / segLen;
+  const a = pts[seg];
+  const b = pts[seg + 1];
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len = Math.hypot(dx, dz);
+  const dir = len > 1e-6
+    ? { x: dx / len, z: dz / len }
+    : (edge.endDir || edge.startDir || { x: 0, z: 1 });
+  return {
+    pt: { x: a.x + dx * t, z: a.z + dz * t },
+    dir,
+  };
+}
+
+/**
+ * Resample a dense polyline into `steps` uniform arc-length subdivisions (`steps + 1` points),
+ * preserving exact start and end points.
+ */
+function resamplePolylineUniform(densePts, steps) {
+  if (!densePts || densePts.length < 2) return densePts || [];
+  const { cum, totalLen } = computeLaneArcLengths(densePts);
+  if (totalLen < 1e-6) {
+    const out = [];
+    for (let i = 0; i <= steps; i++) {
+      out.push({ x: densePts[0].x, z: densePts[0].z });
+    }
+    return out;
+  }
+  const out = [{ x: densePts[0].x, z: densePts[0].z }];
+  let cursor = 1;
+  for (let k = 1; k < steps; k++) {
+    const target = (totalLen * k) / steps;
+    while (cursor < densePts.length - 1 && cum[cursor] < target) cursor++;
+    const cPrev = cum[cursor - 1];
+    const cCur = cum[cursor];
+    const frac = cCur > cPrev + 1e-6 ? Math.max(0, Math.min(1, (target - cPrev) / (cCur - cPrev))) : 1;
+    out.push({
+      x: densePts[cursor - 1].x + (densePts[cursor].x - densePts[cursor - 1].x) * frac,
+      z: densePts[cursor - 1].z + (densePts[cursor].z - densePts[cursor - 1].z) * frac,
+    });
+  }
+  const last = densePts[densePts.length - 1];
+  out.push({ x: last.x, z: last.z });
+  return out;
+}
+
+/**
+ * Gently smooth clamped interior points without leaving asphalt so hard curb clamps never cause kinks.
+ */
+function smoothClampedArc(pts, sampleCurbSignedDist, minDepth, passes = 2) {
+  if (!pts || pts.length < 4) return pts;
+  const target = -Math.abs(minDepth);
+  let cur = pts;
+  for (let p = 0; p < passes; p++) {
+    const next = [cur[0]];
+    for (let i = 1; i < cur.length - 1; i++) {
+      const sx = cur[i - 1].x * 0.22 + cur[i].x * 0.56 + cur[i + 1].x * 0.22;
+      const sz = cur[i - 1].z * 0.22 + cur[i].z * 0.56 + cur[i + 1].z * 0.22;
+      if (typeof sampleCurbSignedDist === "function") {
+        const d = sampleCurbSignedDist(sx, sz);
+        next.push(Number.isFinite(d) && d <= target ? { x: sx, z: sz } : cur[i]);
+      } else {
+        next.push({ x: sx, z: sz });
+      }
+    }
+    next.push(cur[cur.length - 1]);
+    cur = next;
+  }
+  return cur;
+}
+
+/**
+ * Compute how far before the end of `fromEdge` a corner turn arc should begin so that
+ * right-hand turns (whose offset lane endpoint overshoots the inner corner apex) and tight
+ * junctions start slightly before the corner and form a strictly convex C¹ cubic arc.
+ */
+export function computeTurnEntryTrim(fromEdge, toEdge) {
+  if (!fromEdge || !toEdge || !fromEdge.pts || !toEdge.pts || fromEdge.pts.length < 2) return 0;
+  const fromLen = fromEdge.totalLen ?? 0;
+  if (fromLen < 0.6) return 0;
+  const tOut = fromEdge.endDir;
+  const tIn = toEdge.startDir;
+  if (!tOut || !tIn) return 0;
+  const dot = Math.max(-1, Math.min(1, tOut.x * tIn.x + tOut.z * tIn.z));
+  const isUturn =
+    (fromEdge.streetId === toEdge.streetId && fromEdge.from === toEdge.to) ||
+    (fromEdge.streetId === toEdge.streetId && dot <= -0.82);
+  if (isUturn) {
+    return Math.min(0.08, fromLen * 0.12);
+  }
+  if (fromEdge.streetId === toEdge.streetId && dot > 0.7) return 0;
+
+  const det = tOut.x * tIn.z - tOut.z * tIn.x;
+  if (Math.abs(det) < 0.08) return 0;
   const p0 = fromEdge.pts[fromEdge.pts.length - 1];
-  const rawP2 = toEdge.pts[0];
-  const isUturn = fromEdge.streetId === toEdge.streetId && fromEdge.from === toEdge.to;
+  const p1 = toEdge.pts[0];
+  const s0 = ((p1.x - p0.x) * tIn.z - (p1.z - p0.z) * tIn.x) / det;
+  const isBusTurn = Boolean(fromEdge.allowBus || toEdge.allowBus);
+  const desiredCornerR = isBusTurn ? 0.26 : 0.18;
+  const maxTrim = isBusTurn ? 0.64 : 0.42;
+  const maxFrac = s0 < 0 ? 0.68 : 0.45;
+  if (s0 < desiredCornerR) {
+    return Math.max(0, Math.min(desiredCornerR - s0, fromLen * maxFrac, maxTrim));
+  }
+  return 0;
+}
+
+/**
+ * Build a smooth C¹ cubic Bézier turn arc (or clean semicircular 180° U-turn arc)
+ * connecting `fromEdge` to `toEdge`.
+ * Uses exact exit/entry tangents (c1 = p0 + tOut * h1, c2 = p1 - tIn * h2) and
+ * uniform arc-length resampling (default 14 subdivisions -> 15 points) so vehicles
+ * glide through corners with bounded heading steps and zero kinks or loops.
+ */
+export function buildTurnTransitionPoints(
+  fromEdge,
+  toEdge,
+  node,
+  steps = 14,
+  sampleCurbSignedDist = null,
+  options = null
+) {
+  const safeSteps = Math.max(2, Math.round(steps || 14));
+  const requestedTrim = Number.isFinite(options?.sourceTrimDist)
+    ? Math.max(0, options.sourceTrimDist)
+    : computeTurnEntryTrim(fromEdge, toEdge);
+  let sourceTrimDist = 0;
+  let p0 = fromEdge.pts[fromEdge.pts.length - 1];
+  let tOut = fromEdge.endDir;
+
+  if (requestedTrim > 1e-4 && fromEdge.pts && fromEdge.pts.length >= 2) {
+    const fromLen = fromEdge.totalLen ?? computeLaneArcLengths(fromEdge.pts).totalLen;
+    sourceTrimDist = Math.min(requestedTrim, fromLen * 0.68);
+    if (sourceTrimDist > 1e-4) {
+      const sampled = sampleEdgeAtDist(fromEdge, fromLen - sourceTrimDist);
+      p0 = sampled.pt;
+      tOut = sampled.dir;
+    }
+  }
+
+  const rawP1 = toEdge.pts[0];
+  const tIn = toEdge.startDir;
+  const turnDot = Math.max(-1, Math.min(1, tOut.x * tIn.x + tOut.z * tIn.z));
+  const isUturn =
+    (fromEdge.streetId === toEdge.streetId && fromEdge.from === toEdge.to) ||
+    (fromEdge.streetId === toEdge.streetId && turnDot <= -0.82);
   const minDepth =
     fromEdge.allowBus || toEdge.allowBus
       ? 0.114
       : (fromEdge.allowTruck || toEdge.allowTruck ? 0.096 : 0.078);
 
   if (isUturn) {
-    // Compact smooth U-turn curving inside road/cul-de-sac asphalt (never climbs sidewalk curbs!)
-    const midX = (p0.x + rawP2.x) * 0.5 + fromEdge.endDir.x * 0.14;
-    const midZ = (p0.z + rawP2.z) * 0.5 + fromEdge.endDir.z * 0.14;
-    const pts = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const u = 1 - t;
-      const rx = u * u * p0.x + 2 * u * t * midX + t * t * rawP2.x;
-      const rz = u * u * p0.z + 2 * u * t * midZ + t * t * rawP2.z;
-      const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
-      pts.push({ x: cl.x, z: cl.z });
+    // Clean semicircular 180° turnaround arc with wide, continuous turning radius between lanes
+    const fxRaw = tOut.x - tIn.x;
+    const fzRaw = tOut.z - tIn.z;
+    const fLen = Math.hypot(fxRaw, fzRaw);
+    const fwdX = fLen > 1e-5 ? fxRaw / fLen : tOut.x;
+    const fwdZ = fLen > 1e-5 ? fzRaw / fLen : tOut.z;
+
+    const dx = rawP1.x - p0.x;
+    const dz = rawP1.z - p0.z;
+    const longShift = dx * fwdX + dz * fwdZ;
+    const perpX = dx - longShift * fwdX;
+    const perpZ = dz - longShift * fwdZ;
+    const laneSep = Math.hypot(perpX, perpZ);
+    const latX = laneSep > 0.03 ? perpX / laneSep : -fwdZ;
+    const latZ = laneSep > 0.03 ? perpZ / laneSep : fwdX;
+    const latHalf = Math.max(0.10, laneSep * 0.5);
+
+    const midX = (p0.x + rawP1.x) * 0.5;
+    const midZ = (p0.z + rawP1.z) * 0.5;
+
+    // Choose a generous semicircular forward radius that fits inside asphalt without curb jerks
+    const baseFwdR = Math.max(latHalf, fromEdge.allowBus || toEdge.allowBus ? 0.30 : 0.22);
+    let fwdRadius = baseFwdR;
+    if (typeof sampleCurbSignedDist === "function") {
+      const targetDepth = -Math.abs(minDepth);
+      for (const scale of [1.0, 0.85, 0.72, 0.58, 0.45]) {
+        const candR = Math.max(0.12, baseFwdR * scale);
+        let fits = true;
+        for (const frac of [0.25, 0.5, 0.75]) {
+          const th = frac * Math.PI;
+          const tx = midX - latX * latHalf * Math.cos(th) + fwdX * (candR * Math.sin(th) + longShift * (frac - 0.5));
+          const tz = midZ - latZ * latHalf * Math.cos(th) + fwdZ * (candR * Math.sin(th) + longShift * (frac - 0.5));
+          const d = sampleCurbSignedDist(tx, tz);
+          if (Number.isFinite(d) && d > targetDepth) {
+            fits = false;
+            break;
+          }
+        }
+        fwdRadius = candR;
+        if (fits) break;
+      }
     }
+
+    const denseN = Math.max(32, safeSteps * 4);
+    const dense = [];
+    for (let i = 0; i <= denseN; i++) {
+      const frac = i / denseN;
+      const theta = frac * Math.PI;
+      const rx =
+        midX -
+        latX * (laneSep > 0.03 ? laneSep * 0.5 : 0) * Math.cos(theta) +
+        fwdX * (fwdRadius * Math.sin(theta) + longShift * (frac - 0.5));
+      const rz =
+        midZ -
+        latZ * (laneSep > 0.03 ? laneSep * 0.5 : 0) * Math.cos(theta) +
+        fwdZ * (fwdRadius * Math.sin(theta) + longShift * (frac - 0.5));
+      if (i === 0 || i === denseN) {
+        dense.push(i === 0 ? { x: p0.x, z: p0.z } : { x: rawP1.x, z: rawP1.z });
+      } else {
+        const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+        dense.push({ x: cl.x, z: cl.z });
+      }
+    }
+    const smoothed = typeof sampleCurbSignedDist === "function"
+      ? smoothClampedArc(dense, sampleCurbSignedDist, minDepth, 1)
+      : dense;
+    const pts = resamplePolylineUniform(smoothed, safeSteps);
     pts.targetStartDist = 0;
+    pts.sourceTrimDist = sourceTrimDist;
+    pts.isUturn = true;
     return pts;
   }
 
   // Detect straight-through continuation on the same street (eliminate micro-reversal flips like 179°)
-  const turnDot = fromEdge.endDir.x * toEdge.startDir.x + fromEdge.endDir.z * toEdge.startDir.z;
   const isStraightSameStreet = fromEdge.streetId === toEdge.streetId && turnDot > 0.7;
 
   // Ensure the target entry point lies cleanly ahead along `toEdge` (never backward across the node)
-  const entry = resolveForwardEntryOnEdge(p0, fromEdge.endDir, toEdge, isStraightSameStreet ? 0.02 : 0.04);
-  const p2 = entry.pt;
+  const entry = resolveForwardEntryOnEdge(p0, tOut, toEdge, isStraightSameStreet ? 0.02 : 0.04);
+  const p1 = entry.pt;
   const targetStartDist = entry.startDist;
 
   // Helper to build a direct clamped linear interpolation fallback (guaranteed loop-free)
   const buildLinearFallback = () => {
     const pts = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const rx = p0.x + (p2.x - p0.x) * t;
-      const rz = p0.z + (p2.z - p0.z) * t;
+    for (let i = 0; i <= safeSteps; i++) {
+      const t = i / safeSteps;
+      const rx = p0.x + (p1.x - p0.x) * t;
+      const rz = p0.z + (p1.z - p0.z) * t;
       const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
       pts.push({ x: cl.x, z: cl.z });
     }
     pts.targetStartDist = targetStartDist;
+    pts.sourceTrimDist = sourceTrimDist;
     return pts;
   };
 
-  const chordX = p2.x - p0.x;
-  const chordZ = p2.z - p0.z;
+  const chordX = p1.x - p0.x;
+  const chordZ = p1.z - p0.z;
   const chordLen = Math.hypot(chordX, chordZ);
   if (isStraightSameStreet || chordLen < 0.03) {
     return buildLinearFallback();
   }
 
-  // Primary: strictly convex ray-intersection quadratic Bézier (exact tangents at p0 & p2, zero S-curve)
   const chordUx = chordX / chordLen;
   const chordUz = chordZ / chordLen;
-  const det = fromEdge.endDir.x * toEdge.startDir.z - fromEdge.endDir.z * toEdge.startDir.x;
-  let quadCtrl = null;
+  const turnAngle = Math.acos(turnDot);
+
+  // Compute C¹ cubic Bézier handles: c1 = p0 + tOut * h1, c2 = p1 - tIn * h2
+  // When the outgoing and incoming tangent rays intersect cleanly in front of p0 and behind p1,
+  // use the exact circular-arc Bézier handle ratio k(theta) = (4/3 * tan(theta/4)) / tan(theta/2),
+  // which guarantees a strictly convex control polygon (zero loops, zero S-curves, exact C¹ tangency).
+  const det = tOut.x * tIn.z - tOut.z * tIn.x;
+  let h1 = 0;
+  let h2 = 0;
+  let hasConvexHandles = false;
+
   if (Math.abs(det) >= 0.08) {
-    const s0 = (chordX * toEdge.startDir.z - chordZ * toEdge.startDir.x) / det;
-    const s1 = (fromEdge.endDir.x * chordZ - fromEdge.endDir.z * chordX) / det;
+    const s0 = (chordX * tIn.z - chordZ * tIn.x) / det;
+    const s1 = (tOut.x * chordZ - tOut.z * chordX) / det;
     if (s0 > 0.01 && s1 > 0.01 && s0 < chordLen * 3.0 && s1 < chordLen * 3.0) {
-      quadCtrl = { x: p0.x + fromEdge.endDir.x * s0, z: p0.z + fromEdge.endDir.z * s0 };
-    }
-  }
-  if (!quadCtrl) {
-    const d0 = chordUx * fromEdge.endDir.x + chordUz * fromEdge.endDir.z;
-    const d1 = chordUx * toEdge.startDir.x + chordUz * toEdge.startDir.z;
-    if (d0 > 0.05 && d1 > 0.05) {
-      const h = chordLen * 0.48;
-      quadCtrl = { x: p0.x + fromEdge.endDir.x * h, z: p0.z + fromEdge.endDir.z * h };
-    }
-  }
-  if (quadCtrl) {
-    const arcPts = [];
-    let prevP = -Infinity;
-    let ok = true;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const u = 1 - t;
-      const rx = u * u * p0.x + 2 * u * t * quadCtrl.x + t * t * p2.x;
-      const rz = u * u * p0.z + 2 * u * t * quadCtrl.z + t * t * p2.z;
-      const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
-      const proj = (cl.x - p0.x) * chordUx + (cl.z - p0.z) * chordUz;
-      if (i > 0 && proj < prevP - 0.015) {
-        ok = false;
-        break;
-      }
-      prevP = proj;
-      arcPts.push({ x: cl.x, z: cl.z });
-    }
-    if (ok) {
-      arcPts.targetStartDist = targetStartDist;
-      return arcPts;
+      const tanHalf = Math.tan(Math.min(Math.PI * 0.48, turnAngle * 0.5));
+      const k = tanHalf > 1e-4
+        ? Math.max(0.38, Math.min(0.68, ((4 / 3) * Math.tan(turnAngle * 0.25)) / tanHalf))
+        : 0.5523;
+      h1 = Math.min(s0 * k, chordLen * 0.72);
+      h2 = Math.min(s1 * k, chordLen * 0.72);
+      hasConvexHandles = true;
     }
   }
 
-  // Smooth convex cubic Bézier resampled at uniform turning-angle intervals for wide-offset overshoot turns
-  const d1Chord = chordUx * toEdge.startDir.x + chordUz * toEdge.startDir.z;
-  if (d1Chord > 0.25 && turnDot > -0.5 && chordLen >= 0.14) {
-    const s = Math.min(Math.max(0.08, chordLen * 0.42), 0.36);
-    const c1x = p0.x + fromEdge.endDir.x * s;
-    const c1z = p0.z + fromEdge.endDir.z * s;
-    const c2x = c1x + toEdge.startDir.x * s;
-    const c2z = c1z + toEdge.startDir.z * s;
-    const denseN = Math.max(24, steps * 6);
+  if (!hasConvexHandles) {
+    const d0 = chordUx * tOut.x + chordUz * tOut.z;
+    const d1 = chordUx * tIn.x + chordUz * tIn.z;
+    if (d0 > 0.05 && d1 > 0.05) {
+      const handleLen = Math.min(Math.max(0.03, chordLen * 0.36), 0.42);
+      h1 = handleLen;
+      h2 = handleLen;
+      hasConvexHandles = true;
+    }
+  }
+
+  if (hasConvexHandles && h1 > 1e-4 && h2 > 1e-4) {
+    const c1x = p0.x + tOut.x * h1;
+    const c1z = p0.z + tOut.z * h1;
+    const c2x = p1.x - tIn.x * h2;
+    const c2z = p1.z - tIn.z * h2;
+
+    const denseN = Math.max(36, safeSteps * 4);
     const dense = [];
+    let prevProj = -Infinity;
+    let monotonic = true;
     for (let i = 0; i <= denseN; i++) {
       const t = i / denseN;
       const u = 1 - t;
@@ -1315,74 +1527,29 @@ export function buildTurnTransitionPoints(fromEdge, toEdge, node, steps = 6, sam
       const u3 = u2 * u;
       const t2 = t * t;
       const t3 = t2 * t;
-      const rx = u3 * p0.x + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t3 * p2.x;
-      const rz = u3 * p0.z + 3 * u2 * t * c1z + 3 * u * t2 * c2z + t3 * p2.z;
+      const rx = u3 * p0.x + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t3 * p1.x;
+      const rz = u3 * p0.z + 3 * u2 * t * c1z + 3 * u * t2 * c2z + t3 * p1.z;
       const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
+      const proj = (cl.x - p0.x) * chordUx + (cl.z - p0.z) * chordUz;
+      if (i > 0 && proj < prevProj - 0.025) {
+        monotonic = false;
+        break;
+      }
+      prevProj = proj;
       dense.push({ x: cl.x, z: cl.z });
     }
-    const cumTurn = [0];
-    let prevAng = Math.atan2(fromEdge.endDir.x, fromEdge.endDir.z);
-    for (let i = 1; i <= denseN; i++) {
-      const dx = dense[i].x - dense[i - 1].x;
-      const dz = dense[i].z - dense[i - 1].z;
-      let delta = 0;
-      if (Math.hypot(dx, dz) > 1e-5) {
-        const ang = Math.atan2(dx, dz);
-        let d = ang - prevAng;
-        while (d > Math.PI) d -= Math.PI * 2;
-        while (d < -Math.PI) d += Math.PI * 2;
-        delta = Math.abs(d);
-        prevAng = ang;
-      }
-      cumTurn.push(cumTurn[i - 1] + delta + 1e-4);
+    if (monotonic) {
+      const smoothed = typeof sampleCurbSignedDist === "function"
+        ? smoothClampedArc(dense, sampleCurbSignedDist, minDepth, 1)
+        : dense;
+      const cPts = resamplePolylineUniform(smoothed, safeSteps);
+      cPts.targetStartDist = targetStartDist;
+      cPts.sourceTrimDist = sourceTrimDist;
+      return cPts;
     }
-    const totalTurn = cumTurn[denseN];
-    const cPts = [dense[0]];
-    let cursor = 1;
-    for (let k = 1; k < steps; k++) {
-      const target = (totalTurn * k) / steps;
-      while (cursor < denseN - 1 && cumTurn[cursor] < target) cursor++;
-      const cPrev = cumTurn[cursor - 1];
-      const cCur = cumTurn[cursor];
-      const frac = cCur > cPrev + 1e-6 ? Math.max(0, Math.min(1, (target - cPrev) / (cCur - cPrev))) : 1;
-      cPts.push({
-        x: dense[cursor - 1].x + (dense[cursor].x - dense[cursor - 1].x) * frac,
-        z: dense[cursor - 1].z + (dense[cursor].z - dense[cursor - 1].z) * frac,
-      });
-    }
-    cPts.push(dense[denseN]);
-    cPts.targetStartDist = targetStartDist;
-    return cPts;
   }
 
-  // Fallback for near-parallel or tight chords: pulled quadratic Bézier or direct linear interpolation
-  const ctrlX = (p0.x + p2.x) * 0.16 + node.x * 0.68;
-  const ctrlZ = (p0.z + p2.z) * 0.16 + node.z * 0.68;
-  const v0x = ctrlX - p0.x;
-  const v0z = ctrlZ - p0.z;
-  const v1x = p2.x - ctrlX;
-  const v1z = p2.z - ctrlZ;
-  const ctrlChordProj = v0x * chordUx + v0z * chordUz;
-  const dir0Dot = v0x * fromEdge.endDir.x + v0z * fromEdge.endDir.z;
-  const dir1Dot = v1x * toEdge.startDir.x + v1z * toEdge.startDir.z;
-  if (ctrlChordProj < 0 || ctrlChordProj > chordLen || dir0Dot < -0.01 || dir1Dot < -0.01) {
-    return buildLinearFallback();
-  }
-  const qPts = [];
-  let prevProj = -Infinity;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const u = 1 - t;
-    const rx = u * u * p0.x + 2 * u * t * ctrlX + t * t * p2.x;
-    const rz = u * u * p0.z + 2 * u * t * ctrlZ + t * t * p2.z;
-    const cl = clampPointInsideAsphalt(rx, rz, node.x, node.z, sampleCurbSignedDist, minDepth);
-    const proj = (cl.x - p0.x) * chordUx + (cl.z - p0.z) * chordUz;
-    if (i > 0 && proj < prevProj - 0.015) return buildLinearFallback();
-    prevProj = proj;
-    qPts.push({ x: cl.x, z: cl.z });
-  }
-  qPts.targetStartDist = targetStartDist;
-  return qPts;
+  return buildLinearFallback();
 }
 
 /**

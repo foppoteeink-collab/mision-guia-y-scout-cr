@@ -44,6 +44,7 @@ import {
   pickNextEdge,
   buildRoamingFleetPlan,
   computeLaneArcLengths,
+  computeTurnEntryTrim,
   clampPointInsideAsphalt,
   computeEdgeCruiseSpeed,
   computeVehicleTargetSpeed,
@@ -2914,6 +2915,115 @@ export function updateTrafficVehicles(
     return diff;
   };
 
+  const resolvePlannedNextEdge = (v) => {
+    if (!v.graph || !v.edge) return null;
+    if (
+      v.plannedForEdgeId === v.edge.id &&
+      v.plannedNextEdge &&
+      v.plannedNextEdge.from === v.edge.to
+    ) {
+      return v.plannedNextEdge;
+    }
+    let nextEdge = null;
+    let plannedRouteIdx = null;
+    if (v.routeEdges && v.routeEdges.length > 0) {
+      const nextIdx = (v.routeIndex + 1) % v.routeEdges.length;
+      const planned = v.routeEdges[nextIdx];
+      if (planned && planned.from === v.edge.to && (!v.isBus || planned.allowBus)) {
+        nextEdge = planned;
+        plannedRouteIdx = nextIdx;
+      }
+    }
+    if (!nextEdge) {
+      nextEdge = pickNextEdge(v.graph, v.edge, {
+        isBus: v.isBus,
+        kind: v.kind,
+        rng: () => nextRand(v),
+      });
+    }
+    v.plannedForEdgeId = v.edge.id;
+    v.plannedNextEdge = nextEdge;
+    v._plannedRouteIndex = plannedRouteIdx;
+    if (nextEdge && v.edge.endDir && nextEdge.startDir) {
+      const dot = Math.max(
+        -1,
+        Math.min(1, v.edge.endDir.x * nextEdge.startDir.x + v.edge.endDir.z * nextEdge.startDir.z)
+      );
+      v.plannedTurnAngle = Math.acos(dot);
+      v.plannedIsUturn =
+        (v.edge.streetId === nextEdge.streetId && v.edge.from === nextEdge.to) ||
+        (v.edge.streetId === nextEdge.streetId && dot <= -0.82);
+      v.plannedSameStreetStraight = v.edge.streetId === nextEdge.streetId && dot > 0.7;
+    } else {
+      v.plannedTurnAngle = 0;
+      v.plannedIsUturn = false;
+      v.plannedSameStreetStraight = false;
+    }
+    return nextEdge;
+  };
+
+  const sampleContinuousPathPoint = (v, targetDist) => {
+    const activePts = v.inTurn ? v.turnPts : v.edge.pts;
+    const activeCum = v.inTurn ? v.turnCum : v.edge.cum;
+    const activeLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
+    const activeStart = v.inTurn ? 0 : (v.activeStartDist || 0);
+
+    if (targetDist < activeStart) {
+      const underflow = activeStart - targetDist;
+      if (v.prevPathPts && v.prevPathCum && v.prevPathLen > 1e-4) {
+        const prevEnd = Number.isFinite(v.prevPathEndDist) ? v.prevPathEndDist : v.prevPathLen;
+        return samplePolylinePointAt(
+          v.prevPathPts,
+          v.prevPathCum,
+          v.prevPathLen,
+          Math.max(0, prevEnd - underflow)
+        );
+      }
+      const pStart = samplePolylinePointAt(activePts, activeCum, activeLen, activeStart);
+      const pAhead = samplePolylinePointAt(activePts, activeCum, activeLen, Math.min(activeLen, activeStart + 0.08));
+      const dx = pAhead.x - pStart.x;
+      const dz = pAhead.z - pStart.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-5) {
+        return { x: pStart.x - (dx / len) * underflow, z: pStart.z - (dz / len) * underflow };
+      }
+      return pStart;
+    }
+
+    if (targetDist > activeLen) {
+      const overflow = targetDist - activeLen;
+      if (v.inTurn && v.turnTargetEdge && v.turnTargetEdge.pts && v.turnTargetEdge.cum) {
+        const nextD = Math.min(v.turnTargetEdge.totalLen, (v.turnTargetStartDist || 0) + overflow);
+        return samplePolylinePointAt(
+          v.turnTargetEdge.pts,
+          v.turnTargetEdge.cum,
+          v.turnTargetEdge.totalLen,
+          nextD
+        );
+      }
+      if (!v.inTurn && v.plannedNextEdge && v.plannedNextEdge.pts && v.plannedNextEdge.cum) {
+        const nextD = Math.min(v.plannedNextEdge.totalLen, overflow);
+        return samplePolylinePointAt(
+          v.plannedNextEdge.pts,
+          v.plannedNextEdge.cum,
+          v.plannedNextEdge.totalLen,
+          nextD
+        );
+      }
+      const pEnd = samplePolylinePointAt(activePts, activeCum, activeLen, activeLen);
+      const pBack = samplePolylinePointAt(activePts, activeCum, activeLen, Math.max(0, activeLen - 0.08));
+      const dx = pEnd.x - pBack.x;
+      const dz = pEnd.z - pBack.z;
+      const len = Math.hypot(dx, dz);
+      if (len > 1e-5) {
+        return { x: pEnd.x + (dx / len) * overflow, z: pEnd.z + (dz / len) * overflow };
+      }
+      return pEnd;
+    }
+
+    return samplePolylinePointAt(activePts, activeCum, activeLen, targetDist);
+  };
+
   // Snapshot positions/headings/intersection state before stepping so loop order never causes asymmetric yielding
   const vehicleSnapshot = runHeavyChecks
     ? trafficVehicles.map((tv, idx) => {
@@ -3032,8 +3142,34 @@ export function updateTrafficVehicles(
     }
     let targetSpeed = speedCheck.targetSpeed;
     const isLargeVeh = v.isBus || v.kind === "truck";
-    if (v.inTurn && targetSpeed > 0) {
-      targetSpeed = Math.min(targetSpeed, cruiseSpeed * (isLargeVeh ? 0.56 : 0.62));
+    if (!v.inTurn && v.edge && v.graph && targetSpeed > 0) {
+      const remEdgeDist = Math.max(0, v.edge.totalLen - v.dist);
+      const preBrakeDist = isLargeVeh ? 1.25 : 0.98;
+      if (remEdgeDist <= preBrakeDist) {
+        const planned = resolvePlannedNextEdge(v);
+        if (planned && (v.plannedIsUturn || v.plannedTurnAngle > 0.6109)) {
+          let cornerFactor;
+          if (v.plannedIsUturn) {
+            cornerFactor = isLargeVeh ? 0.34 : 0.42;
+          } else {
+            const severity = Math.min(1, Math.max(0, (v.plannedTurnAngle - 0.6109) / (Math.PI * 0.5 - 0.6109)));
+            cornerFactor = isLargeVeh
+              ? (0.70 - 0.26 * severity)
+              : (0.78 - 0.22 * severity);
+          }
+          const approachT = Math.max(0, Math.min(1, remEdgeDist / preBrakeDist));
+          const preTurnCap = cruiseSpeed * (cornerFactor + (1 - cornerFactor) * approachT);
+          targetSpeed = Math.min(targetSpeed, preTurnCap);
+        }
+      }
+    } else if (v.inTurn && targetSpeed > 0) {
+      const turnFrac = v.turnTotalLen > 1e-4 ? Math.max(0, Math.min(1, v.dist / v.turnTotalLen)) : 1;
+      const minCurveFactor = v.activeTurnIsUturn
+        ? (isLargeVeh ? 0.35 : 0.44)
+        : (isLargeVeh ? 0.46 : 0.56);
+      const exitRamp = turnFrac > 0.68 ? (turnFrac - 0.68) / 0.32 : 0;
+      const curveFactor = minCurveFactor + (1 - minCurveFactor) * exitRamp * 0.65;
+      targetSpeed = Math.min(targetSpeed, cruiseSpeed * curveFactor);
     }
     let atBusStop = false;
     let targetBusCurbPull = 0;
@@ -3109,95 +3245,111 @@ export function updateTrafficVehicles(
     v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, speedAlpha));
     v.dist += v.curSpeed * dt;
 
-    // Seamlessly transition edge -> smooth Bézier turn arc -> next connected street edge!
+    // Seamlessly transition edge -> C¹ cubic Bézier turn arc -> next connected street edge!
     v._turnExitTimer = Math.max(0, (v._turnExitTimer || 0) - dt);
     if (v.inTurn) {
       if (v.dist >= v.turnTotalLen) {
         const overflow = Math.max(0, v.dist - v.turnTotalLen);
         const startDist = Math.min(v.turnTargetEdge.totalLen * 0.9, v.turnTargetStartDist || 0);
+        v.prevPathPts = v.turnPts;
+        v.prevPathCum = v.turnCum;
+        v.prevPathLen = v.turnTotalLen;
+        v.prevPathEndDist = v.turnTotalLen;
+        v.activeStartDist = startDist;
         v.dist = Math.min(v.turnTargetEdge.totalLen, startDist + overflow);
         v.edge = v.turnTargetEdge;
         v.lane = v.edge;
         v.inTurn = false;
+        v.activeTurnIsUturn = false;
         v.turnPts = null;
         v.turnCum = null;
         v.turnTotalLen = 0;
         v.turnTargetEdge = null;
         v.turnTargetStartDist = 0;
+        v.plannedNextEdge = null;
+        v.plannedForEdgeId = -1;
+        v._plannedRouteIndex = null;
         v._turnExitTimer = isLargeVeh ? 0.55 : 0.40;
       }
-    } else if (v.dist >= v.edge.totalLen && v.graph) {
-      let nextEdge = null;
-      if (v.routeEdges && v.routeEdges.length > 0) {
-        const nextIdx = (v.routeIndex + 1) % v.routeEdges.length;
-        const planned = v.routeEdges[nextIdx];
-        if (planned && planned.from === v.edge.to && (!v.isBus || planned.allowBus)) {
-          nextEdge = planned;
-          v.routeIndex = nextIdx;
+    } else if (v.edge && v.graph) {
+      if (v.edge.totalLen - v.dist <= 0.72) {
+        resolvePlannedNextEdge(v);
+      }
+      const entryTrim =
+        v.plannedNextEdge && !v.plannedSameStreetStraight && !speedCheck.blockedBySignal && !atBusStop
+          ? computeTurnEntryTrim(v.edge, v.plannedNextEdge)
+          : 0;
+      if (v.dist >= v.edge.totalLen - entryTrim) {
+        const nextEdge = resolvePlannedNextEdge(v);
+        if (v._plannedRouteIndex !== null && v._plannedRouteIndex !== undefined) {
+          v.routeIndex = v._plannedRouteIndex;
         }
-      }
-      if (!nextEdge) {
-        nextEdge = pickNextEdge(v.graph, v.edge, {
-          isBus: v.isBus,
-          kind: v.kind,
-          rng: () => nextRand(v),
-        });
-      }
-      if (nextEdge) {
-        const node = v.graph.nodes[v.edge.to];
-        const curbFn = sampleCurb || v.sampleCurbSignedDist;
-        const turnPts = buildTurnTransitionPoints(v.edge, nextEdge, node, 6, curbFn);
-        const turnArc = computeLaneArcLengths(turnPts);
-        const targetStartDist = Math.min(nextEdge.totalLen * 0.9, turnPts.targetStartDist || 0);
-        const sameStreetStraight =
-          v.edge.streetId === nextEdge.streetId &&
-          (v.edge.endDir.x * nextEdge.startDir.x + v.edge.endDir.z * nextEdge.startDir.z) > 0.7;
-        if (turnArc.totalLen > 0.05 && !sameStreetStraight) {
-          v.dist = Math.max(0, v.dist - v.edge.totalLen);
-          v.turnPts = turnPts;
-          v.turnCum = turnArc.cum;
-          v.turnTotalLen = turnArc.totalLen;
-          v.turnTargetEdge = nextEdge;
-          v.turnTargetStartDist = targetStartDist;
-          v.inTurn = true;
+        v.plannedNextEdge = null;
+        v.plannedForEdgeId = -1;
+        v._plannedRouteIndex = null;
+        if (nextEdge) {
+          const node = v.graph.nodes[v.edge.to];
+          const curbFn = sampleCurb || v.sampleCurbSignedDist;
+          const turnPts = buildTurnTransitionPoints(v.edge, nextEdge, node, 14, curbFn, {
+            sourceTrimDist: entryTrim,
+          });
+          const actualTrim = turnPts.sourceTrimDist || 0;
+          const turnArc = computeLaneArcLengths(turnPts);
+          const targetStartDist = Math.min(nextEdge.totalLen * 0.9, turnPts.targetStartDist || 0);
+          const sameStreetStraight =
+            v.edge.streetId === nextEdge.streetId &&
+            (v.edge.endDir.x * nextEdge.startDir.x + v.edge.endDir.z * nextEdge.startDir.z) > 0.7;
+          if (turnArc.totalLen > 0.05 && !sameStreetStraight) {
+            const transitionStart = Math.max(0, v.edge.totalLen - actualTrim);
+            v.prevPathPts = v.edge.pts;
+            v.prevPathCum = v.edge.cum;
+            v.prevPathLen = v.edge.totalLen;
+            v.prevPathEndDist = transitionStart;
+            v.activeStartDist = 0;
+            v.dist = Math.max(0, v.dist - transitionStart);
+            v.turnPts = turnPts;
+            v.turnCum = turnArc.cum;
+            v.turnTotalLen = turnArc.totalLen;
+            v.turnTargetEdge = nextEdge;
+            v.turnTargetStartDist = targetStartDist;
+            v.activeTurnIsUturn = Boolean(turnPts.isUturn);
+            v.inTurn = true;
+          } else {
+            const overflow = Math.max(0, v.dist - v.edge.totalLen);
+            v.prevPathPts = v.edge.pts;
+            v.prevPathCum = v.edge.cum;
+            v.prevPathLen = v.edge.totalLen;
+            v.prevPathEndDist = v.edge.totalLen;
+            v.activeStartDist = targetStartDist;
+            v.dist = Math.min(nextEdge.totalLen, targetStartDist + overflow);
+            v.edge = nextEdge;
+            v.lane = nextEdge;
+          }
         } else {
-          const overflow = Math.max(0, v.dist - v.edge.totalLen);
-          v.dist = Math.min(nextEdge.totalLen, targetStartDist + overflow);
-          v.edge = nextEdge;
-          v.lane = nextEdge;
+          // Hold cleanly in lane when no valid turn within class angle limits is available
+          v.dist = Math.max(0, v.edge.totalLen - 0.01);
+          v.curSpeed = 0;
         }
-      } else {
-        // Hold cleanly in lane when no valid turn within class angle limits is available
-        v.dist = Math.max(0, v.edge.totalLen - 0.01);
-        v.curSpeed = 0;
       }
     }
 
-    const nextPts = v.inTurn ? v.turnPts : v.edge.pts;
-    const nextCum = v.inTurn ? v.turnCum : v.edge.cum;
-    const nextLen = v.inTurn ? v.turnTotalLen : v.edge.totalLen;
-    const lookaheadDist = v.inTurn
-      ? (isLargeVeh ? 0.34 : 0.24)
-      : (isLargeVeh ? 0.28 : 0.18);
-    const nextPose = samplePolylinePose(
-      nextPts,
-      nextCum,
-      nextLen,
-      v.dist,
-      v.rotY,
-      lookaheadDist,
-      v.inTurn ? v.turnTargetEdge : null,
-      v.inTurn ? v.turnTargetStartDist : 0
-    );
+    // Front/rear axle (wheelbase) path sampling for true chassis alignment without crab-walking
+    const halfL = v.collider ? v.collider.halfL : getVehicleColliderDimensions(v.kind).halfL;
+    const wheelbase = Math.max(0.08, halfL * 1.18);
+    const rearAxle = sampleContinuousPathPoint(v, v.dist - wheelbase * 0.5);
+    const frontAxle = sampleContinuousPathPoint(v, v.dist + wheelbase * 0.5);
+    const axleDx = frontAxle.x - rearAxle.x;
+    const axleDz = frontAxle.z - rearAxle.z;
+    const axleRotY = Math.hypot(axleDx, axleDz) >= 1e-4 ? Math.atan2(axleDx, axleDz) : v.rotY;
 
     // Extra runtime curb safeguard: ensure vehicle tires never climb onto concrete sidewalk
-    let drawX = nextPose.x;
-    let drawZ = nextPose.z;
+    let drawX = (rearAxle.x + frontAxle.x) * 0.5;
+    let drawZ = (rearAxle.z + frontAxle.z) * 0.5;
     if (v.isBus && (v._busCurbPull || 0) > 1e-4) {
       // Pull cleanly toward the right-hand outer curb when approaching/stopping at a bus shelter
       const pull = v._busCurbPull;
-      drawX += Math.cos(nextPose.rotY) * pull;
-      drawZ += -Math.sin(nextPose.rotY) * pull;
+      drawX += Math.cos(axleRotY) * pull;
+      drawZ += -Math.sin(axleRotY) * pull;
     }
     const curbFn = sampleCurb || v.sampleCurbSignedDist;
     if (curbFn) {
@@ -3221,21 +3373,14 @@ export function updateTrafficVehicles(
       v._lastRoadY = roadY;
     }
     if (Number.isFinite(v.posX) && Number.isFinite(v.posZ) && Math.hypot(drawX - v.posX, drawZ - v.posZ) < 0.5) {
-      const posAlpha = 1 - Math.exp(-dt * 20.0);
+      const posAlpha = 1 - Math.exp(-dt * 24.0);
       drawX = v.posX + (drawX - v.posX) * posAlpha;
       drawZ = v.posZ + (drawZ - v.posZ) * posAlpha;
     }
-    if (v.curSpeed > 0.04 || v.inTurn) {
-      const inCurveOrExit = v.inTurn || (v._turnExitTimer || 0) > 0;
-      const rotRate = isLargeVeh
-        ? (inCurveOrExit ? 3.2 : 4.2)
-        : (inCurveOrExit ? 4.6 : 5.8);
-      const maxTurnRateRad = isLargeVeh
-        ? (inCurveOrExit ? 1.65 : 2.1)
-        : (inCurveOrExit ? 2.45 : 3.1);
-      const rawStep = shortestAngleDiff(v.rotY, nextPose.rotY) * (1 - Math.exp(-dt * rotRate));
-      const maxStep = maxTurnRateRad * Math.max(0.001, dt);
-      v.rotY = v.rotY + Math.max(-maxStep, Math.min(maxStep, rawStep));
+    if (v.curSpeed > 0.02 || v.inTurn) {
+      const rotRate = isLargeVeh ? 12.0 : 16.0;
+      const rotAlpha = 1 - Math.exp(-dt * rotRate);
+      v.rotY = v.rotY + shortestAngleDiff(v.rotY, axleRotY) * rotAlpha;
     }
     v.posX = drawX;
     v.posZ = drawZ;

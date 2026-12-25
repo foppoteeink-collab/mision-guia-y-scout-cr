@@ -807,6 +807,131 @@ describe("Arterial traffic lights & Costa Rica ALTO stop signs (Bloque Vial 1B)"
       }
     }
   });
+
+  it("generates C1 cubic arcs (>= 12 pts) with bounded segment angle deltas on 90° corners and LA PERI 180° U-turns", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const angDiff = (a, b) => {
+      let d = b - a;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    };
+
+    // 1. Synthetic 90° right-hand turn with default subdivisions (>= 12 points)
+    const node90 = { id: 0, x: 0, z: 0 };
+    const from90 = {
+      streetId: "ns", from: 1, to: 0, allowBus: true,
+      pts: [{ x: 0.19, z: 2.5 }, { x: 0.19, z: 0.35 }],
+      endDir: { x: 0, z: -1 },
+    };
+    const to90 = {
+      streetId: "ew", from: 0, to: 2, allowBus: true,
+      pts: [{ x: 0.35, z: 0.19 }, { x: 2.5, z: 0.19 }],
+      startDir: { x: 1, z: 0 },
+    };
+    const arc90 = buildTurnTransitionPoints(from90, to90, node90);
+    assert.ok(arc90.length >= 12, `Expected >= 12 points on 90° turn, got ${arc90.length}`);
+
+    let prevAng90 = Math.atan2(from90.endDir.x, from90.endDir.z);
+    let totalTurn90 = 0;
+    let prevSign90 = 0;
+    for (let i = 1; i < arc90.length; i++) {
+      const dx = arc90[i].x - arc90[i - 1].x;
+      const dz = arc90[i].z - arc90[i - 1].z;
+      assert.ok(Math.hypot(dx, dz) > 1e-4, "Expected non-degenerate segment on 90° cubic arc");
+      const ang = Math.atan2(dx, dz);
+      const delta = angDiff(prevAng90, ang);
+      const stepDeg = Math.abs(delta) * 180 / Math.PI;
+      assert.ok(stepDeg < 18, `90° cubic arc segment ${i} jumped by ${stepDeg.toFixed(1)}°`);
+      if (Math.abs(delta) > 1e-3) {
+        const sign = Math.sign(delta);
+        if (prevSign90 !== 0) {
+          assert.equal(sign, prevSign90, `90° cubic arc inverted turn direction at segment ${i}`);
+        }
+        prevSign90 = sign;
+      }
+      totalTurn90 += Math.abs(delta);
+      prevAng90 = ang;
+    }
+    const endErr90 = Math.abs(angDiff(prevAng90, Math.atan2(to90.startDir.x, to90.startDir.z))) * 180 / Math.PI;
+    assert.ok(endErr90 < 12, `90° cubic arc exit tangent misaligned by ${endErr90.toFixed(1)}°`);
+    assert.ok(totalTurn90 * 180 / Math.PI >= 75 && totalTurn90 * 180 / Math.PI <= 105);
+
+    // 2. All real LA PERI transitions (90° corners + 180° U-turns at Peri south & Bulevar C. 39 north)
+    const { clockwise, counterClockwise } = buildLaPeriRoutes(graph);
+    let uTurnCount = 0;
+    let cornerCount = 0;
+    for (const route of [clockwise, counterClockwise]) {
+      for (let idx = 0; idx < route.length; idx++) {
+        const cur = route[idx];
+        const next = route[(idx + 1) % route.length];
+        const node = graph.nodes[cur.to];
+        const dot = Math.max(-1, Math.min(1, cur.endDir.x * next.startDir.x + cur.endDir.z * next.startDir.z));
+        const isStraight = cur.streetId === next.streetId && dot > 0.7;
+        if (isStraight) continue;
+
+        const isUturn = cur.streetId === next.streetId && cur.from === next.to;
+        const arc = buildTurnTransitionPoints(cur, next, node);
+        assert.ok(
+          arc.length >= 12,
+          `Expected >= 12 points on LA PERI ${cur.streetId}->${next.streetId}, got ${arc.length}`
+        );
+
+        let prevAng = Math.atan2(cur.endDir.x, cur.endDir.z);
+        let arcLen = 0;
+        let maxStepDeg = 0;
+        let turnSign = 0;
+        for (let i = 1; i < arc.length; i++) {
+          const dx = arc[i].x - arc[i - 1].x;
+          const dz = arc[i].z - arc[i - 1].z;
+          const segLen = Math.hypot(dx, dz);
+          arcLen += segLen;
+          if (segLen < 1e-4) continue;
+          const ang = Math.atan2(dx, dz);
+          const delta = angDiff(prevAng, ang);
+          const stepDeg = Math.abs(delta) * 180 / Math.PI;
+          if (stepDeg > maxStepDeg) maxStepDeg = stepDeg;
+          assert.ok(
+            stepDeg < 26,
+            `Sharp heading spike (${stepDeg.toFixed(1)}°) on LA PERI ${cur.streetId}->${next.streetId} (isUturn=${isUturn}) at seg ${i}`
+          );
+          if (isUturn && Math.abs(delta) > 0.02) {
+            const sign = Math.sign(delta);
+            if (turnSign !== 0) {
+              assert.equal(
+                sign,
+                turnSign,
+                `LA PERI 180° U-turn on ${cur.streetId} folded/inverted at segment ${i}`
+              );
+            }
+            turnSign = sign;
+          }
+          prevAng = ang;
+        }
+
+        if (isUturn) {
+          uTurnCount++;
+          const chord = Math.hypot(
+            arc[arc.length - 1].x - arc[0].x,
+            arc[arc.length - 1].z - arc[0].z
+          );
+          assert.ok(
+            arcLen > Math.max(0.55, chord * 1.35),
+            `LA PERI 180° U-turn on ${cur.streetId} must be a wide semicircular arc (arcLen=${arcLen.toFixed(2)}, chord=${chord.toFixed(2)})`
+          );
+          const exitErrDeg = Math.abs(angDiff(prevAng, Math.atan2(next.startDir.x, next.startDir.z))) * 180 / Math.PI;
+          assert.ok(
+            exitErrDeg < 22,
+            `LA PERI 180° U-turn on ${cur.streetId} exit tangent off by ${exitErrDeg.toFixed(1)}°`
+          );
+        } else {
+          cornerCount++;
+        }
+      }
+    }
+    assert.equal(uTurnCount, 4, "Expected 4 total 180° LA PERI U-turns (2 clockwise + 2 counter-clockwise)");
+    assert.ok(cornerCount >= 8, `Expected >= 8 LA PERI arterial corner turns, got ${cornerCount}`);
+  });
 });
 
 describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peripheral loop", () => {
