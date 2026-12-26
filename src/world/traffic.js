@@ -20,6 +20,7 @@ import {
   getCalle45ACenterX,
   getCalle47CenterX,
   getDiag66CenterX,
+  getDiag66ElevationOffset,
   getRuta207SectorCenterX,
   isInBoulevardMedian,
   isInCalle47Via207Block,
@@ -39,6 +40,7 @@ import {
   STOP_SIGN_PAUSE_S,
   STUCK_RELEASE_THRESHOLD,
   STUCK_RELEASE_WINDOW,
+  UNIVERSAL_STOP_LINE_DIST,
   buildConnectedRoadGraph,
   buildTurnTransitionPoints,
   pickNextEdge,
@@ -3001,7 +3003,7 @@ export function updateTrafficVehicles(
           nextD
         );
       }
-      if (!v.inTurn && v.plannedNextEdge && v.plannedNextEdge.pts && v.plannedNextEdge.cum) {
+      if (!v.inTurn && v.plannedSameStreetStraight && v.plannedNextEdge && v.plannedNextEdge.pts && v.plannedNextEdge.cum) {
         const nextD = Math.min(v.plannedNextEdge.totalLen, overflow);
         return samplePolylinePointAt(
           v.plannedNextEdge.pts,
@@ -3048,6 +3050,8 @@ export function updateTrafficVehicles(
           distToIntersection: remEdgeDist,
           stuckTimer: tv.stuckTimer || 0,
           releaseTimer: tv.releaseTimer || 0,
+          waitTimer: tv.yieldWaitTimer || 0,
+          courtesyYielding: Boolean(tv._lastSpeedCheck?.courtesyYielding),
           blockedByPlayer: Boolean(tv._lastSpeedCheck?.blockedByPlayer),
         };
       })
@@ -3097,6 +3101,7 @@ export function updateTrafficVehicles(
               playerPos,
               stuckTimer: v.stuckTimer || 0,
               releaseTimer: v.releaseTimer || 0,
+              waitTimer: v.yieldWaitTimer || 0,
               kind: v.kind,
               inTurn: v.inTurn,
               inIntersection: snapSelf?.inIntersection,
@@ -3114,7 +3119,7 @@ export function updateTrafficVehicles(
             isJamLeader: false,
           };
 
-      // Brief courtesy pause (~0.65 s) at residential "ALTO" signs before acyclic priority release
+      // Brief courtesy pause (~0.65 s) at residential "ALTO" signs behind the universal stop line
       if (
         signalStateCtx &&
         !v.inTurn &&
@@ -3123,7 +3128,8 @@ export function updateTrafficVehicles(
         signalStateCtx.stopEdgeIds.has(v.edge.id)
       ) {
         const remDist = snapSelf ? snapSelf.distToIntersection : Math.max(0, v.edge.totalLen - v.dist);
-        if (remDist <= 0.52) {
+        const stopSlowDist = UNIVERSAL_STOP_LINE_DIST + 0.48;
+        if (remDist <= UNIVERSAL_STOP_LINE_DIST) {
           if (v._stopSignEdgeId !== v.edge.id) {
             v._stopSignEdgeId = v.edge.id;
             v._stopSignTimer = STOP_SIGN_PAUSE_S;
@@ -3138,6 +3144,12 @@ export function updateTrafficVehicles(
               isJamLeader: false,
             };
           }
+        } else if (remDist <= stopSlowDist && v._stopSignEdgeId !== v.edge.id) {
+          const stopT = (remDist - UNIVERSAL_STOP_LINE_DIST) / Math.max(0.01, stopSlowDist - UNIVERSAL_STOP_LINE_DIST);
+          speedCheck = {
+            ...speedCheck,
+            targetSpeed: Math.min(speedCheck.targetSpeed, cruiseSpeed * Math.max(0.18, stopT * stopT * (3 - 2 * stopT))),
+          };
         }
       } else if (v._stopSignEdgeId !== -1 && (!v.edge || v.edge.id !== v._stopSignEdgeId)) {
         v._stopSignEdgeId = -1;
@@ -3228,16 +3240,26 @@ export function updateTrafficVehicles(
       }
     }
 
-    // Real jam-leader drainage: track prolonged vehicle-on-vehicle waits and grant a
-    // short release window strictly to the jam leader (NEVER when yielding to the player,
-    // red signal, bus stop, or imminent physical OBB overlap — zero ghost mode!)
+    // Real jam-leader drainage & secondary-road courtesy wait timer:
+    // - yieldWaitTimer tracks prolonged waits at crossings for the "uno y uno" courtesy rule.
+    // - stuckTimer tracks mutual vehicle-on-vehicle deadlocks and grants a release window strictly
+    //   to the single deterministic jam leader (NEVER when yielding to the player, red signal,
+    //   bus stop, or imminent physical OBB overlap — zero ghost mode!).
+    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop) {
+      v.yieldWaitTimer = 0;
+    } else if (speedCheck.blockedByVehicle && v.curSpeed < 0.12 && !v.inTurn) {
+      v.yieldWaitTimer = (v.yieldWaitTimer || 0) + dt;
+    } else if (v.curSpeed > 0.22 || v.inTurn) {
+      v.yieldWaitTimer = 0;
+    }
+
     if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop || speedCheck.imminentCollision) {
       v.stuckTimer = 0;
       v.releaseTimer = 0;
     } else if ((v.releaseTimer || 0) > 0) {
       v.releaseTimer = Math.max(0, v.releaseTimer - dt);
       v.stuckTimer = 0;
-    } else if (speedCheck.blockedByVehicle && v.curSpeed < 0.10) {
+    } else if (speedCheck.blockedByVehicle && v.curSpeed < 0.10 && !speedCheck.blockedByMovingCrossTraffic) {
       v.stuckTimer = (v.stuckTimer || 0) + dt;
       if (v.stuckTimer > STUCK_RELEASE_THRESHOLD && speedCheck.isJamLeader) {
         v.releaseTimer = STUCK_RELEASE_WINDOW;
@@ -3250,7 +3272,21 @@ export function updateTrafficVehicles(
     if (speedCheck.imminentCollision && targetSpeed === 0) {
       v.curSpeed = 0;
     } else {
-      const speedLerpRate = targetSpeed < v.curSpeed ? (speedCheck.blockedByVehicle ? 11.0 : 5.8) : 2.8;
+      let speedLerpRate;
+      if (targetSpeed < v.curSpeed) {
+        if (speedCheck.blockedByPlayer) {
+          speedLerpRate = 8.5;
+        } else if (speedCheck.courtesyYielding) {
+          speedLerpRate = 4.2;
+        } else if (speedCheck.blockedByVehicle) {
+          speedLerpRate = targetSpeed <= 0.02 ? 6.2 : 4.5;
+        } else {
+          speedLerpRate = 5.2;
+        }
+      } else {
+        // Gentle launch from rest, then smooth normal acceleration once rolling
+        speedLerpRate = v.curSpeed < 0.25 ? (isLargeVeh ? 1.9 : 2.3) : 3.0;
+      }
       const speedAlpha = 1 - Math.exp(-dt * speedLerpRate);
       v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, speedAlpha));
     }
@@ -3379,17 +3415,26 @@ export function updateTrafficVehicles(
     }
 
     let roadY = v._lastRoadY;
-    if (runHeavyChecks || !Number.isFinite(roadY)) {
+    const diagElev = getDiag66ElevationOffset(drawX, drawZ);
+    if (runHeavyChecks || !Number.isFinite(roadY) || diagElev > 1e-4) {
       const rawGy = getWalkableGroundY(drawX, drawZ);
-      roadY = Math.min(rawGy, 1.124);
+      const minRoadY = 1.116 + diagElev;
+      const maxRoadY = 1.124 + diagElev;
+      roadY = Number.isFinite(rawGy) && rawGy >= 0.92
+        ? Math.max(minRoadY, Math.min(rawGy, maxRoadY))
+        : 1.122 + diagElev;
       v._lastRoadY = roadY;
+    }
+    if (!Number.isFinite(drawX) || !Number.isFinite(drawZ)) {
+      drawX = Number.isFinite(v.lastSafeX) ? v.lastSafeX : (v.posX || 0);
+      drawZ = Number.isFinite(v.lastSafeZ) ? v.lastSafeZ : (v.posZ || 0);
     }
     if (Number.isFinite(v.posX) && Number.isFinite(v.posZ) && Math.hypot(drawX - v.posX, drawZ - v.posZ) < 0.5) {
       const posAlpha = 1 - Math.exp(-dt * 24.0);
       drawX = v.posX + (drawX - v.posX) * posAlpha;
       drawZ = v.posZ + (drawZ - v.posZ) * posAlpha;
     }
-    if (v.curSpeed > 0.02 || v.inTurn) {
+    if (v.curSpeed > 0.02 || v.inTurn || (v._turnExitTimer || 0) > 0) {
       const rotRate = isLargeVeh ? 12.0 : 16.0;
       const rotAlpha = 1 - Math.exp(-dt * rotRate);
       v.rotY = v.rotY + shortestAngleDiff(v.rotY, axleRotY) * rotAlpha;
@@ -4748,6 +4793,8 @@ export function populateStreetDetails({
       return false;
     }
     if (Math.abs(px - getBoulevardCenterX(pz)) < 1.18) return false;
+    // Never place auto pocket-park plazas on the east side of Vía 207 beside the Río Tiribí bridge (real warehouse lot)
+    if (pz >= 10.4 && pz <= 14.6 && px >= getRuta207SectorCenterX(pz) - 0.1) return false;
     if (sampleCurbSignedDist) {
       const s0 = sampleCurbSignedDist(px, pz);
       if (Number.isFinite(s0) && s0 < 0.46) return false;

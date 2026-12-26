@@ -4,6 +4,7 @@ import {
   BOULEVARD_END_Z,
   createSeededRng,
   getBoulevardCenterX,
+  getRuta207SectorCenterX,
   isInAnyNeighborhoodPark,
   isInBulevarEndLandmark,
   isInChurchLot,
@@ -745,7 +746,16 @@ export function populateNeighborhoodBuildings({
     let bestDir = dirs[0];
     let bestDist = 99;
 
+    const r207X = getRuta207SectorCenterX(wz);
+    const inVia207EmbankmentZone = wz >= 5.2 && wz <= 14.5 && Math.abs(wx - r207X) < 2.6;
+    const toVia207X = r207X - wx;
+
     for (const d of dirs) {
+      // Along the Vía 207 cut/embankment, houses turn their BACKS to Vía 207 and face Diag. 66 / Av. 66B
+      if (inVia207EmbankmentZone) {
+        const fwdX = Math.sin(d.rotY);
+        if (fwdX * toVia207X > 0.25 * Math.abs(toVia207X)) continue;
+      }
       let hitDist = 99;
       for (let dist = 0.18; dist <= 2.6; dist += 0.10) {
         const lu = d.du * dist;
@@ -1008,11 +1018,14 @@ export function populateNeighborhoodBuildings({
     const nearStreet = facing.distToRoad < 0.95;
     const isMerged = spanU > 1 || spanV > 1;
     const isBigBlock = spanU === 2 && spanV === 2;
+    const backsOntoVia207 = wz >= 5.2 && wz <= 14.5 && Math.abs(wx - getRuta207SectorCenterX(wz)) < 2.3;
 
     const roll = rng();
     let type = "casa_clasica";
     let shopKind = null;
-    if ((isBigBlock && roll > 0.62) || (isMerged && nearStreet && roll > 0.94)) {
+    if (backsOntoVia207) {
+      type = roll > 0.58 ? "casa_dos_pisos" : "casa_clasica";
+    } else if ((isBigBlock && roll > 0.62) || (isMerged && nearStreet && roll > 0.94)) {
       type = "apartamentos";
     } else if ((facing.isCorner && roll > 0.42) || (nearStreet && roll > 0.89)) {
       type = "comercio";
@@ -1894,6 +1907,48 @@ export function populateNeighborhoodBuildings({
           pushShrubCluster(ep.x, b.y + 0.064, ep.z, 0.074, 0.066, 0.072, (b.seed + fi * 0.37) % 1, { puffs: 3 });
         });
       }
+    }
+
+    // Authentic Costa Rican rear facades for houses overlooking Vía 207 / Diagonal 66:
+    // concrete retaining wall / tapia trasera + small high service windows (no storefronts facing Vía 207)
+    if (
+      b.type !== "apartamentos" &&
+      b.z >= 5.0 &&
+      b.z <= 14.8 &&
+      Math.abs(b.x - getRuta207SectorCenterX(b.z)) < 2.6
+    ) {
+      const backZ = -b.fd * 0.5;
+      const rearWinW = Math.min(0.085, b.fw * 0.20);
+      const rearWinH = Math.min(0.068, b.h * 0.18);
+      if (b.fw >= 0.38) {
+        pushWindow(b, -b.fw * 0.24, b.y + b.h * 0.68, backZ, rearWinW, rearWinH, -1, frameColor, glassColor);
+        pushWindow(b, b.fw * 0.24, b.y + b.h * 0.68, backZ, rearWinW, rearWinH, -1, frameColor, glassColor);
+      } else {
+        pushWindow(b, 0, b.y + b.h * 0.68, backZ, rearWinW, rearWinH, -1, frameColor, glassColor);
+      }
+      // Concrete retaining wall + rear property tapia overlooking Vía 207 embankment
+      const backWallPos = localToWorld(b, 0, backZ - 0.028);
+      trimBoxes.push({
+        x: backWallPos.x,
+        y: b.y + 0.04,
+        z: backWallPos.z,
+        sx: b.fw + 0.06,
+        sy: 0.24,
+        sz: 0.055,
+        rotY: b.facingRotY,
+        color: b.seed > 0.5 ? WORLD_PALETTE.plinths.darkConcrete : WORLD_PALETTE.plinths.concrete,
+      });
+      // Concrete cap trim along top of rear tapia
+      trimBoxes.push({
+        x: backWallPos.x,
+        y: b.y + 0.165,
+        z: backWallPos.z,
+        sx: b.fw + 0.075,
+        sy: 0.018,
+        sz: 0.068,
+        rotY: b.facingRotY,
+        color: WORLD_PALETTE.walls.stone,
+      });
     }
   });
 

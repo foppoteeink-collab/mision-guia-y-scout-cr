@@ -1148,6 +1148,34 @@ export function isInTiribiWaterwayBlocked(wx, wz, pad = 0) {
 // so the widening eastern triangle opens cleanly into real houses & small commercial storefronts!
 export const DIAG_66_MALEZA_MAX_WIDTH = 1.02;
 
+function smoothstep01(edge0, edge1, x) {
+  if (edge1 === edge0) return x < edge0 ? 0 : 1;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+export const DIAG_66_MAX_ELEVATION = 0.36;
+
+/**
+ * Pure C1-continuous elevation offset (world units) for the real 3D hillside rising
+ * from Vía 207 eastward up onto Diagonal 66 and its eastern residential block (`diag66_east`).
+ * - Strictly 0 on Vía 207 and everywhere west of Vía 207
+ * - Strictly 0 north of Av. 66 (wz <= 5.20)
+ * - Strictly 0 on and south of the Diagonal 66 bridge over Río Tiribí (wz >= 13.85)
+ * - Smoothly rises up to DIAG_66_MAX_ELEVATION (~0.36u) along Diagonal 66 (z ~ 8..11.4) and `diag66_east`
+ */
+export function getDiag66ElevationOffset(wx, wz) {
+  if (wz <= 5.20 || wz >= 13.85 || wx <= 5.0) return 0;
+  const r207East = getRuta207SectorCenterX(wz) + RUTA_207_HALF_WIDTH + 0.04;
+  if (wx <= r207East) return 0;
+  const diagWestEdge = getDiag66CenterX(wz) - 0.28;
+  const rampEnd = Math.max(r207East + 0.35, diagWestEdge);
+  const xFactor = smoothstep01(r207East, rampEnd, wx);
+  const zRise = smoothstep01(5.20, 8.20, wz);
+  const zFall = 1.0 - smoothstep01(11.40, 13.85, wz);
+  return DIAG_66_MAX_ELEVATION * xFactor * zRise * zFall;
+}
+
 export function isInDiag66MedianIsland(wx, wz, pad = 0) {
   if (wz < 4.35 - pad || wz > 14.25 + pad) return false;
   const westEdge = getRuta207SectorCenterX(wz) + RUTA_207_HALF_WIDTH + 0.015;
@@ -1161,12 +1189,13 @@ export function isInDiag66MedianIsland(wx, wz, pad = 0) {
 export const RUTA_207_WEST_MALEZA_WIDTH = 0.44;
 
 export function isInRuta207WestMaleza(wx, wz, pad = 0) {
-  if (wz < 7.00 - pad || wz > 10.65 + pad) return false;
+  if (wz < 7.25 - pad || wz > 10.50 + pad) return false;
   const eastEdge = getRuta207SectorCenterX(wz) - RUTA_207_HALF_WIDTH - 0.015;
   const westEdge = eastEdge - RUTA_207_WEST_MALEZA_WIDTH;
   if (wx < westEdge - pad || wx > eastEdge + pad) return false;
-  // Stay strictly south of Av. 66A asphalt and north of Av. 68 corner
-  if (wz < getAv66AEastCenterZ(wx) + 0.42 - pad) return false;
+  // Stay strictly south of Av. 66A sidewalk and north of Av. 68 sidewalk
+  if (wz < getAv66AEastCenterZ(wx) + 0.50 - pad) return false;
+  if (wz > getAv68CenterZ(wx) - 0.50 + pad) return false;
   return true;
 }
 

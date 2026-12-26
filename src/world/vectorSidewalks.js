@@ -20,6 +20,7 @@ import {
   getCalle45CenterX,
   getCalle47CenterX,
   getCentralParkSignedDist,
+  getDiag66ElevationOffset,
   getRuta207SectorCenterX,
 } from "./geometry.js";
 import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
@@ -1176,6 +1177,101 @@ export function buildVectorSidewalkGeometry(
 
   // Rotate from XY-extruded-along-+Z into world XZ-extruded-along-+Y
   geometry.rotateX(-Math.PI * 0.5);
+
+  // Subdivide triangles overlapping the Diagonal 66 hillside so 3D sidewalks & curb walls
+  // follow getDiag66ElevationOffset smoothly with zero broken steps or z-fighting against asphalt.
+  const srcPos = geometry.attributes.position;
+  const srcUv = geometry.attributes.uv;
+  const groups = geometry.groups && geometry.groups.length > 0
+    ? geometry.groups
+    : [{ start: 0, count: srcPos.count, materialIndex: 0 }];
+
+  const outPositions = [];
+  const outUvs = [];
+  const newGroups = [];
+  const maxEdgeSq = 0.45 * 0.45;
+  const maxSubdivDepth = 5;
+
+  const pushTri = (a, b, c) => {
+    outPositions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    outUvs.push(a[3], a[4], b[3], b[4], c[3], c[4]);
+  };
+
+  const subdivHillTri = (a, b, c, depth) => {
+    const abSq = (b[0] - a[0]) ** 2 + (b[2] - a[2]) ** 2;
+    const bcSq = (c[0] - b[0]) ** 2 + (c[2] - b[2]) ** 2;
+    const caSq = (a[0] - c[0]) ** 2 + (a[2] - c[2]) ** 2;
+    const longest = Math.max(abSq, bcSq, caSq);
+    if (depth >= maxSubdivDepth || longest <= maxEdgeSq) {
+      pushTri(a, b, c);
+      return;
+    }
+    const mid = (p, q) => [
+      (p[0] + q[0]) * 0.5,
+      (p[1] + q[1]) * 0.5,
+      (p[2] + q[2]) * 0.5,
+      (p[3] + q[3]) * 0.5,
+      (p[4] + q[4]) * 0.5,
+    ];
+    if (abSq >= bcSq && abSq >= caSq) {
+      const m = mid(a, b);
+      subdivHillTri(a, m, c, depth + 1);
+      subdivHillTri(m, b, c, depth + 1);
+    } else if (bcSq >= caSq) {
+      const m = mid(b, c);
+      subdivHillTri(a, b, m, depth + 1);
+      subdivHillTri(a, m, c, depth + 1);
+    } else {
+      const m = mid(c, a);
+      subdivHillTri(a, b, m, depth + 1);
+      subdivHillTri(m, b, c, depth + 1);
+    }
+  };
+
+  const readVert = (idx) => [
+    srcPos.getX(idx),
+    srcPos.getY(idx),
+    srcPos.getZ(idx),
+    srcUv ? srcUv.getX(idx) : 0,
+    srcUv ? srcUv.getY(idx) : 0,
+  ];
+
+  for (const grp of groups) {
+    const newStart = outPositions.length / 3;
+    const end = grp.start + grp.count;
+    for (let i = grp.start; i + 2 < end; i += 3) {
+      const a = readVert(i);
+      const b = readVert(i + 1);
+      const c = readVert(i + 2);
+      const maxX = Math.max(a[0], b[0], c[0]);
+      const minZ = Math.min(a[2], b[2], c[2]);
+      const maxZ = Math.max(a[2], b[2], c[2]);
+      if (maxX > 5.0 && maxZ > 5.1 && minZ < 14.0) {
+        subdivHillTri(a, b, c, 0);
+      } else {
+        pushTri(a, b, c);
+      }
+    }
+    const newCount = outPositions.length / 3 - newStart;
+    if (newCount > 0) {
+      newGroups.push({ start: newStart, count: newCount, materialIndex: grp.materialIndex });
+    }
+  }
+
+  // Apply smooth Diagonal 66 hillside elevation to all sidewalk vertices
+  for (let i = 0; i < outPositions.length; i += 3) {
+    const dy = getDiag66ElevationOffset(outPositions[i], outPositions[i + 2]);
+    if (dy !== 0) {
+      outPositions[i + 1] += dy;
+    }
+  }
+
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(outPositions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(outUvs, 2));
+  geometry.clearGroups();
+  for (const grp of newGroups) {
+    geometry.addGroup(grp.start, grp.count, grp.materialIndex);
+  }
   geometry.computeVertexNormals();
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();

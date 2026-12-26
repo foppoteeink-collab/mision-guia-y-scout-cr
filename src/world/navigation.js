@@ -11,6 +11,7 @@ import {
   BOULEVARD_MEDIAN_TOP_OFFSET,
   OKAYAMA_PARK_CENTER,
   getBoulevardCenterX,
+  getDiag66ElevationOffset,
   getPlayableBoundaryRadius,
   isInCentralPark,
   isInCentralParkResidentialRing,
@@ -19,6 +20,7 @@ import {
   isInChurchLot,
   isInDiag66MedianIsland,
   isInLosDoradosSolidWall,
+  isInRuta207WestMaleza,
   isInSouthCommercialSolidWall,
   isInTiribiWaterwayBlocked,
   isOnBoulevard,
@@ -684,7 +686,13 @@ export function createNavigationSystem(options = {}) {
           obstacleGrid[idx] = 0;
           parkGrid[idx] = 1;
           roadGrid[idx] = 0;
-        } else if (isInTiribiWaterwayBlocked(wx, wz, 0) || isInSouthCommercialSolidWall(wx, wz, 0) || isInLosDoradosSolidWall(wx, wz, 0) || isInDiag66MedianIsland(wx, wz, 0)) {
+        } else if (
+          isInTiribiWaterwayBlocked(wx, wz, 0) ||
+          isInSouthCommercialSolidWall(wx, wz, 0) ||
+          isInLosDoradosSolidWall(wx, wz, 0) ||
+          isInDiag66MedianIsland(wx, wz, 0) ||
+          isInRuta207WestMaleza(wx, wz, 0)
+        ) {
           obstacleGrid[idx] = 1;
           roadGrid[idx] = 0;
           parkGrid[idx] = 0;
@@ -716,6 +724,8 @@ export function createNavigationSystem(options = {}) {
     if (isInSouthCommercialSolidWall(wx, wz, 0)) return false;
     if (isInLosDoradosSolidWall(wx, wz, 0)) return false;
     if (isInTiribiWaterwayBlocked(wx, wz, 0)) return false;
+    if (isInDiag66MedianIsland(wx, wz, 0)) return false;
+    if (isInRuta207WestMaleza(wx, wz, 0)) return false;
     if (!navGridReady) return true;
     const distFromCenter = Math.hypot(wx - mapCenter.x, wz - mapCenter.z);
     const maxPlayableR = getPlayableBoundaryRadius(wx, wz, mapCenter, resolveMapRadius(), 0.92);
@@ -752,7 +762,7 @@ export function createNavigationSystem(options = {}) {
     if (isInBoulevardMedian(wx, wz)) {
       return Math.min(baseY, 1.122 + 0.012) + BOULEVARD_MEDIAN_TOP_OFFSET;
     }
-    return baseY;
+    return baseY + getDiag66ElevationOffset(wx, wz);
   }
 
   function isNearRoad(wx, wz, radius = 0.55) {

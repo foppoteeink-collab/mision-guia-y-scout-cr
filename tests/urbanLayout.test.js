@@ -19,6 +19,7 @@ import {
   getAv68CenterZ,
   getBoulevardCenterX,
   getDiag66CenterX,
+  getDiag66ElevationOffset,
   getPlayableBoundaryRadius,
   getRioTiribiCenterZ,
   getRioTiribiMeanderOffset,
@@ -1661,4 +1662,40 @@ test("South sector LA PERI shelters (Saucitos & Peri) sync with LA_PERI_BUS_STOP
 
   // Planter guard exported and active across neighborhood
   assert.equal(typeof isPlanterSpotSafe, "function");
+});
+
+test("Diagonal 66 real 3D hillside offset is 0 on Vía 207 / Tiribí bridge, smooth on Diag 66 (z~8..11), and synced with getWalkableGroundY", () => {
+  // Strictly 0 on Vía 207, north of Av. 66, and on the Diagonal 66 Tiribí bridge
+  for (const wz of [5.0, 7.5, 9.5, 11.5]) {
+    const r207X = getRuta207SectorCenterX(wz);
+    assert.equal(getDiag66ElevationOffset(r207X, wz), 0, `Vía 207 must stay flat at z=${wz}`);
+  }
+  assert.equal(getDiag66ElevationOffset(getDiag66CenterX(4.8), 4.8), 0, "North of Av. 66 must stay flat");
+  assert.equal(
+    getDiag66ElevationOffset(DIAG_66_BRIDGE_CENTER_X, DIAG_66_BRIDGE_CENTER_Z),
+    0,
+    "Diagonal 66 bridge over Río Tiribí must stay flat"
+  );
+
+  // Smooth positive climb up Diagonal 66 into z ~ 8..11 plateau (~0.32..0.38u)
+  const midClimb = getDiag66ElevationOffset(getDiag66CenterX(6.7), 6.7);
+  const z8 = getDiag66ElevationOffset(getDiag66CenterX(8.0), 8.0);
+  const z95 = getDiag66ElevationOffset(getDiag66CenterX(9.5), 9.5);
+  const z11 = getDiag66ElevationOffset(getDiag66CenterX(11.0), 11.0);
+  assert.ok(midClimb > 0 && midClimb < z8, `Expected smooth climb (mid=${midClimb}, z8=${z8})`);
+  assert.ok(z8 >= 0.32 && z8 <= 0.38, `Expected moderate hill at z=8, got ${z8}`);
+  assert.ok(z95 >= 0.32 && z95 <= 0.38, `Expected moderate hill at z=9.5, got ${z95}`);
+  assert.ok(z11 >= 0.32 && z11 <= 0.38, `Expected moderate hill at z=11, got ${z11}`);
+
+  // getWalkableGroundY reflects the exact Diag 66 elevation offset
+  const nav = createNavigationSystem();
+  const wz = 9.5;
+  const r207X = getRuta207SectorCenterX(wz);
+  const diagX = getDiag66CenterX(wz);
+  const yVia207 = nav.getWalkableGroundY(r207X, wz);
+  const yDiag66 = nav.getWalkableGroundY(diagX, wz);
+  assert.ok(
+    Math.abs((yDiag66 - yVia207) - z95) < 1e-4,
+    `getWalkableGroundY delta (${(yDiag66 - yVia207).toFixed(4)}) must match getDiag66ElevationOffset (${z95.toFixed(4)})`
+  );
 });

@@ -11,6 +11,7 @@ import {
 import {
   BOULEVARD_END_Z,
   getBoulevardCenterX,
+  getDiag66ElevationOffset,
   isInArpozaPark,
   isInAv66bPocketPark,
   isInBosqueTresPark,
@@ -1537,6 +1538,54 @@ function createFlatDiscMaterial({
   return mat;
 }
 
+function createSubdividedTerrainDiscGeometry(radius, mapCenter, radialSegs = 96, angularSegs = 160) {
+  const positions = [0, getDiag66ElevationOffset(mapCenter.x, mapCenter.z), 0];
+  const uvs = [0.5, 0.5];
+  const indices = [];
+
+  for (let r = 1; r <= radialSegs; r++) {
+    const rad = (radius * r) / radialSegs;
+    for (let a = 0; a < angularSegs; a++) {
+      const theta = (a / angularSegs) * Math.PI * 2;
+      const lx = Math.cos(theta) * rad;
+      const lz = Math.sin(theta) * rad;
+      const wx = mapCenter.x + lx;
+      const wz = mapCenter.z + lz;
+      positions.push(lx, getDiag66ElevationOffset(wx, wz), lz);
+      uvs.push(0.5 + lx / (2 * radius), 0.5 + lz / (2 * radius));
+    }
+  }
+
+  // Center fan (ring 1)
+  for (let a = 0; a < angularSegs; a++) {
+    const aNext = (a + 1) % angularSegs;
+    indices.push(0, 1 + aNext, 1 + a);
+  }
+
+  // Concentric quad rings
+  for (let r = 1; r < radialSegs; r++) {
+    const innerStart = 1 + (r - 1) * angularSegs;
+    const outerStart = 1 + r * angularSegs;
+    for (let a = 0; a < angularSegs; a++) {
+      const aNext = (a + 1) % angularSegs;
+      const i0 = innerStart + a;
+      const i1 = innerStart + aNext;
+      const o0 = outerStart + a;
+      const o1 = outerStart + aNext;
+      indices.push(i0, i1, o1, i0, o1, o0);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 function createFlatTerrainStack({
   mapCenter,
   mapSize,
@@ -1550,9 +1599,9 @@ function createFlatTerrainStack({
   const stack = [];
   const noRaycast = () => {};
 
-  // 1) Continuous lower flat asphalt road base disc at avgRoadY
+  // 1) Continuous lower asphalt road base disc at avgRoadY + smooth Diag. 66 hillside elevation
   const flatBaseMesh = new THREE.Mesh(
-    new THREE.CircleGeometry(mapRadius * 0.988, 128).rotateX(-Math.PI * 0.5),
+    createSubdividedTerrainDiscGeometry(mapRadius * 0.988, mapCenter),
     createFlatDiscMaterial({
       layerRole: "base",
       urbanMaskTex,
@@ -1638,7 +1687,7 @@ function createFlatTerrainStack({
 
   // Fallback only if vector extrusion could not build polygons
   const flatRaisedMesh = new THREE.Mesh(
-    new THREE.CircleGeometry(mapRadius * 0.962, 128).rotateX(-Math.PI * 0.5),
+    createSubdividedTerrainDiscGeometry(mapRadius * 0.962, mapCenter),
     createFlatDiscMaterial({
       layerRole: "raised",
       urbanMaskTex,
@@ -2027,12 +2076,20 @@ export function applyTerrainSemanticColoring(
       }
 
       const verts = [worldV0, worldV1, worldV2];
-      // Seat intact GLB buildings cleanly on flat raised sidewalkY = 1.148 & stamp into rebuilt obstacleGrid
+      // Seat intact GLB buildings cleanly on flat raised sidewalkY = 1.148 (+ Diag. 66 hill offset) & stamp into rebuilt obstacleGrid
       if (cy > OBSTACLE_HEIGHT_THRESHOLD) {
+        const triElev = getDiag66ElevationOffset(cx, cz);
         for (let k = 0; k < 3; k++) {
           const v = verts[k];
           const outIdx = (keptVerts + k) * 3;
-          if (v.y >= 0.80 && v.y < sidewalkY) {
+          if (triElev > 1e-4) {
+            v.y = Math.max(v.y, sidewalkY) + triElev;
+            localTmp.copy(v).applyMatrix4(invWorld);
+            keptPositions[outIdx] = localTmp.x;
+            keptPositions[outIdx + 1] = localTmp.y;
+            keptPositions[outIdx + 2] = localTmp.z;
+            geometryModified = true;
+          } else if (v.y >= 0.80 && v.y < sidewalkY) {
             v.y = sidewalkY;
             localTmp.copy(v).applyMatrix4(invWorld);
             keptPositions[outIdx] = localTmp.x;

@@ -11,6 +11,7 @@ import {
   TIRIBI_CORRIDOR_ACCESS_POINTS,
   createSeededRng,
   getDiag66CenterX,
+  getDiag66ElevationOffset,
   getPolylineDistance,
   getRuta207SectorCenterX,
 } from "./geometry.js";
@@ -164,10 +165,11 @@ export function buildLosDoradosDistrictGroup({
   const worldToNavGrid = nav && typeof nav.worldToNavGrid === "function" ? nav.worldToNavGrid : null;
 
   const sampleGround = (x, z) => {
+    const diagGround = sidewalkY + getDiag66ElevationOffset(x, z);
     if (typeof getWalkableGroundY === "function") {
-      return Math.max(getWalkableGroundY(x, z), sidewalkY);
+      return Math.max(getWalkableGroundY(x, z), diagGround);
     }
-    return sidewalkY;
+    return diagGround;
   };
 
   // Shared geometries & artDirection.js clamped matte materials
@@ -176,9 +178,18 @@ export function buildLosDoradosDistrictGroup({
 
   const wallKeys = ["cream", "sand", "ochre", "peach", "mint", "sky", "stone"];
   const roofKeys = ["terracotta", "brick", "zinc", "brown", "olive", "graphite"];
+  const diag66WallKeys = ["cream", "sand", "ochre", "peach", "mint", "stone"];
+  const diag66RoofKeys = ["terracotta", "brick", "zinc", "olive", "brown"];
   const doorMat = getUnifiedRoofMat("brown");
   const darkMetalMat = getUnifiedRoofMat("graphite", { metalness: 0.14 });
+  const darkPlinthMat = getUnifiedWallMat(WORLD_PALETTE.plinths.darkConcrete);
   const fasciaMat = getUnifiedWallMat("cream");
+  const awningMats = [
+    getUnifiedAccentMat(WORLD_PALETTE.commercialAccents.papaGreen),
+    getUnifiedAccentMat(WORLD_PALETTE.commercialAccents.acuarioBlue),
+    getUnifiedAccentMat(WORLD_PALETTE.commercialAccents.awningOrange),
+    getUnifiedAccentMat(WORLD_PALETTE.commercialAccents.periRed),
+  ];
   const concreteMat = getUnifiedRoadMat("sidewalk");
   const curbMat = getUnifiedRoadMat("curb");
   const grassMat = new THREE.MeshStandardMaterial({
@@ -813,16 +824,280 @@ export function buildLosDoradosDistrictGroup({
     hGroup.name = box.id;
     hGroup.userData.levels = box.levels;
     hGroup.userData.zone = box.zone;
-    hGroup.position.set(box.x, sampleGround(box.x, box.z), box.z);
+
+    const isDiag66East = box.zone === "diag66_east";
+    let baseY = sampleGround(box.x, box.z);
+    let slopeDrop = 0;
+    if (isDiag66East) {
+      const rotY = box.rotY || 0;
+      const cR = Math.cos(rotY);
+      const sR = Math.sin(rotY);
+      let maxY = baseY;
+      let minY = baseY;
+      for (const sx of [-box.halfW, box.halfW]) {
+        for (const sz of [-box.halfD, box.halfD]) {
+          const cx = box.x + sx * cR + sz * sR;
+          const cz = box.z - sx * sR + sz * cR;
+          const cy = sampleGround(cx, cz);
+          if (cy > maxY) maxY = cy;
+          if (cy < minY) minY = cy;
+        }
+      }
+      baseY = maxY;
+      slopeDrop = Math.max(0, maxY - minY);
+    }
+
+    hGroup.position.set(box.x, baseY, box.z);
     hGroup.rotation.y = box.rotY || 0;
 
     const w = box.halfW * 2;
     const d = box.halfD * 2;
     const isTwoStory = box.levels === 2;
-    const h = isTwoStory ? 0.56 + rng() * 0.08 : 0.32 + rng() * 0.06;
+    const h = isTwoStory ? 0.56 + rng() * 0.08 : 0.34 + rng() * 0.06;
 
-    const wallMat = getUnifiedWallMat(wallKeys[(idx * 3 + Math.floor(rng() * 2)) % wallKeys.length]);
-    const roofMat = getUnifiedRoofMat(roofKeys[(idx * 2 + Math.floor(rng() * 3)) % roofKeys.length]);
+    const wallMat = isDiag66East
+      ? getUnifiedWallMat(diag66WallKeys[(idx * 5 + Math.floor(rng() * 2)) % diag66WallKeys.length])
+      : getUnifiedWallMat(wallKeys[(idx * 3 + Math.floor(rng() * 2)) % wallKeys.length]);
+    const roofMat = isDiag66East
+      ? getUnifiedRoofMat(diag66RoofKeys[(idx * 3 + Math.floor(rng() * 2)) % diag66RoofKeys.length])
+      : getUnifiedRoofMat(roofKeys[(idx * 2 + Math.floor(rng() * 3)) % roofKeys.length]);
+
+    if (isDiag66East) {
+      // Dark concrete zócalo extending downward into the hillside so no corner floats and main floor stays above terrain
+      const plinthAbove = 0.028;
+      const skirtDepth = Math.max(0.14, slopeDrop + 0.08);
+      const plinthH = plinthAbove + skirtDepth;
+      const slopePlinth = new THREE.Mesh(unitBox, darkPlinthMat);
+      slopePlinth.scale.set(w + 0.036, plinthH, d + 0.036);
+      slopePlinth.position.y = plinthAbove - plinthH * 0.5;
+      slopePlinth.receiveShadow = true;
+      slopePlinth.castShadow = true;
+      hGroup.add(slopePlinth);
+
+      // Helper to add a framed stylized window on any facade
+      const addFramedWindow = (wx, wy, wz, ww, wh, wd, alongX) => {
+        const frame = new THREE.Mesh(unitBox, fasciaMat);
+        frame.scale.set(
+          alongX ? ww + 0.024 : wd,
+          wh + 0.024,
+          alongX ? wd : ww + 0.024
+        );
+        frame.position.set(wx, wy, wz);
+        hGroup.add(frame);
+
+        const pane = new THREE.Mesh(unitBox, glassMat);
+        pane.scale.set(
+          alongX ? ww : wd + 0.008,
+          wh,
+          alongX ? wd + 0.008 : ww
+        );
+        pane.position.set(wx, wy, wz);
+        hGroup.add(pane);
+
+        const sill = new THREE.Mesh(unitBox, darkPlinthMat);
+        sill.scale.set(
+          alongX ? ww + 0.032 : wd + 0.018,
+          0.012,
+          alongX ? wd + 0.018 : ww + 0.032
+        );
+        sill.position.set(wx, wy - wh * 0.5 - 0.012, wz);
+        hGroup.add(sill);
+      };
+
+      const body = new THREE.Mesh(unitBox, wallMat);
+      body.scale.set(w, h, d);
+      body.position.y = plinthAbove + h * 0.5;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      hGroup.add(body);
+
+      const roofBaseY = plinthAbove + h;
+
+      // Crisp fascia band around upper roofline
+      const fascia = new THREE.Mesh(unitBox, fasciaMat);
+      fascia.scale.set(w + 0.03, 0.024, d + 0.03);
+      fascia.position.y = roofBaseY - 0.008;
+      hGroup.add(fascia);
+
+      // Characterful pitched Costa Rican roofs (gable with ridge cap or angled shed with parapet eaves)
+      const roofStyle = idx % 3;
+      if (roofStyle !== 2) {
+        const pitchAlongZ = (box.faceDir || -2) === -2;
+        if (pitchAlongZ) {
+          const rA = new THREE.Mesh(unitBox, roofMat);
+          rA.scale.set(w * 0.62, 0.030, d + 0.09);
+          rA.position.set(w * 0.24, roofBaseY + 0.048, 0);
+          rA.rotation.z = -0.26;
+          rA.castShadow = true;
+          rA.receiveShadow = true;
+          hGroup.add(rA);
+
+          const rB = new THREE.Mesh(unitBox, roofMat);
+          rB.scale.set(w * 0.62, 0.030, d + 0.09);
+          rB.position.set(-w * 0.24, roofBaseY + 0.048, 0);
+          rB.rotation.z = 0.26;
+          rB.castShadow = true;
+          rB.receiveShadow = true;
+          hGroup.add(rB);
+
+          const ridge = new THREE.Mesh(unitBox, fasciaMat);
+          ridge.scale.set(0.042, 0.024, d + 0.10);
+          ridge.position.set(0, roofBaseY + 0.098, 0);
+          hGroup.add(ridge);
+        } else {
+          const rA = new THREE.Mesh(unitBox, roofMat);
+          rA.scale.set(w + 0.09, 0.030, d * 0.62);
+          rA.position.set(0, roofBaseY + 0.048, d * 0.24);
+          rA.rotation.x = 0.26;
+          rA.castShadow = true;
+          rA.receiveShadow = true;
+          hGroup.add(rA);
+
+          const rB = new THREE.Mesh(unitBox, roofMat);
+          rB.scale.set(w + 0.09, 0.030, d * 0.62);
+          rB.position.set(0, roofBaseY + 0.048, -d * 0.24);
+          rB.rotation.x = -0.26;
+          rB.castShadow = true;
+          rB.receiveShadow = true;
+          hGroup.add(rB);
+
+          const ridge = new THREE.Mesh(unitBox, fasciaMat);
+          ridge.scale.set(w + 0.10, 0.024, 0.042);
+          ridge.position.set(0, roofBaseY + 0.098, 0);
+          hGroup.add(ridge);
+        }
+      } else {
+        const monoRoof = new THREE.Mesh(unitBox, roofMat);
+        monoRoof.scale.set(w + 0.10, 0.034, d + 0.10);
+        monoRoof.position.set(0, roofBaseY + 0.038, 0);
+        monoRoof.rotation.z = (box.faceDir || -2) === -2 ? 0.13 : 0;
+        monoRoof.rotation.x = (box.faceDir || -2) === -2 ? 0 : -0.13;
+        monoRoof.castShadow = true;
+        monoRoof.receiveShadow = true;
+        hGroup.add(monoRoof);
+      }
+
+      if (isTwoStory) {
+        const belt = new THREE.Mesh(unitBox, fasciaMat);
+        belt.scale.set(w + 0.028, 0.026, d + 0.028);
+        belt.position.y = plinthAbove + h * 0.49;
+        hGroup.add(belt);
+      }
+
+      const fDir = box.faceDir || -2;
+      const awningMat = awningMats[idx % awningMats.length];
+      if (fDir === -2) {
+        // Faces -X (west onto Diag. 66)
+        const frontX = -w * 0.5 - 0.008;
+
+        // Main door with frame + porch canopy/alero
+        const doorFrame = new THREE.Mesh(unitBox, fasciaMat);
+        doorFrame.scale.set(0.018, 0.185, 0.105);
+        doorFrame.position.set(frontX, plinthAbove + 0.095, -d * 0.18);
+        hGroup.add(doorFrame);
+
+        const door = new THREE.Mesh(unitBox, doorMat);
+        door.scale.set(0.024, 0.165, 0.082);
+        door.position.set(frontX - 0.003, plinthAbove + 0.085, -d * 0.18);
+        hGroup.add(door);
+
+        const porchAlero = new THREE.Mesh(unitBox, idx % 2 === 0 ? awningMat : roofMat);
+        porchAlero.scale.set(0.11, 0.022, 0.19);
+        porchAlero.position.set(-w * 0.5 - 0.05, plinthAbove + 0.215, -d * 0.18);
+        porchAlero.rotation.z = 0.20;
+        porchAlero.castShadow = true;
+        hGroup.add(porchAlero);
+
+        // Front windows (1st floor + 2nd floor for 2-story)
+        addFramedWindow(frontX, plinthAbove + (isTwoStory ? 0.15 : h * 0.56), d * 0.16, 0.12, 0.10, 0.016, false);
+        if (isTwoStory) {
+          addFramedWindow(frontX, plinthAbove + h * 0.74, -d * 0.16, 0.11, 0.10, 0.016, false);
+          addFramedWindow(frontX, plinthAbove + h * 0.74, d * 0.16, 0.11, 0.10, 0.016, false);
+        }
+
+        // Side & rear windows so every aerial angle shows lived-in diorama facades
+        addFramedWindow(0, plinthAbove + (isTwoStory ? h * 0.74 : h * 0.58), d * 0.5 + 0.008, 0.13, 0.095, 0.016, true);
+        addFramedWindow(0, plinthAbove + (isTwoStory ? h * 0.74 : h * 0.58), -d * 0.5 - 0.008, 0.13, 0.095, 0.016, true);
+        if (isTwoStory) {
+          addFramedWindow(0, plinthAbove + 0.15, d * 0.5 + 0.008, 0.12, 0.09, 0.016, true);
+          addFramedWindow(0, plinthAbove + 0.15, -d * 0.5 - 0.008, 0.12, 0.09, 0.016, true);
+        }
+
+        // Compact front walk + safe planter box
+        const frontWalk = new THREE.Mesh(unitBox, concreteMat);
+        frontWalk.scale.set(0.14, 0.016, 0.11);
+        frontWalk.position.set(-w * 0.5 - 0.06, 0.008, -d * 0.18);
+        frontWalk.receiveShadow = true;
+        hGroup.add(frontWalk);
+
+        const cBox = Math.cos(box.rotY || 0);
+        const sBox = Math.sin(box.rotY || 0);
+        const plWorldX = box.x + (-w * 0.5 - 0.045) * cBox + (d * 0.18) * sBox;
+        const plWorldZ = box.z - (-w * 0.5 - 0.045) * sBox + (d * 0.18) * cBox;
+        if (Math.abs(plWorldX - getDiag66CenterX(plWorldZ)) >= 0.245 + 0.14) {
+          const planter = new THREE.Mesh(unitBox, curbMat);
+          planter.scale.set(0.055, 0.055, d * 0.44);
+          planter.position.set(-w * 0.5 - 0.045, 0.028, d * 0.18);
+          planter.castShadow = true;
+          hGroup.add(planter);
+
+          const shrub = new THREE.Mesh(unitBox, flowerMats[idx % flowerMats.length]);
+          shrub.scale.set(0.045, 0.045, d * 0.36);
+          shrub.position.set(-w * 0.5 - 0.045, 0.068, d * 0.18);
+          hGroup.add(shrub);
+        }
+      } else {
+        // Faces -Z (north onto Av. 68A)
+        const sgn = fDir < 0 ? -1 : 1;
+        const frontZ = sgn * (d * 0.5 + 0.008);
+
+        const doorFrame = new THREE.Mesh(unitBox, fasciaMat);
+        doorFrame.scale.set(0.105, 0.185, 0.018);
+        doorFrame.position.set(-w * 0.18, plinthAbove + 0.095, frontZ);
+        hGroup.add(doorFrame);
+
+        const door = new THREE.Mesh(unitBox, doorMat);
+        door.scale.set(0.082, 0.165, 0.024);
+        door.position.set(-w * 0.18, plinthAbove + 0.085, frontZ + sgn * 0.003);
+        hGroup.add(door);
+
+        const porchAlero = new THREE.Mesh(unitBox, idx % 2 === 0 ? awningMat : roofMat);
+        porchAlero.scale.set(0.19, 0.022, 0.11);
+        porchAlero.position.set(-w * 0.18, plinthAbove + 0.215, sgn * (d * 0.5 + 0.05));
+        porchAlero.rotation.x = sgn * 0.20;
+        porchAlero.castShadow = true;
+        hGroup.add(porchAlero);
+
+        addFramedWindow(w * 0.17, plinthAbove + (isTwoStory ? 0.15 : h * 0.56), frontZ, 0.12, 0.10, 0.016, true);
+        if (isTwoStory) {
+          addFramedWindow(-w * 0.16, plinthAbove + h * 0.74, frontZ, 0.11, 0.10, 0.016, true);
+          addFramedWindow(w * 0.17, plinthAbove + h * 0.74, frontZ, 0.11, 0.10, 0.016, true);
+        }
+
+        // Side windows on +X and -X facades
+        addFramedWindow(w * 0.5 + 0.008, plinthAbove + (isTwoStory ? h * 0.74 : h * 0.58), 0, 0.12, 0.095, 0.016, false);
+        addFramedWindow(-w * 0.5 - 0.008, plinthAbove + (isTwoStory ? h * 0.74 : h * 0.58), 0, 0.12, 0.095, 0.016, false);
+        if (isTwoStory) {
+          addFramedWindow(w * 0.5 + 0.008, plinthAbove + 0.15, 0, 0.11, 0.09, 0.016, false);
+          addFramedWindow(-w * 0.5 - 0.008, plinthAbove + 0.15, 0, 0.11, 0.09, 0.016, false);
+        }
+
+        const planter = new THREE.Mesh(unitBox, curbMat);
+        planter.scale.set(w * 0.44, 0.055, 0.055);
+        planter.position.set(w * 0.17, 0.028, sgn * (d * 0.5 + 0.045));
+        planter.castShadow = true;
+        hGroup.add(planter);
+
+        const shrub = new THREE.Mesh(unitBox, flowerMats[idx % flowerMats.length]);
+        shrub.scale.set(w * 0.36, 0.045, 0.045);
+        shrub.position.set(w * 0.17, 0.068, sgn * (d * 0.5 + 0.045));
+        hGroup.add(shrub);
+      }
+
+      stampObbIntoGrid(obstacleGrid, worldToNavGrid, box, 0.02);
+      diag66EastHouses.add(hGroup);
+      return;
+    }
 
     hGroup.add(createContactPlinth(w + 0.03, d + 0.03, 0.025));
 
@@ -866,8 +1141,13 @@ export function buildLosDoradosDistrictGroup({
     if (fDir === -2) {
       // Faces -X (west onto Diag. 66): front yard patio, low wall, jardineras & flowers
       const yard = new THREE.Mesh(unitBox, grassMat);
-      yard.scale.set(w + 0.16, 0.012, d + 0.16);
-      yard.position.set(-0.04, 0.006, 0);
+      if (box.zone === "diag66_east") {
+        yard.scale.set(w + 0.16, 0.12, d + 0.16);
+        yard.position.set(-0.04, -0.048, 0);
+      } else {
+        yard.scale.set(w + 0.16, 0.012, d + 0.16);
+        yard.position.set(-0.04, 0.006, 0);
+      }
       yard.receiveShadow = true;
       hGroup.add(yard);
 
@@ -914,8 +1194,8 @@ export function buildLosDoradosDistrictGroup({
       const sgn = fDir < 0 ? -1 : 1;
       if (box.zone === "diag66_east") {
         const yard = new THREE.Mesh(unitBox, grassMat);
-        yard.scale.set(w + 0.14, 0.012, d + 0.16);
-        yard.position.set(0, 0.006, sgn * 0.04);
+        yard.scale.set(w + 0.14, 0.12, d + 0.16);
+        yard.position.set(0, -0.048, sgn * 0.04);
         yard.receiveShadow = true;
         hGroup.add(yard);
 

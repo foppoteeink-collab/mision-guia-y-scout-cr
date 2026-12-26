@@ -252,6 +252,8 @@ function buildSlopedEmbankmentGeometry({
   maxHeight,
   getSpanWidth,
   getBaseY,
+  getSlopeFactor = getRuta207SlopeFactor,
+  connectToOuterGround = false,
   rng,
 }) {
   const crossSegs = 5;
@@ -275,10 +277,14 @@ function buildSlopedEmbankmentGeometry({
   for (let iz = 0; iz < zList.length; iz++) {
     const wz = zList[iz];
     const s = sampleRuta207(wz);
-    const slopeFac = getRuta207SlopeFactor(wz);
+    const slopeFac = getSlopeFactor(wz);
     const spanW = getSpanWidth(wz, s.x);
     const baseY = getBaseY(s.x, wz);
     const innerOff = sign * (RUTA_207_HALF_WIDTH + 0.015);
+    const outerOff = innerOff + sign * spanW;
+    const outerX = s.x + s.nx * outerOff;
+    const outerZ = s.z + s.nz * outerOff;
+    const outerGroundY = getBaseY(outerX, outerZ);
 
     for (let ix = 0; ix <= crossSegs; ix++) {
       const u = ix / crossSegs; // 0 = gutter base, 1 = upper ridge / retaining wall
@@ -286,10 +292,25 @@ function buildSlopedEmbankmentGeometry({
       const px = s.x + s.nx * off;
       const pz = s.z + s.nz * off;
 
-      // Convex-to-concave natural Costa Rican roadside talud profile
-      const profile = Math.pow(u, 0.72) * (1.0 - 0.14 * Math.pow(u, 3.0));
-      const bump = (u > 0.08 && u < 0.96 ? (Math.sin(wz * 2.4 + u * 5.2) * 0.025 + (rng() - 0.5) * 0.015) : 0);
-      const py = baseY + 0.008 + slopeFac * maxHeight * profile + bump * slopeFac;
+      let py;
+      if (connectToOuterGround) {
+        // Continuous C1 blend: west edge pinned to Vía 207 baseY, east edge flush with elevated Diag. 66 ground
+        const westY = baseY + 0.006;
+        const eastY = outerGroundY;
+        const sProfile = u * u * (3.0 - 2.0 * u);
+        const midArch = Math.sin(u * Math.PI);
+        const naturalBerm = slopeFac * 0.055 * midArch;
+        const bump =
+          u > 0.06 && u < 0.94
+            ? (Math.sin(wz * 2.4 + u * 5.2) * 0.022 + (rng() - 0.5) * 0.012) * midArch * slopeFac
+            : 0;
+        py = westY + (eastY - westY) * sProfile + naturalBerm + bump;
+      } else {
+        // Convex-to-concave natural Costa Rican roadside talud profile
+        const profile = Math.pow(u, 0.72) * (1.0 - 0.14 * Math.pow(u, 3.0));
+        const bump = (u > 0.08 && u < 0.96 ? (Math.sin(wz * 2.4 + u * 5.2) * 0.025 + (rng() - 0.5) * 0.015) : 0);
+        py = baseY + 0.008 + slopeFac * maxHeight * profile + bump * slopeFac;
+      }
 
       positions.push(px, py, pz);
 
@@ -304,12 +325,9 @@ function buildSlopedEmbankmentGeometry({
       colors.push(cTmp.r * mottle, cTmp.g * mottle, cTmp.b * mottle);
     }
 
-    // Outer closing skirt: drop the back edge cleanly down into the ground so no hollow gap shows from Diagonal 66
-    const outerOff = innerOff + sign * spanW;
-    const outerX = s.x + s.nx * outerOff;
-    const outerZ = s.z + s.nz * outerOff;
-    const outerGroundY = getBaseY(outerX, outerZ);
-    positions.push(outerX, Math.min(baseY, outerGroundY) - 0.01, outerZ);
+    // Outer closing skirt: tuck slightly below outer ground so no hollow gap shows from Diagonal 66
+    const skirtY = connectToOuterGround ? outerGroundY - 0.04 : Math.min(baseY, outerGroundY) - 0.01;
+    positions.push(outerX, skirtY, outerZ);
     cTmp.copy(soilCol).lerp(lushCol, 0.35);
     const outerMottle = 0.90 + 0.10 * Math.sin(wz * 3.1 + outerX * 2.7);
     colors.push(cTmp.r * outerMottle, cTmp.g * outerMottle, cTmp.b * outerMottle);
@@ -512,6 +530,7 @@ export function buildRuta207CorridorGroup({
     maxHeight: 0.44,
     getSpanWidth: getEastSpanWidth,
     getBaseY: (x, z) => (getWalkableGroundY ? getWalkableGroundY(x, z) : avgRoadY),
+    connectToOuterGround: true,
     rng,
   });
   const eastTalud = new THREE.Mesh(eastTaludGeo, taludMat);
@@ -519,14 +538,23 @@ export function buildRuta207CorridorGroup({
   eastTalud.castShadow = true;
   group.add(eastTalud);
 
+  // Smooth longitudinal envelope for the west talud: strictly 0 at Av. 66A south sidewalk (z=7.38)
+  // and strictly 0 north of Av. 68 sidewalk (z=10.45) so no cut green wall pokes into intersections.
+  const getWestTaludFactor = (wz) => {
+    const rise = THREE.MathUtils.smoothstep(wz, 7.38, 8.20);
+    const fall = 1.0 - THREE.MathUtils.smoothstep(wz, 9.65, 10.45);
+    return rise * fall;
+  };
+
   const westTaludGeo = buildSlopedEmbankmentGeometry({
-    wzStart: 7.05,
-    wzEnd: 10.65,
-    zStep: 0.26,
+    wzStart: 7.38,
+    wzEnd: 10.45,
+    zStep: 0.22,
     side: "west",
-    maxHeight: 0.34,
+    maxHeight: 0.28,
     getSpanWidth: () => RUTA_207_WEST_MALEZA_WIDTH - 0.02,
     getBaseY: (x, z) => (getWalkableGroundY ? getWalkableGroundY(x, z) : avgRoadY),
+    getSlopeFactor: getWestTaludFactor,
     rng,
   });
   const westTalud = new THREE.Mesh(westTaludGeo, taludMat);
@@ -536,14 +564,21 @@ export function buildRuta207CorridorGroup({
 
   // Helper returning exact embankment surface height so flora sits 100% flush on the slope
   const getEastSlopeY = (wz, u, px, pz) => {
-    const base = getWalkableGroundY ? getWalkableGroundY(px, pz) : avgRoadY;
-    const profile = Math.pow(u, 0.72) * (1.0 - 0.14 * Math.pow(u, 3.0));
-    return base + 0.008 + getRuta207SlopeFactor(wz) * 0.44 * profile;
+    const s = sampleRuta207(wz);
+    const spanW = getEastSpanWidth(wz, s.x);
+    const westY = (getWalkableGroundY ? getWalkableGroundY(s.x, wz) : avgRoadY) + 0.006;
+    const outerOff = RUTA_207_HALF_WIDTH + 0.015 + spanW;
+    const outerX = s.x + s.nx * outerOff;
+    const outerZ = s.z + s.nz * outerOff;
+    const eastY = getWalkableGroundY ? getWalkableGroundY(outerX, outerZ) : avgRoadY;
+    const sProfile = u * u * (3.0 - 2.0 * u);
+    const midArch = Math.sin(u * Math.PI);
+    return westY + (eastY - westY) * sProfile + getRuta207SlopeFactor(wz) * 0.055 * midArch;
   };
   const getWestSlopeY = (wz, u, px, pz) => {
     const base = getWalkableGroundY ? getWalkableGroundY(px, pz) : avgRoadY;
     const profile = Math.pow(u, 0.72) * (1.0 - 0.14 * Math.pow(u, 3.0));
-    return base + 0.008 + getRuta207SlopeFactor(wz) * 0.34 * profile;
+    return base + 0.008 + getWestTaludFactor(wz) * 0.28 * profile;
   };
 
   // ------------------------------------------------------------------
@@ -572,45 +607,45 @@ export function buildRuta207CorridorGroup({
     new THREE.Color(0xf6f6d8),
   ];
 
-  // East (Diag. 66 left) embankment flora
-  for (let wz = 4.95; wz <= 12.25; wz += 0.24) {
+  // East (Diag. 66 left) embankment flora — lush dense zacate & roadside shrubs draping toward Vía 207
+  for (let wz = 4.95; wz <= 12.25; wz += 0.18) {
     const s = sampleRuta207(wz);
     const spanW = getEastSpanWidth(wz, s.x);
     if (spanW < 0.16) continue;
     const slopeFac = getRuta207SlopeFactor(wz);
 
-    const clumps = 4 + Math.floor(rng() * 3);
+    const clumps = 6 + Math.floor(rng() * 4);
     for (let c = 0; c < clumps; c++) {
-      const u = 0.08 + rng() * 0.84;
-      const off = RUTA_207_HALF_WIDTH + 0.055 + u * spanW;
+      const u = 0.05 + rng() * 0.88;
+      const off = RUTA_207_HALF_WIDTH + 0.045 + u * spanW;
       const px = s.x + s.nx * off;
-      const pz = s.z + s.nz * off + (rng() - 0.5) * 0.18;
+      const pz = s.z + s.nz * off + (rng() - 0.5) * 0.16;
       if (!isInDiag66MedianIsland(px, pz, 0.0)) continue;
       if (Math.hypot(px, pz) > 19.0) continue;
 
       const py = getEastSlopeY(pz, u, px, pz) - 0.01;
-      const sc = (0.78 + rng() * 0.72) * (0.75 + 0.40 * slopeFac);
+      const sc = (0.85 + rng() * 0.78) * (0.78 + 0.42 * slopeFac);
       _p.set(px, py, pz);
       _e.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
       _q.setFromEuler(_e);
-      _s.set(sc, sc * (0.85 + rng() * 0.55), sc);
+      _s.set(sc, sc * (0.90 + rng() * 0.55), sc);
       _m.compose(_p, _q, _s);
       clumpMatrices.push(_m.clone());
       clumpColors.push(grassTints[Math.floor(rng() * grassTints.length)]);
     }
 
-    if (rng() < 0.68) {
-      const u = 0.28 + rng() * 0.58;
-      const off = RUTA_207_HALF_WIDTH + 0.055 + u * spanW;
+    if (rng() < 0.84) {
+      const u = 0.22 + rng() * 0.64;
+      const off = RUTA_207_HALF_WIDTH + 0.05 + u * spanW;
       const px = s.x + s.nx * off;
       const pz = s.z + s.nz * off;
       if (isInDiag66MedianIsland(px, pz, -0.02) && Math.hypot(px, pz) <= 18.8) {
         const py = getEastSlopeY(pz, u, px, pz) - 0.02;
-        const sc = (0.85 + rng() * 0.75) * (0.7 + 0.35 * slopeFac);
+        const sc = (0.92 + rng() * 0.78) * (0.75 + 0.35 * slopeFac);
         _p.set(px, py, pz);
         _e.set(0, rng() * Math.PI * 2, 0);
         _q.setFromEuler(_e);
-        _s.set(sc * 1.15, sc * 0.92, sc * 1.05);
+        _s.set(sc * 1.18, sc * 0.96, sc * 1.08);
         _m.compose(_p, _q, _s);
         shrubMatrices.push(_m.clone());
         shrubColors.push(shrubTints[Math.floor(rng() * shrubTints.length)]);
@@ -641,43 +676,43 @@ export function buildRuta207CorridorGroup({
     }
   }
 
-  // West (Av. 66A -> Av. 68 house backs) embankment flora
-  for (let wz = 7.12; wz <= 10.56; wz += 0.22) {
+  // West (Av. 66A -> Av. 68 house backs) embankment flora — dense green zacate & roadside shrubs
+  for (let wz = 7.50; wz <= 10.35; wz += 0.17) {
     const s = sampleRuta207(wz);
-    const slopeFac = getRuta207SlopeFactor(wz);
+    const slopeFac = getWestTaludFactor(wz);
     const spanW = RUTA_207_WEST_MALEZA_WIDTH - 0.02;
 
-    const clumps = 3 + Math.floor(rng() * 3);
+    const clumps = 5 + Math.floor(rng() * 3);
     for (let c = 0; c < clumps; c++) {
-      const u = 0.10 + rng() * 0.80;
-      const off = -(RUTA_207_HALF_WIDTH + 0.055 + u * spanW);
+      const u = 0.06 + rng() * 0.86;
+      const off = -(RUTA_207_HALF_WIDTH + 0.045 + u * spanW);
       const px = s.x + s.nx * off;
-      const pz = s.z + s.nz * off + (rng() - 0.5) * 0.16;
+      const pz = s.z + s.nz * off + (rng() - 0.5) * 0.15;
       if (!isInRuta207WestMaleza(px, pz, 0.0)) continue;
 
       const py = getWestSlopeY(pz, u, px, pz) - 0.01;
-      const sc = (0.72 + rng() * 0.65) * (0.72 + 0.36 * slopeFac);
+      const sc = (0.80 + rng() * 0.68) * (0.76 + 0.38 * slopeFac);
       _p.set(px, py, pz);
       _e.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
       _q.setFromEuler(_e);
-      _s.set(sc, sc * (0.85 + rng() * 0.45), sc);
+      _s.set(sc, sc * (0.88 + rng() * 0.48), sc);
       _m.compose(_p, _q, _s);
       clumpMatrices.push(_m.clone());
       clumpColors.push(grassTints[Math.floor(rng() * grassTints.length)]);
     }
 
-    if (rng() < 0.65) {
-      const u = 0.34 + rng() * 0.52;
-      const off = -(RUTA_207_HALF_WIDTH + 0.055 + u * spanW);
+    if (rng() < 0.80) {
+      const u = 0.28 + rng() * 0.58;
+      const off = -(RUTA_207_HALF_WIDTH + 0.05 + u * spanW);
       const px = s.x + s.nx * off;
       const pz = s.z + s.nz * off;
       if (isInRuta207WestMaleza(px, pz, -0.02)) {
         const py = getWestSlopeY(pz, u, px, pz) - 0.02;
-        const sc = (0.76 + rng() * 0.58) * (0.7 + 0.3 * slopeFac);
+        const sc = (0.84 + rng() * 0.62) * (0.74 + 0.32 * slopeFac);
         _p.set(px, py, pz);
         _e.set(0, rng() * Math.PI * 2, 0);
         _q.setFromEuler(_e);
-        _s.set(sc * 1.1, sc * 0.85, sc * 1.0);
+        _s.set(sc * 1.14, sc * 0.90, sc * 1.04);
         _m.compose(_p, _q, _s);
         shrubMatrices.push(_m.clone());
         shrubColors.push(shrubTints[Math.floor(rng() * shrubTints.length)]);

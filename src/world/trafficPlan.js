@@ -400,7 +400,15 @@ export function buildTwoWayStreetCatalog() {
       offset: LANE_OFFSET_RESIDENTIAL,
       centerPts: [
         ...polyToObjects(CALLE_41_SOUTH_CONNECTOR, 3),
-        ...sampleZLine(-4.2, 9.83, (z) => 3.84 - 0.29 * (z + 4.5), 0.55).slice(1),
+        ...polyToObjects(
+          [
+            [3.84, -4.50],
+            [2.75, getAv66EastCenterZ(2.75)],
+            [1.14, 8.68],
+            [0.86, getAv68CenterZ(0.86)],
+          ],
+          10
+        ).slice(1),
       ],
     },
     {
@@ -844,17 +852,67 @@ export function buildConnectedRoadGraph({
     if (rawLanePts.length < 2) return;
 
     // Guarantee every single lane point stays strictly inside black asphalt (including scaled tire half-width margin!)
+    // If a point falls off-asphalt, attempt a small lateral recenter onto the true road centerline;
+    // if an edge still cuts across a non-asphalt building gap, reject it so cars never vanish through houses!
     const minDepth = street.allowBus ? 0.112 : (street.allowTruck ? 0.094 : 0.076);
     const lanePts = [];
+    let offAsphaltCount = 0;
     for (let idx = 0; idx < rawLanePts.length; idx++) {
       const lp = rawLanePts[idx];
       const cp = rawCenterPts[idx] || lp;
-      const clamped = clampPointInsideAsphalt(lp.x, lp.z, cp.x, cp.z, sampleCurbSignedDist, minDepth);
+      let clamped = clampPointInsideAsphalt(lp.x, lp.z, cp.x, cp.z, sampleCurbSignedDist, minDepth);
+      if (!clamped.onAsphalt && typeof sampleCurbSignedDist === "function") {
+        // Compute local right normal to search nearby asphalt centerline
+        const pPrev = rawCenterPts[Math.max(0, idx - 1)];
+        const pNext = rawCenterPts[Math.min(rawCenterPts.length - 1, idx + 1)];
+        const tdx = pNext.x - pPrev.x;
+        const tdz = pNext.z - pPrev.z;
+        const tLen = Math.max(1e-6, Math.hypot(tdx, tdz));
+        const nx = -tdz / tLen;
+        const nz = tdx / tLen;
+        for (const shift of [0.16, -0.16, 0.32, -0.32, 0.48, -0.48]) {
+          const candCenterX = cp.x + nx * shift;
+          const candCenterZ = cp.z + nz * shift;
+          const dc = sampleCurbSignedDist(candCenterX, candCenterZ);
+          if (Number.isFinite(dc) && dc < -0.02) {
+            const shiftedLaneX = candCenterX + nx * street.offset;
+            const shiftedLaneZ = candCenterZ + nz * street.offset;
+            const retry = clampPointInsideAsphalt(
+              shiftedLaneX,
+              shiftedLaneZ,
+              candCenterX,
+              candCenterZ,
+              sampleCurbSignedDist,
+              minDepth
+            );
+            if (retry.onAsphalt) {
+              clamped = retry;
+              break;
+            }
+          }
+        }
+      }
       if (clamped.onAsphalt) {
+        if (lanePts.length > 0 && typeof sampleCurbSignedDist === "function") {
+          const prevPt = lanePts[lanePts.length - 1];
+          const segDist = Math.hypot(clamped.x - prevPt.x, clamped.z - prevPt.z);
+          if (segDist > 1.15) {
+            const midD = sampleCurbSignedDist((prevPt.x + clamped.x) * 0.5, (prevPt.z + clamped.z) * 0.5);
+            if (Number.isFinite(midD) && midD >= 0) {
+              // Reject phantom chord bridging across a building/sidewalk block
+              return;
+            }
+          }
+        }
         lanePts.push({ x: clamped.x, z: clamped.z });
+      } else {
+        offAsphaltCount++;
       }
     }
     if (lanePts.length < 2) return;
+    if (typeof sampleCurbSignedDist === "function" && offAsphaltCount > Math.max(2, rawLanePts.length * 0.30)) {
+      return;
+    }
 
     const { cum, totalLen } = computeLaneArcLengths(lanePts);
     if (totalLen < 0.35) return;
@@ -929,8 +987,8 @@ export const TRAFFIC_LIGHT_AXIS_CYCLE_S =
   TRAFFIC_LIGHT_GREEN_S + TRAFFIC_LIGHT_YELLOW_S + TRAFFIC_LIGHT_ALL_RED_S;
 export const TRAFFIC_LIGHT_FULL_CYCLE_S = TRAFFIC_LIGHT_AXIS_CYCLE_S * 2;
 export const STOP_SIGN_PAUSE_S = 0.65;
-export const SIGNAL_STOP_LINE_DIST = 0.78;
-export const SIGNAL_SLOW_DIST = 1.38;
+export const SIGNAL_STOP_LINE_DIST = 0.86;
+export const SIGNAL_SLOW_DIST = 1.55;
 
 /**
  * Agile two-axis traffic light controller (NS / EW).
@@ -2192,20 +2250,26 @@ export function resolvePlayerVehicleCollision(px, pz, playerRadius, vehicles, op
 }
 
 export const INTERSECTION_BOX_RADIUS = 0.36;
-export const STUCK_RELEASE_THRESHOLD = 2.2;
-export const STUCK_RELEASE_WINDOW = 1.4;
+export const UNIVERSAL_STOP_LINE_DIST = 0.68;
+export const STUCK_RELEASE_THRESHOLD = 2.0;
+export const STUCK_RELEASE_WINDOW = 1.6;
+export const COURTESY_WAIT_THRESHOLD = 2.5;
 
 /**
  * Strict total-order priority comparator for multi-vehicle conflict resolution.
  * Returns < 0 if `a` has higher priority than `b`, > 0 if `b` has higher priority.
- * Lexicographic tuple: (active release window, already inside intersection, road tier,
- * quantized distance to intersection, deterministic vehicle id) — mathematically
- * acyclic, preventing 3- or 4-car A->B->C->A wait cycles.
+ * Lexicographic tuple: (active release window, already mid-turn, already inside intersection,
+ * road tier, quantized distance to intersection, deterministic vehicle id) — mathematically
+ * acyclic, preventing 3- or 4-car A->B->C->A wait cycles and ensuring turning cars clear first.
  */
 export function compareVehiclePriority(a, b) {
   const aRel = (a?.releaseTimer || 0) > 0 ? 0 : 1;
   const bRel = (b?.releaseTimer || 0) > 0 ? 0 : 1;
   if (aRel !== bRel) return aRel - bRel;
+
+  const aTurn = a?.inTurn ? 0 : 1;
+  const bTurn = b?.inTurn ? 0 : 1;
+  if (aTurn !== bTurn) return aTurn - bTurn;
 
   const aIn = a?.inIntersection ? 0 : 1;
   const bIn = b?.inIntersection ? 0 : 1;
@@ -2297,6 +2361,7 @@ export function computeVehicleTargetSpeed(
     playerPos = null,
     stuckTimer = 0,
     releaseTimer = 0,
+    waitTimer = 0,
     kind = "sedan",
     inTurn = false,
     inIntersection = undefined,
@@ -2318,6 +2383,8 @@ export function computeVehicleTargetSpeed(
   let blockedByVehicle = false;
   let blockedBySignal = false;
   let imminentCollision = false;
+  let courtesyYielding = false;
+  let blockedByMovingCrossTraffic = false;
 
   // Scale lookahead and braking buffers proportionally with cruise speed so faster traffic never overlaps
   const speedScale = Math.max(1, baseSpeed / 0.85);
@@ -2343,6 +2410,8 @@ export function computeVehicleTargetSpeed(
             blockedBySignal: false,
             isJamLeader: false,
             imminentCollision: false,
+            courtesyYielding: false,
+            blockedByMovingCrossTraffic: false,
           };
         }
         const ratio = (longDist - playerStopDist) / Math.max(0.01, playerSlowDist - playerStopDist);
@@ -2369,18 +2438,22 @@ export function computeVehicleTargetSpeed(
     ? id
     : (Number.isFinite(selfVeh.id) ? selfVeh.id : vIndex);
   const selfReleaseTimer = Math.max(releaseTimer || 0, selfVeh.releaseTimer || 0);
+  const selfWaitTimer = Math.max(waitTimer || 0, selfVeh.waitTimer || 0, stuckTimer || 0, selfVeh.stuckTimer || 0);
   const selfSpeed = Number.isFinite(selfVeh.curSpeed) ? selfVeh.curSpeed : 0;
 
   const selfMeta = {
     id: selfId,
     tier: selfTier,
+    inTurn: Boolean(inTurn || selfVeh.inTurn),
     inIntersection: selfInIntersection,
     distToIntersection: selfDistToIntersection,
     releaseTimer: selfReleaseTimer,
   };
 
-  // 1b) Traffic signal control (never stops a vehicle already inside the intersection box)
-  if (!selfInIntersection && (signalState === "red" || signalState === "yellow")) {
+  // 1b) Traffic signal control (never stops a vehicle already inside the intersection box or past the crosswalk)
+  const pastStopLineClearing =
+    selfInIntersection || (selfDistToIntersection !== null && selfDistToIntersection < 0.42);
+  if (!pastStopLineClearing && (signalState === "red" || signalState === "yellow")) {
     if (selfDistToIntersection === null || selfDistToIntersection <= SIGNAL_STOP_LINE_DIST) {
       return {
         targetSpeed: 0,
@@ -2389,6 +2462,8 @@ export function computeVehicleTargetSpeed(
         blockedBySignal: true,
         isJamLeader: false,
         imminentCollision: false,
+        courtesyYielding: false,
+        blockedByMovingCrossTraffic: false,
       };
     }
     if (selfDistToIntersection <= SIGNAL_SLOW_DIST) {
@@ -2404,9 +2479,52 @@ export function computeVehicleTargetSpeed(
   const isLarge = kind === "bus" || kind === "truck";
   const sameLaneWidth = isLarge ? 0.22 : 0.18;
   const crossLaneWidth = isLarge ? 0.38 : 0.32;
-  const baseScanGap = Math.max(0.94 + myHalfLen, 0.70 + myHalfLen + baseSpeed * 0.50);
-  const followZone = 0.48 * speedScale;
+  const baseScanGap = Math.max(1.25 + myHalfLen, 0.90 + myHalfLen + baseSpeed * 0.62);
+  const followZone = 0.85 * speedScale;
+  const crossApproachZone = 0.55 * speedScale;
   const crossBuffer = 0.14 + speedExcess * 0.18;
+
+  const smoothstep01 = (t) => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  };
+
+  let rearQueueChecked = false;
+  let rearQueueBlocked = false;
+  const hasRearQueueOrBusInIntersection = () => {
+    if (rearQueueChecked) return rearQueueBlocked;
+    rearQueueChecked = true;
+    let followersBehind = 0;
+    for (let k = 0; k < vehicles.length; k++) {
+      if (k === vIndex) continue;
+      const bv = vehicles[k];
+      if (!bv) continue;
+      const bx = bv.posX - pose.x;
+      const bz = bv.posZ - pose.z;
+      const bAlong = bx * fwdX + bz * fwdZ;
+      if (bAlong >= -0.05 || bAlong < -1.85) continue;
+      const bLat = Math.abs(bx * rightX + bz * rightZ);
+      if (bLat > sameLaneWidth + 0.12) continue;
+      const bFwdX = Math.sin(bv.rotY);
+      const bFwdZ = Math.cos(bv.rotY);
+      if (fwdX * bFwdX + fwdZ * bFwdZ < 0.50) continue;
+      const bInIntersection = Boolean(bv.inIntersection ?? bv.inTurn);
+      const bSpeed = Number.isFinite(bv.curSpeed) ? bv.curSpeed : 0;
+      // Never block LA PERI inside an intersection or trap a vehicle inside a crossing behind us
+      if ((bv.kind === "bus" && bInIntersection) || (bInIntersection && bAlong > -1.35)) {
+        rearQueueBlocked = true;
+        return true;
+      }
+      if (bAlong > -1.45) {
+        followersBehind++;
+        if (followersBehind >= 2 || bSpeed < 0.25) {
+          rearQueueBlocked = true;
+          return true;
+        }
+      }
+    }
+    return false;
+  };
 
   const selfBodyObb = {
     x: pose.x,
@@ -2441,9 +2559,11 @@ export function computeVehicleTargetSpeed(
     const otherInIntersection = Boolean(other.inIntersection ?? otherInTurn);
     const busTurnaroundConflict =
       isBusPair && (inTurn || selfInIntersection || otherInTurn || otherInIntersection);
+    const otherTier = Number.isFinite(other.tier) ? other.tier : 4;
     const otherMeta = {
       id: Number.isFinite(other.id) ? other.id : j,
-      tier: Number.isFinite(other.tier) ? other.tier : 4,
+      tier: otherTier,
+      inTurn: otherInTurn,
       inIntersection: otherInIntersection,
       distToIntersection: Number.isFinite(other.distToIntersection)
         ? other.distToIntersection
@@ -2472,6 +2592,7 @@ export function computeVehicleTargetSpeed(
     const safetyGap = (involvesBus ? 0.22 : 0.17) + speedExcess * 0.09;
     const stopGap = myHalfLen + otherHalfLen + safetyGap;
     const otherSpeed = Number.isFinite(other.curSpeed) ? other.curSpeed : 0;
+    const otherWaitTimer = Math.max(other.waitTimer || 0, other.stuckTimer || 0);
 
     // 2a) Lightweight 2D frontal projected box vs rotated OBB check:
     // Detects any vehicle (especially a turning, U-turning, or bus-stop bus) intruding
@@ -2504,16 +2625,48 @@ export function computeVehicleTargetSpeed(
     const bodyAlreadyOverlapping = along > -0.02 && testObbOverlap2D(selfBodyObb, otherObb);
     const frontStopHit = testObbOverlap2D(frontStopBox, otherObb);
 
-    // For non-bus exact head-on tie-breaks (e.g. two sedans nose-to-nose with non-overlapping bodies),
-    // let Case C's acyclic priority resolve who moves first; for ANY bus, turning/stopped vehicle,
-    // same-lane or crossing conflict, or actual body overlap, brake immediately with zero ghosting!
+    // For non-bus exact head-on tie-breaks or narrow-space standoffs where bodies do not overlap:
+    // - A vehicle already inside an intersection has absolute priority to exit against an outside car.
+    // - A single deterministic leader with active releaseTimer/stuckTimer clears while the peer waits still.
+    // - For ANY bus, bus-stop vehicle, same-lane car, or actual body overlap, brake immediately with zero ghosting!
     const isNonBusHeadOnTieBreak =
       !involvesBus && !otherInTurn && !otherAtBusStop && headingDot < -0.35 && !bodyAlreadyOverlapping;
+    const isNonBusIntersectionExit =
+      !involvesBus && !otherAtBusStop && selfInIntersection && !otherInIntersection && headingDot <= 0.35 && !bodyAlreadyOverlapping;
+    const isNarrowOrIntersectionConflict =
+      headingDot <= 0.35 || selfInIntersection || otherInIntersection || inTurn || otherInTurn;
+    const isStaticStandoff =
+      !otherAtBusStop &&
+      isNarrowOrIntersectionConflict &&
+      otherSpeed < 0.12 &&
+      (selfSpeed < 0.12 || !bodyAlreadyOverlapping);
+    // Once the single deterministic leader receives releaseTimer (or crosses STUCK_RELEASE_THRESHOLD),
+    // keep clearing continuously even as selfSpeed accelerates past 0.12 u/s while the peer waits still.
+    // Never ghosts through a bus parked at a bus stop or a moving vehicle.
+    const isLeaderClearingDeadlock =
+      !otherAtBusStop &&
+      isNarrowOrIntersectionConflict &&
+      otherSpeed < 0.12 &&
+      iHavePriority &&
+      (selfReleaseTimer > 0 || stuckTimer > STUCK_RELEASE_THRESHOLD);
     const isBusClearingTurnaround =
       isBusPair && selfInIntersection && !otherInIntersection && !bodyAlreadyOverlapping;
 
-    if (bodyAlreadyOverlapping || (frontStopHit && !isNonBusHeadOnTieBreak && !isBusClearingTurnaround)) {
+    if (
+      (bodyAlreadyOverlapping && !isLeaderClearingDeadlock) ||
+      (frontStopHit &&
+        !isNonBusHeadOnTieBreak &&
+        !isNonBusIntersectionExit &&
+        !isBusClearingTurnaround &&
+        !isLeaderClearingDeadlock)
+    ) {
       if (along > -0.02 || frontStopHit) {
+        if (isStaticStandoff && !(involvesBus && (selfSpeed >= 0.12 || otherSpeed >= 0.12))) {
+          // Yield cleanly in static standoff without resetting stuckTimer so deterministic leader can clear
+          targetSpeed = 0;
+          blockedByVehicle = true;
+          continue;
+        }
         hasImminentPhysicalOverlap = true;
         imminentCollision = true;
         if (headingDot > 0.35 || otherAtBusStop) {
@@ -2528,11 +2681,13 @@ export function computeVehicleTargetSpeed(
     // Gradual frontal slowdown probe ahead of the hard-stop zone so cars decelerate smoothly behind/beside a bus
     if (
       !isNonBusHeadOnTieBreak &&
+      !isNonBusIntersectionExit &&
+      !isLeaderClearingDeadlock &&
       !isBusClearingTurnaround &&
       along > 0 &&
       (headingDot > 0.35 || involvesBus || !iHavePriority || otherInIntersection)
     ) {
-      const slowProbeLen = frontStopProbeLen + (involvesBus ? 0.42 : 0.28) * speedScale;
+      const slowProbeLen = frontStopProbeLen + (involvesBus ? 0.50 : 0.36) * speedScale;
       const frontSlowBox = {
         x: pose.x + fwdX * (myHalfLen + slowProbeLen * 0.5),
         z: pose.z + fwdZ * (myHalfLen + slowProbeLen * 0.5),
@@ -2545,8 +2700,9 @@ export function computeVehicleTargetSpeed(
       };
       if (testObbOverlap2D(frontSlowBox, otherObb)) {
         const bumperDist = Math.max(0, gap - myHalfLen - otherHalfLen);
-        const blend = Math.max(0, Math.min(1, bumperDist / Math.max(0.08, slowProbeLen)));
-        const slowCap = Math.max(0.08, otherSpeed * 0.85 + (baseSpeed - otherSpeed * 0.85) * blend);
+        const blend = smoothstep01(bumperDist / Math.max(0.08, slowProbeLen));
+        const baseFloor = Math.max(0.08, otherSpeed * 0.85);
+        const slowCap = baseFloor + (baseSpeed - baseFloor) * blend;
         targetSpeed = Math.min(targetSpeed, slowCap);
       }
     }
@@ -2563,29 +2719,47 @@ export function computeVehicleTargetSpeed(
     if (headingDot > 0.35) {
       // Case A: Same-direction vehicle ahead in our lane corridor
       if (lat > effSameLaneWidth) continue;
+      const minPhysGap = myHalfLen + otherHalfLen + (involvesBus ? 0.18 : 0.10);
       if (along <= stopGap) {
-        hasSameLaneBlockerAhead = true;
-        if (along <= myHalfLen + otherHalfLen + (involvesBus ? 0.18 : 0.10)) {
-          hasImminentPhysicalOverlap = true;
-          imminentCollision = true;
+        if (isLeaderClearingDeadlock) {
+          continue;
         }
-        targetSpeed = 0;
-        blockedByVehicle = true;
+        if (otherSpeed > 0.18 && along > minPhysGap + 0.02 && !otherAtBusStop) {
+          // Smooth launch as the lead car starts pulling away with positive clearance
+          const launchT = smoothstep01((along - minPhysGap) / Math.max(0.04, stopGap - minPhysGap));
+          const launchCap = Math.min(otherSpeed * 0.65, baseSpeed * (0.14 + 0.30 * launchT));
+          targetSpeed = Math.min(targetSpeed, launchCap);
+        } else {
+          hasSameLaneBlockerAhead = true;
+          if (along <= minPhysGap && !(isStaticStandoff && selfSpeed < 0.12 && otherSpeed < 0.12)) {
+            hasImminentPhysicalOverlap = true;
+            imminentCollision = true;
+          }
+          targetSpeed = 0;
+          blockedByVehicle = true;
+        }
       } else if (
         !selfInIntersection &&
         selfDistToIntersection !== null &&
-        selfDistToIntersection <= 0.58 &&
-        otherSpeed < 0.14 &&
-        along <= selfDistToIntersection + 0.52 + otherHalfLen
+        selfDistToIntersection <= UNIVERSAL_STOP_LINE_DIST + 0.50 &&
+        otherSpeed < 0.18 &&
+        along <= selfDistToIntersection + INTERSECTION_BOX_RADIUS + myHalfLen + otherHalfLen + 0.36
       ) {
-        // Don't block the box: wait outside intersection when exit lane is occupied
-        hasSameLaneBlockerAhead = true;
-        targetSpeed = 0;
-        blockedByVehicle = true;
+        // Don't block the box: decelerate smoothly and wait behind UNIVERSAL_STOP_LINE_DIST when exit lane is occupied
+        if (selfDistToIntersection <= UNIVERSAL_STOP_LINE_DIST) {
+          hasSameLaneBlockerAhead = true;
+          targetSpeed = 0;
+          blockedByVehicle = true;
+        } else {
+          const boxT = smoothstep01((selfDistToIntersection - UNIVERSAL_STOP_LINE_DIST) / 0.50);
+          targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.08, boxT));
+        }
       } else if (along < stopGap + followZone) {
-        const blend = (along - stopGap) / followZone;
-        const followCap = otherSpeed * 0.9 + (baseSpeed - otherSpeed * 0.9) * blend;
-        targetSpeed = Math.min(targetSpeed, Math.max(0.08, followCap));
+        // Progressive deceleration zone (anticipation + comfortable stop buffer)
+        const blend = smoothstep01((along - stopGap) / followZone);
+        const matchSpeed = Math.max(0.08, otherSpeed * 0.92);
+        const followCap = matchSpeed + (baseSpeed - matchSpeed) * blend;
+        targetSpeed = Math.min(targetSpeed, followCap);
       }
     } else if (headingDot >= -0.35) {
       // Case B: Crossing / merging vehicle at an intersection, T-junction, or bus turnaround
@@ -2593,46 +2767,148 @@ export function computeVehicleTargetSpeed(
       const effectiveCrossBuffer = busTurnaroundConflict
         ? crossBuffer + 0.34
         : (otherInIntersection && !selfInIntersection ? crossBuffer + 0.14 : crossBuffer);
-      if (lat > effectiveCrossLaneWidth || along > stopGap + effectiveCrossBuffer) continue;
+      const hardCrossStop = stopGap + effectiveCrossBuffer;
+      const courtesyScanDist = hardCrossStop + 0.95;
+
+      // Courtesy ("uno y uno"): arterial vehicle (tier 1-2) approaching at safe distance yields briefly
+      // to a secondary vehicle (tier 3-4) that has waited > 2.5s to cross/merge, without blocking LA PERI or creating a jam
+      if (
+        selfTier <= 2 &&
+        !selfInIntersection &&
+        !inTurn &&
+        otherTier >= 3 &&
+        !otherInIntersection &&
+        !other.blockedByPlayer &&
+        otherWaitTimer > COURTESY_WAIT_THRESHOLD &&
+        otherSpeed < 0.15 &&
+        (stuckTimer || 0) < 1.8 &&
+        lat <= effectiveCrossLaneWidth + 0.32 &&
+        along <= courtesyScanDist
+      ) {
+        const minSafeCourtesyAlong = stopGap + (kind === "bus" ? 0.28 : 0.10);
+        const outsideBox =
+          selfDistToIntersection === null || selfDistToIntersection >= INTERSECTION_BOX_RADIUS + 0.06;
+        // Verify waiting secondary car is actually facing toward our lane path (not driving away)
+        const toPathX = (pose.x + fwdX * along) - other.posX;
+        const toPathZ = (pose.z + fwdZ * along) - other.posZ;
+        const toPathLen = Math.hypot(toPathX, toPathZ);
+        const otherFacingCross =
+          toPathLen < 0.08 || (toPathX * otherFwdX + toPathZ * otherFwdZ) / toPathLen > 0.15;
+
+        if (along > minSafeCourtesyAlong && outsideBox && otherFacingCross && !hasRearQueueOrBusInIntersection()) {
+          courtesyYielding = true;
+          const yieldStopDist = stopGap + 0.18;
+          if (along <= yieldStopDist) {
+            targetSpeed = 0;
+            blockedByVehicle = true;
+          } else {
+            const cT = smoothstep01((along - yieldStopDist) / Math.max(0.15, courtesyScanDist - yieldStopDist));
+            targetSpeed = Math.min(targetSpeed, baseSpeed * cT * 0.72);
+          }
+          continue;
+        }
+      }
+
+      // Universal stop-line hold: if we are approaching a junction (!selfInIntersection) and must yield,
+      // stop cleanly behind UNIVERSAL_STOP_LINE_DIST so we never encroach on a turning vehicle's arc.
+      const applyUniversalStopLineYield = (movingCross = false) => {
+        if (!selfInIntersection && selfDistToIntersection !== null) {
+          if (selfDistToIntersection <= UNIVERSAL_STOP_LINE_DIST) {
+            targetSpeed = 0;
+            blockedByVehicle = true;
+            if (movingCross) blockedByMovingCrossTraffic = true;
+            return;
+          }
+          if (selfDistToIntersection <= UNIVERSAL_STOP_LINE_DIST + crossApproachZone) {
+            const lineT = smoothstep01(
+              (selfDistToIntersection - UNIVERSAL_STOP_LINE_DIST) / crossApproachZone
+            );
+            targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.08, lineT));
+            return;
+          }
+        }
+        if (along <= hardCrossStop) {
+          targetSpeed = 0;
+          blockedByVehicle = true;
+          if (movingCross) blockedByMovingCrossTraffic = true;
+        } else {
+          const approachT = smoothstep01((along - hardCrossStop) / crossApproachZone);
+          targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.08, approachT));
+        }
+      };
+
+      const crossScanLimit = Math.max(
+        hardCrossStop + crossApproachZone,
+        (!selfInIntersection && (otherInIntersection || otherInTurn) ? UNIVERSAL_STOP_LINE_DIST + crossApproachZone + 0.25 : 0)
+      );
+      if (lat > effectiveCrossLaneWidth + (otherInTurn ? 0.16 : 0) || along > crossScanLimit) continue;
 
       if (selfInIntersection && !otherInIntersection) {
-        // Priority to clear the intersection/turnaround box (frontal OBB check above already guards physical overlap)
+        // Absolute priority to clear the intersection/turnaround box (frontal OBB check above already guards physical overlap)
         continue;
       }
-      if (!selfInIntersection && otherInIntersection) {
-        // Always wait outside the box while a crossing/turning vehicle clears it
-        targetSpeed = 0;
-        blockedByVehicle = true;
+      if (!selfInIntersection && (otherInIntersection || otherInTurn)) {
+        // Never invade the box or a turning vehicle's arc: wait behind the universal stop line!
+        applyUniversalStopLineYield(false);
+        continue;
+      }
+      if (otherMeta.releaseTimer > 0) {
+        // Conflicting peer holds the single deterministic release window: wait still until it clears
+        applyUniversalStopLineYield(false);
         continue;
       }
       if (selfReleaseTimer > 0 && iHavePriority) {
         continue;
       }
 
-      // Same intersection state: strict acyclic priority (tier -> progress -> id),
+      // Secondary vehicle (tier 3-4) waiting > 2.5s accepts courtesy when the approaching arterial car is yielding safely
+      if (
+        selfTier >= 3 &&
+        !selfInIntersection &&
+        selfWaitTimer > COURTESY_WAIT_THRESHOLD &&
+        otherTier <= 2 &&
+        !otherInIntersection &&
+        !other.blockedByPlayer &&
+        (other.courtesyYielding || (gap > stopGap + 0.28 && otherSpeed < 0.30))
+      ) {
+        continue;
+      }
+
+      // Same intersection state: strict acyclic priority (inTurn -> inIntersection -> tier -> progress -> id),
       // plus courtesy yield only when stopped and the other car is already cruising freely
       const otherCruisingFreely =
         otherSpeed > 0.38 && (other.stuckTimer || 0) < 0.4 && selfSpeed < 0.08;
       if (!iHavePriority || otherCruisingFreely) {
-        targetSpeed = 0;
-        blockedByVehicle = true;
+        applyUniversalStopLineYield(otherSpeed > 0.25);
       }
     } else {
       // Case C: Oncoming / opposite-direction vehicle
       // Never lock on straight opposite lanes (residential 0.25, arterial 0.38+),
-      // but guard bus-vs-bus and car-vs-turning-bus head-on overlap inside turnaround arcs.
+      // but guard bus-vs-bus and turning-vehicle head-on overlap inside intersection/turnaround arcs.
       const oncomingLatLimit = busTurnaroundConflict
         ? 0.36
-        : (involvesBus && (otherInTurn || inTurn) ? myHalfW + otherProjLat + 0.08 : 0.145);
-      const oncomingAlongLimit = stopGap + (busTurnaroundConflict ? 0.34 : 0.08);
+        : ((involvesBus || otherInTurn || inTurn) ? myHalfW + otherProjLat + 0.08 : 0.145);
+      const oncomingAlongLimit =
+        stopGap + (busTurnaroundConflict ? 0.34 : (otherInTurn && !selfInIntersection ? 0.45 : 0.08));
       if (lat >= oncomingLatLimit || along > oncomingAlongLimit) continue;
-      if (busTurnaroundConflict || (involvesBus && otherInTurn)) {
+      if (busTurnaroundConflict || otherInTurn || inTurn) {
         if (selfInIntersection && !otherInIntersection) continue;
-        if (!selfInIntersection && otherInIntersection) {
-          targetSpeed = 0;
-          blockedByVehicle = true;
+        if (!selfInIntersection && (otherInIntersection || otherInTurn)) {
+          if (selfDistToIntersection === null || selfDistToIntersection <= UNIVERSAL_STOP_LINE_DIST) {
+            targetSpeed = 0;
+            blockedByVehicle = true;
+          } else {
+            const lineT = smoothstep01((selfDistToIntersection - UNIVERSAL_STOP_LINE_DIST) / 0.45);
+            targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.08, lineT));
+          }
           continue;
         }
+      }
+      // Conflicting peer holds the single deterministic release window: wait still until it clears
+      if (otherMeta.releaseTimer > 0) {
+        targetSpeed = 0;
+        blockedByVehicle = true;
+        continue;
       }
       // Rare exact head-on bottleneck inside tight U-turn/turn arc: strict priority tie-break
       if (selfReleaseTimer > 0 && iHavePriority) continue;
@@ -2643,17 +2919,20 @@ export function computeVehicleTargetSpeed(
     }
   }
 
-  // 3) Real jam-leader drainage: only the local jam leader receives a release window
+  // 3) Real jam-leader drainage: only the single deterministic jam leader receives a release window
   // (NEVER when blocked by the player, and NEVER allowing ghosting through imminent physical overlap)
   const isJamLeader =
     !blockedByPlayer &&
     !hasSameLaneBlockerAhead &&
     !hasImminentPhysicalOverlap &&
-    !hasHigherPriorityStuckPeer;
+    !hasHigherPriorityStuckPeer &&
+    !courtesyYielding &&
+    !blockedByMovingCrossTraffic;
 
   const releaseActive =
     !blockedByPlayer &&
     !hasImminentPhysicalOverlap &&
+    !courtesyYielding &&
     (selfReleaseTimer > 0 || (stuckTimer > STUCK_RELEASE_THRESHOLD && isJamLeader));
 
   if (releaseActive) {
@@ -2661,7 +2940,16 @@ export function computeVehicleTargetSpeed(
     blockedByVehicle = false;
   }
 
-  return { targetSpeed, blockedByPlayer, blockedByVehicle, blockedBySignal, isJamLeader, imminentCollision };
+  return {
+    targetSpeed,
+    blockedByPlayer,
+    blockedByVehicle,
+    blockedBySignal,
+    isJamLeader,
+    imminentCollision,
+    courtesyYielding,
+    blockedByMovingCrossTraffic,
+  };
 }
 
 function findBusPathOnStreets(graph, startNodeId, targetNodeId, allowedStreets) {

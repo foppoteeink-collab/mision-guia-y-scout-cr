@@ -401,17 +401,36 @@ export function createElBosqueLandmarks() {
     const islandGroup = new THREE.Group();
     islandGroup.add(buildRuta207CorridorGroup({ getWalkableGroundY, avgRoadY: 1.122 }));
 
-    const retainingMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.92, metalness: 0.04 });
+    const retainingMat = new THREE.MeshStandardMaterial({ color: 0x6f6e67, roughness: 0.94, metalness: 0.02 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xded8ce, roughness: 0.92, metalness: 0.0 });
+    const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x6e4a33, roughness: 0.90, metalness: 0.02 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x3d444c, roughness: 0.85, metalness: 0.12 });
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
     // 4c) Opción 2A: Widening urban wedge between Ruta 207's maleza strip and south-bending Diag. 66
     // (small Costa Rican commercial storefronts like Fit Life Gym / Bela consultores + neighborhood houses & trees)
-    const wallPalette = [0xf2ece1, 0xe8dfd1, 0xdfe7ea, 0xefe3cf, 0xdbe3d8, 0xe9dcd8];
-    const roofPalette = [0xa84129, 0x8f3421, 0x9e632f, 0x2a5c44, 0x6b432b, 0x4c5866];
-    const awningPalette = [0x1f6b56, 0x2c5282, 0x9b2c2c, 0xc05621];
-    const wallMats = wallPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.88, metalness: 0.02 }));
-    const roofMats = roofPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.65, metalness: 0.18 }));
-    const awningMats = awningPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.05 }));
-    const windowMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.25, metalness: 0.35 });
+    const wallPalette = [0xded8ce, 0xd6c9ad, 0xd1ae6a, 0xd9b59c, 0xb9ccb4, 0xb8c7d1];
+    const roofPalette = [0xa94a2b, 0x8a3a28, 0x7d868d, 0x4d6a50, 0x6e4a33];
+    const awningPalette = [0x357e4e, 0x357da6, 0xb53c38, 0xc97336];
+    const wallMats = wallPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.92, metalness: 0.0 }));
+    const roofMats = roofPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.90, metalness: 0.06 }));
+    const awningMats = awningPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78, metalness: 0.04 }));
+    const windowMat = new THREE.MeshStandardMaterial({ color: 0x5c8098, roughness: 0.22, metalness: 0.12 });
+
+    const addFramedWin = (parent, x, y, z, ww, wh, depth, alongZ) => {
+      const fr = new THREE.Mesh(unitBox, trimMat);
+      fr.scale.set(alongZ ? depth : ww + 0.022, wh + 0.022, alongZ ? ww + 0.022 : depth);
+      fr.position.set(x, y, z);
+      parent.add(fr);
+      const gl = new THREE.Mesh(unitBox, windowMat);
+      gl.scale.set(alongZ ? depth + 0.008 : ww, wh, alongZ ? ww : depth + 0.008);
+      gl.position.set(x, y, z);
+      parent.add(gl);
+      const sill = new THREE.Mesh(unitBox, retainingMat);
+      sill.scale.set(alongZ ? depth + 0.018 : ww + 0.03, 0.012, alongZ ? ww + 0.03 : depth + 0.018);
+      sill.position.set(x, y - wh * 0.5 - 0.012, z);
+      parent.add(sill);
+    };
 
     const wedgeLots = [
       // Small commercial storefronts facing Diag. 66 (north/mid wedge)
@@ -435,59 +454,92 @@ export function createElBosqueLandmarks() {
       bGroup.position.set(lot.x, gy, lot.z);
       bGroup.rotation.y = lot.rot;
 
-      // Subtle hillside concrete retaining base stepping upward along Diag. 66 and dropping toward Parque Los Saucitos
-      const slopeRise = getRuta207SlopeFactor(lot.z) * 0.24;
-      const baseH = 0.03 + slopeRise;
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(lot.w + 0.04, baseH, lot.d + 0.04),
-        retainingMat
-      );
-      base.position.y = baseH * 0.5;
+      // Grounded hillside dark concrete plinth extending downward into the slope so no downhill corner floats
+      const baseAbove = 0.035;
+      const skirtDepth = 0.20;
+      const baseH = baseAbove + skirtDepth;
+      const base = new THREE.Mesh(unitBox, retainingMat);
+      base.scale.set(lot.w + 0.04, baseH, lot.d + 0.04);
+      base.position.y = baseAbove - baseH * 0.5;
       base.receiveShadow = true;
+      base.castShadow = true;
       bGroup.add(base);
 
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(lot.w, lot.h, lot.d),
-        wallMats[idx % wallMats.length]
-      );
-      body.position.y = baseH + lot.h * 0.5;
+      const body = new THREE.Mesh(unitBox, wallMats[idx % wallMats.length]);
+      body.scale.set(lot.w, lot.h, lot.d);
+      body.position.y = baseAbove + lot.h * 0.5;
       body.castShadow = true;
       body.receiveShadow = true;
       bGroup.add(body);
 
+      // Upper fascia band
+      const fascia = new THREE.Mesh(unitBox, trimMat);
+      fascia.scale.set(lot.w + 0.03, 0.024, lot.d + 0.03);
+      fascia.position.y = baseAbove + lot.h - 0.008;
+      bGroup.add(fascia);
+
+      // Authentic rear facade facing Vía 207 (-X): concrete retaining wall / tapia trasera + small high rear windows
+      const backX = -lot.w * 0.5 - 0.008;
+      addFramedWin(bGroup, backX, baseAbove + lot.h * 0.72, -lot.d * 0.20, 0.095, 0.072, 0.016, true);
+      addFramedWin(bGroup, backX, baseAbove + lot.h * 0.72, lot.d * 0.20, 0.095, 0.072, 0.016, true);
+      const rearTapia = new THREE.Mesh(unitBox, retainingMat);
+      rearTapia.scale.set(0.055, 0.22, lot.d + 0.06);
+      rearTapia.position.set(backX - 0.025, baseAbove + 0.08, 0);
+      rearTapia.castShadow = true;
+      rearTapia.receiveShadow = true;
+      bGroup.add(rearTapia);
+      const rearCap = new THREE.Mesh(unitBox, trimMat);
+      rearCap.scale.set(0.07, 0.018, lot.d + 0.08);
+      rearCap.position.set(backX - 0.025, baseAbove + 0.195, 0);
+      bGroup.add(rearCap);
+
+      // Side windows on ±Z flanks
+      addFramedWin(bGroup, 0, baseAbove + lot.h * 0.58, lot.d * 0.5 + 0.008, 0.13, 0.095, 0.016, false);
+      addFramedWin(bGroup, 0, baseAbove + lot.h * 0.58, -lot.d * 0.5 - 0.008, 0.13, 0.095, 0.016, false);
+
       if (lot.commercial) {
         // Flat parapet cornice + colored storefront awning facing Diag. 66 (+X)
-        const parapet = new THREE.Mesh(
-          new THREE.BoxGeometry(lot.w + 0.06, 0.09, lot.d + 0.06),
-          roofMats[(idx + 2) % roofMats.length]
-        );
-        parapet.position.y = baseH + lot.h + 0.045;
+        const parapet = new THREE.Mesh(unitBox, roofMats[(idx + 2) % roofMats.length]);
+        parapet.scale.set(lot.w + 0.06, 0.08, lot.d + 0.06);
+        parapet.position.y = baseAbove + lot.h + 0.04;
         parapet.castShadow = true;
         bGroup.add(parapet);
 
-        const awning = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 0.04, lot.d * 0.82),
-          awningMats[idx % awningMats.length]
-        );
-        awning.position.set(lot.w * 0.5 + 0.08, baseH + lot.h * 0.52, 0);
+        const awning = new THREE.Mesh(unitBox, awningMats[idx % awningMats.length]);
+        awning.scale.set(0.18, 0.036, lot.d * 0.82);
+        awning.position.set(lot.w * 0.5 + 0.08, baseAbove + lot.h * 0.54, 0);
         awning.rotation.z = -0.22;
         awning.castShadow = true;
         bGroup.add(awning);
 
-        const win = new THREE.Mesh(
-          new THREE.BoxGeometry(0.03, lot.h * 0.34, lot.d * 0.64),
-          windowMat
-        );
-        win.position.set(lot.w * 0.5 + 0.01, baseH + lot.h * 0.28, 0);
-        bGroup.add(win);
+        addFramedWin(bGroup, lot.w * 0.5 + 0.008, baseAbove + lot.h * 0.30, lot.d * 0.12, lot.d * 0.42, lot.h * 0.32, 0.016, true);
+        const shopDoor = new THREE.Mesh(unitBox, doorWoodMat);
+        shopDoor.scale.set(0.022, 0.19, 0.10);
+        shopDoor.position.set(lot.w * 0.5 + 0.008, baseAbove + 0.095, -lot.d * 0.24);
+        bGroup.add(shopDoor);
       } else {
-        // Sloped zinc/teja residential roof
-        const roof = new THREE.Mesh(
-          new THREE.BoxGeometry(lot.w + 0.14, 0.08, lot.d + 0.14),
-          roofMats[idx % roofMats.length]
-        );
-        roof.position.y = baseH + lot.h + 0.04;
-        roof.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.09;
+        // Front door + alero + window facing Diag. 66 (+X)
+        const frontX = lot.w * 0.5 + 0.008;
+        const doorFr = new THREE.Mesh(unitBox, trimMat);
+        doorFr.scale.set(0.018, 0.18, 0.105);
+        doorFr.position.set(frontX, baseAbove + 0.09, -lot.d * 0.18);
+        bGroup.add(doorFr);
+        const door = new THREE.Mesh(unitBox, doorWoodMat);
+        door.scale.set(0.024, 0.16, 0.082);
+        door.position.set(frontX + 0.003, baseAbove + 0.08, -lot.d * 0.18);
+        bGroup.add(door);
+        const alero = new THREE.Mesh(unitBox, awningMats[idx % awningMats.length]);
+        alero.scale.set(0.11, 0.022, 0.18);
+        alero.position.set(lot.w * 0.5 + 0.05, baseAbove + 0.205, -lot.d * 0.18);
+        alero.rotation.z = -0.20;
+        bGroup.add(alero);
+        addFramedWin(bGroup, frontX, baseAbove + lot.h * 0.56, lot.d * 0.16, 0.14, 0.10, 0.016, true);
+
+        // Sloped zinc/teja residential roof with overhanging eaves
+        const roof = new THREE.Mesh(unitBox, roofMats[idx % roofMats.length]);
+        roof.scale.set(lot.w + 0.14, 0.055, lot.d + 0.14);
+        roof.position.y = baseAbove + lot.h + 0.035;
+        roof.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.11;
         roof.castShadow = true;
         roof.receiveShadow = true;
         bGroup.add(roof);
@@ -504,13 +556,12 @@ export function createElBosqueLandmarks() {
     ].forEach(([tx, tz, sp, sc], idx) => {
       if (!isInDiag66UrbanWedge(tx, tz, 0.08)) return;
       const tMesh = createHeroNativeTree(sp, sc, idx * 2.1 + 0.9);
-      tMesh.position.set(tx, getWalkableGroundY(tx, tz) + getRuta207SlopeFactor(tz) * 0.16, tz);
+      tMesh.position.set(tx, getWalkableGroundY(tx, tz) - 0.02, tz);
       islandGroup.add(tMesh);
     });
 
     // 4d) Costa Rican houses filling the reclaimed area around the shortened Av. 66B cul-de-sac
-    // (where the old fake roundabout & oversized green triangle were) with backs perched on concrete
-    // retaining walls rising behind Ruta 207's lush sloped maleza!
+    // with authentic rear facades & retaining zócalos overlooking Vía 207's west embankment!
     const av66bHouseLots = [
       { x: 9.18, z: 7.22, w: 0.62, d: 0.54, h: 0.44, rot: -0.25 },
       { x: 9.72, z: 7.36, w: 0.48, d: 0.48, h: 0.40, rot: -0.25 },
@@ -526,39 +577,152 @@ export function createElBosqueLandmarks() {
       hGroup.position.set(lot.x, gy, lot.z);
       hGroup.rotation.y = lot.rot;
 
-      // Taller concrete retaining wall plinth when backing onto the sloped Ruta 207 embankment
-      const baseH = lot.backWall
-        ? 0.16 + getRuta207SlopeFactor(lot.z) * 0.16
-        : 0.03 + getRuta207SlopeFactor(lot.z) * 0.06;
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(lot.w + 0.04, baseH, lot.d + 0.04),
-        retainingMat
-      );
-      base.position.y = baseH * 0.5;
+      // Grounded dark concrete retaining zócalo extending downward into the west embankment
+      const baseAbove = lot.backWall ? 0.10 : 0.035;
+      const skirtDepth = 0.14;
+      const baseH = baseAbove + skirtDepth;
+      const base = new THREE.Mesh(unitBox, retainingMat);
+      base.scale.set(lot.w + 0.04, baseH, lot.d + 0.04);
+      base.position.y = baseAbove - baseH * 0.5;
       base.receiveShadow = true;
       hGroup.add(base);
 
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(lot.w, lot.h, lot.d),
-        wallMats[(idx + 1) % wallMats.length]
-      );
-      body.position.y = baseH + lot.h * 0.5;
+      const body = new THREE.Mesh(unitBox, wallMats[(idx + 1) % wallMats.length]);
+      body.scale.set(lot.w, lot.h, lot.d);
+      body.position.y = baseAbove + lot.h * 0.5;
       body.castShadow = true;
       body.receiveShadow = true;
       hGroup.add(body);
 
-      const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(lot.w + 0.12, 0.08, lot.d + 0.12),
-        roofMats[(idx + 3) % roofMats.length]
-      );
-      roof.position.y = baseH + lot.h + 0.04;
-      roof.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.09;
+      const fascia = new THREE.Mesh(unitBox, trimMat);
+      fascia.scale.set(lot.w + 0.03, 0.022, lot.d + 0.03);
+      fascia.position.y = baseAbove + lot.h - 0.008;
+      hGroup.add(fascia);
+
+      // Framed windows on Vía 207 rear (+X), street front (-X), and sides (±Z)
+      addFramedWin(hGroup, lot.w * 0.5 + 0.008, baseAbove + lot.h * 0.60, 0, 0.13, 0.095, 0.016, true);
+      addFramedWin(hGroup, -lot.w * 0.5 - 0.008, baseAbove + lot.h * 0.58, lot.d * 0.14, 0.12, 0.095, 0.016, true);
+      addFramedWin(hGroup, 0, baseAbove + lot.h * 0.58, lot.d * 0.5 + 0.008, 0.12, 0.09, 0.016, false);
+      addFramedWin(hGroup, 0, baseAbove + lot.h * 0.58, -lot.d * 0.5 - 0.008, 0.12, 0.09, 0.016, false);
+
+      const roof = new THREE.Mesh(unitBox, roofMats[(idx + 3) % roofMats.length]);
+      roof.scale.set(lot.w + 0.12, 0.055, lot.d + 0.12);
+      roof.position.y = baseAbove + lot.h + 0.035;
+      roof.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.10;
       roof.castShadow = true;
       roof.receiveShadow = true;
       hGroup.add(roof);
 
       islandGroup.add(hGroup);
     });
+
+    // 4e) Compact industrial warehouse / bodega on the east side of Vía 207 beside the north end of the Ruta 207 bridge
+    // (replaces the non-existent pocket-park plaza opposite Parque Los Saucitos; strictly clear of Vía 207 asphalt)
+    {
+      const bx = 8.15;
+      const bz = 12.15;
+      const bw = 0.72;
+      const bd = 0.54;
+      const bh = 0.44;
+      const brot = -0.74;
+      const bgy = getWalkableGroundY(bx, bz);
+
+      const bodega = new THREE.Group();
+      bodega.name = "bodegaVia207Puente";
+      bodega.position.set(bx, bgy, bz);
+      bodega.rotation.y = brot;
+
+      const bodegaWallMat = new THREE.MeshStandardMaterial({ color: 0xb9bfc4, roughness: 0.92, metalness: 0.02 });
+      const bodegaDadoMat = new THREE.MeshStandardMaterial({ color: 0x6f6e67, roughness: 0.94, metalness: 0.02 });
+      const bodegaZincMat = new THREE.MeshStandardMaterial({ color: 0x7d868d, roughness: 0.86, metalness: 0.14 });
+      const bodegaDoorMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.78, metalness: 0.22 });
+
+      // Grounded dark concrete foundation plinth extending downward into the bank
+      const plinthAbove = 0.030;
+      const skirtDepth = 0.22;
+      const plinthH = plinthAbove + skirtDepth;
+      const plinth = new THREE.Mesh(unitBox, bodegaDadoMat);
+      plinth.scale.set(bw + 0.04, plinthH, bd + 0.04);
+      plinth.position.y = plinthAbove - plinthH * 0.5;
+      plinth.receiveShadow = true;
+      plinth.castShadow = true;
+      bodega.add(plinth);
+
+      // Main warehouse box + lower concrete block dado band
+      const body = new THREE.Mesh(unitBox, bodegaWallMat);
+      body.scale.set(bw, bh, bd);
+      body.position.y = plinthAbove + bh * 0.5;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      bodega.add(body);
+
+      const dado = new THREE.Mesh(unitBox, bodegaDadoMat);
+      dado.scale.set(bw + 0.014, 0.11, bd + 0.014);
+      dado.position.y = plinthAbove + 0.055;
+      bodega.add(dado);
+
+      // Gabled corrugated zinc warehouse roof + ridge cap
+      const roofY = plinthAbove + bh;
+      const rA = new THREE.Mesh(unitBox, bodegaZincMat);
+      rA.scale.set(bw + 0.08, 0.028, bd * 0.60);
+      rA.position.set(0, roofY + 0.038, bd * 0.23);
+      rA.rotation.x = 0.22;
+      rA.castShadow = true;
+      rA.receiveShadow = true;
+      bodega.add(rA);
+
+      const rB = new THREE.Mesh(unitBox, bodegaZincMat);
+      rB.scale.set(bw + 0.08, 0.028, bd * 0.60);
+      rB.position.set(0, roofY + 0.038, -bd * 0.23);
+      rB.rotation.x = -0.22;
+      rB.castShadow = true;
+      rB.receiveShadow = true;
+      bodega.add(rB);
+
+      const ridge = new THREE.Mesh(unitBox, trimMat);
+      ridge.scale.set(bw + 0.09, 0.020, 0.036);
+      ridge.position.set(0, roofY + 0.075, 0);
+      bodega.add(ridge);
+
+      // Compact rolling metal cargo bay door (portón de bodega) facing Vía 207 (-X) + metal canopy
+      const rollFrame = new THREE.Mesh(unitBox, railMat);
+      rollFrame.scale.set(0.020, 0.24, 0.24);
+      rollFrame.position.set(-bw * 0.5 - 0.006, plinthAbove + 0.12, -0.05);
+      bodega.add(rollFrame);
+
+      const rollDoor = new THREE.Mesh(unitBox, bodegaDoorMat);
+      rollDoor.scale.set(0.026, 0.22, 0.21);
+      rollDoor.position.set(-bw * 0.5 - 0.008, plinthAbove + 0.112, -0.05);
+      bodega.add(rollDoor);
+
+      const bayCanopy = new THREE.Mesh(unitBox, bodegaZincMat);
+      bayCanopy.scale.set(0.11, 0.018, 0.28);
+      bayCanopy.position.set(-bw * 0.5 - 0.055, plinthAbove + 0.26, -0.05);
+      bayCanopy.rotation.z = 0.16;
+      bayCanopy.castShadow = true;
+      bodega.add(bayCanopy);
+
+      // Side pedestrian metal door
+      const sideDoor = new THREE.Mesh(unitBox, bodegaDoorMat);
+      sideDoor.scale.set(0.020, 0.15, 0.08);
+      sideDoor.position.set(-bw * 0.5 - 0.006, plinthAbove + 0.075, 0.15);
+      bodega.add(sideDoor);
+
+      // High clerestory warehouse ventilation windows along upper walls
+      for (const lz of [-0.13, 0.13]) {
+        addFramedWin(bodega, -bw * 0.5 - 0.008, plinthAbove + bh - 0.08, lz, 0.11, 0.052, 0.014, true);
+        addFramedWin(bodega, bw * 0.5 + 0.008, plinthAbove + bh - 0.08, lz, 0.11, 0.052, 0.014, true);
+      }
+      for (const lx of [-0.18, 0.18]) {
+        addFramedWin(bodega, lx, plinthAbove + bh - 0.08, bd * 0.5 + 0.008, 0.14, 0.052, 0.014, false);
+        addFramedWin(bodega, lx, plinthAbove + bh - 0.08, -bd * 0.5 - 0.008, 0.14, 0.052, 0.014, false);
+      }
+
+      if (nav && typeof nav.stampBuildingObstacle === "function") {
+        nav.stampBuildingObstacle(bx, bz, 0.36, 0.34);
+      }
+      islandGroup.add(bodega);
+    }
 
     landmarkGroup.add(islandGroup);
   }

@@ -6,6 +6,7 @@ import {
   BUS_STOP_DWELL_S,
   BUS_STOP_MIN_JUNCTION_CLEARANCE,
   BUS_STOP_MIN_SPACING,
+  COURTESY_WAIT_THRESHOLD,
   DEFAULT_TOTAL_VEHICLES,
   INTERSECTION_BOX_RADIUS,
   LA_PERI_ALLOWED_STREET_IDS,
@@ -23,6 +24,7 @@ import {
   TRAFFIC_LIGHT_FULL_CYCLE_S,
   TRAFFIC_LIGHT_GREEN_S,
   TRAFFIC_LIGHT_YELLOW_S,
+  UNIVERSAL_STOP_LINE_DIST,
   VEHICLE_SCALE_BY_KIND,
   buildLaPeriRoutes,
   buildOffsetLanePoints,
@@ -425,6 +427,221 @@ describe("Deadlock-free vehicle spacing & intersection right-of-way", () => {
     assert.ok(simVehicles[1].posZ < -1.2, `Car 1 failed to clear intersection: z=${simVehicles[1].posZ.toFixed(2)}`);
     assert.ok(simVehicles[2].posX > 1.2, `Car 2 failed to clear intersection: x=${simVehicles[2].posX.toFixed(2)}`);
     assert.ok(simVehicles[3].posX < -1.2, `Car 3 failed to clear intersection: x=${simVehicles[3].posX.toFixed(2)}`);
+  });
+
+  it("resolves narrow-space mutual deadlocks with a single deterministic release leader while the peer waits still", () => {
+    // Two sedans in a tight turning/narrow-space standoff where both noses are within frontStopBox range
+    // and both have stuckTimer > 2.0 s (without player involvement).
+    const standoff = [
+      {
+        id: 2, posX: 0.0, posZ: -0.22, rotY: 0, curSpeed: 0.0, kind: "sedan", tier: 4,
+        inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3, releaseTimer: 0,
+      },
+      {
+        id: 5, posX: -0.21, posZ: 0.02, rotY: Math.PI * 0.5, curSpeed: 0.0, kind: "sedan", tier: 4,
+        inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3, releaseTimer: 0,
+      },
+    ];
+
+    const c0 = computeVehicleTargetSpeed(0, standoff, { x: standoff[0].posX, z: standoff[0].posZ, rotY: standoff[0].rotY }, 1.1, {
+      kind: "sedan", tier: 4, id: 2, inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3,
+    });
+    const c1 = computeVehicleTargetSpeed(1, standoff, { x: standoff[1].posX, z: standoff[1].posZ, rotY: standoff[1].rotY }, 1.1, {
+      kind: "sedan", tier: 4, id: 5, inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3,
+    });
+
+    assert.equal(c0.isJamLeader, true, "Only the deterministic higher-priority vehicle (id=2) must be jam leader");
+    assert.ok(c0.targetSpeed > 0.4, `Deterministic leader should advance cleanly, got ${c0.targetSpeed}`);
+    assert.equal(c1.isJamLeader, false, "Conflicting peer (id=5) must NOT simultaneously become jam leader");
+    assert.equal(c1.targetSpeed, 0, "Conflicting peer must wait still while leader clears");
+
+    // Once leader holds active releaseTimer, conflicting peer continues waiting at targetSpeed = 0
+    standoff[0].releaseTimer = STUCK_RELEASE_WINDOW;
+    standoff[0].stuckTimer = 0;
+    const c1DuringRelease = computeVehicleTargetSpeed(1, standoff, { x: standoff[1].posX, z: standoff[1].posZ, rotY: standoff[1].rotY }, 1.1, {
+      kind: "sedan", tier: 4, id: 5, inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 2.4,
+    });
+    assert.equal(c1DuringRelease.targetSpeed, 0, "Peer must stay stopped while leader holds releaseTimer");
+    assert.equal(c1DuringRelease.isJamLeader, false);
+
+    // Progressive deceleration: approaching a stopped car in same lane tapers smoothly instead of cutting abruptly
+    const approachPair = [
+      { id: 0, posX: 0, posZ: 0.0, rotY: 0, curSpeed: 1.1, kind: "sedan", tier: 4, stuckTimer: 0 },
+      { id: 1, posX: 0, posZ: 0.85, rotY: 0, curSpeed: 0.0, kind: "sedan", tier: 4, stuckTimer: 0 },
+    ];
+    const smoothDecel = computeVehicleTargetSpeed(0, approachPair, { x: 0, z: 0, rotY: 0 }, 1.1, { kind: "sedan", tier: 4, id: 0 });
+    assert.ok(
+      smoothDecel.targetSpeed > 0.05 && smoothDecel.targetSpeed < 1.05,
+      `Expected progressive deceleration inside followZone, got ${smoothDecel.targetSpeed}`
+    );
+  });
+
+  it("applies 'uno y uno' courtesy yielding to a waiting secondary vehicle (>2.5s) without trapping LA PERI in a crossing", () => {
+    // Tier 4 secondary car waiting > 2.5 s at crossing; Tier 2 arterial car approaching at safe distance
+    const courtesyScenario = [
+      {
+        id: 1, posX: 0.0, posZ: -0.95, rotY: 0, curSpeed: 1.25, kind: "sedan", tier: 2,
+        inIntersection: false, distToIntersection: 0.95, stuckTimer: 0, waitTimer: 0, courtesyYielding: false,
+      },
+      {
+        id: 2, posX: -0.34, posZ: 0.0, rotY: Math.PI * 0.5, curSpeed: 0.0, kind: "sedan", tier: 4,
+        inIntersection: false, distToIntersection: 0.34, stuckTimer: 0, waitTimer: COURTESY_WAIT_THRESHOLD + 0.4,
+      },
+    ];
+
+    const arterialCheck = computeVehicleTargetSpeed(
+      0,
+      courtesyScenario,
+      { x: 0.0, z: -0.95, rotY: 0 },
+      1.35,
+      { kind: "sedan", tier: 2, id: 1, inIntersection: false, distToIntersection: 0.95 }
+    );
+    assert.equal(arterialCheck.courtesyYielding, true, "Approaching arterial car at safe distance should yield courteously");
+    assert.ok(
+      arterialCheck.targetSpeed < 1.0,
+      `Expected arterial car to slow smoothly for courtesy yield, got ${arterialCheck.targetSpeed}`
+    );
+
+    // Waiting secondary car accepts courtesy once arterial car is yielding
+    courtesyScenario[0].courtesyYielding = true;
+    const secondaryCheck = computeVehicleTargetSpeed(
+      1,
+      courtesyScenario,
+      { x: -0.34, z: 0.0, rotY: Math.PI * 0.5 },
+      1.12,
+      { kind: "sedan", tier: 4, id: 2, inIntersection: false, distToIntersection: 0.34, waitTimer: COURTESY_WAIT_THRESHOLD + 0.4 }
+    );
+    assert.ok(secondaryCheck.targetSpeed > 0.5, `Waiting secondary car should proceed on courtesy yield, got ${secondaryCheck.targetSpeed}`);
+
+    // Guardrail: if LA PERI bus is behind the arterial car inside an intersection, NEVER yield (avoid trapping bus)
+    const busBehindScenario = [
+      ...courtesyScenario,
+      {
+        id: 9, posX: 0.0, posZ: -1.65, rotY: 0, curSpeed: 1.1, kind: "bus", tier: 2,
+        inIntersection: true, distToIntersection: 0, stuckTimer: 0,
+      },
+    ];
+    const blockedCourtesy = computeVehicleTargetSpeed(
+      0,
+      busBehindScenario,
+      { x: 0.0, z: -0.95, rotY: 0 },
+      1.35,
+      { kind: "sedan", tier: 2, id: 1, inIntersection: false, distToIntersection: 0.95 }
+    );
+    assert.equal(blockedCourtesy.courtesyYielding, false, "Must NOT yield when LA PERI bus behind is inside an intersection");
+    assert.ok(blockedCourtesy.targetSpeed >= 1.30, `Arterial car should keep flowing, got ${blockedCourtesy.targetSpeed}`);
+  });
+
+  it("holds approaching vehicles behind UNIVERSAL_STOP_LINE_DIST while a car turns and escapes static nose-to-nose OBB deadlocks", () => {
+    // 1) Universal stop-line rule: pickup approaching corner holds behind UNIVERSAL_STOP_LINE_DIST while taxi is mid-turn
+    const cornerApproach = [
+      {
+        id: 1, posX: 0.0, posZ: 0.0, rotY: Math.PI * 0.35, curSpeed: 0.45, kind: "taxi", tier: 4,
+        inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 0, releaseTimer: 0,
+      },
+      {
+        id: 2, posX: 0.60, posZ: 0.05, rotY: -Math.PI * 0.5, curSpeed: 0.95, kind: "pickup", tier: 2,
+        inTurn: false, inIntersection: false, distToIntersection: UNIVERSAL_STOP_LINE_DIST - 0.04, stuckTimer: 0, releaseTimer: 0,
+      },
+    ];
+    const pickupHold = computeVehicleTargetSpeed(
+      1,
+      cornerApproach,
+      { x: cornerApproach[1].posX, z: cornerApproach[1].posZ, rotY: cornerApproach[1].rotY },
+      1.35,
+      { kind: "pickup", tier: 2, id: 2, inTurn: false, inIntersection: false, distToIntersection: UNIVERSAL_STOP_LINE_DIST - 0.04 }
+    );
+    assert.equal(pickupHold.targetSpeed, 0, "Approaching pickup must stop behind universal stop line while taxi is turning");
+
+    // 2) Static 3-car corner deadlock (turning taxi + nose-to-nose pickup touching OBB + yellow car behind taxi):
+    //    Turning taxi must NOT have imminentCollision freeze its stuckTimer, and after >2s ONLY taxi releases while pickup & follower wait.
+    const staticLock = [
+      {
+        id: 10, posX: 0.0, posZ: 0.0, rotY: Math.PI * 0.5, curSpeed: 0.0, kind: "taxi", tier: 4,
+        inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3, releaseTimer: 0,
+      },
+      {
+        id: 11, posX: 0.25, posZ: 0.0, rotY: -Math.PI * 0.5, curSpeed: 0.0, kind: "pickup", tier: 2,
+        inTurn: false, inIntersection: true, distToIntersection: 0.25, stuckTimer: 2.3, releaseTimer: 0,
+      },
+      {
+        id: 12, posX: -0.34, posZ: 0.0, rotY: Math.PI * 0.5, curSpeed: 0.0, kind: "sedan", tier: 4,
+        inTurn: false, inIntersection: false, distToIntersection: 0.34, stuckTimer: 2.3, releaseTimer: 0,
+      },
+    ];
+    const taxiCheck = computeVehicleTargetSpeed(
+      0,
+      staticLock,
+      { x: staticLock[0].posX, z: staticLock[0].posZ, rotY: staticLock[0].rotY },
+      1.1,
+      { kind: "taxi", tier: 4, id: 10, inTurn: true, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3 }
+    );
+    const pickupCheck = computeVehicleTargetSpeed(
+      1,
+      staticLock,
+      { x: staticLock[1].posX, z: staticLock[1].posZ, rotY: staticLock[1].rotY },
+      1.35,
+      { kind: "pickup", tier: 2, id: 11, inTurn: false, inIntersection: true, distToIntersection: 0.25, stuckTimer: 2.3 }
+    );
+    const followerCheck = computeVehicleTargetSpeed(
+      2,
+      staticLock,
+      { x: staticLock[2].posX, z: staticLock[2].posZ, rotY: staticLock[2].rotY },
+      1.1,
+      { kind: "sedan", tier: 4, id: 12, inTurn: false, inIntersection: false, distToIntersection: 0.34, stuckTimer: 2.3 }
+    );
+
+    assert.equal(taxiCheck.imminentCollision, false, "Static non-bus deadlock must not reset stuckTimer via imminentCollision");
+    assert.equal(taxiCheck.isJamLeader, true, "Turning taxi must be the unique deterministic leader to clear first");
+    assert.ok(taxiCheck.targetSpeed > 0.3, `Turning taxi leader must clear the corner, got ${taxiCheck.targetSpeed}`);
+    assert.equal(pickupCheck.targetSpeed, 0, "Pickup must wait still while turning taxi clears");
+    assert.equal(followerCheck.targetSpeed, 0, "Follower behind taxi must wait still");
+
+    // 3) Closed-loop multi-frame simulation: two nose-to-nose vehicles touching OBBs (blue car vs green pickup on crosswalk)
+    //    must accumulate stuckTimer > 2.0s, grant releaseTimer to ONLY the leader, and keep accelerating past 0.08 u/s
+    //    until completely separated (no 2-frame twitch self-cancellation!).
+    const simLock = [
+      { id: 3, posX: 0.0, posZ: -0.12, rotY: 0, curSpeed: 0.0, baseSpeed: 1.1, kind: "sedan", tier: 2, stuckTimer: 0, releaseTimer: 0 },
+      { id: 7, posX: 0.0, posZ: 0.12, rotY: Math.PI, curSpeed: 0.0, baseSpeed: 1.1, kind: "pickup", tier: 2, stuckTimer: 0, releaseTimer: 0 },
+    ];
+    const dt = 0.05;
+    for (let step = 0; step < 90; step++) {
+      const snap = simLock.map((v) => ({
+        id: v.id, posX: v.posX, posZ: v.posZ, rotY: v.rotY, curSpeed: v.curSpeed,
+        kind: v.kind, tier: v.tier, inTurn: false, inIntersection: true, distToIntersection: 0,
+        stuckTimer: v.stuckTimer, releaseTimer: v.releaseTimer, blockedByPlayer: false,
+      }));
+      const checks = simLock.map((v, idx) =>
+        computeVehicleTargetSpeed(idx, snap, { x: v.posX, z: v.posZ, rotY: v.rotY }, v.baseSpeed, {
+          kind: v.kind, tier: v.tier, id: v.id, inIntersection: true, distToIntersection: 0,
+          stuckTimer: v.stuckTimer, releaseTimer: v.releaseTimer,
+        })
+      );
+      for (let i = 0; i < simLock.length; i++) {
+        const v = simLock[i];
+        const sc = checks[i];
+        if (sc.imminentCollision) {
+          v.stuckTimer = 0;
+          v.releaseTimer = 0;
+          v.curSpeed = 0;
+          continue;
+        }
+        if (v.releaseTimer > 0) {
+          v.releaseTimer = Math.max(0, v.releaseTimer - dt);
+          v.stuckTimer = 0;
+        } else if (sc.blockedByVehicle && v.curSpeed < 0.10) {
+          v.stuckTimer += dt;
+          if (v.stuckTimer > STUCK_RELEASE_THRESHOLD && sc.isJamLeader) {
+            v.releaseTimer = STUCK_RELEASE_WINDOW;
+            v.stuckTimer = 0;
+          }
+        }
+        const alpha = 1 - Math.exp(-dt * (sc.targetSpeed < v.curSpeed ? 6.2 : 2.3));
+        v.curSpeed = Math.max(0, v.curSpeed + (sc.targetSpeed - v.curSpeed) * alpha);
+        v.posZ += Math.cos(v.rotY) * v.curSpeed * dt;
+      }
+    }
+    assert.ok(simLock[0].posZ > 0.65, `Leader must physically clear nose-to-nose OBB deadlock, got z=${simLock[0].posZ.toFixed(2)}`);
   });
 });
 
