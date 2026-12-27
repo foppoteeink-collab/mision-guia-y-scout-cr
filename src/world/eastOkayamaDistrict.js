@@ -1,6 +1,13 @@
 import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
 import {
+  createContactPlinth,
+  getUnifiedAccentMat,
+  getUnifiedGlassMat,
+  getUnifiedRoofMat,
+  getUnifiedWallMat,
+} from "./artDirection.js";
+import {
   AV62_SLOPE,
   CALLE_45_SLOPE,
   CALLE_47_SLOPE,
@@ -84,22 +91,110 @@ export function buildEastOkayamaDistrictGroup({
     return true;
   };
 
-  const wallPalette = [0xf4efe6, 0xebdfc8, 0xe1e8ed, 0xf2e4d8, 0xdde5da, 0xe8dfd5, 0xf6eed4];
-  const roofPalette = [0xb04327, 0x8f3421, 0x9c5e2c, 0x2f5f47, 0x6c442b, 0x4b5563, 0xa23b26];
-  const awningPalette = [0x1d6a54, 0x274f82, 0x9e2b2b, 0xc25d1f, 0x805ad5];
+  // Cached artDirection materials (coherent with neighborhood.js, zero duplicate PBR shaders)
+  const wallKeys = ["cream", "sand", "ochre", "peach", "stone", "mint"];
+  const roofKeys = ["terracotta", "brick", "zinc", "brown", "olive"];
+  const awningKeys = ["papaGreen", "acuarioBlue", "periRed", "awningOrange"];
 
-  const wallMats = wallPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.86, metalness: 0.02 }));
-  const roofMats = roofPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.64, metalness: 0.16 }));
-  const awningMats = awningPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.05 }));
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xc8c4bc, roughness: 0.90, metalness: 0.02 });
-  const parkWallMat = new THREE.MeshStandardMaterial({ color: 0xd9d3c7, roughness: 0.92, metalness: 0.02 });
-  const windowMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.28, metalness: 0.35 });
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.78 });
+  const wallMats = wallKeys.map((k) => getUnifiedWallMat(k));
+  const roofMats = roofKeys.map((k) => getUnifiedRoofMat(k));
+  const awningMats = awningKeys.map((k) => getUnifiedAccentMat(k));
+  const creamWallMat = getUnifiedWallMat("cream");
+  const ochreWallMat = getUnifiedWallMat("ochre");
+  const terracottaRoofMat = getUnifiedRoofMat("terracotta");
+  const brickRoofMat = getUnifiedRoofMat("brick");
+  const parkWallMat = getUnifiedWallMat("sand");
+  const parkWallCapMat = getUnifiedWallMat("stone", { textured: false });
+  const glassMat = getUnifiedGlassMat("day");
+  const frameMat = getUnifiedWallMat("slate", { textured: false });
+  const doorMat = getUnifiedRoofMat("brown", { textured: false });
+
+  // Shared unit geometries to keep draw calls & geometry allocations minimal
+  const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const unitGableXGeo = (() => {
+    // Triangular prism with ridge along X: x in [-0.5, 0.5], y in [0, 1], z in [-0.5, 0.5]
+    const pos = new Float32Array([
+      // -X gable triangle
+      -0.5, 0, -0.5,  -0.5, 0, 0.5,  -0.5, 1, 0,
+      // +X gable triangle
+       0.5, 0,  0.5,   0.5, 0, -0.5,  0.5, 1, 0,
+      // -Z slope
+      -0.5, 0, -0.5,  -0.5, 1, 0,     0.5, 1, 0,
+      -0.5, 0, -0.5,   0.5, 1, 0,     0.5, 0, -0.5,
+      // +Z slope
+       0.5, 0,  0.5,   0.5, 1, 0,    -0.5, 1, 0,
+       0.5, 0,  0.5,  -0.5, 1, 0,    -0.5, 0,  0.5,
+    ]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    return geo;
+  })();
 
   const sampleGround = (x, z) => {
     if (!getWalkableGroundY) return sidewalkY;
     return Math.max(getWalkableGroundY(x, z), sidewalkY);
   };
+
+  function addFramedWindow(parent, cx, cy, cz, width, height, axis = "z") {
+    const isZ = axis === "z";
+    const frame = new THREE.Mesh(unitBoxGeo, frameMat);
+    frame.scale.set(isZ ? width + 0.018 : 0.016, height + 0.018, isZ ? 0.016 : width + 0.018);
+    frame.position.set(cx, cy, cz);
+    parent.add(frame);
+
+    const glass = new THREE.Mesh(unitBoxGeo, glassMat);
+    glass.scale.set(isZ ? width : 0.020, height, isZ ? 0.020 : width);
+    glass.position.set(cx, cy, cz);
+    parent.add(glass);
+  }
+
+  function addPitchedRoof(parent, w, d, h, roofMat, wallMat, faceDirZ, monoPitch = false) {
+    const ridgeAlongX = faceDirZ === -1 || faceDirZ === 1;
+    const roofGroup = new THREE.Group();
+    roofGroup.position.y = h;
+    if (!ridgeAlongX) roofGroup.rotation.y = Math.PI * 0.5;
+
+    const rw = ridgeAlongX ? w : d;
+    const rd = ridgeAlongX ? d : w;
+    const eaveX = 0.036;
+    const eaveZ = 0.040;
+
+    if (monoPitch) {
+      const pitchH = Math.min(0.085, rd * 0.18);
+      const slopeLen = Math.hypot(rd + eaveZ * 2, pitchH);
+      const slopeAng = Math.atan2(pitchH, rd + eaveZ * 2);
+      const slab = new THREE.Mesh(unitBoxGeo, roofMat);
+      slab.scale.set(rw + eaveX * 2, 0.024, slopeLen);
+      slab.position.set(0, pitchH * 0.5 + 0.008, 0);
+      slab.rotation.x = slopeAng;
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      roofGroup.add(slab);
+    } else {
+      const pitchH = Math.min(0.135, rd * 0.28);
+      const halfSpan = rd * 0.5 + eaveZ;
+      const slopeLen = Math.hypot(halfSpan, pitchH);
+      const slopeAng = Math.atan2(pitchH, halfSpan);
+
+      const gable = new THREE.Mesh(unitGableXGeo, wallMat);
+      gable.scale.set(rw, pitchH, rd);
+      gable.castShadow = true;
+      gable.receiveShadow = true;
+      roofGroup.add(gable);
+
+      [-1, 1].forEach((sgn) => {
+        const plane = new THREE.Mesh(unitBoxGeo, roofMat);
+        plane.scale.set(rw + eaveX * 2, 0.022, slopeLen);
+        plane.position.set(0, pitchH * 0.5 + 0.006, sgn * halfSpan * 0.5);
+        plane.rotation.x = sgn * slopeAng;
+        plane.castShadow = true;
+        plane.receiveShadow = true;
+        roofGroup.add(plane);
+      });
+    }
+    parent.add(roofGroup);
+  }
 
   function addRowHouse({
     x,
@@ -110,6 +205,10 @@ export function buildEastOkayamaDistrictGroup({
     rotY,
     idx,
     commercial = false,
+    paulistaCorner = false,
+    twoStory = false,
+    wallMatOverride = null,
+    roofMatOverride = null,
     faceDirZ = -1, // -1 = faces -Z local, +1 = faces +Z local, 2 = faces +X, -2 = faces -X
     addSidewalkPad = false,
   }) {
@@ -118,87 +217,141 @@ export function buildEastOkayamaDistrictGroup({
     g.position.set(x, gy, z);
     g.rotation.y = rotY;
 
-    if (addSidewalkPad) {
-      const pad = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.04, 0.016, d + 0.04),
-        concreteMat
-      );
-      pad.position.y = 0.008;
-      pad.receiveShadow = true;
-      g.add(pad);
-    }
-
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(w, h, d),
-      wallMats[idx % wallMats.length]
+    const plinthH = paulistaCorner ? 0.068 : 0.044;
+    const plinth = createContactPlinth(
+      w + (addSidewalkPad ? 0.02 : 0.012),
+      d + (addSidewalkPad ? 0.02 : 0.012),
+      plinthH,
+      { colorKey: "darkConcrete", skirtMargin: 0.026 }
     );
-    body.position.y = h * 0.5;
+    g.add(plinth);
+
+    const wallMat = wallMatOverride || (paulistaCorner ? creamWallMat : wallMats[idx % wallMats.length]);
+    const roofMat = roofMatOverride || (paulistaCorner ? terracottaRoofMat : roofMats[idx % roofMats.length]);
+
+    const bodyH = Math.max(0.18, h - plinthH);
+    const body = new THREE.Mesh(unitBoxGeo, wallMat);
+    body.scale.set(w, bodyH, d);
+    body.position.y = plinthH + bodyH * 0.5;
     body.castShadow = true;
     body.receiveShadow = true;
     g.add(body);
 
-    if (commercial) {
-      const parapet = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.04, 0.085, d + 0.04),
-        roofMats[(idx + 2) % roofMats.length]
-      );
-      parapet.position.y = h + 0.042;
-      parapet.castShadow = true;
-      parapet.receiveShadow = true;
-      g.add(parapet);
+    if (paulistaCorner) {
+      // Corner local "Paulista" (Av. 62 x Vía 207): high grey plinth, cream stucco,
+      // wood-wainscot glazed terrace + dark roof sign bar facing Vía 207, terracotta eave
+      addPitchedRoof(g, w, d, h, terracottaRoofMat, wallMat, faceDirZ, true);
+
+      // Terracotta fascia/eave trim along Av. 62 (-Z) and Vía 207 (-X)
+      const sgn = faceDirZ === 1 ? 1 : -1;
+      const frontEave = new THREE.Mesh(unitBoxGeo, terracottaRoofMat);
+      frontEave.scale.set(w + 0.044, 0.024, 0.052);
+      frontEave.position.set(0, h - 0.014, sgn * (d * 0.5 + 0.018));
+      frontEave.rotation.x = sgn * 0.16;
+      frontEave.castShadow = true;
+      g.add(frontEave);
+
+      // Av. 62 side (-Z): cream wall with corner shutter/door + compact window
+      const zFront = sgn * (d * 0.5 + 0.005);
+      const shutter = new THREE.Mesh(unitBoxGeo, doorMat);
+      shutter.scale.set(w * 0.24, bodyH * 0.72, 0.018);
+      shutter.position.set(-w * 0.24, plinthH + bodyH * 0.36, zFront);
+      g.add(shutter);
+      addFramedWindow(g, w * 0.18, plinthH + bodyH * 0.56, zFront, w * 0.34, bodyH * 0.36, "z");
+
+      // Vía 207 side (-X): warm wood half-wall + wide glazed terrace + dark roofline sign bar
+      const xWest = -(w * 0.5 + 0.005);
+      const wainscot = new THREE.Mesh(unitBoxGeo, doorMat);
+      wainscot.scale.set(0.018, bodyH * 0.36, d * 0.84);
+      wainscot.position.set(xWest, plinthH + bodyH * 0.18, 0);
+      g.add(wainscot);
+
+      addFramedWindow(g, xWest, plinthH + bodyH * 0.60, 0, d * 0.80, bodyH * 0.42, "x");
+
+      const signBar = new THREE.Mesh(unitBoxGeo, frameMat);
+      signBar.scale.set(0.022, 0.036, d * 0.56);
+      signBar.position.set(-(w * 0.5 + 0.008), h + 0.046, 0);
+      signBar.castShadow = true;
+      g.add(signBar);
+    } else if (commercial) {
+      addPitchedRoof(g, w, d, h, roofMat, wallMat, faceDirZ, true);
 
       const awningMat = awningMats[idx % awningMats.length];
       if (faceDirZ === -1 || faceDirZ === 1) {
         const sgn = faceDirZ;
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.026, 0.056), awningMat);
-        awning.position.set(0, h * 0.56, sgn * (d * 0.5 + 0.026));
+        const zFace = sgn * (d * 0.5 + 0.005);
+        const awning = new THREE.Mesh(unitBoxGeo, awningMat);
+        awning.scale.set(w * 0.84, 0.022, 0.052);
+        awning.position.set(0, plinthH + bodyH * 0.72, sgn * (d * 0.5 + 0.024));
         awning.rotation.x = sgn * 0.22;
         awning.castShadow = true;
         g.add(awning);
 
-        const win = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, h * 0.34, 0.020), windowMat);
-        win.position.set(0, h * 0.28, sgn * (d * 0.5 + 0.008));
-        g.add(win);
+        addFramedWindow(g, -w * 0.12, plinthH + bodyH * 0.42, zFace, w * 0.44, bodyH * 0.40, "z");
+        const door = new THREE.Mesh(unitBoxGeo, doorMat);
+        door.scale.set(Math.min(0.085, w * 0.24), bodyH * 0.62, 0.018);
+        door.position.set(w * 0.26, plinthH + bodyH * 0.31, zFace);
+        g.add(door);
       } else {
         const sgn = faceDirZ > 0 ? 1 : -1;
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.026, d * 0.84), awningMat);
-        awning.position.set(sgn * (w * 0.5 + 0.026), h * 0.56, 0);
+        const xFace = sgn * (w * 0.5 + 0.005);
+        const awning = new THREE.Mesh(unitBoxGeo, awningMat);
+        awning.scale.set(0.052, 0.022, d * 0.84);
+        awning.position.set(sgn * (w * 0.5 + 0.024), plinthH + bodyH * 0.72, 0);
         awning.rotation.z = -sgn * 0.22;
         awning.castShadow = true;
         g.add(awning);
 
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.020, h * 0.34, d * 0.62), windowMat);
-        win.position.set(sgn * (w * 0.5 + 0.008), h * 0.28, 0);
-        g.add(win);
+        addFramedWindow(g, xFace, plinthH + bodyH * 0.42, -d * 0.12, d * 0.44, bodyH * 0.40, "x");
+        const door = new THREE.Mesh(unitBoxGeo, doorMat);
+        door.scale.set(0.018, bodyH * 0.62, Math.min(0.085, d * 0.24));
+        door.position.set(xFace, plinthH + bodyH * 0.31, d * 0.26);
+        g.add(door);
       }
     } else {
-      const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.08, 0.075, d + 0.09),
-        roofMats[idx % roofMats.length]
-      );
-      roof.position.y = h + 0.038;
-      roof.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.08;
-      roof.castShadow = true;
-      roof.receiveShadow = true;
-      g.add(roof);
+      // Costa Rican neighborhood house: pitched gable or mono-pitch roof with eaves, framed glass windows & front porch canopy
+      addPitchedRoof(g, w, d, h, roofMat, wallMat, faceDirZ, idx % 3 === 1);
 
-      // Subtle front door & window facing street
       if (faceDirZ === -1 || faceDirZ === 1) {
         const sgn = faceDirZ;
-        const door = new THREE.Mesh(new THREE.BoxGeometry(0.08, h * 0.42, 0.02), doorMat);
-        door.position.set(-w * 0.18, h * 0.21, sgn * (d * 0.5 + 0.006));
+        const zFace = sgn * (d * 0.5 + 0.005);
+        const doorW = Math.min(0.082, w * 0.24);
+        const doorH = bodyH * 0.58;
+        const door = new THREE.Mesh(unitBoxGeo, doorMat);
+        door.scale.set(doorW, doorH, 0.018);
+        door.position.set(-w * 0.20, plinthH + doorH * 0.5, zFace);
         g.add(door);
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.11, h * 0.24, 0.02), windowMat);
-        win.position.set(w * 0.16, h * 0.52, sgn * (d * 0.5 + 0.006));
-        g.add(win);
+
+        const porch = new THREE.Mesh(unitBoxGeo, roofMat);
+        porch.scale.set(doorW + 0.045, 0.018, 0.046);
+        porch.position.set(-w * 0.20, plinthH + doorH + 0.020, sgn * (d * 0.5 + 0.022));
+        porch.rotation.x = sgn * 0.16;
+        porch.castShadow = true;
+        g.add(porch);
+
+        addFramedWindow(g, w * 0.18, plinthH + bodyH * (twoStory ? 0.34 : 0.56), zFace, Math.min(0.115, w * 0.32), bodyH * (twoStory ? 0.24 : 0.32), "z");
+        if (twoStory) {
+          addFramedWindow(g, -w * 0.16, plinthH + bodyH * 0.76, zFace, Math.min(0.105, w * 0.28), bodyH * 0.22, "z");
+          addFramedWindow(g, w * 0.18, plinthH + bodyH * 0.76, zFace, Math.min(0.105, w * 0.28), bodyH * 0.22, "z");
+        }
       } else {
         const sgn = faceDirZ > 0 ? 1 : -1;
-        const door = new THREE.Mesh(new THREE.BoxGeometry(0.02, h * 0.42, 0.08), doorMat);
-        door.position.set(sgn * (w * 0.5 + 0.006), h * 0.21, -d * 0.16);
+        const xFace = sgn * (w * 0.5 + 0.005);
+        const doorW = Math.min(0.082, d * 0.24);
+        const doorH = bodyH * 0.58;
+        const door = new THREE.Mesh(unitBoxGeo, doorMat);
+        door.scale.set(0.018, doorH, doorW);
+        door.position.set(xFace, plinthH + doorH * 0.5, -d * 0.20);
         g.add(door);
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.02, h * 0.24, 0.11), windowMat);
-        win.position.set(sgn * (w * 0.5 + 0.006), h * 0.52, d * 0.16);
-        g.add(win);
+
+        const porch = new THREE.Mesh(unitBoxGeo, roofMat);
+        porch.scale.set(0.046, 0.018, doorW + 0.045);
+        porch.position.set(sgn * (w * 0.5 + 0.022), plinthH + doorH + 0.020, -d * 0.20);
+        porch.rotation.z = -sgn * 0.16;
+        porch.castShadow = true;
+        g.add(porch);
+
+        addFramedWindow(g, xFace, plinthH + bodyH * 0.56, d * 0.18, Math.min(0.115, d * 0.32), bodyH * 0.32, "x");
       }
     }
 
@@ -209,51 +362,145 @@ export function buildEastOkayamaDistrictGroup({
 
   // ------------------------------------------------------------------
   // 1) NORTH EDGE ("en el puro filo") OF PARQUE OKAYAMA ALONG AV. 62
-  //    Between Vía 207 (west), C. 49 (east), aligned Av. 62 (north), and Parque Okayama lawn (south)
+  //    Strictly behind the concrete sidewalks of Av. 62, Vía 207, and C. 49
+  //    Sequential non-overlapping layout: Pizzería Paulista corner + 2-story ochre neighbor
   // ------------------------------------------------------------------
   const av62Rot = -Math.atan(AV62_SLOPE); // Aligned dead-parallel to Av. 62!
-  const northEdgeLots = [
-    { x: 17.58, w: 0.33, d: 0.56, h: 0.46, commercial: true },
-    { x: 17.92, w: 0.33, d: 0.56, h: 0.40, commercial: false },
-    { x: 18.26, w: 0.33, d: 0.58, h: 0.48, commercial: true },
-    { x: 18.58, w: 0.29, d: 0.54, h: 0.38, commercial: false },
+  const cosAv62 = Math.cos(av62Rot);
+
+  const AV62_SIDEWALK_CLEAR = 0.48;     // 0.245 asphalt + ~0.235 concrete sidewalk
+  const RUTA207_SIDEWALK_CLEAR = 0.30;  // beyond RUTA_207_HALF_WIDTH (sidewalk + corner fillet)
+  const C49_SIDEWALK_CLEAR = 0.40;      // 0.245 asphalt + ~0.155 inner margin
+
+  // Compute exact sidewalk-clear X span at the actual lot Z band (behind Av. 62 sidewalk down to park line)
+  let northWestEdgeX = 17.75;
+  for (let k = 0; k < 4; k++) {
+    const zFront = getAv62CenterZ(northWestEdgeX) + AV62_SIDEWALK_CLEAR;
+    const zBack = getOkayamaNorthLineZ(northWestEdgeX) - 0.04;
+    northWestEdgeX =
+      Math.max(getRuta207SectorCenterX(zFront), getRuta207SectorCenterX(zBack)) +
+      RUTA_207_HALF_WIDTH +
+      RUTA207_SIDEWALK_CLEAR;
+  }
+  let northEastEdgeX = 18.80;
+  for (let k = 0; k < 4; k++) {
+    const zFront = getAv62CenterZ(northEastEdgeX) + AV62_SIDEWALK_CLEAR;
+    const zBack = getOkayamaNorthLineZ(northEastEdgeX) - 0.04;
+    northEastEdgeX = Math.min(getCalle49CenterX(zFront), getCalle49CenterX(zBack)) - C49_SIDEWALK_CLEAR;
+  }
+
+  // Refine west/east bounds against live 3D vector curb SDF across both front & back of the strip
+  if (sampleCurb) {
+    for (let step = 0; step < 30; step++) {
+      const zF = getAv62CenterZ(northWestEdgeX) + AV62_SIDEWALK_CLEAR + 0.04;
+      const zB = getOkayamaNorthLineZ(northWestEdgeX) - 0.05;
+      const sdF = sampleCurb(northWestEdgeX, zF);
+      const sdB = sampleCurb(northWestEdgeX, zB);
+      const minSd = Math.min(Number.isFinite(sdF) ? sdF : 1, Number.isFinite(sdB) ? sdB : 1);
+      if (minSd >= 0.23) break;
+      northWestEdgeX += 0.02;
+    }
+    for (let step = 0; step < 30; step++) {
+      const zF = getAv62CenterZ(northEastEdgeX) + AV62_SIDEWALK_CLEAR + 0.04;
+      const zB = getOkayamaNorthLineZ(northEastEdgeX) - 0.05;
+      const sdF = sampleCurb(northEastEdgeX, zF);
+      const sdB = sampleCurb(northEastEdgeX, zB);
+      const minSd = Math.min(Number.isFinite(sdF) ? sdF : 1, Number.isFinite(sdB) ? sdB : 1);
+      if (minSd >= 0.23) break;
+      northEastEdgeX -= 0.02;
+    }
+  }
+
+  // Always lay out 2 clean, non-overlapping buildings west-to-east inside [westInner, eastInner]:
+  // 1) Pizzería Paulista corner (Vía 207 x Av. 62) + 2) 2-story ochre neighbor toward C. 49
+  const endEavePad = 0.036;
+  const lotGap = 0.036;
+  const westInner = northWestEdgeX + endEavePad;
+  const eastInner = northEastEdgeX - endEavePad;
+  const totalSpan = Math.max(0.64, eastInner - westInner);
+
+  const w1 = Math.max(0.32, Math.min(0.44, (totalSpan - lotGap) * 0.54));
+  const w2 = Math.max(0.28, Math.min(0.40, totalSpan - lotGap - w1));
+  const northBuildings = [
+    { cx: westInner + w1 * 0.5, w: w1, d: 0.42, h: 0.34, paulistaCorner: true, commercial: true },
+    { cx: westInner + w1 + lotGap + w2 * 0.5, w: w2, d: 0.40, h: 0.46, twoStory: true, wallMatOverride: ochreWallMat, roofMatOverride: brickRoofMat },
   ];
-  northEdgeLots.forEach((lot, i) => {
-    const zN = getAv62CenterZ(lot.x) + 0.245;
-    const midZ = zN + 0.34; // Flush along Av. 62 sidewalk, backyard down to northLine
+
+  northBuildings.forEach((b, i) => {
+    let frontClearZ = getAv62CenterZ(b.cx) + AV62_SIDEWALK_CLEAR;
+    if (sampleCurb) {
+      for (let step = 0; step < 15; step++) {
+        const sd = sampleCurb(b.cx, frontClearZ);
+        if (!Number.isFinite(sd) || sd >= 0.24) break;
+        frontClearZ += 0.02;
+      }
+    }
+    const parkLineZ = getOkayamaNorthLineZ(b.cx);
+    const frontEaveMargin = 0.052;
+    const backWallMargin = 0.055;
+    const maxAvailD = Math.max(0.28, (parkLineZ - backWallMargin - frontClearZ) * cosAv62 - frontEaveMargin);
+    const lotD = Math.min(b.d, maxAvailD);
+    const midZ = frontClearZ + (lotD * 0.5 + frontEaveMargin) / cosAv62;
+
     addRowHouse({
-      x: lot.x,
+      x: b.cx,
       z: midZ,
-      w: lot.w,
-      d: lot.d,
-      h: lot.h,
+      w: b.w,
+      d: lotD,
+      h: b.h,
       rotY: av62Rot,
       idx: i,
-      commercial: lot.commercial,
+      commercial: Boolean(b.commercial),
+      paulistaCorner: Boolean(b.paulistaCorner),
+      twoStory: Boolean(b.twoStory),
+      wallMatOverride: b.wallMatOverride || null,
+      roofMatOverride: b.roofMatOverride || null,
       faceDirZ: -1, // Facing north onto Av. 62!
-      addSidewalkPad: true,
+      addSidewalkPad: false,
     });
   });
 
   // Clean low masonry back wall separating the north-edge houses from Parque Okayama's green lawn
   {
-    const xStart = 17.18;
-    const xEnd = 18.82;
-    const zStart = getOkayamaNorthLineZ(xStart);
-    const zEnd = getOkayamaNorthLineZ(xEnd);
-    const len = Math.hypot(xEnd - xStart, zEnd - zStart);
-    const mx = (xStart + xEnd) * 0.5;
-    const mz = (zStart + zEnd) * 0.5;
-    const wall = new THREE.Mesh(
-      new THREE.BoxGeometry(len, 0.14, 0.045),
-      parkWallMat
-    );
-    wall.position.set(mx, sampleGround(mx, mz) + 0.07, mz);
-    wall.rotation.y = av62Rot;
-    wall.castShadow = true;
-    wall.receiveShadow = true;
-    stampBuildingCollision(mx, mz, len, 0.055, av62Rot, 0.02);
-    group.add(wall);
+    let xStart = northWestEdgeX + 0.02;
+    let xEnd = northEastEdgeX - 0.02;
+    if (sampleCurb) {
+      for (let s = 0; s < 15 && xStart < xEnd; s++) {
+        const sd = sampleCurb(xStart, getOkayamaNorthLineZ(xStart));
+        if (!Number.isFinite(sd) || sd >= 0.24) break;
+        xStart += 0.02;
+      }
+      for (let s = 0; s < 15 && xEnd > xStart; s++) {
+        const sd = sampleCurb(xEnd, getOkayamaNorthLineZ(xEnd));
+        if (!Number.isFinite(sd) || sd >= 0.24) break;
+        xEnd -= 0.02;
+      }
+    }
+    if (xEnd > xStart + 0.2) {
+      const zStart = getOkayamaNorthLineZ(xStart);
+      const zEnd = getOkayamaNorthLineZ(xEnd);
+      const len = Math.hypot(xEnd - xStart, zEnd - zStart);
+      const mx = (xStart + xEnd) * 0.5;
+      const mz = (zStart + zEnd) * 0.5;
+      const baseY = sampleGround(mx, mz);
+
+      const wall = new THREE.Mesh(unitBoxGeo, parkWallMat);
+      wall.scale.set(len, 0.14, 0.045);
+      wall.position.set(mx, baseY + 0.07, mz);
+      wall.rotation.y = av62Rot;
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+
+      const cap = new THREE.Mesh(unitBoxGeo, parkWallCapMat);
+      cap.scale.set(len + 0.01, 0.022, 0.062);
+      cap.position.set(mx, baseY + 0.148, mz);
+      cap.rotation.y = av62Rot;
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+
+      stampBuildingCollision(mx, mz, len, 0.055, av62Rot, 0.02);
+      group.add(wall, cap);
+    }
   }
 
   // ------------------------------------------------------------------

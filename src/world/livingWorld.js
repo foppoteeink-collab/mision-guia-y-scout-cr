@@ -11,6 +11,7 @@ import { animateScoutAvatar, setAvatarTimeOfDay } from "./avatarFactory.js";
 import { setTrafficTimeOfDay } from "./traffic.js";
 import { setParkFountainTimeOfDay } from "./environment.js";
 import { createHeroNativeTree } from "./costaRicanFlora.js";
+import { clampAlbedoHex } from "./artDirection.js";
 import { buildRuta207CorridorGroup, getRuta207SlopeFactor } from "./ruta207Corridor.js";
 import { buildEastOkayamaDistrictGroup } from "./eastOkayamaDistrict.js";
 import { getSoftContactShadowTexture } from "./proceduralTextures.js";
@@ -240,7 +241,7 @@ export function createElBosqueLandmarks() {
 
   // 3) Templo Católico de El Bosque now includes its own integrated modern roof cross & portico lighting (see elBosqueChurch.js)
 
-  // 4) Parque Okayama (East Side Japanese-Costa Rican Park Landmark: Koi Pond, Red Arched Bridge, Torii Gate & Lanterns)
+  // 4) Parque Okayama (East Side Japanese-Costa Rican Park Landmark: Compact Koi Pond + Bridge, Soft Terracotta Torii, Concrete Benches & Open North Lawn)
   const navData = nav ? nav.getNavData() : null;
   const okayama = navData && navData.okayamaCenter;
   if (okayama) {
@@ -251,11 +252,13 @@ export function createElBosqueLandmarks() {
     const fitScale = THREE.MathUtils.clamp((okayama.clearRadius || 1.2) * 0.42, 0.46, 0.62);
     okGroup.scale.setScalar(fitScale);
 
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xcbc4b8, roughness: 0.86, envMapIntensity: 0.16 });
-    const gravelMat = new THREE.MeshStandardMaterial({ color: 0xd6cdb8, roughness: 0.94, envMapIntensity: 0.12 });
-    const woodBenchMat = new THREE.MeshStandardMaterial({ color: 0x6f4328, roughness: 0.84 });
-    const redLacquerMat = new THREE.MeshStandardMaterial({ color: 0xc4281f, roughness: 0.42, metalness: 0.08, envMapIntensity: 0.25 });
-    const darkRoofMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.58, metalness: 0.14 });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xc4bdb1), roughness: 0.88, envMapIntensity: 0.14 });
+    const concreteBenchMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xb8b3a8), roughness: 0.92, metalness: 0.02 });
+    const concreteLegMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x8c887e), roughness: 0.93, metalness: 0.02 });
+    const toriiTerracottaMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xc97b5d), roughness: 0.78, metalness: 0.04, envMapIntensity: 0.18 });
+    const toriiCapMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xb0664a), roughness: 0.80, metalness: 0.04 });
+    const bridgeLacquerMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xb54b37), roughness: 0.54, metalness: 0.06, envMapIntensity: 0.22 });
+    const darkCapMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x3a3f47), roughness: 0.68, metalness: 0.10 });
     const pondWaterMat = new THREE.MeshPhysicalMaterial({
       color: 0x1e889e,
       roughness: 0.07,
@@ -267,120 +270,141 @@ export function createElBosqueLandmarks() {
       opacity: 0.90,
     });
 
-    // Subtle zen gravel courtyard surrounding the koi pond
-    const gravelPad = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.15, 0.012, 20), gravelMat);
-    gravelPad.scale.set(1.18, 1, 0.88);
-    gravelPad.position.y = 0.006;
-    gravelPad.receiveShadow = true;
-    okGroup.add(gravelPad);
+    // Anchor 1: Compact koi pond + proportionate arched bridge in centro-sur (toward Vía 207), surrounded directly by green grass
+    const pondGroup = new THREE.Group();
+    pondGroup.position.set(-0.22, 0, 0.26);
+    pondGroup.scale.setScalar(0.82);
 
-    // Pair of warm timber garden benches overlooking the koi pond
-    [
-      [-0.92, -0.02, Math.PI * 0.5],
-      [0.96, 0.08, -Math.PI * 0.5],
-    ].forEach(([bx, bz, rot]) => {
-      const bench = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 0.09), woodBenchMat);
-      bench.position.set(bx, 0.045, bz);
-      bench.rotation.y = rot;
-      bench.castShadow = true;
-      okGroup.add(bench);
-    });
-
-    // Organic stone-rimmed koi pond
-    const pondRim = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.74, 0.026, 16), stoneMat);
-    pondRim.scale.set(1.25, 1, 0.78);
-    pondRim.position.y = 0.013;
+    const pondRim = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.69, 0.022, 16), stoneMat);
+    pondRim.scale.set(1.20, 1, 0.76);
+    pondRim.position.y = 0.011;
     pondRim.receiveShadow = true;
-    okGroup.add(pondRim);
+    pondGroup.add(pondRim);
 
-    const pondWater = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.032, 16), pondWaterMat);
-    pondWater.scale.set(1.24, 1, 0.76);
-    pondWater.position.y = 0.018;
-    okGroup.add(pondWater);
+    const pondWater = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.028, 16), pondWaterMat);
+    pondWater.scale.set(1.19, 1, 0.74);
+    pondWater.position.y = 0.015;
+    pondGroup.add(pondWater);
 
-    // Iconic vermilion arched footbridge spanning the pond
+    // Proportionate arched footbridge spanning the compact pond
     const segs = 7;
-    const bridgeSpan = 1.08;
+    const bridgeSpan = 0.98;
     for (let s = 0; s < segs; s++) {
-      const t = (s + 0.5) / segs - 0.5; // -0.5..+0.5
-      const archY = 0.045 + Math.cos(t * Math.PI) * 0.125;
-      const slope = -Math.sin(t * Math.PI) * 0.34;
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.024, bridgeSpan / segs + 0.012), redLacquerMat);
+      const t = (s + 0.5) / segs - 0.5;
+      const archY = 0.040 + Math.cos(t * Math.PI) * 0.115;
+      const slope = -Math.sin(t * Math.PI) * 0.32;
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.022, bridgeSpan / segs + 0.012), bridgeLacquerMat);
       plank.position.set(0, archY, t * bridgeSpan);
       plank.rotation.x = slope;
       plank.castShadow = true;
       plank.receiveShadow = true;
-      okGroup.add(plank);
+      pondGroup.add(plank);
 
-      [-0.11, 0.11].forEach((rx) => {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, bridgeSpan / segs + 0.015), redLacquerMat);
-        rail.position.set(rx, archY + 0.075, t * bridgeSpan);
+      [-0.10, 0.10].forEach((rx) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, bridgeSpan / segs + 0.014), bridgeLacquerMat);
+        rail.position.set(rx, archY + 0.068, t * bridgeSpan);
         rail.rotation.x = slope;
         rail.castShadow = true;
-        okGroup.add(rail);
+        pondGroup.add(rail);
       });
     }
-    [-0.46, -0.18, 0.18, 0.46].forEach((pz) => {
+    [-0.42, -0.16, 0.16, 0.42].forEach((pz) => {
       const t = pz / bridgeSpan;
-      const archY = 0.045 + Math.cos(t * Math.PI) * 0.125;
-      [-0.11, 0.11].forEach((rx) => {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.095, 0.022), redLacquerMat);
-        post.position.set(rx, archY + 0.042, pz);
+      const archY = 0.040 + Math.cos(t * Math.PI) * 0.115;
+      [-0.10, 0.10].forEach((rx) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.088, 0.020), bridgeLacquerMat);
+        post.position.set(rx, archY + 0.038, pz);
         post.castShadow = true;
-        okGroup.add(post);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.014, 0.028), darkRoofMat);
-        cap.position.set(rx, archY + 0.094, pz);
-        okGroup.add(cap);
+        pondGroup.add(post);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.012, 0.026), darkCapMat);
+        cap.position.set(rx, archY + 0.086, pz);
+        pondGroup.add(cap);
       });
     });
 
-    // Traditional vermilion Torii gate beside the east path
-    const toriiZ = -0.82;
-    [-0.24, 0.24].forEach((tx) => {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.030, 0.44, 8), redLacquerMat);
-      col.position.set(tx, 0.22, toriiZ);
-      col.castShadow = true;
-      okGroup.add(col);
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.05, 8), darkRoofMat);
-      foot.position.set(tx, 0.025, toriiZ);
-      okGroup.add(foot);
-    });
-    const lowerBeam = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.028, 0.034), redLacquerMat);
-    lowerBeam.position.set(0, 0.35, toriiZ);
-    lowerBeam.castShadow = true;
-    const upperBeam = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.036, 0.048), redLacquerMat);
-    upperBeam.position.set(0, 0.44, toriiZ);
-    upperBeam.castShadow = true;
-    const capBeam = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.020, 0.056), darkRoofMat);
-    capBeam.position.set(0, 0.464, toriiZ);
-    okGroup.add(lowerBeam, upperBeam, capBeam);
-
-    // Pair of carved stone Japanese lanterns (Toro) + warm dusk/night glow
+    // Pair of subtle carved stone Japanese lanterns (Toro) flanking the pond
     const lanternMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xffb74d, emissiveIntensity: 0.75 });
     [
-      [-0.62, -0.58],
-      [0.64, 0.52],
+      [-0.56, -0.44],
+      [0.56, 0.42],
     ].forEach(([lx, lz]) => {
-      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.045, 0.14, 6), stoneMat);
-      ped.position.set(lx, 0.07, lz);
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.068), lanternMat);
-      box.position.set(lx, 0.17, lz);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.055, 6), stoneMat);
-      roof.position.set(lx, 0.23, lz);
-      okGroup.add(ped, box, roof);
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.042, 0.13, 6), stoneMat);
+      ped.position.set(lx, 0.065, lz);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.062, 0.062), lanternMat);
+      box.position.set(lx, 0.158, lz);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.050, 6), stoneMat);
+      roof.position.set(lx, 0.212, lz);
+      pondGroup.add(ped, box, roof);
+    });
+    okGroup.add(pondGroup);
+
+    // Anchor 2: Authentic soft terracotta/salmon Torii gate in the south/southeast corner (Av. 66 / C. 49 pedestrian access), strictly inside the lawn
+    const toriiGroup = new THREE.Group();
+    toriiGroup.position.set(0.42, 0, 1.26);
+    toriiGroup.rotation.y = -0.45;
+    toriiGroup.scale.setScalar(1.06);
+
+    [-0.26, 0.26].forEach((tx) => {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.033, 0.48, 8), toriiTerracottaMat);
+      col.position.set(tx, 0.24, 0);
+      col.castShadow = true;
+      toriiGroup.add(col);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.052, 0.072), stoneMat);
+      foot.position.set(tx, 0.026, 0);
+      foot.receiveShadow = true;
+      toriiGroup.add(foot);
+    });
+    const lowerBeam = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.032, 0.038), toriiTerracottaMat);
+    lowerBeam.position.set(0, 0.36, 0);
+    lowerBeam.castShadow = true;
+    const centerStrut = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.082, 0.034), toriiTerracottaMat);
+    centerStrut.position.set(0, 0.41, 0);
+    centerStrut.castShadow = true;
+    const upperBeam = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.044, 0.056), toriiTerracottaMat);
+    upperBeam.position.set(0, 0.465, 0);
+    upperBeam.castShadow = true;
+    const capBeam = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.018, 0.064), toriiCapMat);
+    capBeam.position.set(0, 0.494, 0);
+    toriiGroup.add(lowerBeam, centerStrut, upperBeam, capBeam);
+    okGroup.add(toriiGroup);
+
+    // Anchor 3: Two long backless grey concrete benches along the inner grass edge (strictly off sidewalks)
+    const benchSlabGeo = new THREE.BoxGeometry(0.68, 0.036, 0.13);
+    const benchLegGeo = new THREE.BoxGeometry(0.08, 0.058, 0.10);
+    [
+      [0.66, 0.32, Math.PI * 0.5],
+      [-0.76, -0.58, Math.PI * 0.5],
+    ].forEach(([bx, bz, rot]) => {
+      const benchGroup = new THREE.Group();
+      benchGroup.position.set(bx, 0, bz);
+      benchGroup.rotation.y = rot;
+
+      const slab = new THREE.Mesh(benchSlabGeo, concreteBenchMat);
+      slab.position.y = 0.074;
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      benchGroup.add(slab);
+
+      [-0.24, 0.24].forEach((lx) => {
+        const leg = new THREE.Mesh(benchLegGeo, concreteLegMat);
+        leg.position.set(lx, 0.029, 0);
+        leg.castShadow = true;
+        leg.receiveShadow = true;
+        benchGroup.add(leg);
+      });
+      okGroup.add(benchGroup);
     });
 
     const okLight = new THREE.PointLight(0xffb74d, 0, 3.8, 1.7);
-    okLight.position.set(0, 0.38, 0);
+    okLight.position.set(-0.22, 0.38, 0.26);
     okGroup.add(okLight);
     nightGlowLights.push(okLight);
 
-    // Sculpted native Costa Rican hero trees strictly inside Parque Okayama's lawn (clear of Vía 207, C. 49 & koi pond)
+    // 3 well-spaced tall native trees keeping the north sector as an open green lawn clearing
     [
-      [-0.85, 1.65, "roble_sabana", 1.50, 0.4],
-      [0.55, -1.55, "corteza_amarilla", 1.44, 1.9],
-      [-0.55, -1.55, "palma_real", 1.42, 2.7],
-      [0.55, 1.55, "jacaranda", 1.44, 4.1],
+      [-0.72, -1.48, "palma_real", 1.50, 2.7],
+      [0.58, -1.42, "roble_sabana", 1.52, 0.4],
+      [-0.76, 1.38, "jacaranda", 1.48, 4.1],
     ].forEach(([tx, tz, species, sc, ry]) => {
       const heroTree = createHeroNativeTree(species, sc, ry);
       heroTree.position.set(tx, 0, tz);
