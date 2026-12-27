@@ -308,7 +308,7 @@ export function buildTwoWayStreetCatalog() {
       offset: LANE_OFFSET_RUTA_207,
       allowBus: true,
       allowTruck: true,
-      centerPts: sampleZLine(-9.60, 18.62, getRuta207SectorCenterX, 0.55),
+      centerPts: sampleZLine(-9.58, 18.62, getRuta207SectorCenterX, 0.55),
     },
 
     // === TIER 2: SECOND — Bulevar C. 39, Av. 60, Av. 66 (south of Okayama -> Vía 207) ===
@@ -329,7 +329,7 @@ export function buildTwoWayStreetCatalog() {
       offset: LANE_OFFSET_RESIDENTIAL,
       allowBus: true,
       allowTruck: true,
-      centerPts: sampleXLine(1.48, 18.35, getAv60EastCenterZ, 0.55),
+      centerPts: sampleXLine(1.48, 17.92, getAv60EastCenterZ, 0.55),
     },
     {
       id: "av60_west",
@@ -480,7 +480,7 @@ export function buildTwoWayStreetCatalog() {
       tier: 4,
       weight: 0.85,
       offset: LANE_OFFSET_RESIDENTIAL,
-      centerPts: sampleXLine(1.52, 17.35, getAv58ANeCenterZ, 0.55),
+      centerPts: sampleXLine(1.52, 16.65, getAv58ANeCenterZ, 0.55),
     },
     {
       id: "av62",

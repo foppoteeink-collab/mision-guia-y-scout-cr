@@ -467,8 +467,12 @@ export function shouldStripGlbTriangle({
   if (cx >= -4.2 && cx <= 4.8 && cz >= 17.85 && cz <= 21.0 && (cy >= 0.72 || triMaxY >= 1.05)) return true;
   if (isTreeTrunkFacet) return true;
   // Strip all sliced/jagged elevated GLB building & roof shards sticking out past the circular playable rim
+  // AND any stray GLB roof shard lingering on the east verge of Vía 207 NE (z in [-10.5, -2.5], x >= 17.5)
   // (keeps the dark lower diorama base skirt below y=0.72 intact while leaving clean Valle Central terrain & horizon houses)
-  if (rCenter > mapRadius * 0.935 && (cy >= 0.72 || triMaxY >= 1.05)) {
+  if (
+    (rCenter > mapRadius * 0.935 || (cx >= 17.5 && cz >= -10.5 && cz <= -2.5)) &&
+    (cy >= 0.72 || triMaxY >= 1.05)
+  ) {
     return true;
   }
   if (cy > OBSTACLE_HEIGHT_THRESHOLD) {
@@ -1324,7 +1328,7 @@ function createFlatDiscMaterial({
           // Discrete rounded 3D yellow-curbed grass islands are mounted in costaRicanFlora.js; keep intersections crisp asphalt with curb AO!
           diffuseColor.rgb = asphaltCol;
         } else {
-          float rimGrass = smoothstep(uMapRadius * 0.935, uMapRadius * 0.962, tDistCenter);
+          float rimGrass = smoothstep(uMapRadius * 0.954, uMapRadius * 0.976, tDistCenter);
           vec3 outerGrass = evalRealisticGrass(vTerrainWorldPos.xz) * 0.96;
           diffuseColor.rgb = mix(asphaltCol, mix(outerGrass, uOuterGrassCol, 0.22), rimGrass);
         }
@@ -1332,7 +1336,7 @@ function createFlatDiscMaterial({
       roughChunk = `
         float rDistCenter = length(vTerrainWorldPos.xz - uMapCenter);
         float rAsphaltVar = 0.85 + tNoise2D(vTerrainWorldPos.xz * 2.1) * 0.04;
-        roughnessFactor = mix(rAsphaltVar, 0.93, smoothstep(uMapRadius * 0.935, uMapRadius * 0.962, rDistCenter));
+        roughnessFactor = mix(rAsphaltVar, 0.93, smoothstep(uMapRadius * 0.954, uMapRadius * 0.976, rDistCenter));
       `;
     } else if (layerRole === "curbWall") {
       // Real 3D extruded vertical beveled concrete curb wall (zero discard, crisp MSAA edges!)
@@ -1345,7 +1349,7 @@ function createFlatDiscMaterial({
           evalIsInRuta207WestMaleza(vTerrainWorldPos.xz - vec2(0.06, 0.0));
         vec3 earthEdge = mix(vec3(0.24, 0.22, 0.14), uOuterGrassCol * 0.80, 0.45);
         vec3 wallCol = nearNoSidewalkBank ? earthEdge : wallConcrete;
-        float rimBlend = smoothstep(uMapRadius * 0.940, uMapRadius * 0.958, tDistCenter);
+        float rimBlend = smoothstep(uMapRadius * 0.956, uMapRadius * 0.976, tDistCenter);
         diffuseColor.rgb = mix(wallCol, uOuterGrassCol * 0.92, rimBlend);
       `;
       roughChunk = `roughnessFactor = 0.89;`;
@@ -1492,9 +1496,9 @@ function createFlatDiscMaterial({
           float outerTrim = 1.0 - smoothstep(0.655, 0.680, blvdDx);
           float innerSeam = exp(-pow((blvdDx - 0.852) / 0.011, 2.0));
           diffuseColor.rgb = evalTiledSidewalk(tGridUv, tFineGrain, outerTrim * 0.42) * (1.0 - innerSeam * 0.20);
-        } else if (tDistCenter > uMapRadius * 0.938) {
+        } else if (tDistCenter > uMapRadius * 0.954) {
           vec3 outerGrass = evalRealisticGrass(vTerrainWorldPos.xz);
-          float rimBlend = smoothstep(uMapRadius * 0.938, uMapRadius * 0.958, tDistCenter);
+          float rimBlend = smoothstep(uMapRadius * 0.954, uMapRadius * 0.976, tDistCenter);
           vec3 edgeSw = evalTiledSidewalk(tGridUv, tFineGrain, 0.25);
           diffuseColor.rgb = mix(edgeSw, mix(outerGrass, uOuterGrassCol, 0.22), rimBlend);
         } else {

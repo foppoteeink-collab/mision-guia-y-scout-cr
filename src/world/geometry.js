@@ -701,10 +701,12 @@ export const RUTA_207_NORTH_SLOPE = -0.648;
 export const RUTA_207_SOUTH_SLOPE = -0.85;
 
 export const RUTA_207_POLYLINE = [
-  [17.35, -9.60],  // North extension to Av. 58A NE rim junction (r=19.83, flush with rimRoadCutoff!)
-  [18.35, -7.586], // Exact straightened Av. 60 NE rim junction (r=19.86, flush with rimRoadCutoff!)
-  [17.90, -4.75], // North approach between Av. 60 and Av. 62
-  [17.05, -2.70], // Av. 62 / north corner of Parque Okayama
+  [16.65, -9.58],  // Clean Av. 58A NE junction (r=19.21, full east sidewalk inside rim!)
+  [17.30, -8.58],  // Smooth NE curve between Av. 58A and Av. 60 (r=19.31)
+  [17.92, -7.546], // Clean Av. 60 NE junction (r=19.44, full east lane + sidewalk inside rim!)
+  [17.88, -6.15],  // Gentle transition south of Av. 60
+  [17.65, -4.75],  // North approach between Av. 60 and Av. 62
+  [17.05, -2.70],  // Av. 62 / north corner of Parque Okayama
   [16.55, -1.51],
   [16.01, -0.32],
   [15.40, 0.86],
@@ -1226,16 +1228,16 @@ export const AV60_EAST_POLYLINE = [
   [10.017, getAv60EastCenterZ(10.017)],     // C. 45 junction
   [12.612, getAv60EastCenterZ(12.612)],     // C. 45A junction
   [16.314, getAv60EastCenterZ(16.314)],     // Calle 47 junction
-  [18.35, getAv60EastCenterZ(18.35)],       // Exact Vía 207 NE rim junction (r=19.86)
+  [17.92, getAv60EastCenterZ(17.92)],       // Exact Vía 207 NE junction (r=19.44)
 ];
 
-// Av. 58A NE (C. 39 -> Calle 43 -> C. 45 -> C. 45A -> NE circular rim)
+// Av. 58A NE (C. 39 -> Calle 43 -> C. 45 -> C. 45A -> Vía 207 NE junction)
 export const AV58A_NE_POLYLINE = [
   [1.52, -8.85],  // Exact Bulevar C. 39 junction
   [8.25, -9.20],  // Calle 43 junction
   [10.80, -9.35], // C. 45 junction
   [13.45, -9.50], // C. 45A junction
-  [17.35, -9.60], // NE circular rim (r=19.83)
+  [16.65, -9.58], // Exact Vía 207 NE junction (r=19.21)
 ];
 
 export function getAv58ANeCenterZ(wx) {

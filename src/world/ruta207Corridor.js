@@ -393,9 +393,9 @@ export function buildRuta207CorridorGroup({
   const rng = createSeededRng(2072026);
 
   const sampleRoadSurfaceY = (wz, rx) => {
-    // Keep arterial ribbon strictly flush with bridgeDeck & south avgRoadY so curbs/parapets stay aligned
-    if (wz >= 12.48 && wz <= 21.0) {
-      return avgRoadY + 0.004;
+    // Keep arterial ribbon strictly flush with flat road level on NE/north & south bridge stretches
+    if ((wz >= -10.0 && wz <= 5.0) || (wz >= 12.48 && wz <= 21.0)) {
+      return avgRoadY + 0.005;
     }
     const groundY = getWalkableGroundY ? getWalkableGroundY(rx, wz) : avgRoadY;
     return groundY + 0.006;
@@ -413,9 +413,9 @@ export function buildRuta207CorridorGroup({
     polygonOffsetUnits: -1,
   });
   const arterialGeo = buildRuta207Ribbon({
-    wzStart: -9.60,
+    wzStart: -9.62,
     wzEnd: 19.45,
-    step: 0.34,
+    step: 0.24,
     offsetMin: -RUTA_207_HALF_WIDTH,
     offsetMax: RUTA_207_HALF_WIDTH,
     getY: (wz, _side, x) => sampleRoadSurfaceY(wz, x),
@@ -423,6 +423,110 @@ export function buildRuta207CorridorGroup({
   const arterialMesh = new THREE.Mesh(arterialGeo, arterialMat);
   arterialMesh.receiveShadow = true;
   group.add(arterialMesh);
+
+  // Finished 3D concrete EAST sidewalk + crisp curb + scenic landscaped verge hugging the NE border (Av. 58A -> Av. 62)
+  const neSidewalkMat = new THREE.MeshStandardMaterial({
+    color: 0xd6d2c6,
+    roughness: 0.88,
+    metalness: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const neCurbLipMat = new THREE.MeshStandardMaterial({
+    color: 0xe7e3d8,
+    roughness: 0.82,
+    metalness: 0.02,
+  });
+  const neBorderWallMat = new THREE.MeshStandardMaterial({
+    color: 0xcbc5b7,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+  const neSwTopGeo = buildRuta207Ribbon({
+    wzStart: -9.66,
+    wzEnd: -2.95,
+    step: 0.24,
+    offsetMin: RUTA_207_HALF_WIDTH + 0.004,
+    offsetMax: RUTA_207_HALF_WIDTH + 0.245,
+    getY: () => avgRoadY + 0.028,
+  });
+  const neSwTopMesh = new THREE.Mesh(neSwTopGeo, neSidewalkMat);
+  neSwTopMesh.receiveShadow = true;
+  group.add(neSwTopMesh);
+
+  // Crisp inner white-concrete curb face & outer planter curb along the NE Vía 207 east sidewalk
+  const neCurbLipGeo = buildRuta207Ribbon({
+    wzStart: -9.66,
+    wzEnd: -2.95,
+    step: 0.24,
+    offsetMin: RUTA_207_HALF_WIDTH + 0.002,
+    offsetMax: RUTA_207_HALF_WIDTH + 0.032,
+    getY: () => avgRoadY + 0.032,
+  });
+  group.add(new THREE.Mesh(neCurbLipGeo, neCurbLipMat));
+
+  const neOuterBorderGeo = buildRuta207Ribbon({
+    wzStart: -9.66,
+    wzEnd: -2.95,
+    step: 0.24,
+    offsetMin: RUTA_207_HALF_WIDTH + 0.235,
+    offsetMax: RUTA_207_HALF_WIDTH + 0.275,
+    getY: () => avgRoadY + 0.052,
+  });
+  const neOuterBorderMesh = new THREE.Mesh(neOuterBorderGeo, neBorderWallMat);
+  neOuterBorderMesh.castShadow = true;
+  neOuterBorderMesh.receiveShadow = true;
+  group.add(neOuterBorderMesh);
+
+  // Scenic landscaped Costa Rican ornamental shrubs & flowering trees framing the NE perimeter verge
+  const neShrubGeo = createLayeredShrubGeometry();
+  const neShrubMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.90,
+    metalness: 0.0,
+  });
+  const neShrubMatrices = [];
+  const _neM = new THREE.Matrix4();
+  const _neP = new THREE.Vector3();
+  const _neQ = new THREE.Quaternion();
+  const _neS = new THREE.Vector3();
+  const _neE = new THREE.Euler();
+  const neFlowerSpecies = ["roble_sabana", "jacaranda", "cortez_amarillo", "guanacaste"];
+  let neTreeIdx = 0;
+
+  for (let wz = -9.45; wz <= -3.35; wz += 0.56) {
+    const s = sampleRuta207(wz);
+    const vergeOff = RUTA_207_HALF_WIDTH + 0.40;
+    const vx = s.x + s.nx * vergeOff;
+    const vz = s.z + s.nz * vergeOff;
+    const rotY = Math.atan2(s.tx, s.tz) + (rng() - 0.5) * 0.6;
+    const sc = 0.85 + rng() * 0.35;
+    _neE.set(0, rotY, 0);
+    _neQ.setFromEuler(_neE);
+    _neP.set(vx, avgRoadY + 0.02, vz);
+    _neS.set(sc * 1.15, sc * 0.95, sc * 1.15);
+    _neM.compose(_neP, _neQ, _neS);
+    neShrubMatrices.push(_neM.clone());
+
+    if (neTreeIdx % 3 === 1) {
+      const tx = s.x + s.nx * (RUTA_207_HALF_WIDTH + 0.68);
+      const tz = s.z + s.nz * (RUTA_207_HALF_WIDTH + 0.68);
+      const species = neFlowerSpecies[neTreeIdx % neFlowerSpecies.length];
+      const tree = createHeroNativeTree(species, 0.52 + rng() * 0.16, rng);
+      tree.position.set(tx, avgRoadY + 0.01, tz);
+      group.add(tree);
+    }
+    neTreeIdx++;
+  }
+  if (neShrubMatrices.length > 0) {
+    const neShrubInst = new THREE.InstancedMesh(neShrubGeo, neShrubMat, neShrubMatrices.length);
+    neShrubMatrices.forEach((m, i) => neShrubInst.setMatrixAt(i, m));
+    neShrubInst.instanceMatrix.needsUpdate = true;
+    neShrubInst.castShadow = true;
+    neShrubInst.receiveShadow = true;
+    group.add(neShrubInst);
+  }
 
   const yellowLineMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,

@@ -1221,7 +1221,9 @@ export function normalizeUrbanRoadNetwork(
       const idx = row + gx;
       const r = Math.hypot(wx - mapCenter.x, wz - mapCenter.z);
 
-      if (r >= rimRoadCutoff) {
+      const localRimCutoff =
+        wx >= 15.0 && wz >= -10.3 && wz <= -3.0 ? mapRadius * 0.964 : rimRoadCutoff;
+      if (r >= localRimCutoff) {
         sdfField[idx] = clampCells;
         continue;
       }

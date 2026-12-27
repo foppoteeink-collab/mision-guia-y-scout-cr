@@ -692,13 +692,13 @@ export function buildEastOkayamaDistrictGroup({
 
   // 4d) Fill empty triangular lot NORTH of Av. 58A & east of C. 45A toward NE rim
   const av58aSlopeAngle = -Math.atan2(
-    getAv58ANeCenterZ(17.0) - getAv58ANeCenterZ(13.5),
-    3.5
+    getAv58ANeCenterZ(16.6) - getAv58ANeCenterZ(13.5),
+    3.1
   );
-  for (const rowOff of [-0.72, -1.36, -2.0]) {
-    for (let wx = 14.05; wx <= 17.15; wx += 0.58) {
+  for (const rowOff of [-0.66, -1.28, -1.90]) {
+    for (let wx = 13.85; wx <= 16.45; wx += 0.56) {
       const wz = getAv58ANeCenterZ(wx) + rowOff;
-      if (!isClearOfNeRoads(wx, wz, 0.34)) continue;
+      if (!isClearOfNeRoads(wx, wz, 0.30)) continue;
       neHouseIdx++;
       addRowHouse({
         x: wx,
@@ -708,35 +708,32 @@ export function buildEastOkayamaDistrictGroup({
         h: 0.33 + (neHouseIdx % 4) * 0.042,
         rotY: av58aSlopeAngle,
         idx: neHouseIdx + 1,
-        commercial: rowOff === -0.72 && wx >= 15.7,
+        commercial: rowOff === -0.66 && wx >= 15.2,
         faceDirZ: 1, // Facing south onto Av. 58A
       });
     }
   }
 
-  // 4e) Fill empty triangular green block EAST of Vía 207 between Av. 62 and Av. 60
-  for (let wz = -6.45; wz <= -3.45; wz += 0.62) {
+  // 4e) Fill small triangular green pocket EAST of Vía 207 right above Av. 62 (where room exists inside rim)
+  for (let wz = -5.55; wz <= -3.35; wz += 0.60) {
     const r207X = getRuta207SectorCenterX(wz);
     const slopeX = getRuta207SectorCenterX(wz + 0.3) - getRuta207SectorCenterX(wz - 0.3);
     const r207Rot = Math.atan2(slopeX, 0.6);
-    const xStart = r207X + RUTA_207_HALF_WIDTH + 0.60;
-    for (let col = 0; col < 2; col++) {
-      const wx = xStart + col * 0.58;
-      if (Math.hypot(wx, wz) > 19.30) continue;
-      if (!isClearOfNeRoads(wx, wz, 0.34)) continue;
-      neHouseIdx++;
-      addRowHouse({
-        x: wx,
-        z: wz,
-        w: 0.44,
-        d: 0.46,
-        h: 0.36 + (neHouseIdx % 4) * 0.045,
-        rotY: r207Rot,
-        idx: neHouseIdx + 4,
-        commercial: col === 0,
-        faceDirZ: -2, // Facing west onto Vía 207!
-      });
-    }
+    const wx = r207X + RUTA_207_HALF_WIDTH + 0.56;
+    if (Math.hypot(wx, wz) > 19.35) continue;
+    if (!isClearOfNeRoads(wx, wz, 0.30)) continue;
+    neHouseIdx++;
+    addRowHouse({
+      x: wx,
+      z: wz,
+      w: 0.42,
+      d: 0.44,
+      h: 0.36 + (neHouseIdx % 4) * 0.045,
+      rotY: r207Rot,
+      idx: neHouseIdx + 4,
+      commercial: true,
+      faceDirZ: -2, // Facing west onto Vía 207!
+    });
   }
 
   return group;
