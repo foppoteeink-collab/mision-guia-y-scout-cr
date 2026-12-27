@@ -6,8 +6,12 @@ import {
   isInMiniPlanche,
   isInNorthernPlayground,
 } from "./geometry.js";
-import { getStoneMasonryMaps } from "./proceduralTextures.js";
-import { buildCostaRicanArboretum } from "./costaRicanFlora.js";
+import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
+import {
+  buildCostaRicanArboretum,
+  createOrganicCanopyGeometry,
+  getLeafClusterMaps,
+} from "./costaRicanFlora.js";
 import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
 const FOUNTAIN_CENTER = { x: -2.95, z: -2.85 };
@@ -38,8 +42,18 @@ function applyFoliageWindShader(material, amplitude = 0.018, pinMode = "canopy")
       transformed.x += sin(uWindTime * 1.65 + wPhase) * ${amplitude.toFixed(4)} * swayMask;
       transformed.z += cos(uWindTime * 1.25 + wPhase * 0.8) * ${(amplitude * 0.72).toFixed(4)} * swayMask;`
     );
+    // Cheap solar rim-light (pow(1 - NdotV)) + luminous emerald-turquoise shadow bounce lift (<= 6 ops, night-safe)
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <lights_fragment_end>",
+      `#include <lights_fragment_end>
+      float fNdotV = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+      float fRim = pow(1.0 - fNdotV, 2.4) * smoothstep(-0.35, 0.55, normal.y);
+      float fLit = clamp(dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.333)), 0.0, 1.0);
+      reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.16, 1.09, 0.72) * (fRim * 0.42 * fLit);
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.24, 0.48, 0.46) * (0.36 * fLit);`
+    );
   };
-  material.customProgramCacheKey = () => `foliage_wind_${amplitude}_${pinMode}`;
+  material.customProgramCacheKey = () => `foliage_wind_rim_v2_${amplitude}_${pinMode}`;
 }
 
 let _goalNetTexCache = null;
@@ -167,22 +181,23 @@ export function createMiniPlancheCourt({ scene, getWalkableGroundY }) {
 
   const stoneMaps = getStoneMasonryMaps();
 
-  // Flush concrete slab (classic gray concrete)
+  // Flush concrete slab (tactile stone-textured court concrete)
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(MINI_PLANCHE.w, 0.016, MINI_PLANCHE.d),
     new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
+      map: stoneMaps.map || null,
       bumpMap: stoneMaps.bumpMap || null,
-      bumpScale: 0.007,
-      roughness: 0.9,
+      bumpScale: 0.008,
+      roughness: 0.86,
       metalness: 0.04,
     })
   );
   slab.receiveShadow = true;
   courtGroup.add(slab);
 
-  // Crisp white painted court lines oriented North-South (d > w)
-  const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
+  // Crisp calibrated court lines oriented North-South (d > w)
+  const lineMat = new THREE.MeshBasicMaterial({ color: clampAlbedoHex(0xded8ce), side: THREE.DoubleSide });
   const lw = 0.017;
   const innerW = MINI_PLANCHE.w - 0.075;
   const innerD = MINI_PLANCHE.d - 0.09;
@@ -234,9 +249,9 @@ export function createMiniPlancheCourt({ scene, getWalkableGroundY }) {
 
   // Two 3D metallic papifútbol goals with woven nets facing inward at North (-Z) and South (+Z) ends
   const steelMat = new THREE.MeshStandardMaterial({
-    color: 0xf1f5f9,
-    roughness: 0.36,
-    metalness: 0.45,
+    color: clampAlbedoHex(0xd8dfe6),
+    roughness: 0.30,
+    metalness: 0.55,
   });
   const netMat = new THREE.MeshBasicMaterial({
     map: getGoalNetTexture(),
@@ -267,25 +282,32 @@ export function createNorthernPlayground({ scene, getWalkableGroundY }) {
   pgGroup.position.set(NORTH_PLAYGROUND.x, baseY, NORTH_PLAYGROUND.z);
 
   const stoneMaps = getStoneMasonryMaps();
+  const woodMaps = getWoodPlankMaps();
 
-  // 1) Safety ground pad + warm timber perimeter border
+  // 1) Warm sand-mulch safety ground pad + textured timber perimeter border
   const padW = NORTH_PLAYGROUND.w - 0.12;
   const padD = NORTH_PLAYGROUND.d - 0.12;
   const pad = new THREE.Mesh(
     new THREE.BoxGeometry(padW, 0.014, padD),
     new THREE.MeshStandardMaterial({
-      color: clampAlbedoHex(WORLD_PALETTE.nature.soil),
+      color: clampAlbedoHex(0x9b825e),
       bumpMap: stoneMaps.bumpMap || null,
-      bumpScale: 0.006,
+      bumpScale: 0.007,
       roughness: 0.92,
-      metalness: 0.02,
+      metalness: 0.01,
     })
   );
   pad.position.y = 0.007;
   pad.receiveShadow = true;
   pgGroup.add(pad);
 
-  const timberMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.9 });
+  const timberMat = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
+    map: woodMaps.map || null,
+    bumpMap: woodMaps.bumpMap || null,
+    bumpScale: 0.010,
+    roughness: 0.86,
+  });
   const railH = 0.028;
   const railT = 0.036;
   const railN = new THREE.Mesh(new THREE.BoxGeometry(padW + railT, railH, railT), timberMat);
@@ -299,13 +321,13 @@ export function createNorthernPlayground({ scene, getWalkableGroundY }) {
   pgGroup.add(railN, railS, railW, railE);
 
   // Materials palette for joyful Costa Rican playground (clamped to world albedo band)
-  const redSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xef4444), roughness: 0.42, metalness: 0.35 });
-  const blueSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0284c7), roughness: 0.42, metalness: 0.35 });
-  const yellowSlide = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.35, metalness: 0.12 });
-  const greenRoof = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x10b981), roughness: 0.65, metalness: 0.08 });
-  const purpleSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x8b5cf6), roughness: 0.45, metalness: 0.30 });
-  const orangeMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf97316), roughness: 0.45, metalness: 0.15 });
-  const chainMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdbeafe), roughness: 0.4, metalness: 0.7 });
+  const redSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xef4444), roughness: 0.36, metalness: 0.38 });
+  const blueSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0284c7), roughness: 0.36, metalness: 0.38 });
+  const yellowSlide = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.26, metalness: 0.14 });
+  const greenRoof = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x10b981), roughness: 0.62, metalness: 0.08 });
+  const purpleSteel = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x8b5cf6), roughness: 0.38, metalness: 0.32 });
+  const orangeMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf97316), roughness: 0.38, metalness: 0.18 });
+  const chainMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdbeafe), roughness: 0.34, metalness: 0.72 });
 
   // 2) Double Swing Set (Hamacas) on West Zone
   const swingFrame = new THREE.Group();
@@ -509,17 +531,28 @@ export function createParkFountainAndFlora({
   );
 
   if (validBeds.length > 0) {
+    const leafMaps = getLeafClusterMaps();
     const borderGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.032, 10);
     const borderMat = new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
+      map: stoneMaps.map || null,
       bumpMap: stoneMaps.bumpMap || null,
-      bumpScale: 0.01,
-      roughness: 0.9,
+      bumpScale: 0.011,
+      roughness: 0.88,
     });
-    const bushGeo = new THREE.DodecahedronGeometry(0.105, 1);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
-    const bloomGeo = new THREE.DodecahedronGeometry(0.036, 0);
-    const bloomMat = new THREE.MeshStandardMaterial({ roughness: 0.88 });
+    const bushGeo = createOrganicCanopyGeometry(0.105);
+    const bushMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: leafMaps.map || null,
+      bumpMap: leafMaps.bumpMap || null,
+      bumpScale: 0.009,
+      roughness: 0.84,
+      metalness: 0.02,
+    });
+    applyFoliageWindShader(bushMat, 0.008);
+    const bloomGeo = new THREE.DodecahedronGeometry(0.038, 0);
+    const bloomMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.02 });
 
     const puffsPerBed = 3;
     const borderInst = new THREE.InstancedMesh(borderGeo, borderMat, validBeds.length);

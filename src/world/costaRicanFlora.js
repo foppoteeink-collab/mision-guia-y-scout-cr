@@ -39,8 +39,8 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     id: "guanacaste",
     commonName: "Guanacaste (Árbol Nacional)",
     silhouette: "umbrella",
-    barkHex: 0x6b4e38,
-    foliageHexes: [0x1c5925, 0x276e30, 0x35853b],
+    barkHex: 0x6f523b,
+    foliageHexes: [0x2b7236, 0x38883e, 0x4b9e45],
     blossomHexes: [],
     shadowScale: 1.55,
     trunkScale: [1.45, 1.12, 1.45],
@@ -50,8 +50,8 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     commonName: "Roble de Sabana",
     silhouette: "flowering_broad",
     barkHex: 0x867464,
-    foliageHexes: [0x2a6932, 0x357c3c],
-    blossomHexes: [0xf270b0, 0xf79bc8, 0xfce1ef],
+    foliageHexes: [0x357c3d, 0x469247],
+    blossomHexes: [0xf276b4, 0xf8a0cc, 0xfce1ef],
     shadowScale: 1.15,
     trunkScale: [1.02, 1.04, 1.02],
   },
@@ -59,9 +59,9 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     id: "corteza_amarilla",
     commonName: "Corteza Amarilla",
     silhouette: "flowering_broad",
-    barkHex: 0x5c4230,
-    foliageHexes: [0x35692c, 0x457d34],
-    blossomHexes: [0xfacc15, 0xeab308, 0xfde047],
+    barkHex: 0x614734,
+    foliageHexes: [0x3f7b35, 0x52923d],
+    blossomHexes: [0xfacc15, 0xebb718, 0xfde047],
     shadowScale: 1.12,
     trunkScale: [0.98, 1.02, 0.98],
   },
@@ -70,8 +70,8 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     commonName: "Jacaranda",
     silhouette: "flowering_broad",
     barkHex: 0x766457,
-    foliageHexes: [0x296e3d, 0x368049],
-    blossomHexes: [0x8b5cf6, 0xa78bfa, 0xc4b5fd],
+    foliageHexes: [0x327f48, 0x429454],
+    blossomHexes: [0x9268f6, 0xae92fa, 0xc8bafd],
     shadowScale: 1.14,
     trunkScale: [0.96, 1.06, 0.96],
   },
@@ -80,8 +80,8 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     commonName: "Poró Gigante",
     silhouette: "flowering_broad",
     barkHex: 0x6e533c,
-    foliageHexes: [0x235e29, 0x2f7535],
-    blossomHexes: [0xea580c, 0xf97316, 0xfb923c],
+    foliageHexes: [0x2e7536, 0x3d8b41],
+    blossomHexes: [0xec6218, 0xf97a22, 0xfb9644],
     shadowScale: 1.15,
     trunkScale: [1.06, 1.00, 1.06],
   },
@@ -89,8 +89,8 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     id: "higueron",
     commonName: "Higuerón / Ceiba",
     silhouette: "dense_rainforest",
-    barkHex: 0x665242,
-    foliageHexes: [0x154a22, 0x1f612c, 0x2d7a38],
+    barkHex: 0x6a5544,
+    foliageHexes: [0x246835, 0x317d3d, 0x429446],
     blossomHexes: [],
     shadowScale: 1.38,
     trunkScale: [1.34, 1.06, 1.34],
@@ -100,7 +100,7 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     commonName: "Palma Real",
     silhouette: "palm",
     barkHex: 0x9b9082,
-    foliageHexes: [0x247330, 0x30873b, 0x3f9946],
+    foliageHexes: [0x2d843a, 0x3c9844, 0x4eab4e],
     blossomHexes: [],
     shadowScale: 0.92,
     trunkScale: [0.80, 1.52, 0.80],
@@ -109,8 +109,8 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
     id: "cipres",
     commonName: "Ciprés de Montaña",
     silhouette: "conifer",
-    barkHex: 0x573b27,
-    foliageHexes: [0x143d22, 0x1a4f2b, 0x226336],
+    barkHex: 0x5c3f2a,
+    foliageHexes: [0x1f5934, 0x296e3f, 0x34824a],
     blossomHexes: [],
     shadowScale: 0.86,
     trunkScale: [0.92, 0.92, 0.92],
@@ -431,63 +431,101 @@ export function buildNativeTreeParts(tree, rng = () => 0.5) {
 let _leafMapsCache = null;
 export function getLeafClusterMaps() {
   if (_leafMapsCache) return _leafMapsCache;
-  if (typeof document === "undefined") return { map: null, bumpMap: null };
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return { map: null, bumpMap: null };
+  }
 
-  const size = 128;
+  const size = 256;
   const colCanvas = document.createElement("canvas");
   colCanvas.width = size;
   colCanvas.height = size;
-  const cCtx = colCanvas.getContext("2d");
+  const cCtx = colCanvas.getContext && colCanvas.getContext("2d");
 
   const bmpCanvas = document.createElement("canvas");
   bmpCanvas.width = size;
   bmpCanvas.height = size;
-  const bCtx = bmpCanvas.getContext("2d");
+  const bCtx = bmpCanvas.getContext && bmpCanvas.getContext("2d");
+  if (!cCtx || !bCtx) return { map: null, bumpMap: null };
 
-  // Bright neutral base so per-instance botanical colors stay true & vivid
-  cCtx.fillStyle = "#e6ece4";
+  // Luminous painterly base so per-instance greens & blossoms read bright and crisp (zero muddy darks)
+  cCtx.fillStyle = "#e8f0e6";
   cCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = "#808080";
+  bCtx.fillStyle = "#7a7a7a";
   bCtx.fillRect(0, 0, size, size);
 
+  const drawPaintedLeaf = (ctx, x, y, len, wid, rot, fillStyle, ribStyle) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    ctx.moveTo(-len * 0.5, 0);
+    ctx.quadraticCurveTo(0, -wid, len * 0.52, 0);
+    ctx.quadraticCurveTo(0, wid, -len * 0.5, 0);
+    ctx.closePath();
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    if (ribStyle) {
+      ctx.strokeStyle = ribStyle;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.36, 0);
+      ctx.lineTo(len * 0.38, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
   const rng = createSeededRng(50923);
-  for (let i = 0; i < 190; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const rx = 4 + rng() * 6.5;
-    const ry = 2.5 + rng() * 3.8;
-    const rot = rng() * Math.PI * 2;
-    const bright = rng();
+  // Layer 1: Soft cool-teal shaded foliage clusters for painterly depth crevices
+  for (let i = 0; i < 65; i++) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const baseRot = rng() * Math.PI * 2;
+    const sprigLeaves = 3 + Math.floor(rng() * 3);
+    for (let k = 0; k < sprigLeaves; k++) {
+      const ang = baseRot + (k / sprigLeaves) * Math.PI * 2 + (rng() - 0.5) * 0.4;
+      const dist = 5 + rng() * 9;
+      const lx = cx + Math.cos(ang) * dist;
+      const ly = cy + Math.sin(ang) * dist;
+      const len = 14 + rng() * 10;
+      const wid = 6 + rng() * 4;
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          const px = lx + ox;
+          const py = ly + oy;
+          if (px < -24 || px > size + 24 || py < -24 || py > size + 24) continue;
+          drawPaintedLeaf(cCtx, px, py, len, wid, ang, "rgba(42, 86, 78, 0.20)", null);
+          drawPaintedLeaf(bCtx, px, py, len, wid, ang, "rgba(62, 62, 62, 0.38)", null);
+        }
+      }
+    }
+  }
 
-    // Tile across edges seamlessly
-    for (const ox of [-size, 0, size]) {
-      for (const oy of [-size, 0, size]) {
-        const px = x + ox;
-        const py = y + oy;
-        if (px < -12 || px > size + 12 || py < -12 || py > size + 12) continue;
-
-        cCtx.save();
-        cCtx.translate(px, py);
-        cCtx.rotate(rot);
-        cCtx.beginPath();
-        cCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-        cCtx.fillStyle =
-          bright > 0.62
-            ? "rgba(255, 255, 255, 0.24)"
-            : bright < 0.32
-              ? "rgba(18, 32, 20, 0.22)"
-              : "rgba(218, 228, 214, 0.16)";
-        cCtx.fill();
-        cCtx.restore();
-
-        bCtx.save();
-        bCtx.translate(px, py);
-        bCtx.rotate(rot);
-        bCtx.beginPath();
-        bCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-        bCtx.fillStyle = bright > 0.5 ? "rgba(235,235,235,0.45)" : "rgba(45,45,45,0.42)";
-        bCtx.fill();
-        bCtx.restore();
+  // Layer 2 & 3: Mid-tone + warm sunlit painterly leaf rosettes with subtle central vein highlights
+  for (let i = 0; i < 115; i++) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const baseRot = rng() * Math.PI * 2;
+    const isSunlit = rng() > 0.44;
+    const sprigLeaves = 3 + Math.floor(rng() * 3);
+    for (let k = 0; k < sprigLeaves; k++) {
+      const ang = baseRot + (k / sprigLeaves) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+      const dist = 4 + rng() * 8;
+      const lx = cx + Math.cos(ang) * dist;
+      const ly = cy + Math.sin(ang) * dist;
+      const len = 11 + rng() * 9;
+      const wid = 5 + rng() * 3.5;
+      const fill = isSunlit ? "rgba(255, 254, 232, 0.34)" : "rgba(218, 236, 214, 0.24)";
+      const rib = isSunlit ? "rgba(255, 255, 245, 0.26)" : "rgba(70, 108, 86, 0.14)";
+      const bumpFill = isSunlit ? "rgba(238, 238, 238, 0.48)" : "rgba(176, 176, 176, 0.40)";
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          const px = lx + ox;
+          const py = ly + oy;
+          if (px < -22 || px > size + 22 || py < -22 || py > size + 22) continue;
+          drawPaintedLeaf(cCtx, px, py, len, wid, ang, fill, rib);
+          drawPaintedLeaf(bCtx, px, py, len, wid, ang, bumpFill, null);
+        }
       }
     }
   }
@@ -497,11 +535,13 @@ export function getLeafClusterMaps() {
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(2, 2);
+  map.anisotropy = 2;
 
   const bumpMap = new THREE.CanvasTexture(bmpCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.repeat.set(2, 2);
+  bumpMap.anisotropy = 2;
 
   _leafMapsCache = { map, bumpMap };
   return _leafMapsCache;
@@ -528,17 +568,17 @@ export function createFlaredTrunkGeometry() {
 }
 
 /**
- * Applies stylized spherical outward normals + vertical vertex-color gradient
- * (cooler/darker base -> warmer sunlit crown) directly onto a canopy geometry
- * without alphaTest or onBeforeCompile.
+ * Applies stylized upward-biased spherical outward normals + luminous vertical vertex-color gradient
+ * (cool luminous teal-emerald underside -> warm sunlit chartreuse crown, never crushed black)
+ * directly onto a canopy geometry without alphaTest.
  */
 export function applyStylizedCanopyShading(
   geo,
   {
-    centerYOffset = -0.18,
-    normalBlend = 0.78,
-    bottomTint = [0.70, 0.76, 0.78],
-    topTint = [1.12, 1.10, 0.94],
+    centerYOffset = -0.40,
+    normalBlend = 0.84,
+    bottomTint = [0.82, 1.02, 1.06],
+    topTint = [1.24, 1.22, 0.92],
   } = {}
 ) {
   geo.computeVertexNormals();
@@ -561,7 +601,7 @@ export function applyStylizedCanopyShading(
     const z = pos.getZ(i);
 
     const sx = x;
-    const sy = y - centerY;
+    const sy = Math.max(y - centerY, spanY * 0.08);
     const sz = z;
     const sLen = Math.hypot(sx, sy, sz) || 1;
     const bx = norm.getX(i) * (1 - normalBlend) + (sx / sLen) * normalBlend;
@@ -581,7 +621,7 @@ export function applyStylizedCanopyShading(
   return geo;
 }
 
-// Sculpted tufted tropical canopy clump (not a geometric soccer ball!)
+// Sculpted multi-lobed billowing tropical canopy cloud (breaks spherical/geometric silhouettes)
 export function createOrganicCanopyGeometry(radius = 0.145) {
   const geo = new THREE.IcosahedronGeometry(radius, 1);
   const pos = geo.attributes.position;
@@ -593,15 +633,18 @@ export function createOrganicCanopyGeometry(radius = 0.145) {
     const nx = x / len;
     const ny = y / len;
     const nz = z / len;
-    const lobe = 1.0 + 0.13 * Math.sin(nx * 5.2 + nz * 3.7) * Math.cos(ny * 4.4);
-    const flatBottom = ny < -0.25 ? 0.78 : 1.0;
-    pos.setXYZ(i, x * lobe, y * lobe * flatBottom, z * lobe);
+    const lobeA = 0.15 * Math.sin(nx * 5.6 + nz * 4.1) * Math.cos(ny * 4.6);
+    const lobeB = 0.08 * Math.cos(nx * 8.4 - ny * 6.2) * Math.sin(nz * 7.1);
+    const lobe = 1.0 + lobeA + lobeB;
+    const crownFlare = ny > 0.1 ? 1.0 + ny * 0.10 : 1.0;
+    const flatBottom = ny < -0.22 ? 0.74 : 1.0;
+    pos.setXYZ(i, x * lobe * crownFlare, y * lobe * flatBottom, z * lobe * crownFlare);
   }
   return applyStylizedCanopyShading(geo, {
-    centerYOffset: -0.18,
-    normalBlend: 0.80,
-    bottomTint: [0.70, 0.76, 0.78],
-    topTint: [1.12, 1.10, 0.94],
+    centerYOffset: -0.42,
+    normalBlend: 0.85,
+    bottomTint: [0.82, 1.03, 1.07],
+    topTint: [1.26, 1.24, 0.91],
   });
 }
 
@@ -615,16 +658,20 @@ export function createUmbrellaCanopyGeometry() {
     const z = pos.getZ(i);
     const ang = Math.atan2(z, x);
     const radial = Math.hypot(x, z);
-    const scallop = 1.0 + 0.10 * Math.sin(ang * 5.0 + 0.4) + 0.06 * Math.cos(ang * 3.0);
-    // Broad arched upper crown, gently flattened underside
-    const ny = y < 0 ? y * 0.42 : y * 0.85;
-    pos.setXYZ(i, x * scallop, ny + radial * 0.05, z * scallop);
+    const scallop =
+      1.0 +
+      0.13 * Math.sin(ang * 5.0 + 0.4) +
+      0.08 * Math.cos(ang * 3.0 - 0.5) +
+      0.04 * Math.sin(ang * 8.0);
+    // Broad sculpted billowing upper crown, softly flattened luminous underside
+    const ny = y < 0 ? y * 0.38 : y * 0.88;
+    pos.setXYZ(i, x * scallop, ny + radial * 0.06, z * scallop);
   }
   return applyStylizedCanopyShading(geo, {
-    centerYOffset: -0.22,
-    normalBlend: 0.82,
-    bottomTint: [0.68, 0.75, 0.76],
-    topTint: [1.14, 1.12, 0.94],
+    centerYOffset: -0.46,
+    normalBlend: 0.86,
+    bottomTint: [0.80, 1.02, 1.06],
+    topTint: [1.28, 1.25, 0.90],
   });
 }
 
@@ -1447,10 +1494,10 @@ export function buildCostaRicanArboretum({
   });
   if (typeof applyWindFn === "function") applyWindFn(cipresMat, 0.010);
   const coniferGeo = applyStylizedCanopyShading(new THREE.ConeGeometry(0.118, 0.24, 8), {
-    centerYOffset: -0.10,
-    normalBlend: 0.70,
-    bottomTint: [0.76, 0.82, 0.82],
-    topTint: [1.08, 1.08, 0.94],
+    centerYOffset: -0.34,
+    normalBlend: 0.78,
+    bottomTint: [0.82, 1.00, 1.05],
+    topTint: [1.22, 1.20, 0.92],
   });
   const cipresMesh = bakeInstanced(allConifers, coniferGeo, cipresMat, true, true);
 
@@ -1560,10 +1607,10 @@ export function createGrassTuftGeometry() {
   const indices = [];
   const bladeCount = 7;
 
-  // Dark earthy soil-green root -> rich mid-green -> warm sunlit fresh tip
-  const rootC = [0.22, 0.36, 0.18];
-  const midC = [0.64, 0.80, 0.48];
-  const tipC = [1.0, 1.0, 0.82];
+  // Luminous emerald-teal root -> fresh lush mid-green -> warm sunlit lime tip
+  const rootC = [0.34, 0.56, 0.36];
+  const midC = [0.68, 0.88, 0.52];
+  const tipC = [1.08, 1.06, 0.82];
 
   for (let b = 0; b < bladeCount; b++) {
     const ang = (b / bladeCount) * Math.PI * 2 + (b % 2) * 0.24;
@@ -1627,12 +1674,12 @@ export function buildParkGrassTufts({
   const rng = createSeededRng(88421);
   const tufts = [];
   const wildflowers = [];
-  const step = 0.50;
+  const step = 0.46;
   const maxR = mapRadius * 0.91;
-  const MAX_TUFTS = 1450;
-  // Brighter natural zacate tints (multiplied with root-to-tip dark->light vertex shading!)
-  const grassPalette = [0x4c9a3d, 0x5da943, 0x3d8836, 0x6cb247, 0x45903a, 0x76b042];
-  const flowerPalette = [0xfefce8, 0xfef08a, 0xfbcfe8, 0xfde68a];
+  const MAX_TUFTS = 1850;
+  // Brighter painterly zacate tints (multiplied with luminous root-to-tip vertex shading!)
+  const grassPalette = [0x50a441, 0x62b447, 0x42923c, 0x74be4a, 0x4b993f, 0x82bc46];
+  const flowerPalette = [0xfefce8, 0xfef08a, 0xfbcfe8, 0xfde68a, 0xfba772, 0xc4b5fd];
 
   for (let wx = mapCenter.x - maxR; wx <= mapCenter.x + maxR && tufts.length < MAX_TUFTS; wx += step) {
     for (let wz = mapCenter.z - maxR; wz <= mapCenter.z + maxR && tufts.length < MAX_TUFTS; wz += step) {
@@ -1678,21 +1725,22 @@ export function buildParkGrassTufts({
       if (inPark) {
         // Keep tufts off raised park concrete footpaths (y >= 1.158) and concrete/arpoza walkways
         if (gy >= 1.158 || isPointOnParkWalkway(jx, jz, 0.10) || isPointOnArpozaWalkway(jx, jz, 0.10)) continue;
+        const nearWalkwayBorder = isPointOnParkWalkway(jx, jz, 0.28) || isPointOnArpozaWalkway(jx, jz, 0.24);
         const inHeroPark =
           isInCentralPark(jx, jz) ||
           (okayamaCenter && Math.hypot(jx - okayamaCenter.x, jz - okayamaCenter.z) < 4.5);
-        keepProb = (inHeroPark ? 0.66 : 0.48) + clumpWave * 0.16;
+        keepProb = (inHeroPark ? 0.72 : 0.56) + (nearWalkwayBorder ? 0.16 : 0) + clumpWave * 0.14;
       } else if (inRiparian) {
         if (isNearRoad(jx, jz, 0.36)) continue;
-        keepProb = 0.36 + clumpWave * 0.14;
-        scaleBase = 1.06;
-        scaleSpan = 0.68;
+        keepProb = 0.42 + clumpWave * 0.14;
+        scaleBase = 1.08;
+        scaleSpan = 0.72;
       } else {
         // Interior residential block gardens & recovered open corner lots (strictly off concrete sidewalks!)
         if (isNearRoad(jx, jz, 0.38)) continue;
-        keepProb = (inRecoveredLot ? 0.42 : 0.28) + clumpWave * 0.10;
-        scaleBase = 0.84;
-        scaleSpan = 0.48;
+        keepProb = (inRecoveredLot ? 0.44 : 0.30) + clumpWave * 0.10;
+        scaleBase = 0.86;
+        scaleSpan = 0.50;
       }
 
       if (rng() > keepProb) continue;
@@ -1707,12 +1755,12 @@ export function buildParkGrassTufts({
         color: grassPalette[Math.floor(rng() * grassPalette.length)],
       });
 
-      if (inPark && rng() < 0.14) {
+      if (inPark && rng() < 0.22) {
         wildflowers.push({
           x: jx + (rng() - 0.5) * 0.04,
           y: gy + 0.056 * scale,
           z: jz + (rng() - 0.5) * 0.04,
-          scale: 0.75 + rng() * 0.55,
+          scale: 0.85 + rng() * 0.60,
           color: flowerPalette[Math.floor(rng() * flowerPalette.length)],
         });
       }

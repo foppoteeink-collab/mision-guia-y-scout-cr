@@ -12,7 +12,65 @@ import {
   getContactShadowMaterial,
 } from "./artDirection.js";
 
-// --- ZONES & CENTRAL PARK BASE CAMP PROPS (RCT3 Diorama Craftsmanship) ---
+// --- ZONES & CENTRAL PARK BASE CAMP PROPS (Diorama Tico Vivo Craftsmanship) ---
+
+let cachedTentCanvasTex = null;
+let tentCanvasTexInit = false;
+
+/**
+ * Shared 128x128 procedural warm woven scout tent canvas texture (weave + ridge/hem stitch + subtle vertical AO).
+ * Node-safe: returns null when document/canvas 2D context is unavailable.
+ */
+function getTentCanvasTexture() {
+  if (tentCanvasTexInit) return cachedTentCanvasTex;
+  tentCanvasTexInit = true;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = "#f4efe4";
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle cross-woven cotton canvas grain
+  for (let y = 0; y < size; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? "rgba(62, 48, 30, 0.055)" : "rgba(255, 252, 244, 0.06)";
+    ctx.fillRect(0, y, size, 1);
+  }
+  for (let x = 0; x < size; x += 3) {
+    ctx.fillStyle = x % 6 === 0 ? "rgba(62, 48, 30, 0.045)" : "rgba(255, 252, 244, 0.05)";
+    ctx.fillRect(x, 0, 1, size);
+  }
+
+  // Stitched canvas panel seams & subtle fold highlights
+  for (const sx of [32, 64, 96]) {
+    ctx.fillStyle = "rgba(48, 36, 22, 0.14)";
+    ctx.fillRect(sx, 0, 1, size);
+    ctx.fillStyle = "rgba(255, 252, 244, 0.16)";
+    ctx.fillRect(sx + 1, 0, 1, size);
+  }
+
+  // Soft vertical ground-contact AO gradient along bottom hem
+  const gGrad = ctx.createLinearGradient(0, 0, 0, size);
+  gGrad.addColorStop(0.0, "rgba(255, 252, 240, 0.10)");
+  gGrad.addColorStop(0.72, "rgba(0, 0, 0, 0.0)");
+  gGrad.addColorStop(1.0, "rgba(38, 30, 20, 0.24)");
+  ctx.fillStyle = gGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 2;
+  cachedTentCanvasTex = tex;
+  return tex;
+}
 
 function addContactShadow(group, radiusX, radiusZ = radiusX, opacity = 0.42) {
   const mat = getContactShadowMaterial({ opacity, polygonOffset: true });
@@ -32,22 +90,31 @@ export function buildCampfireBaseProp() {
 
   addContactShadow(g, 0.36, 0.36, 0.44);
 
-  // 1) Ring of 10 river stones with stone bump texture
+  // 1) Ring of 10 sculpted river stones with stone masonry map & warm-cool mineral variation
   const stoneMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
-    roughness: 0.92,
+    map: stoneMaps?.map || null,
+    roughness: 0.88,
     metalness: 0.04,
     bumpMap: stoneMaps?.bumpMap || null,
-    bumpScale: 0.014,
+    bumpScale: 0.016,
   });
-  const stoneGeo = new THREE.DodecahedronGeometry(0.052, 0);
+  const warmStoneMat = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(0x9a9387),
+    map: stoneMaps?.map || null,
+    roughness: 0.90,
+    metalness: 0.03,
+    bumpMap: stoneMaps?.bumpMap || null,
+    bumpScale: 0.016,
+  });
+  const stoneGeo = new THREE.IcosahedronGeometry(0.052, 1);
   for (let i = 0; i < 10; i++) {
     const ang = (i / 10) * Math.PI * 2;
     const r = 0.205 + (i % 2 === 0 ? 0.01 : -0.008);
-    const stone = new THREE.Mesh(stoneGeo, stoneMat);
-    stone.position.set(Math.cos(ang) * r, 0.036, Math.sin(ang) * r);
-    stone.scale.set(1.12, 0.72 + (i % 3) * 0.1, 0.95);
-    stone.rotation.set(i * 0.4, ang + 0.3, (i % 2) * 0.25);
+    const stone = new THREE.Mesh(stoneGeo, i % 3 === 0 ? warmStoneMat : stoneMat);
+    stone.position.set(Math.cos(ang) * r, 0.034, Math.sin(ang) * r);
+    stone.scale.set(1.16, 0.68 + (i % 3) * 0.1, 0.95);
+    stone.rotation.set(i * 0.35, ang + 0.3, (i % 2) * 0.22);
     stone.castShadow = true;
     stone.receiveShadow = true;
     g.add(stone);
@@ -57,20 +124,21 @@ export function buildCampfireBaseProp() {
   const ashMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete),
     emissive: WORLD_PALETTE.camp.fire,
-    emissiveIntensity: 0.75,
-    roughness: 0.94,
+    emissiveIntensity: 0.95,
+    roughness: 0.92,
   });
-  const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.16, 0.022, 12), ashMat);
+  const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.165, 0.024, 12), ashMat);
   emberBed.position.y = 0.014;
   emberBed.receiveShadow = true;
   g.add(emberBed);
 
-  // 3) Pyramid of 4 crossed firewood logs with wood grain bump
+  // 3) Pyramid of 4 crossed firewood logs with wood plank texture & bump
   const logMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
-    roughness: 0.92,
+    map: woodMaps?.map || null,
+    roughness: 0.88,
     bumpMap: woodMaps?.bumpMap || null,
-    bumpScale: 0.012,
+    bumpScale: 0.015,
   });
   const logGeo = new THREE.CylinderGeometry(0.024, 0.03, 0.28, 7);
   for (let i = 0; i < 4; i++) {
@@ -137,7 +205,7 @@ export function buildCampfireBaseProp() {
   poleBase.position.set(-0.34, 0.02, -0.22);
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.014, 0.018, 0.76, 8),
-    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), roughness: 0.9, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.008 })
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.wood), map: woodMaps?.map || null, roughness: 0.86, bumpMap: woodMaps?.bumpMap || null, bumpScale: 0.010 })
   );
   pole.position.set(-0.34, 0.38, -0.22);
   pole.castShadow = true;
@@ -185,15 +253,17 @@ function createScoutWaypointTotem(zoneId) {
   const woodMaps = getWoodPlankMaps();
   const stoneMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
-    roughness: 0.9,
+    map: stoneMaps?.map || null,
+    roughness: 0.88,
     bumpMap: stoneMaps?.bumpMap || null,
-    bumpScale: 0.01,
+    bumpScale: 0.012,
   });
   const woodMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
-    roughness: 0.9,
+    map: woodMaps?.map || null,
+    roughness: 0.86,
     bumpMap: woodMaps?.bumpMap || null,
-    bumpScale: 0.01,
+    bumpScale: 0.012,
   });
   const ironMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete), roughness: 0.5, metalness: 0.55 });
 
@@ -357,9 +427,15 @@ function createAFrameTent(canvasHex, trimHex, woodMaps) {
     bevelEnabled: false,
   });
   tentGeo.translate(0, 0.008, -0.16);
+  const tentCanvasTex = getTentCanvasTexture();
   const tentMesh = new THREE.Mesh(
     tentGeo,
-    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(canvasHex), roughness: 0.92 })
+    new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(canvasHex),
+      map: tentCanvasTex,
+      roughness: 0.88,
+      metalness: 0.01,
+    })
   );
   tentMesh.castShadow = true;
   tentMesh.receiveShadow = true;
@@ -393,9 +469,10 @@ function createAFrameTent(canvasHex, trimHex, woodMaps) {
   // Wooden ridge pole + front/rear upright poles
   const poleMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
-    roughness: 0.9,
+    map: woodMaps?.map || null,
+    roughness: 0.86,
     bumpMap: woodMaps?.bumpMap || null,
-    bumpScale: 0.008,
+    bumpScale: 0.010,
   });
   const ridgePole = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.38, 6), poleMat);
   ridgePole.rotation.x = Math.PI * 0.5;
@@ -450,16 +527,18 @@ export function createCampUpgrades({
 
   const logMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.camp.wood),
-    roughness: 0.9,
+    map: woodMaps?.map || null,
+    roughness: 0.86,
     bumpMap: woodMaps?.bumpMap || null,
-    bumpScale: 0.012,
+    bumpScale: 0.014,
   });
-  const ropeMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.rope), roughness: 0.94 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.camp.rope), roughness: 0.92 });
   const stonePadMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
-    roughness: 0.9,
+    map: stoneMaps?.map || null,
+    roughness: 0.88,
     bumpMap: stoneMaps?.bumpMap || null,
-    bumpScale: 0.01,
+    bumpScale: 0.012,
   });
 
   [-0.24, 0.24].forEach((px) => {

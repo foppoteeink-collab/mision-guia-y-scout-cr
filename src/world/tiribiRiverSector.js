@@ -38,6 +38,7 @@ import {
 
 export { COMMERCIAL_DOOR_TRIGGERS };
 import {
+  applyStylizedCanopyShading,
   buildNativeTreeParts,
   createFlaredTrunkGeometry,
   createOrganicCanopyGeometry,
@@ -45,7 +46,8 @@ import {
   createUmbrellaCanopyGeometry,
   getLeafClusterMaps,
 } from "./costaRicanFlora.js";
-import { getBarkMaps } from "./proceduralTextures.js";
+import { getBarkMaps, getStoneMasonryMaps } from "./proceduralTextures.js";
+import { getWindowGlassTexture } from "./neighborhood.js";
 import {
   WORLD_PALETTE,
   clampAlbedoHex,
@@ -116,36 +118,129 @@ const TIRIBI_WATER_FRAGMENT = `
   }
 
   void main() {
-    float bankDist = abs(vUv.y - 0.5) * 2.0; // 0 center -> 1 shore
-    float flowU = vUv.x * 20.0 - uTime * 0.85 * uFlowDir;
-    float ripA = noise2(vec2(flowU * 1.4, vUv.y * 8.5 + uTime * 0.14));
-    float ripB = noise2(vec2(flowU * 2.8 - uTime * 0.25 * uFlowDir, vUv.y * 15.0 - uTime * 0.11));
-    float ripple = ripA * 0.58 + ripB * 0.42;
+    float rawBank = abs(vUv.y - 0.5) * 2.0; // 0 center -> 1 shore
+    // Asymmetric world-space warp breaks any uniform ribbon symmetry along banks
+    float bankWarp = (noise2(vWorldPos.xz * 2.4 + vec2(3.7, -1.9)) - 0.5) * 0.24
+                   + (noise2(vWorldPos.xz * 5.6 - vec2(uTime * 0.14 * uFlowDir, 0.0)) - 0.5) * 0.10;
+    float bankDist = clamp(rawBank + bankWarp, 0.0, 1.0);
 
-    float depthMix = smoothstep(0.14, 0.90, bankDist);
-    vec3 col = mix(uDeepColor, uShallowColor, depthMix * 0.78 + ripple * 0.28);
+    float flowU = vUv.x * 22.0 - uTime * 0.90 * uFlowDir;
+    float ripA = noise2(vec2(flowU * 1.45, vUv.y * 8.5 + uTime * 0.16));
+    float ripB = noise2(vec2(flowU * 2.95 - uTime * 0.26 * uFlowDir, vUv.y * 15.5 - uTime * 0.12));
+    float ripple = ripA * 0.56 + ripB * 0.44;
 
+    // Stylized turquoise-emerald depth gradient (deep center -> clear turquoise shallows)
+    float depthMix = smoothstep(0.10, 0.88, bankDist);
+    vec3 col = mix(uDeepColor, uShallowColor, depthMix * 0.84 + ripple * 0.22);
+
+    // 2 layers of animated stylized caustics shimmering in shallow turquoise margins
+    vec2 cUvA = vWorldPos.xz * 3.4 + vec2(-uTime * 0.34 * uFlowDir, uTime * 0.14);
+    vec2 cUvB = vWorldPos.xz * 5.2 + vec2(-uTime * 0.22 * uFlowDir, -uTime * 0.24);
+    float cLayerA = abs(noise2(cUvA) * 2.0 - 1.0);
+    float cLayerB = abs(noise2(cUvB + vec2(cLayerA * 0.55, 0.0)) * 2.0 - 1.0);
+    float caustics = pow(1.0 - smoothstep(0.0, 0.44, min(cLayerA, cLayerB)), 2.0);
+    float shallowMask = smoothstep(0.05, 0.82, bankDist) * (1.0 - smoothstep(0.84, 0.98, rawBank));
+    col += mix(uShallowColor, uFoamColor, 0.55) * caustics * (0.14 + shallowMask * 0.28);
+
+    // Sky Fresnel reflection & warm sunlit ripple glints
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 2.2);
-    col = mix(col, uSkyReflectColor, 0.14 + fresnel * 0.36);
+    float fresnel = pow(1.0 - max(dot(viewDir, vec3(0.0, 1.0, 0.0)), 0.0), 2.1);
+    col = mix(col, uSkyReflectColor, 0.16 + fresnel * 0.38);
 
     vec3 halfVec = normalize(uSunDir + viewDir);
-    float spec = pow(max(dot(normalize(vec3((ripA - 0.5) * 0.38, 1.0, (ripB - 0.5) * 0.38)), halfVec), 0.0), 28.0);
-    col += uSunGlintColor * spec * uShimmerStrength * (0.70 + 0.35 * ripple);
+    float spec = pow(max(dot(normalize(vec3((ripA - 0.5) * 0.42, 1.0, (ripB - 0.5) * 0.42)), halfVec), 0.0), 26.0);
+    col += uSunGlintColor * spec * uShimmerStrength * (0.72 + 0.35 * ripple);
 
-    float foamLine = smoothstep(0.72, 0.95, bankDist + (ripple - 0.5) * 0.20);
-    float currentRibbon = smoothstep(0.66, 0.88, noise2(vec2(flowU * 2.4, vUv.y * 16.0)));
-    float centerStreak = currentRibbon * (1.0 - smoothstep(0.55, 0.92, bankDist));
-    col = mix(col, uFoamColor, foamLine * 0.38 + centerStreak * 0.24);
+    // Organic noise-broken shoreline foam + turbulent eddy streaks near rocks & bends
+    float foamBreak = noise2(vWorldPos.xz * 7.2 - vec2(uTime * 0.38 * uFlowDir, uTime * 0.08));
+    float shoreFoam = smoothstep(0.68, 0.94, bankDist + (foamBreak - 0.46) * 0.30);
+    float currentRibbon = smoothstep(0.68, 0.90, noise2(vec2(flowU * 2.6, vUv.y * 16.0 + bankWarp * 5.0)));
+    float centerStreak = currentRibbon * (1.0 - smoothstep(0.50, 0.88, rawBank));
+    col = mix(col, uFoamColor, clamp(shoreFoam * 0.52 + centerStreak * 0.24, 0.0, 0.72));
 
-    // Subtle dark wet-shore anchor band along waterline (zero depth buffer)
-    float wetShoreBand = smoothstep(0.74, 0.96, bankDist);
-    col = mix(col, uDeepColor * 0.52, wetShoreBand * 0.45);
+    // Subtle dark wet-shore anchor rim right along the outer waterline
+    float wetShoreBand = smoothstep(0.82, 0.98, rawBank);
+    col = mix(col, uDeepColor * 0.58, wetShoreBand * 0.38);
 
-    float edgeAlpha = 1.0 - smoothstep(0.86, 1.0, bankDist);
-    gl_FragColor = vec4(col, 0.94 * edgeAlpha);
+    float edgeAlpha = 1.0 - smoothstep(0.88, 1.0, rawBank);
+    gl_FragColor = vec4(col, 0.95 * edgeAlpha);
   }
 `;
+
+// Sculpted rounded river boulder geometry with wet-base -> sunlit/mossy-top vertex color gradient
+function createRoundedBoulderGeometry(radius = 0.11) {
+  const geo = new THREE.IcosahedronGeometry(radius, 1);
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    const nx = x / len;
+    const ny = y / len;
+    const nz = z / len;
+    const swell = 1.0 + 0.09 * Math.sin(nx * 4.2 + nz * 3.8) * Math.cos(ny * 3.5);
+    const flatBase = ny < -0.2 ? 0.72 : 1.0;
+    pos.setXYZ(i, x * swell, y * swell * flatBase, z * swell);
+
+    const t = THREE.MathUtils.clamp((ny + 0.65) / 1.45, 0, 1);
+    const s = t * t * (3 - 2 * t);
+    // Wet darkened stone base -> warm dry grey-tan top with faint mossy green hint
+    colors[i * 3] = 0.62 + 0.42 * s;
+    colors[i * 3 + 1] = 0.66 + 0.40 * s;
+    colors[i * 3 + 2] = 0.68 + 0.30 * s;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Sculpted 3D shoreline reed & cattail clump (vertex-colored blades + brown tips -> 1 InstancedMesh)
+function createShoreReedGeometry() {
+  const positions = [];
+  const colors = [];
+  const pushTri = (a, b, c, ca, cb, cc) => {
+    positions.push(...a, ...b, ...c);
+    colors.push(...ca, ...cb, ...cc);
+  };
+  const rootC = [0.22, 0.46, 0.30];
+  const tipC = [0.64, 0.84, 0.42];
+  const cattailC = [0.46, 0.30, 0.16];
+  const bladeCount = 6;
+  for (let b = 0; b < bladeCount; b++) {
+    const ang = (b / bladeCount) * Math.PI * 2 + (b % 2) * 0.35;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const px = -sa;
+    const pz = ca;
+    const w = 0.015;
+    const h = 0.15 + (b % 3) * 0.045;
+    const lean = 0.042 + (b % 2) * 0.018;
+    const ox = ca * 0.016;
+    const oz = sa * 0.016;
+    const p0 = [ox - px * w, 0, oz - pz * w];
+    const p1 = [ox + px * w, 0, oz + pz * w];
+    const p2 = [ox + ca * lean, h, oz + sa * lean];
+    pushTri(p0, p1, p2, rootC, rootC, tipC);
+    pushTri(p1, p0, p2, rootC, rootC, tipC);
+    if (b % 3 === 0) {
+      // Compact cattail seed head near reed tip
+      const cx = ox + ca * (lean * 0.78);
+      const cz = oz + sa * (lean * 0.78);
+      const cy0 = h * 0.72;
+      const cy1 = h * 0.96;
+      const cw = 0.011;
+      pushTri([cx - cw, cy0, cz], [cx + cw, cy0, cz], [cx, cy1, cz], cattailC, cattailC, cattailC);
+      pushTri([cx, cy0, cz - cw], [cx, cy0, cz + cw], [cx, cy1, cz], cattailC, cattailC, cattailC);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
 
 // --- PROCEDURAL CANVAS TEXTURES ---
 
@@ -1278,13 +1373,13 @@ export function createTiribiRiverSector({
       uniforms: {
         uTime: { value: 0 },
         uFlowDir: { value: flowDir },
-        uDeepColor: { value: new THREE.Color(clampAlbedoHex(0x132f2c)) },
-        uShallowColor: { value: new THREE.Color(clampAlbedoHex(0x224d47)) },
-        uFoamColor: { value: new THREE.Color(clampAlbedoHex(0xc8dad4)) },
-        uSkyReflectColor: { value: new THREE.Color(clampAlbedoHex(0x7aa4b0)) },
-        uSunGlintColor: { value: new THREE.Color(clampAlbedoHex(0xded8ce)) },
-        uSunDir: { value: new THREE.Vector3(24, 30, 16).normalize() },
-        uShimmerStrength: { value: 0.62 },
+        uDeepColor: { value: new THREE.Color(clampAlbedoHex(0x165c5e)) },
+        uShallowColor: { value: new THREE.Color(clampAlbedoHex(0x2fa69b)) },
+        uFoamColor: { value: new THREE.Color(clampAlbedoHex(0xdff2ee)) },
+        uSkyReflectColor: { value: new THREE.Color(clampAlbedoHex(0x8bcbe2)) },
+        uSunGlintColor: { value: new THREE.Color(clampAlbedoHex(0xfff0cc)) },
+        uSunDir: { value: new THREE.Vector3(29, 22, 16).normalize() },
+        uShimmerStrength: { value: 0.72 },
       },
       vertexShader: TIRIBI_WATER_VERTEX,
       fragmentShader: TIRIBI_WATER_FRAGMENT,
@@ -1490,18 +1585,34 @@ export function createTiribiRiverSector({
   tribWaterMesh.renderOrder = 1;
   root.add(tribWaterMesh);
 
-  // 1d) Instanced natural stone/grey-brown boulders asymmetrically grouped along the BASE of both taludes
-  //     and outer curves (NO artificial white foam rings and NO center-line row of stones)
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.02 });
-  const rockGeo = new THREE.DodecahedronGeometry(0.11, 0);
+  // 1d) Instanced rounded river-worn boulders + shoreline reed tufts along the BASE of both taludes
+  //     (NO artificial white foam rings and NO encroachment into walkable areas or navigable channel)
+  const stoneMaps = getStoneMasonryMaps();
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    bumpMap: stoneMaps?.bumpMap || null,
+    bumpScale: 0.012,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const rockGeo = createRoundedBoulderGeometry(0.11);
   const rockInstances = [];
+  const reedInstances = [];
   const rockDummy = new THREE.Object3D();
   const pushRock = (x, y, z, sx, sy, sz, colHex) => {
     rockDummy.position.set(x, y, z);
-    rockDummy.rotation.set(rng() * 0.65, rng() * Math.PI * 2, rng() * 0.65);
+    rockDummy.rotation.set(rng() * 0.45, rng() * Math.PI * 2, rng() * 0.45);
     rockDummy.scale.set(sx, sy, sz);
     rockDummy.updateMatrix();
     rockInstances.push({ matrix: rockDummy.matrix.clone(), color: colHex });
+  };
+  const pushReed = (x, y, z, sc) => {
+    rockDummy.position.set(x, y, z);
+    rockDummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    rockDummy.scale.set(sc, sc * (0.88 + rng() * 0.34), sc);
+    rockDummy.updateMatrix();
+    reedInstances.push({ matrix: rockDummy.matrix.clone() });
   };
   const rockPalette = [
     clampAlbedoHex(0x7c8084),
@@ -1555,6 +1666,17 @@ export function createTiribiRiverSector({
           rockPalette[Math.floor(rng() * rockPalette.length)]
         );
       }
+      // Shoreline reed/cattail tufts hugging wet talud pockets (strictly off bridges & mouth)
+      if (
+        rng() < 0.56 &&
+        !isOnRuta207Bridge(cx, cz, 0.45) &&
+        !isOnDiag66Bridge(cx, cz, 0.45)
+      ) {
+        const reedOff = centerShift + side * (0.42 * bankFactor + rng() * 0.08);
+        const rx = p.x + normal.x * reedOff + tangent.x * ((rng() - 0.5) * 0.18);
+        const rz = p.z + normal.z * reedOff + tangent.z * ((rng() - 0.5) * 0.18);
+        pushReed(rx, waterY + 0.015, rz, 0.92 + rng() * 0.58);
+      }
     }
 
     // Occasional asymmetric nearshore stone peeking out near curve banks (never a central line)
@@ -1598,6 +1720,10 @@ export function createTiribiRiverSector({
           rockPalette[Math.floor(rng() * rockPalette.length)]
         );
       }
+      if (rng() < 0.58 && !isOnAv11TributaryBridge(cx, cz, 0.55)) {
+        const rOff = centerShift + side * (0.26 * bankFactor + rng() * 0.05);
+        pushReed(p.x + normal.x * rOff, waterY + 0.014, p.z + normal.z * rOff, 0.80 + rng() * 0.46);
+      }
     }
     if (rng() < 0.10) {
       const biasSide = rng() < 0.5 ? -1 : 1;
@@ -1623,6 +1749,25 @@ export function createTiribiRiverSector({
     if (rockInstMesh.instanceColor) rockInstMesh.instanceColor.needsUpdate = true;
     rockInstMesh.computeBoundingSphere();
     root.add(rockInstMesh);
+  }
+  if (reedInstances.length > 0) {
+    const reedGeo = createShoreReedGeometry();
+    const reedMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.82,
+      metalness: 0.01,
+      side: THREE.DoubleSide,
+    });
+    const reedInstMesh = new THREE.InstancedMesh(reedGeo, reedMat, reedInstances.length);
+    reedInstMesh.name = "tiribiShoreReeds";
+    reedInstMesh.castShadow = false;
+    reedInstMesh.receiveShadow = true;
+    for (let i = 0; i < reedInstances.length; i++) {
+      reedInstMesh.setMatrixAt(i, reedInstances[i].matrix);
+    }
+    reedInstMesh.instanceMatrix.needsUpdate = true;
+    reedInstMesh.computeBoundingSphere();
+    root.add(reedInstMesh);
   }
 
   // ------------------------------------------------------------------
@@ -1973,9 +2118,17 @@ export function createTiribiRiverSector({
     root.add(bFolMesh);
   }
   if (bushInstances.length > 0) {
+    const bushLeafMaps = getLeafClusterMaps();
     const bushInstMesh = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(0.16, 0),
-      new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.01 }),
+      createOrganicCanopyGeometry(0.16),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: bushLeafMaps.map || null,
+        bumpMap: bushLeafMaps.bumpMap || null,
+        bumpScale: 0.009,
+        roughness: 0.85,
+        metalness: 0.01,
+      }),
       bushInstances.length
     );
     bushInstMesh.name = "tiribiRiparianBushes";
@@ -2076,12 +2229,29 @@ export function createTiribiRiverSector({
   const deckW = RUTA_207_HALF_WIDTH * 2 + 0.24; // Covers ±0.375 roadway + ±0.12 raised concrete curbs/sidewalks
   const bridgeDeck = new THREE.Mesh(
     new THREE.BoxGeometry(deckW, 0.085, deckLen),
-    new THREE.MeshStandardMaterial({ color: 0x303740, roughness: 0.85, metalness: 0.04 })
+    getUnifiedRoadMat("asphalt")
   );
   bridgeDeck.position.y = -0.042;
   bridgeDeck.receiveShadow = true;
   bridgeDeck.castShadow = true;
   bridgeGroup.add(bridgeDeck);
+
+  // Collect beveled architectural bridge details across all 3 bridges into 1 single InstancedMesh (+1 draw call)
+  const bridgeDetailParts = [];
+  const pushBridgeDetail = (gx, gy, gz, rotY, lx, ly, lz, sx, sy, sz, colorHex) => {
+    const cR = Math.cos(rotY);
+    const sR = Math.sin(rotY);
+    bridgeDetailParts.push({
+      x: gx + lx * cR + lz * sR,
+      y: gy + ly,
+      z: gz - lx * sR + lz * cR,
+      rotY,
+      sx,
+      sy,
+      sz,
+      color: colorHex,
+    });
+  };
 
   // Deep concrete abutment piers descending from the bridge straight down into the canyon riverbed!
   const pierH = CANYON_DEPTH + 0.24;
@@ -2090,6 +2260,8 @@ export function createTiribiRiverSector({
     pier.position.set(0, -pierH * 0.5 - 0.04, pz);
     pier.castShadow = true;
     bridgeGroup.add(pier);
+    // Beveled pier cap beam beneath deck
+    pushBridgeDetail(bridgeX, avgRoadY, bridgeZ, bridgeRotY, 0, -0.098, pz, deckW * 0.99, 0.046, 0.28, WORLD_PALETTE.roads.curb);
   }
 
   // Pretiles macizos de concreto gris grueso a ambos lados del puente de Ruta 207
@@ -2121,6 +2293,12 @@ export function createTiribiRiverSector({
     parapetCap.receiveShadow = true;
     bridgeGroup.add(parapetCap);
 
+    // Sculpted structural parapet pilasters + top safety rail trim along Ruta 207 bridge
+    for (const pz of [-deckLen * 0.30, 0, deckLen * 0.30]) {
+      pushBridgeDetail(bridgeX, avgRoadY, bridgeZ, bridgeRotY, side * bridgeParapetOffsetX, 0.092, pz, 0.106, 0.148, 0.072, WORLD_PALETTE.roads.sidewalk);
+    }
+    pushBridgeDetail(bridgeX, avgRoadY, bridgeZ, bridgeRotY, side * bridgeParapetOffsetX, 0.174, 0, 0.026, 0.016, deckLen - 0.06, WORLD_PALETTE.roofs.graphite);
+
     // End abutment bollards marking bridge entry/exit heads
     for (const pz of [-deckLen * 0.48, deckLen * 0.48]) {
       const endBlock = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.172, 0.105), bridgeConcreteMat);
@@ -2128,6 +2306,7 @@ export function createTiribiRiverSector({
       endBlock.castShadow = true;
       endBlock.receiveShadow = true;
       bridgeGroup.add(endBlock);
+      pushBridgeDetail(bridgeX, avgRoadY, bridgeZ, bridgeRotY, side * bridgeParapetOffsetX, 0.180, pz, 0.128, 0.018, 0.122, WORLD_PALETTE.walls.cream);
     }
   }
   root.add(bridgeGroup);
@@ -2149,7 +2328,7 @@ export function createTiribiRiverSector({
   const diagDeckW = 0.72;
   const diagDeck = new THREE.Mesh(
     new THREE.BoxGeometry(diagDeckW, 0.082, diagDeckLen),
-    new THREE.MeshStandardMaterial({ color: 0x303740, roughness: 0.86, metalness: 0.04 })
+    getUnifiedRoadMat("asphalt")
   );
   diagDeck.position.y = -0.041;
   diagDeck.castShadow = true;
@@ -2161,6 +2340,7 @@ export function createTiribiRiverSector({
     pier.position.set(0, -pierH * 0.5 - 0.04, pz);
     pier.castShadow = true;
     diagBridgeGroup.add(pier);
+    pushBridgeDetail(diagBridgeX, avgRoadY, diagBridgeZ, diagBridgeRotY, 0, -0.094, pz, diagDeckW * 0.98, 0.042, 0.24, WORLD_PALETTE.roads.curb);
   }
   for (const side of [-1, 1]) {
     const curb = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.042, diagDeckLen), bridgeConcreteMat);
@@ -2174,6 +2354,12 @@ export function createTiribiRiverSector({
     parapet.castShadow = true;
     parapet.receiveShadow = true;
     diagBridgeGroup.add(parapet);
+
+    // Coping cap + end bollards + center pilaster for Diag. 66 bridge
+    pushBridgeDetail(diagBridgeX, avgRoadY, diagBridgeZ, diagBridgeRotY, side * 0.335, 0.152, 0, 0.068, 0.020, diagDeckLen + 0.02, WORLD_PALETTE.roads.sidewalk);
+    for (const pz of [-diagDeckLen * 0.48, 0, diagDeckLen * 0.48]) {
+      pushBridgeDetail(diagBridgeX, avgRoadY, diagBridgeZ, diagBridgeRotY, side * 0.335, 0.098, pz, 0.078, 0.145, 0.072, WORLD_PALETTE.walls.cream);
+    }
   }
   root.add(diagBridgeGroup);
 
@@ -2235,9 +2421,40 @@ export function createTiribiRiverSector({
       endBlock.position.set(side * parX, av11SwH + 0.08, pz);
       endBlock.castShadow = true;
       av11BridgeGroup.add(endBlock);
+      pushBridgeDetail(av11B.x, avgRoadY, av11B.z, av11B.rotY, side * parX, av11SwH + 0.168, pz, 0.072, 0.018, 0.092, WORLD_PALETTE.walls.cream);
     }
+    pushBridgeDetail(av11B.x, avgRoadY, av11B.z, av11B.rotY, side * parX, av11SwH + 0.150, 0, 0.020, 0.014, av11Len - 0.04, WORLD_PALETTE.roofs.graphite);
   }
   root.add(av11BridgeGroup);
+
+  if (bridgeDetailParts.length > 0) {
+    const bDetMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      bumpMap: stoneMaps?.bumpMap || null,
+      bumpScale: 0.006,
+      roughness: 0.86,
+      metalness: 0.06,
+    });
+    const bDetInst = new THREE.InstancedMesh(SHARED_HOUSE_BOX_GEO, bDetMat, bridgeDetailParts.length);
+    bDetInst.name = "tiribiBridgeDetails";
+    bDetInst.castShadow = true;
+    bDetInst.receiveShadow = true;
+    const bDummy = new THREE.Object3D();
+    const bCol = new THREE.Color();
+    for (let i = 0; i < bridgeDetailParts.length; i++) {
+      const p = bridgeDetailParts[i];
+      bDummy.position.set(p.x, p.y, p.z);
+      bDummy.rotation.set(0, p.rotY, 0);
+      bDummy.scale.set(p.sx, p.sy, p.sz);
+      bDummy.updateMatrix();
+      bDetInst.setMatrixAt(i, bDummy.matrix);
+      bCol.setHex(clampAlbedoHex(p.color));
+      bDetInst.setColorAt(i, bCol);
+    }
+    bDetInst.instanceMatrix.needsUpdate = true;
+    if (bDetInst.instanceColor) bDetInst.instanceColor.needsUpdate = true;
+    root.add(bDetInst);
+  }
 
   // ------------------------------------------------------------------
   // 3c) West Pedestrian Bridge, Scout Footbridge & SW Corredor Biológico
@@ -2654,7 +2871,16 @@ export function createTiribiRiverSector({
   const periBurgundyMat = getUnifiedAccentMat(clampAlbedoHex(0x6e2432)); // vinotinto controlado
   const periDarkGoldBgMat = getUnifiedWallMat(clampAlbedoHex(0x252b34)); // Fanáticos Sport Bar oscuro
   const periGoldAccentMat = getUnifiedAccentMat("sodaYellow"); // acento dorado Fanáticos
-  const periGlassMat = getUnifiedGlassMat("day");
+  const southGlassTex = getWindowGlassTexture();
+  const periGlassMat = southGlassTex
+    ? new THREE.MeshStandardMaterial({
+        color: clampAlbedoHex(WORLD_PALETTE.glass.day),
+        map: southGlassTex,
+        roughness: 0.20,
+        metalness: 0.30,
+        envMapIntensity: 0.84,
+      })
+    : getUnifiedGlassMat("day");
   const periOrangeRoofMat = getUnifiedRoofMat("terracotta");
   const periWhiteRoofMat = getUnifiedRoofMat("zinc");
   const terracottaFenceMat = getUnifiedRoofMat("terracotta");
@@ -3860,6 +4086,61 @@ export function createTiribiRiverSector({
   salonSign.position.set(-0.89, 0.33, salonFaceZ - 0.022);
   eastPlaza.add(salonSign);
 
+  // Calibrated 3D storefront sign frames & sloped visors for East L-Plaza + Peri Farmacia (+1 single InstancedMesh)
+  const visorParts = [];
+  const pushLocalVisor = (gx, gy, gz, rotY, lx, ly, lz, sx, sy, sz, rx, rz, colorHex) => {
+    const cR = Math.cos(rotY);
+    const sR = Math.sin(rotY);
+    visorParts.push({
+      x: gx + lx * cR + lz * sR,
+      y: gy + ly,
+      z: gz - lx * sR + lz * cR,
+      rx,
+      ry: rotY,
+      rz,
+      sx,
+      sy,
+      sz,
+      color: colorHex,
+    });
+  };
+  // East L-Plaza sloped storefront visors & dark sign backing frames (WORLD_PALETTE accents)
+  pushLocalVisor(4.24, sidewalkY, 17.08, 0.12, epFrontX - 0.068, 0.262, -0.68, 0.11, 0.022, 0.56, 0, 0.22, WORLD_PALETTE.commercialAccents.acuarioBlue);
+  pushLocalVisor(4.24, sidewalkY, 17.08, 0.12, epFrontX - 0.015, 0.33, -0.68, 0.018, 0.132, 0.57, 0, 0, WORLD_PALETTE.commercialAccents.signFrame);
+  pushLocalVisor(4.24, sidewalkY, 17.08, 0.12, epFrontX - 0.068, 0.262, fotoZ, 0.11, 0.022, 0.56, 0, 0.22, WORLD_PALETTE.commercialAccents.impactNavy);
+  pushLocalVisor(4.24, sidewalkY, 17.08, 0.12, epFrontX - 0.015, 0.33, fotoZ, 0.018, 0.132, 0.57, 0, 0, WORLD_PALETTE.commercialAccents.signFrame);
+  pushLocalVisor(4.24, sidewalkY, 17.08, 0.12, -0.89, 0.258, salonFaceZ - 0.068, 0.58, 0.022, 0.11, -0.22, 0, WORLD_PALETTE.commercialAccents.popsPink);
+  pushLocalVisor(4.24, sidewalkY, 17.08, 0.12, -0.89, 0.33, salonFaceZ - 0.015, 0.59, 0.132, 0.018, 0, 0, WORLD_PALETTE.commercialAccents.signFrame);
+  // Peri Farmacia sloped visor + Peri entrance canopy fascia trim
+  pushLocalVisor(0, sidewalkY, 0, 0, pharmX + 0.088, 0.268, pharmZ, 0.12, 0.022, 0.64, 0, -0.20, WORLD_PALETTE.commercialAccents.papaGreen);
+  pushLocalVisor(0, sidewalkY, 0, 0, mainX + mainW * 0.5 + 0.315, 0.348, mainZ, 0.026, 0.048, 0.80, 0, 0, WORLD_PALETTE.commercialAccents.signFrame);
+
+  const southVisorMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.70,
+    metalness: 0.06,
+  });
+  const southVisorInst = new THREE.InstancedMesh(sharedUnitBox, southVisorMat, visorParts.length);
+  southVisorInst.name = "southCommercialVisors";
+  southVisorInst.castShadow = true;
+  southVisorInst.receiveShadow = true;
+  const vDummy = new THREE.Object3D();
+  vDummy.rotation.order = "YXZ";
+  const vCol = new THREE.Color();
+  for (let i = 0; i < visorParts.length; i++) {
+    const vp = visorParts[i];
+    vDummy.position.set(vp.x, vp.y, vp.z);
+    vDummy.rotation.set(vp.rx, vp.ry, vp.rz);
+    vDummy.scale.set(vp.sx, vp.sy, vp.sz);
+    vDummy.updateMatrix();
+    southVisorInst.setMatrixAt(i, vDummy.matrix);
+    vCol.setHex(clampAlbedoHex(vp.color));
+    southVisorInst.setColorAt(i, vCol);
+  }
+  southVisorInst.instanceMatrix.needsUpdate = true;
+  if (southVisorInst.instanceColor) southVisorInst.instanceColor.needsUpdate = true;
+  root.add(southVisorInst);
+
   // Parqueo interior frontal: polígono de asfalto liso y completamente despejado abierto hacia Vía 207
   const epNorm207 = Math.hypot(1, 0.96);
   const epCos = Math.cos(eastPlaza.rotation.y);
@@ -4399,9 +4680,10 @@ export function createTiribiRiverSector({
   }
   if (instancedTreeParts.canopyClumps.length > 0 || instancedTreeParts.umbrellaPads.length > 0) {
     const foliageMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
       map: leafMaps.map || null,
       bumpMap: leafMaps.bumpMap || null,
-      bumpScale: 0.010,
+      bumpScale: 0.011,
       roughness: 0.84,
       metalness: 0.02,
       envMapIntensity: 0.16,
@@ -4414,12 +4696,13 @@ export function createTiribiRiverSector({
       instancedTreeParts.blossomClumps,
       createOrganicCanopyGeometry(0.118),
       new THREE.MeshStandardMaterial({
+        vertexColors: true,
         map: leafMaps.map || null,
         bumpMap: leafMaps.bumpMap || null,
         bumpScale: 0.010,
-        roughness: 0.76,
+        roughness: 0.74,
         metalness: 0.02,
-        envMapIntensity: 0.16,
+        envMapIntensity: 0.18,
       }),
       true,
       true
@@ -4443,14 +4726,21 @@ export function createTiribiRiverSector({
     );
   }
   if (instancedTreeParts.coniferTiers.length > 0) {
+    const coniferGeo = applyStylizedCanopyShading(new THREE.ConeGeometry(0.118, 0.24, 8), {
+      centerYOffset: -0.34,
+      normalBlend: 0.78,
+      bottomTint: [0.82, 1.00, 1.05],
+      topTint: [1.22, 1.20, 0.92],
+    });
     addInstancedTreeBucket(
       instancedTreeParts.coniferTiers,
-      new THREE.ConeGeometry(0.118, 0.24, 8),
+      coniferGeo,
       new THREE.MeshStandardMaterial({
+        vertexColors: true,
         map: leafMaps.map || null,
         bumpMap: leafMaps.bumpMap || null,
         bumpScale: 0.010,
-        roughness: 0.88,
+        roughness: 0.86,
         metalness: 0.02,
         envMapIntensity: 0.16,
       }),
@@ -4478,13 +4768,13 @@ export function createTiribiRiverSector({
       }
     };
     if (mode === "dusk") {
-      applyWaterColors(0x2b2540, 0xa85f52, 0xf5c9a8, 0xd48364, 0xffb563, -30, 11.5, 19, 0.94);
+      applyWaterColors(0x28304d, 0x9e6358, 0xf6cfaf, 0xd98a6c, 0xffbe6b, -31, 10.5, 19, 0.96);
       nightWindowMat.emissiveIntensity = 1.4;
     } else if (mode === "night") {
-      applyWaterColors(0x071124, 0x142b52, 0x88b4e8, 0x1f3a66, 0xbcd8ff, -18, 28, -20, 0.72);
+      applyWaterColors(0x09162e, 0x173561, 0x90bce8, 0x224170, 0xc2deff, -18, 28, -20, 0.76);
       nightWindowMat.emissiveIntensity = 2.4;
     } else {
-      applyWaterColors(clampAlbedoHex(0x132f2c), clampAlbedoHex(0x224d47), clampAlbedoHex(0xc8dad4), clampAlbedoHex(0x7aa4b0), clampAlbedoHex(0xded8ce), 24, 30, 16, 0.62);
+      applyWaterColors(clampAlbedoHex(0x165c5e), clampAlbedoHex(0x2fa69b), clampAlbedoHex(0xdff2ee), clampAlbedoHex(0x8bcbe2), clampAlbedoHex(0xfff0cc), 29, 22, 16, 0.72);
       nightWindowMat.emissiveIntensity = 0.0;
     }
   }
