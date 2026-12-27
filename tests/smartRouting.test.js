@@ -10,6 +10,7 @@ import {
 } from "../src/world/navigation.js";
 import {
   computeCornerSpeedScale,
+  computePurePursuitTarget,
   getRoutingSteeringParams,
   hasSafeLineOfSight,
   smoothSmartPath,
@@ -571,4 +572,69 @@ test("Walk mode prefers painted zebra crosswalk when crossing a street between t
     walkPath.some((p) => p.x >= -4.0),
     `Pedestrian should walk along the sidewalk to cross via the nearby painted zebra crosswalk (maxX=${Math.max(...walkPath.map((p) => p.x)).toFixed(2)})`
   );
+});
+
+test("computePurePursuitTarget curves smoothly along open path and never cuts across walls", () => {
+  const path = [
+    new THREE.Vector3(0, 1.15, 0.15),
+    new THREE.Vector3(0.6, 1.15, 0.15),
+    new THREE.Vector3(1.2, 1.15, 0.15),
+  ];
+
+  // Open corridor -> lookahead advances smoothly past first waypoint onto the next segment
+  const openTarget = computePurePursuitTarget(new THREE.Vector3(0, 1.15, 0), path, "bike", {
+    isWalkable: () => true,
+  });
+  assert.ok(openTarget.x > 0.25, `Expected smooth lookahead past wp[0], got x=${openTarget.x.toFixed(3)}`);
+
+  // Wall blocking the diagonal chord -> falls back cleanly to path[0] without cutting the corner
+  const wallTarget = computePurePursuitTarget(new THREE.Vector3(0, 1.15, 0), path, "walk", {
+    isWalkable: (x, z) => !(x > 0.08 && z < 0.12),
+  });
+  assert.equal(wallTarget.x, 0);
+  assert.equal(wallTarget.z, 0.15);
+});
+
+test("Short-range bike hops stay on Costa Rica right-hand lane and 256x256 A* preserves narrow 0.22u sidewalks", () => {
+  const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+  // Short 1.1u hop northbound on Bulevar C. 39 (previously fell back to grid A* because < 1.6u)
+  const sx = getBoulevardCenterX(2.0) + 0.36;
+  const ex = getBoulevardCenterX(0.9) + 0.36;
+  const shortBikePts = findDirectedBikePath(graph, sx, 2.0, ex, 0.9);
+  assert.ok(Array.isArray(shortBikePts) && shortBikePts.length >= 2, "Short bike hop should stay on right-hand graph");
+  for (let i = 0; i < shortBikePts.length - 1; i++) {
+    const p = shortBikePts[i];
+    assert.ok(p.x > getBoulevardCenterX(p.z) + 0.10, "Short northbound bike hop must stay on east right-hand lane");
+  }
+
+  // Narrow 0.22u concrete sidewalk directly adjacent to a solid building
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.08, 0, 0.1, 1.08, 0, 0, 1.08, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const navData = nav.getNavData();
+  navData.obstacleGrid.fill(0);
+  navData.roadGrid.fill(0);
+  navData.parkGrid.fill(0);
+  // Building covers x in [-10, -4], z in [0.95, 2.85] (away from Bulevar C. 39 median);
+  // narrow 0.22u sidewalk sits at z in [2.98, 3.20]; road at z in [3.22, 4.2]
+  nav.stampBuildingObstacle(-7.0, 1.90, 3.0, 0.95);
+  nav.setExactSurfaceSampler((wx, wz) => {
+    if (wz >= 3.22 && wz <= 4.2) return -0.25; // road
+    if (wz >= 2.96 && wz < 3.22) return 0.11;  // narrow 0.22u sidewalk right next to building
+    return 1.5;
+  }, 1.122, 1.148);
+  nav.invalidateRoutingCache();
+
+  const narrowWalk = nav.findWalkablePath(-9.5, 3.10, -4.5, 3.10, { mode: "walk" });
+  assert.ok(narrowWalk.length >= 1);
+  // Every point along the narrow sidewalk stays off the asphalt road (z < 3.24)
+  for (const pt of narrowWalk) {
+    assert.ok(pt.z < 3.24, `Walk should stay on narrow 0.22u sidewalk instead of spilling onto road (z=${pt.z.toFixed(2)})`);
+  }
 });

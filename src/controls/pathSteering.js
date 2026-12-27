@@ -13,38 +13,41 @@ export function getRoutingSteeringParams(mode = "walk") {
     return {
       mode: "bike",
       losStepSize: 0.06,
-      losClearance: 0.16,
-      snapClearance: 0.12,
-      reachRadius: 0.30,
+      losClearance: 0.14,
+      snapClearance: 0.10,
+      reachRadius: 0.34,
       finalReachRadius: 0.16,
-      cornerLookahead: 0.65,
-      minCornerSpeedScale: 0.48,
-      maxCostTolerance: 0.38,
+      lookaheadDist: 0.56,
+      cornerLookahead: 0.62,
+      minCornerSpeedScale: 0.54,
+      maxCostTolerance: 0.50,
     };
   }
   if (m === "sprint") {
     return {
       mode: "sprint",
       losStepSize: 0.06,
-      losClearance: 0.12,
-      snapClearance: 0.08,
-      reachRadius: 0.24,
+      losClearance: 0.10,
+      snapClearance: 0.07,
+      reachRadius: 0.28,
       finalReachRadius: 0.12,
-      cornerLookahead: 0.45,
-      minCornerSpeedScale: 0.62,
-      maxCostTolerance: 0.35,
+      lookaheadDist: 0.46,
+      cornerLookahead: 0.44,
+      minCornerSpeedScale: 0.70,
+      maxCostTolerance: 0.45,
     };
   }
   return {
     mode: "walk",
     losStepSize: 0.06,
-    losClearance: 0.10,
-    snapClearance: 0.06,
-    reachRadius: 0.20,
+    losClearance: 0.08,
+    snapClearance: 0.05,
+    reachRadius: 0.24,
     finalReachRadius: 0.11,
+    lookaheadDist: 0.36,
     cornerLookahead: 0.30,
-    minCornerSpeedScale: 0.78,
-    maxCostTolerance: 0.35,
+    minCornerSpeedScale: 0.84,
+    maxCostTolerance: 0.45,
   };
 }
 
@@ -223,8 +226,8 @@ export function smoothSmartPath(
 }
 
 /**
- * Smoothly slows down before sharp corners (especially on Scout Bike and jogging)
- * so momentum never carries the avatar into a building corner during a turn.
+ * Smoothly slows down before real sharp corners (> ~44 deg, especially on Scout Bike)
+ * while ignoring minor polyline kinks so travel along curves stays fluid.
  */
 export function computeCornerSpeedScale(playerPos, nextWp, afterWp, mode = "walk") {
   if (!playerPos || !nextWp || !afterWp) return 1.0;
@@ -241,11 +244,81 @@ export function computeCornerSpeedScale(playerPos, nextWp, afterWp, mode = "walk
   if (d2 < 1e-4) return 1.0;
 
   const cosAngle = Math.max(-1, Math.min(1, (v1x * v2x + v1z * v2z) / (d1 * d2)));
-  // Straight (cos >= 0.85, < ~32 deg) needs no slowdown
-  if (cosAngle >= 0.85) return 1.0;
+  // Gentle curves (cos >= 0.72, < ~44 deg) need no slowdown
+  if (cosAngle >= 0.72) return 1.0;
 
-  const turnSeverity = Math.min(1, Math.max(0, (0.85 - cosAngle) / 1.45));
+  const turnSeverity = Math.min(1, Math.max(0, (0.72 - cosAngle) / 1.05));
   const proximity = 1 - d1 / params.cornerLookahead;
   const slowdown = turnSeverity * proximity;
   return 1.0 - slowdown * (1.0 - params.minCornerSpeedScale);
+}
+
+/**
+ * Pure Pursuit lookahead steering: picks a smooth target point along the active polyline
+ * at `lookaheadDist` ahead of `playerPos` so walking, jogging, and cycling flow naturally
+ * around curves instead of jerking vertex-to-vertex. Never cuts across walls/obstacles.
+ */
+export function computePurePursuitTarget(
+  playerPos,
+  path,
+  mode = "walk",
+  { isWalkable = null, getCost = null } = {}
+) {
+  if (!playerPos || !Array.isArray(path) || path.length === 0) return null;
+  const firstWp = path[0];
+  if (path.length === 1) return { x: firstWp.x, z: firstWp.z };
+
+  const params = getRoutingSteeringParams(mode);
+  const lookahead = params.lookaheadDist || 0.4;
+  const distToFirst = Math.hypot(firstWp.x - playerPos.x, firstWp.z - playerPos.z);
+
+  // If the first waypoint is already farther than our lookahead distance, steer straight toward it
+  if (distToFirst >= lookahead) {
+    return { x: firstWp.x, z: firstWp.z };
+  }
+
+  let remaining = lookahead - distToFirst;
+  let candX = firstWp.x;
+  let candZ = firstWp.z;
+
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i];
+    const b = path[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 1e-5) continue;
+    if (remaining <= segLen) {
+      const t = remaining / segLen;
+      candX = a.x + (b.x - a.x) * t;
+      candZ = a.z + (b.z - a.z) * t;
+      break;
+    }
+    remaining -= segLen;
+    candX = b.x;
+    candZ = b.z;
+  }
+
+  // Guard: never let Pure Pursuit cut diagonally across a wall, median, or off-surface corner
+  if (typeof isWalkable === "function") {
+    let maxAllowedCost = Infinity;
+    if (typeof getCost === "function") {
+      const c0 = getCost(playerPos.x, playerPos.z, params.mode);
+      const c1 = getCost(firstWp.x, firstWp.z, params.mode);
+      const base = Math.max(Number.isFinite(c0) ? c0 : 1.0, Number.isFinite(c1) ? c1 : 1.0);
+      maxAllowedCost = base + params.maxCostTolerance;
+    }
+    if (
+      !hasSafeLineOfSight(playerPos.x, playerPos.z, candX, candZ, {
+        isWalkable,
+        getCost,
+        mode: params.mode,
+        clearance: Math.max(0.04, params.losClearance * 0.65),
+        stepSize: params.losStepSize,
+        maxAllowedCost,
+      })
+    ) {
+      return { x: firstWp.x, z: firstWp.z };
+    }
+  }
+
+  return { x: candX, z: candZ };
 }

@@ -18,6 +18,7 @@ import {
 } from "./bikeState.js";
 import {
   computeCornerSpeedScale,
+  computePurePursuitTarget,
   getRoutingSteeringParams,
   hasSafeLineOfSight,
   smoothSmartPath,
@@ -57,15 +58,15 @@ let vehicleAvoidSide = 0;
 let vehicleAvoidTimer = 0;
 let vehicleAvoidWaiting = false;
 
-const PATH_STUCK_TIMEOUT_SEC = 1.0;
+const PATH_STUCK_TIMEOUT_SEC = 0.85;
 const PATH_MAX_REROUTES = 2;
-const PATH_REROUTE_COOLDOWN_MS = 900;
-const VEHICLE_AVOID_HYSTERESIS_SEC = 0.72;
-const VEHICLE_AVOID_CLEAR_DIST_A = 0.28;
-const VEHICLE_AVOID_CLEAR_DIST_B = 0.62;
-const VEHICLE_AVOID_CLEAR_DIST_C = 0.98;
-const VEHICLE_AVOID_LOOKAHEAD_WALK = 1.25;
-const VEHICLE_AVOID_LOOKAHEAD_BIKE = 1.65;
+const PATH_REROUTE_COOLDOWN_MS = 750;
+const VEHICLE_AVOID_HYSTERESIS_SEC = 0.48;
+const VEHICLE_AVOID_CLEAR_DIST_A = 0.24;
+const VEHICLE_AVOID_CLEAR_DIST_B = 0.48;
+const VEHICLE_AVOID_CLEAR_DIST_C = 0.72;
+const VEHICLE_AVOID_LOOKAHEAD_WALK = 0.78;
+const VEHICLE_AVOID_LOOKAHEAD_BIKE = 0.98;
 let vehicleAvoidUrgency = 0;
 
 function getActiveRoutingMode(sprintOverride = false) {
@@ -990,19 +991,22 @@ function scoreVehicleDetourSide(side, dirX, dirZ, isBikeMode, bikeMedianRadius, 
   if (!immediateOk) return { ok: false, score: -1 };
 
   let score = 0;
+  const routeMode = isBikeMode ? "bike" : "walk";
   const probes = [
-    [0.18, 0.0],
-    [0.34, 0.0],
-    [0.52, 0.0],
-    [0.30, 0.24],
-    [0.46, 0.34],
+    [0.16, 0.0],
+    [0.30, 0.0],
+    [0.44, 0.0],
+    [0.24, 0.22],
+    [0.38, 0.30],
   ];
   for (let i = 0; i < probes.length; i++) {
     const [tDist, fDist] = probes[i];
     const px = playerPos.x + tanX * tDist + dirX * fDist;
     const pz = playerPos.z + tanZ * tDist + dirZ * fDist;
     if (canAutopilotProbe(px, pz, isBikeMode, bikeMedianRadius, vehRadius)) {
-      score += 1;
+      const surfCost = getPathSurfaceCost(px, pz, routeMode);
+      // Strongly prefer dodging within our own valid surface (sidewalk on foot, road on bike)
+      score += Number.isFinite(surfCost) && surfCost <= 2.2 ? 1.25 : 0.45;
     }
   }
   // Small tie-break toward the side aligned with the next waypoint after the current one
@@ -1023,8 +1027,8 @@ function findVehicleAheadOnPath(dirX, dirZ, maxLookDist, isBikeMode, bikeMedianR
   const colliders = rt.vehicleColliders;
   if (!Array.isArray(colliders) || colliders.length === 0) return { blocked: false, dist: Infinity };
 
-  const probeRadius = vehRadius + (isBikeMode ? 0.09 : 0.07);
-  const stepDists = [0.22, 0.44, 0.68, 0.94, 1.22, 1.50];
+  const probeRadius = vehRadius + (isBikeMode ? 0.045 : 0.035);
+  const stepDists = [0.20, 0.38, 0.56, 0.76, 0.96];
   for (let i = 0; i < stepDists.length; i++) {
     const d = stepDists[i];
     if (d > maxLookDist) break;
@@ -1388,8 +1392,12 @@ export function updatePlayerMovement(dt) {
             holdGuidePath.shift();
           }
           if (holdGuidePath.length > 0) {
-            steerX = holdGuidePath[0].x;
-            steerZ = holdGuidePath[0].z;
+            const pursuit = computePurePursuitTarget(playerPos, holdGuidePath, holdMode, {
+              isWalkable: (px, pz, clr) => isRoutePointValid(px, pz, holdMode, clr),
+              getCost: getPathSurfaceCost,
+            });
+            steerX = pursuit ? pursuit.x : holdGuidePath[0].x;
+            steerZ = pursuit ? pursuit.z : holdGuidePath[0].z;
           }
         }
 
@@ -1446,13 +1454,22 @@ export function updatePlayerMovement(dt) {
       const nextWp = rt.activePath[0];
       const afterWp = rt.activePath.length > 1 ? rt.activePath[1] : null;
       const isFinal = rt.activePath.length === 1;
-      const dx = nextWp.x - playerPos.x;
-      const dz = nextWp.z - playerPos.z;
+      const wpDist = Math.hypot(nextWp.x - playerPos.x, nextWp.z - playerPos.z);
+      const pursuitPt = !isFinal
+        ? computePurePursuitTarget(playerPos, rt.activePath, activeRouteMode, {
+            isWalkable: (px, pz, clr) => isRoutePointValid(px, pz, activeRouteMode, clr),
+            getCost: getPathSurfaceCost,
+          })
+        : null;
+      const steerTargetX = pursuitPt ? pursuitPt.x : nextWp.x;
+      const steerTargetZ = pursuitPt ? pursuitPt.z : nextWp.z;
+      const dx = steerTargetX - playerPos.x;
+      const dz = steerTargetZ - playerPos.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 1e-4) {
         playerSprinting = rt.isClickSprinting || isShiftDown;
         const maxSpeed = playerSprinting ? effSprintSpeed : effWalkSpeed;
-        const approachScale = isFinal ? THREE.MathUtils.clamp(dist / 0.34, 0.22, 1) : 1;
+        const approachScale = isFinal ? THREE.MathUtils.clamp(wpDist / 0.34, 0.22, 1) : 1;
         const cornerScale = afterWp
           ? computeCornerSpeedScale(playerPos, nextWp, afterWp, activeRouteMode)
           : 1;
@@ -1460,13 +1477,13 @@ export function updatePlayerMovement(dt) {
         const dirZ = dz / dist;
         activeWpDirX = dirX;
         activeWpDirZ = dirZ;
-        activeWpDist = dist;
+        activeWpDist = wpDist;
         activeWpIsFinal = isFinal;
         activeAfterWp = afterWp;
 
         const lookaheadMax = Math.min(
           isBikeMode ? VEHICLE_AVOID_LOOKAHEAD_BIKE : VEHICLE_AVOID_LOOKAHEAD_WALK,
-          dist
+          Math.max(dist, wpDist)
         );
         const ahead = findVehicleAheadOnPath(
           dirX,
@@ -1476,8 +1493,8 @@ export function updatePlayerMovement(dt) {
           activeBikeMedianRadius,
           activeVehRadius
         );
-        const clearProbeRadius = activeVehRadius + (isBikeMode ? 0.06 : 0.05);
-        const clearMax = Math.min(VEHICLE_AVOID_CLEAR_DIST_C, dist);
+        const clearProbeRadius = activeVehRadius + (isBikeMode ? 0.04 : 0.03);
+        const clearMax = Math.min(VEHICLE_AVOID_CLEAR_DIST_C, Math.max(dist, wpDist));
         const clearDists = [VEHICLE_AVOID_CLEAR_DIST_A, VEHICLE_AVOID_CLEAR_DIST_B, clearMax];
         let directClearAhead = true;
         for (let ci = 0; ci < clearDists.length; ci++) {
@@ -1601,8 +1618,8 @@ export function updatePlayerMovement(dt) {
           } else {
             const tanX = -dirZ * side;
             const tanZ = dirX * side;
-            // Shallow natural curve when far away; sharper lateral dodge when close
-            const tanWeight = THREE.MathUtils.lerp(0.55, 0.88, vehicleAvoidUrgency);
+            // Smooth gentle curve when far away; firmer lateral dodge only when close
+            const tanWeight = THREE.MathUtils.lerp(0.38, 0.68, vehicleAvoidUrgency);
             const fwdWeight = 1 - tanWeight;
             let detourX = tanX * tanWeight + dirX * fwdWeight;
             let detourZ = tanZ * tanWeight + dirZ * fwdWeight;

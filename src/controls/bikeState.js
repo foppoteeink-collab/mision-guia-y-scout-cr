@@ -5,9 +5,9 @@ export const FOOT_ACCEL_TAU = 0.048;
 export const FOOT_DECEL_TAU = 0.036;
 export const FOOT_TURN_RATE = 16.5;
 
-export const BIKE_ACCEL_TAU = 0.19;
-export const BIKE_DECEL_TAU = 0.16;
-export const BIKE_TURN_RATE = 7.8;
+export const BIKE_ACCEL_TAU = 0.105;
+export const BIKE_DECEL_TAU = 0.095;
+export const BIKE_TURN_RATE = 11.5;
 
 /**
  * Pure state transition for mounting/dismounting the Scout Bike.

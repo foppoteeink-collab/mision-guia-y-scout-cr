@@ -2680,7 +2680,7 @@ export function findDirectedBikePath(
   sz,
   tx,
   tz,
-  { maxConnectDist = 2.6, minDirectDist = 1.6, sampleCurbSignedDist = null } = {}
+  { maxConnectDist = 2.8, minDirectDist = 0.55, sampleCurbSignedDist = null } = {}
 ) {
   if (!graph || !Array.isArray(graph.edges) || !Array.isArray(graph.nodes) || graph.edges.length === 0) {
     return null;
@@ -2720,8 +2720,8 @@ export function findDirectedBikePath(
     return hits.slice(0, limit);
   };
 
-  const startCands = findNearestCandidates(sx, sz, 3);
-  const goalCands = findNearestCandidates(tx, tz, 3);
+  const startCands = findNearestCandidates(sx, sz, 6);
+  const goalCands = findNearestCandidates(tx, tz, 6);
   if (startCands.length === 0 || goalCands.length === 0) return null;
 
   const sampleEdgeSlice = (edge, dStart, dEnd) => {
@@ -2742,7 +2742,7 @@ export function findDirectedBikePath(
   // Fast path: start & goal lie along the exact same directed right-hand edge in forward order
   for (const sc of startCands) {
     for (const gc of goalCands) {
-      if (sc.edge.id === gc.edge.id && gc.along > sc.along + 0.25) {
+      if (sc.edge.id === gc.edge.id && gc.along > sc.along + 0.10) {
         const slice = sampleEdgeSlice(sc.edge, sc.along, gc.along);
         slice.push({ x: tx, z: tz });
         return slice;
@@ -2800,9 +2800,10 @@ export function findDirectedBikePath(
         (nextEdge.to === curEdge.from ||
           (nextEdge.direction && curEdge.direction && nextEdge.direction !== curEdge.direction));
       const dot = curEdge.endDir.x * nextEdge.startDir.x + curEdge.endDir.z * nextEdge.startDir.z;
+      const isBoulevardUturn = isSameStreetUturn && curEdge.streetId === "bulevar_c39";
       const turnPenalty = isSameStreetUturn
-        ? (node.outEdges.length > 1 ? 6.5 : 1.5)
-        : (dot > 0.7 ? 0 : 0.35);
+        ? (isBoulevardUturn ? 6.5 : node.outEdges.length > 1 ? 2.6 : 1.1)
+        : (dot > 0.7 ? 0 : 0.25);
 
       // Check if nextEdge contains one of the goal projections
       const gp = goalProjById.get(v);
@@ -2825,7 +2826,7 @@ export function findDirectedBikePath(
 
   if (bestGoalEdgeId === -1) return null;
   // Guard: if the road-graph route is disproportionately long (e.g. destination is inside a park), let A* handle it
-  if (bestTotalCost > Math.max(9.0, directDist * 2.8)) return null;
+  if (bestTotalCost > Math.max(10.0, directDist * 3.4)) return null;
 
   // Reconstruct directed edge chain
   const edgeChain = [];

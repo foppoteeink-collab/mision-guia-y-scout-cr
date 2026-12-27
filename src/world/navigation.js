@@ -466,11 +466,16 @@ export function createNavigationSystem(options = {}) {
     linkedZebraZones = Array.isArray(zebraZones) ? zebraZones : [];
   }
 
-  // Cached 128x128 street-aware A* routing layers (rebuilt lazily after world stamping)
-  const ASTAR_RES = 128;
-  const blocked128 = new Uint8Array(ASTAR_RES * ASTAR_RES);
-  const surface128 = new Uint8Array(ASTAR_RES * ASTAR_RES);
-  let wallDist128 = new Uint8Array(ASTAR_RES * ASTAR_RES);
+  // Cached 256x256 street- & sidewalk-aware A* routing layers (rebuilt lazily after world stamping)
+  // Full 256x256 resolution (~0.165u/cell) preserves narrow 0.22u concrete sidewalks without building bleed.
+  const ASTAR_RES = NAV_RES;
+  const ASTAR_TOTAL = ASTAR_RES * ASTAR_RES;
+  const blockedGrid = new Uint8Array(ASTAR_TOTAL);
+  const surfaceGrid = new Uint8Array(ASTAR_TOTAL);
+  let wallDistGrid = new Uint8Array(ASTAR_TOTAL);
+  const astarGScore = new Float32Array(ASTAR_TOTAL);
+  const astarCameFrom = new Int32Array(ASTAR_TOTAL);
+  const astarClosed = new Uint8Array(ASTAR_TOTAL);
   let routingCacheDirty = true;
 
   function invalidateRoutingCache() {
@@ -848,21 +853,13 @@ export function createNavigationSystem(options = {}) {
 
     for (let gz = 0; gz < ASTAR_RES; gz++) {
       const wz = minZ + (gz / (ASTAR_RES - 1)) * mapSize.z;
-      const oz = gz * 2;
-      const oz1 = Math.min(NAV_RES - 1, oz + 1);
+      const rowOffset = gz * NAV_RES;
       for (let gx = 0; gx < ASTAR_RES; gx++) {
-        const idx = gz * ASTAR_RES + gx;
+        const idx = rowOffset + gx;
         const wx = minX + (gx / (ASTAR_RES - 1)) * mapSize.x;
         const dxC = wx - mapCenter.x;
         const dzC = wz - mapCenter.z;
         const localMaxR = getPlayableBoundaryRadius(wx, wz, mapCenter, resolvedRadius, 0.92);
-        const ox = gx * 2;
-        const ox1 = Math.min(NAV_RES - 1, ox + 1);
-
-        const i00 = oz * NAV_RES + ox;
-        const i10 = oz * NAV_RES + ox1;
-        const i01 = oz1 * NAV_RES + ox;
-        const i11 = oz1 * NAV_RES + ox1;
 
         const outOfBounds =
           gx === 0 ||
@@ -877,53 +874,54 @@ export function createNavigationSystem(options = {}) {
 
         const hasObstacle = onPedBridge
           ? false
-          : isInTiribiWaterwayBlocked(wx, wz, 0.05) ||
+          : isInTiribiWaterwayBlocked(wx, wz, 0.04) ||
             isInSouthCommercialSolidWall(wx, wz, 0.02) ||
-            obstacleGrid[i00] === 1 ||
-            obstacleGrid[i10] === 1 ||
-            obstacleGrid[i01] === 1 ||
-            obstacleGrid[i11] === 1;
+            obstacleGrid[idx] === 1;
 
-        blocked128[idx] = outOfBounds || hasObstacle ? 1 : 0;
+        blockedGrid[idx] = outOfBounds || hasObstacle ? 1 : 0;
 
-        if (blocked128[idx] === 1) {
-          surface128[idx] = ROUTING_SURFACE.LOT;
+        if (blockedGrid[idx] === 1) {
+          surfaceGrid[idx] = ROUTING_SURFACE.LOT;
           continue;
         }
 
-        const parkHits = parkGrid[i00] + parkGrid[i10] + parkGrid[i01] + parkGrid[i11];
-        const roadHits = roadGrid[i00] + roadGrid[i10] + roadGrid[i01] + roadGrid[i11];
+        const isPark = parkGrid[idx] === 1;
+        const isRoad = roadGrid[idx] === 1;
 
-        if (parkHits >= 2) {
-          surface128[idx] = ROUTING_SURFACE.PARK;
+        if (isPark) {
+          surfaceGrid[idx] = ROUTING_SURFACE.PARK;
         } else if (exactCurbSampler) {
           const sd = exactCurbSampler(wx, wz);
           if (sd < -0.02) {
-            surface128[idx] = ROUTING_SURFACE.ROAD;
+            surfaceGrid[idx] = ROUTING_SURFACE.ROAD;
           } else if (sd <= 0.30) {
-            surface128[idx] = ROUTING_SURFACE.SIDEWALK;
-          } else if (roadHits >= 2) {
-            surface128[idx] = ROUTING_SURFACE.ROAD;
+            surfaceGrid[idx] = ROUTING_SURFACE.SIDEWALK;
+          } else if (isRoad) {
+            surfaceGrid[idx] = ROUTING_SURFACE.ROAD;
           } else {
-            surface128[idx] = ROUTING_SURFACE.LOT;
+            surfaceGrid[idx] = ROUTING_SURFACE.LOT;
           }
-        } else if (roadHits >= 2) {
-          surface128[idx] = ROUTING_SURFACE.ROAD;
+        } else if (isRoad) {
+          surfaceGrid[idx] = ROUTING_SURFACE.ROAD;
         } else {
           // Without exactCurbSampler, check if adjacent to roadGrid (sidewalk strip)
-          const rN = roadGrid[Math.max(0, oz - 1) * NAV_RES + ox];
-          const rS = roadGrid[Math.min(NAV_RES - 1, oz + 2) * NAV_RES + ox];
-          const rW = roadGrid[oz * NAV_RES + Math.max(0, ox - 1)];
-          const rE = roadGrid[oz * NAV_RES + Math.min(NAV_RES - 1, ox + 2)];
-          surface128[idx] =
-            roadHits > 0 || rN || rS || rW || rE
+          const rN = roadGrid[Math.max(0, gz - 1) * NAV_RES + gx];
+          const rS = roadGrid[Math.min(NAV_RES - 1, gz + 1) * NAV_RES + gx];
+          const rW = roadGrid[rowOffset + Math.max(0, gx - 1)];
+          const rE = roadGrid[rowOffset + Math.min(NAV_RES - 1, gx + 1)];
+          const rN2 = roadGrid[Math.max(0, gz - 2) * NAV_RES + gx];
+          const rS2 = roadGrid[Math.min(NAV_RES - 1, gz + 2) * NAV_RES + gx];
+          const rW2 = roadGrid[rowOffset + Math.max(0, gx - 2)];
+          const rE2 = roadGrid[rowOffset + Math.min(NAV_RES - 1, gx + 2)];
+          surfaceGrid[idx] =
+            rN || rS || rW || rE || rN2 || rS2 || rW2 || rE2
               ? ROUTING_SURFACE.SIDEWALK
               : ROUTING_SURFACE.LOT;
         }
       }
     }
 
-    wallDist128 = computeWallDistanceGrid(blocked128, ASTAR_RES);
+    wallDistGrid = computeWallDistanceGrid(blockedGrid, ASTAR_RES);
     routingCacheDirty = false;
   }
 
@@ -943,13 +941,18 @@ export function createNavigationSystem(options = {}) {
       ASTAR_RES - 1
     );
     const idx = gz * ASTAR_RES + gx;
-    if (blocked128[idx] === 1) return Infinity;
+    if (blockedGrid[idx] === 1) return Infinity;
     const normMode = normalizeRoutingMode(mode);
     if (isInBoulevardMedian(wx, wz)) {
       if (normMode === "bike") return Infinity;
-      return getRoutingCellCost(surface128[idx], wallDist128[idx], normMode) + 14.0;
+      return getRoutingCellCost(surfaceGrid[idx], wallDistGrid[idx], normMode) + 14.0;
     }
-    return getRoutingCellCost(surface128[idx], wallDist128[idx], normMode);
+    const surf = surfaceGrid[idx];
+    const effWallDist =
+      normMode !== "bike" && surf === ROUTING_SURFACE.SIDEWALK
+        ? Math.max(2, wallDistGrid[idx])
+        : wallDistGrid[idx];
+    return getRoutingCellCost(surf, effWallDist, normMode);
   }
 
   function findNearestWalkable(wx, wz, maxRadius = 6.0, options = {}) {
@@ -995,12 +998,31 @@ export function createNavigationSystem(options = {}) {
     return new THREE.Vector3(wx, DEFAULT_GROUND_Y, wz);
   }
 
-  // Street- & sidewalk-aware 128x128 A* Pathfinding around buildings, houses & trees
+  // Street- & sidewalk-aware 256x256 A* Pathfinding around buildings, houses & trees
   function findWalkablePath(sx, sz, tx, tz, options = {}) {
     if (!navGridReady) return [new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)];
     ensureRoutingCache();
 
     const mode = normalizeRoutingMode(options && options.mode);
+    const isSegmentClearForBike = (ax, az, bx, bz) => {
+      const dist = Math.hypot(bx - ax, bz - az);
+      if (dist < 0.05) return true;
+      const steps = Math.max(2, Math.ceil(dist / 0.12));
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        const px = ax + (bx - ax) * t;
+        const pz = az + (bz - az) * t;
+        if (
+          !isWalkable(px, pz, 0.02) ||
+          isInBoulevardMedian(px, pz, 0.04) ||
+          isInTiribiWaterwayBlocked(px, pz, 0.04)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+
     // Bike mode: route strictly along Costa Rica right-hand directed lanes on the connected road graph
     if (mode === "bike" && linkedRoadGraph) {
       const safeGoalBike = findNearestWalkable(tx, tz, 4.5, { mode: "bike", clearance: 0.042 });
@@ -1014,10 +1036,21 @@ export function createNavigationSystem(options = {}) {
       );
       if (directedPts && directedPts.length >= 2) {
         const bikeWaypoints = [];
-        let allSafe = true;
-        for (let i = 0; i < directedPts.length; i++) {
+        let allSafe = isSegmentClearForBike(sx, sz, directedPts[0].x, directedPts[0].z);
+        if (allSafe) {
+          const lastDirPt = directedPts[directedPts.length - 1];
+          const prevDirPt = directedPts[directedPts.length - 2];
+          if (!isSegmentClearForBike(prevDirPt.x, prevDirPt.z, lastDirPt.x, lastDirPt.z)) {
+            allSafe = false;
+          }
+        }
+        for (let i = 0; i < directedPts.length && allSafe; i++) {
           const p = directedPts[i];
-          if (isInBoulevardMedian(p.x, p.z, 0.04) || isInTiribiWaterwayBlocked(p.x, p.z, 0.04)) {
+          if (
+            isInBoulevardMedian(p.x, p.z, 0.04) ||
+            isInTiribiWaterwayBlocked(p.x, p.z, 0.04) ||
+            !isWalkable(p.x, p.z, 0.01)
+          ) {
             allSafe = false;
             break;
           }
@@ -1042,9 +1075,9 @@ export function createNavigationSystem(options = {}) {
       const wz = minZ + (gz / (RES - 1)) * mapSize.z;
       return new THREE.Vector3(wx, getWalkableGroundY(wx, wz), wz);
     };
-    const bikeMedianPad = Math.max(0.06, (Math.max(mapSize.x, mapSize.z) / (RES - 1)) * 0.5);
+    const bikeMedianPad = Math.max(0.05, (Math.max(mapSize.x, mapSize.z) / (RES - 1)) * 0.5);
     const cellFree = (gx, gz) => {
-      if (blocked128[gz * RES + gx] !== 0) return false;
+      if (blockedGrid[gz * RES + gx] !== 0) return false;
       if (mode === "bike") {
         const wx = minX + (gx / (RES - 1)) * mapSize.x;
         const wz = minZ + (gz / (RES - 1)) * mapSize.z;
@@ -1053,12 +1086,12 @@ export function createNavigationSystem(options = {}) {
       return true;
     };
 
-    // Snap start & goal to nearest strictly-free 128x128 cell, preferring low-cost / higher wall clearance
+    // Snap start & goal to nearest strictly-free 256x256 cell, preferring low-cost / higher wall clearance
     function snapCellToFree(c) {
       if (cellFree(c.gx, c.gz)) return c;
       let best = null;
       let bestScore = Infinity;
-      for (let r = 1; r <= 10; r++) {
+      for (let r = 1; r <= 18; r++) {
         for (let dz = -r; dz <= r; dz++) {
           for (let dx = -r; dx <= r; dx++) {
             if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
@@ -1066,7 +1099,7 @@ export function createNavigationSystem(options = {}) {
             const nz = THREE.MathUtils.clamp(c.gz + dz, 1, RES - 2);
             if (!cellFree(nx, nz)) continue;
             const nIdx = nz * RES + nx;
-            const cost = getRoutingCellCost(surface128[nIdx], wallDist128[nIdx], mode);
+            const cost = getRoutingCellCost(surfaceGrid[nIdx], wallDistGrid[nIdx], mode);
             const score = Math.hypot(dx, dz) * 1.4 + cost * 0.25;
             if (score < bestScore) {
               bestScore = score;
@@ -1088,15 +1121,18 @@ export function createNavigationSystem(options = {}) {
       (mode !== "bike" || !isInBoulevardMedian(tx, tz, bikeMedianPad));
     const safeGoalPt = isRawTargetValid
       ? new THREE.Vector3(tx, getWalkableGroundY(tx, tz), tz)
-      : toWorld(g.gx, g.gz);
+      : findNearestWalkable(tx, tz, 4.5, { mode, clearance: 0.042 });
 
     const startIdx = s.gz * RES + s.gx;
     const goalIdx = g.gz * RES + g.gx;
     if (startIdx === goalIdx) return [safeGoalPt];
 
-    const gScore = new Float32Array(RES * RES).fill(1e9);
-    const cameFrom = new Int32Array(RES * RES).fill(-1);
-    const closed = new Uint8Array(RES * RES);
+    astarGScore.fill(1e9);
+    astarCameFrom.fill(-1);
+    astarClosed.fill(0);
+    const gScore = astarGScore;
+    const cameFrom = astarCameFrom;
+    const closed = astarClosed;
 
     // Lightweight binary min-heap for fast O(N log N) expansion
     const heapIdx = [];
@@ -1157,7 +1193,7 @@ export function createNavigationSystem(options = {}) {
     let bestIdx = startIdx;
     let bestH = heuristic(s.gx, s.gz);
     let expansions = 0;
-    const maxExpansions = RES * RES;
+    const maxExpansions = 48000;
 
     while (heapIdx.length > 0 && expansions < maxExpansions) {
       const cur = popHeap();
@@ -1195,20 +1231,24 @@ export function createNavigationSystem(options = {}) {
 
         const nwx = minX + (nx / (RES - 1)) * mapSize.x;
         const nwz = minZ + (nz / (RES - 1)) * mapSize.z;
-        const curSurf = surface128[cur];
-        const nextSurf = surface128[nIdx];
+        const curSurf = surfaceGrid[cur];
+        const nextSurf = surfaceGrid[nIdx];
         const onZebra =
           mode !== "bike" &&
           nextSurf === ROUTING_SURFACE.ROAD &&
           linkedZebraZones.length > 0 &&
-          isPlayerInCrosswalkZone({ x: nwx, z: nwz }, linkedZebraZones, 0.22);
+          isPlayerInCrosswalkZone({ x: nwx, z: nwz }, linkedZebraZones, 0.10);
+        const effWallDist =
+          mode !== "bike" && nextSurf === ROUTING_SURFACE.SIDEWALK
+            ? Math.max(2, wallDistGrid[nIdx])
+            : wallDistGrid[nIdx];
         let baseCellCost =
           nIdx === goalIdx
             ? 1.0
             : (onZebra
-                ? 1.5
-                : getRoutingCellCost(nextSurf, wallDist128[nIdx], mode));
-        // Discourage pedestrians from stepping off the sidewalk onto non-crosswalk asphalt for tiny shortcuts
+                ? 1.25
+                : getRoutingCellCost(nextSurf, effWallDist, mode));
+        // Gentle curb step-off penalty: discourages strolling in the street while still allowing short crossings
         if (
           mode !== "bike" &&
           nIdx !== goalIdx &&
@@ -1216,7 +1256,7 @@ export function createNavigationSystem(options = {}) {
           curSurf !== ROUTING_SURFACE.ROAD &&
           nextSurf === ROUTING_SURFACE.ROAD
         ) {
-          baseCellCost += 3.5;
+          baseCellCost += 1.5;
         }
         const medianPenalty =
           nIdx !== goalIdx && mode !== "bike" && isInBoulevardMedian(nwx, nwz, bikeMedianPad)
