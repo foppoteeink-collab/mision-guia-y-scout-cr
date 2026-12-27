@@ -45,6 +45,7 @@ import {
 import {
   getRoofCorrugatedMaps,
   getStuccoFacadeMaps,
+  getWoodPlankMaps,
 } from "./proceduralTextures.js";
 
 export function createWallPlasterTexture() {
@@ -55,11 +56,141 @@ export function createRoofCorrugatedTexture() {
   return getRoofCorrugatedMaps().map;
 }
 
+let cachedStripedAwningTex = null;
+let stripedAwningTexInit = false;
+
+/**
+ * Shared 128x128 procedural striped canvas awning texture (tints cleanly with instanceColor/material color).
+ * Node-safe: returns null when document/canvas 2D context is unavailable.
+ */
+export function getStripedAwningTexture() {
+  if (stripedAwningTexInit) return cachedStripedAwningTex;
+  stripedAwningTexInit = true;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = "#f4f2ec";
+  ctx.fillRect(0, 0, size, size);
+
+  // Bold diorama awning stripes (alternating warm cream & neutral gray so material/instance color pops)
+  const stripeW = 16;
+  for (let x = 0; x < size; x += stripeW * 2) {
+    ctx.fillStyle = "#b8bcc4";
+    ctx.fillRect(x, 0, stripeW, size);
+    ctx.fillStyle = "rgba(18, 24, 34, 0.14)";
+    ctx.fillRect(x, 0, 2, size);
+    ctx.fillRect(x + stripeW - 1, 0, 1, size);
+  }
+
+  // Subtle woven fabric horizontal grain
+  for (let y = 0; y < size; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? "rgba(255, 255, 255, 0.08)" : "rgba(16, 22, 32, 0.05)";
+    ctx.fillRect(0, y, size, 2);
+  }
+
+  // Sunlit top fold -> shaded scalloped valance hem along bottom edge
+  const vGrad = ctx.createLinearGradient(0, 0, 0, size);
+  vGrad.addColorStop(0.0, "rgba(255, 252, 244, 0.12)");
+  vGrad.addColorStop(0.74, "rgba(0, 0, 0, 0.0)");
+  vGrad.addColorStop(1.0, "rgba(14, 20, 32, 0.26)");
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = "rgba(16, 22, 34, 0.22)";
+  ctx.fillRect(0, size - 6, size, 2);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 2;
+  cachedStripedAwningTex = tex;
+  return tex;
+}
+
+let cachedWindowGlassTex = null;
+let windowGlassTexInit = false;
+
+/**
+ * Shared 64x64 procedural stylized diorama window glass texture:
+ * sky-reflection upper sheen -> cool recessed room shadow + subtle sunlit glint + crisp mullion bars.
+ * Node-safe: returns null when document/canvas 2D context is unavailable.
+ */
+export function getWindowGlassTexture() {
+  if (windowGlassTexInit) return cachedWindowGlassTex;
+  windowGlassTexInit = true;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  // Vertical sky-to-interior depth gradient (tints cleanly with windowGlassColors & night emissive)
+  const grad = ctx.createLinearGradient(0, 0, 0, size);
+  grad.addColorStop(0.0, "#eef7ff");
+  grad.addColorStop(0.38, "#cddfeb");
+  grad.addColorStop(0.75, "#92adc2");
+  grad.addColorStop(1.0, "#6d8599");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle diagonal daylight reflection slash
+  ctx.fillStyle = "rgba(255, 255, 255, 0.26)";
+  ctx.beginPath();
+  ctx.moveTo(8, 0);
+  ctx.lineTo(24, 0);
+  ctx.lineTo(4, 34);
+  ctx.lineTo(0, 24);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+  ctx.beginPath();
+  ctx.moveTo(30, 0);
+  ctx.lineTo(39, 0);
+  ctx.lineTo(12, 48);
+  ctx.lineTo(5, 48);
+  ctx.closePath();
+  ctx.fill();
+
+  // Recessed dark frame shadow & subtle window muntin crossbars
+  ctx.strokeStyle = "rgba(18, 26, 38, 0.56)";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+
+  ctx.fillStyle = "rgba(22, 30, 42, 0.44)";
+  ctx.fillRect(size * 0.5 - 1.5, 2, 3, size - 4);
+  ctx.fillRect(2, Math.round(size * 0.44), size - 4, 3);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 2;
+  cachedWindowGlassTex = tex;
+  return tex;
+}
+
 export function createGarageDoorTexture() {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
   const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 64;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
 
   ctx.fillStyle = "#e8ecf0";
   ctx.fillRect(0, 0, 64, 64);
@@ -405,101 +536,225 @@ function buildBoulevardPhaseB2Landmarks({
   neighborhoodGroup.add(createBoulevardSoutheastCrosswalk(roadY));
 }
 
+function buildColoredMergedBoxGeometry(parts) {
+  const positions = [];
+  const colors = [];
+  const pushTri = (a, b, c, col) => {
+    positions.push(...a, ...b, ...c);
+    colors.push(...col, ...col, ...col);
+  };
+  const pushQuad = (a, b, c, d, col) => {
+    pushTri(a, b, c, col);
+    pushTri(a, c, d, col);
+  };
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const x0 = p.x - p.sx * 0.5;
+    const x1 = p.x + p.sx * 0.5;
+    const y0 = p.y - p.sy * 0.5;
+    const y1 = p.y + p.sy * 0.5;
+    const z0 = p.z - p.sz * 0.5;
+    const z1 = p.z + p.sz * 0.5;
+    const cTop = p.topColor || p.color;
+    const cSide = p.color;
+    const cBot = p.botColor || [p.color[0] * 0.72, p.color[1] * 0.74, p.color[2] * 0.78];
+    // +Z front
+    pushQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], cSide);
+    // -Z back
+    pushQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], cSide);
+    // +X right
+    pushQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], cSide);
+    // -X left
+    pushQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], cSide);
+    // +Y top
+    pushQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], cTop);
+    // -Y bottom
+    pushQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], cBot);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createUrbanBollardGeometry() {
+  const darkSlate = [0.24, 0.28, 0.34];
+  const slateTop = [0.34, 0.39, 0.46];
+  const warmBand = [0.88, 0.74, 0.30];
+  const basePlate = [0.58, 0.56, 0.52];
+  return buildColoredMergedBoxGeometry([
+    { x: 0, y: 0.008, z: 0, sx: 0.044, sy: 0.016, sz: 0.044, color: basePlate },
+    { x: 0, y: 0.056, z: 0, sx: 0.028, sy: 0.088, sz: 0.028, color: darkSlate, topColor: slateTop },
+    { x: 0, y: 0.084, z: 0, sx: 0.032, sy: 0.014, sz: 0.032, color: warmBand, topColor: warmBand },
+    { x: 0, y: 0.104, z: 0, sx: 0.030, sy: 0.010, sz: 0.030, color: slateTop, topColor: slateTop },
+  ]);
+}
+
+function createUrbanPlanterGeometry() {
+  const potWall = [0.84, 0.80, 0.76];
+  const potRim = [0.98, 0.96, 0.93];
+  const soil = [0.32, 0.24, 0.17];
+  return buildColoredMergedBoxGeometry([
+    { x: 0, y: 0.026, z: 0, sx: 0.092, sy: 0.052, sz: 0.068, color: potWall, topColor: soil },
+    { x: 0, y: 0.054, z: 0, sx: 0.104, sy: 0.014, sz: 0.078, color: potRim, topColor: potRim },
+    { x: 0, y: 0.058, z: 0, sx: 0.084, sy: 0.008, sz: 0.058, color: soil, topColor: soil },
+  ]);
+}
+
+function createUrbanBenchGeometry() {
+  const concrete = [0.64, 0.62, 0.58];
+  const wood = [0.62, 0.42, 0.24];
+  const woodTop = [0.72, 0.50, 0.30];
+  return buildColoredMergedBoxGeometry([
+    // Left & right concrete supports
+    { x: -0.068, y: 0.024, z: 0, sx: 0.020, sy: 0.048, sz: 0.054, color: concrete },
+    { x: 0.068, y: 0.024, z: 0, sx: 0.020, sy: 0.048, sz: 0.054, color: concrete },
+    // Slatted wooden seat
+    { x: 0, y: 0.052, z: 0.012, sx: 0.176, sy: 0.012, sz: 0.024, color: wood, topColor: woodTop },
+    { x: 0, y: 0.052, z: -0.015, sx: 0.176, sy: 0.012, sz: 0.024, color: wood, topColor: woodTop },
+    // Wooden backrest + rear brackets
+    { x: -0.062, y: 0.072, z: -0.026, sx: 0.012, sy: 0.036, sz: 0.010, color: concrete },
+    { x: 0.062, y: 0.072, z: -0.026, sx: 0.012, sy: 0.036, sz: 0.010, color: concrete },
+    { x: 0, y: 0.080, z: -0.024, sx: 0.176, sy: 0.024, sz: 0.011, color: wood, topColor: woodTop },
+  ]);
+}
+
 export function createGableRoofGeometry() {
-  const hw = 0.535;
-  const hd = 0.535;
+  const hw = 0.585;
+  const hd = 0.585;
+  const eaveDrop = -0.075;
   const positions = [];
   const uvs = [];
-  const pushTri = (a, b, c, ua, ub, uc) => {
+  const colors = [];
+  const cRidge = [1.06, 1.05, 1.00];
+  const cEave = [0.95, 0.96, 0.99];
+  const cFascia = [0.80, 0.82, 0.87];
+  const cSoffit = [0.56, 0.60, 0.68];
+  const pushTri = (a, b, c, ua, ub, uc, ca, cb, cc) => {
     positions.push(...a, ...b, ...c);
     uvs.push(...ua, ...ub, ...uc);
+    colors.push(...ca, ...cb, ...cc);
   };
-  const pushQuad = (a, b, c, d) => {
-    pushTri(a, b, c, [0, 0], [1, 0], [1, 1]);
-    pushTri(a, c, d, [0, 0], [1, 1], [0, 1]);
+  const pushQuad = (a, b, c, d, ca, cb, cc, cd) => {
+    pushTri(a, b, c, [0, 0], [1, 0], [1, 1], ca, cb, cc);
+    pushTri(a, c, d, [0, 0], [1, 1], [0, 1], ca, cc, cd);
   };
 
   // Front slope (+Z)
-  pushQuad([-hw, 0, hd], [hw, 0, hd], [hw, 1, 0], [-hw, 1, 0]);
+  pushQuad([-hw, 0, hd], [hw, 0, hd], [hw, 1, 0], [-hw, 1, 0], cEave, cEave, cRidge, cRidge);
   // Back slope (-Z)
-  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-hw, 1, 0], [hw, 1, 0]);
+  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-hw, 1, 0], [hw, 1, 0], cEave, cEave, cRidge, cRidge);
   // Right gable (+X)
-  pushTri([hw, 0, hd], [hw, 0, -hd], [hw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
+  pushTri([hw, 0, hd], [hw, 0, -hd], [hw, 1, 0], [0, 0], [1, 0], [0.5, 1], cFascia, cFascia, cEave);
   // Left gable (-X)
-  pushTri([-hw, 0, -hd], [-hw, 0, hd], [-hw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
-  // Bottom cap (-Y)
-  pushQuad([-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]);
+  pushTri([-hw, 0, -hd], [-hw, 0, hd], [-hw, 1, 0], [0, 0], [1, 0], [0.5, 1], cFascia, cFascia, cEave);
+  // Crisp eave fascia rim around front/back/sides
+  pushQuad([-hw, eaveDrop, hd], [hw, eaveDrop, hd], [hw, 0, hd], [-hw, 0, hd], cFascia, cFascia, cFascia, cFascia);
+  pushQuad([hw, eaveDrop, -hd], [-hw, eaveDrop, -hd], [-hw, 0, -hd], [hw, 0, -hd], cFascia, cFascia, cFascia, cFascia);
+  pushQuad([hw, eaveDrop, hd], [hw, eaveDrop, -hd], [hw, 0, -hd], [hw, 0, hd], cFascia, cFascia, cFascia, cFascia);
+  pushQuad([-hw, eaveDrop, -hd], [-hw, eaveDrop, hd], [-hw, 0, hd], [-hw, 0, -hd], cFascia, cFascia, cFascia, cFascia);
+  // Shaded under-eave soffit (-Y)
+  pushQuad([-hw, eaveDrop, -hd], [hw, eaveDrop, -hd], [hw, eaveDrop, hd], [-hw, eaveDrop, hd], cSoffit, cSoffit, cSoffit, cSoffit);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
 }
 
 export function createShedRoofGeometry() {
-  const hw = 0.535;
-  const hd = 0.535;
+  const hw = 0.585;
+  const hd = 0.585;
+  const eaveDrop = -0.065;
   const fH = 0.24;
   const bH = 1.0;
   const positions = [];
   const uvs = [];
-  const pushTri = (a, b, c, ua, ub, uc) => {
+  const colors = [];
+  const cHigh = [1.06, 1.05, 1.00];
+  const cLow = [0.94, 0.95, 0.99];
+  const cFascia = [0.80, 0.82, 0.87];
+  const cSoffit = [0.56, 0.60, 0.68];
+  const pushTri = (a, b, c, ua, ub, uc, ca, cb, cc) => {
     positions.push(...a, ...b, ...c);
     uvs.push(...ua, ...ub, ...uc);
+    colors.push(...ca, ...cb, ...cc);
   };
-  const pushQuad = (a, b, c, d) => {
-    pushTri(a, b, c, [0, 0], [1, 0], [1, 1]);
-    pushTri(a, c, d, [0, 0], [1, 1], [0, 1]);
+  const pushQuad = (a, b, c, d, ca, cb, cc, cd) => {
+    pushTri(a, b, c, [0, 0], [1, 0], [1, 1], ca, cb, cc);
+    pushTri(a, c, d, [0, 0], [1, 1], [0, 1], ca, cc, cd);
   };
 
   // Sloped top facing street (+Z is lower, -Z is higher)
-  pushQuad([-hw, fH, hd], [hw, fH, hd], [hw, bH, -hd], [-hw, bH, -hd]);
+  pushQuad([-hw, fH, hd], [hw, fH, hd], [hw, bH, -hd], [-hw, bH, -hd], cLow, cLow, cHigh, cHigh);
   // Front fascia (+Z)
-  pushQuad([-hw, 0, hd], [hw, 0, hd], [hw, fH, hd], [-hw, fH, hd]);
+  pushQuad([-hw, eaveDrop, hd], [hw, eaveDrop, hd], [hw, fH, hd], [-hw, fH, hd], cFascia, cFascia, cFascia, cFascia);
   // Back fascia (-Z)
-  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-hw, bH, -hd], [hw, bH, -hd]);
+  pushQuad([hw, eaveDrop, -hd], [-hw, eaveDrop, -hd], [-hw, bH, -hd], [hw, bH, -hd], cFascia, cFascia, cEaveColor(cFascia), cEaveColor(cFascia));
   // Right side (+X)
-  pushQuad([hw, 0, hd], [hw, 0, -hd], [hw, bH, -hd], [hw, fH, hd]);
+  pushQuad([hw, eaveDrop, hd], [hw, eaveDrop, -hd], [hw, bH, -hd], [hw, fH, hd], cFascia, cFascia, cFascia, cFascia);
   // Left side (-X)
-  pushQuad([-hw, 0, -hd], [-hw, 0, hd], [-hw, fH, hd], [-hw, bH, -hd]);
+  pushQuad([-hw, eaveDrop, -hd], [-hw, eaveDrop, hd], [-hw, fH, hd], [-hw, bH, -hd], cFascia, cFascia, cFascia, cFascia);
+  // Shaded under-eave soffit (-Y)
+  pushQuad([-hw, eaveDrop, -hd], [hw, eaveDrop, -hd], [hw, eaveDrop, hd], [-hw, eaveDrop, hd], cSoffit, cSoffit, cSoffit, cSoffit);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
 }
 
+function cEaveColor(base) {
+  return [base[0] * 1.06, base[1] * 1.06, base[2] * 1.04];
+}
+
 export function createHipRoofGeometry() {
-  const hw = 0.535;
-  const hd = 0.535;
-  const rw = 0.24;
+  const hw = 0.585;
+  const hd = 0.585;
+  const eaveDrop = -0.072;
+  const rw = 0.26;
   const positions = [];
   const uvs = [];
-  const pushTri = (a, b, c, ua, ub, uc) => {
+  const colors = [];
+  const cRidge = [1.06, 1.05, 1.00];
+  const cEave = [0.95, 0.96, 0.99];
+  const cFascia = [0.80, 0.82, 0.87];
+  const cSoffit = [0.56, 0.60, 0.68];
+  const pushTri = (a, b, c, ua, ub, uc, ca, cb, cc) => {
     positions.push(...a, ...b, ...c);
     uvs.push(...ua, ...ub, ...uc);
+    colors.push(...ca, ...cb, ...cc);
   };
-  const pushQuad = (a, b, c, d) => {
-    pushTri(a, b, c, [0, 0], [1, 0], [1, 1]);
-    pushTri(a, c, d, [0, 0], [1, 1], [0, 1]);
+  const pushQuad = (a, b, c, d, ca, cb, cc, cd) => {
+    pushTri(a, b, c, [0, 0], [1, 0], [1, 1], ca, cb, cc);
+    pushTri(a, c, d, [0, 0], [1, 1], [0, 1], ca, cc, cd);
   };
 
   // Front trapezoid (+Z)
-  pushQuad([-hw, 0, hd], [hw, 0, hd], [rw, 1, 0], [-rw, 1, 0]);
+  pushQuad([-hw, 0, hd], [hw, 0, hd], [rw, 1, 0], [-rw, 1, 0], cEave, cEave, cRidge, cRidge);
   // Back trapezoid (-Z)
-  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-rw, 1, 0], [rw, 1, 0]);
+  pushQuad([hw, 0, -hd], [-hw, 0, -hd], [-rw, 1, 0], [rw, 1, 0], cEave, cEave, cRidge, cRidge);
   // Right triangle (+X)
-  pushTri([hw, 0, hd], [hw, 0, -hd], [rw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
+  pushTri([hw, 0, hd], [hw, 0, -hd], [rw, 1, 0], [0, 0], [1, 0], [0.5, 1], cEave, cEave, cRidge);
   // Left triangle (-X)
-  pushTri([-hw, 0, -hd], [-hw, 0, hd], [-rw, 1, 0], [0, 0], [1, 0], [0.5, 1]);
-  // Bottom cap (-Y)
-  pushQuad([-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]);
+  pushTri([-hw, 0, -hd], [-hw, 0, hd], [-rw, 1, 0], [0, 0], [1, 0], [0.5, 1], cEave, cEave, cRidge);
+  // Crisp eave fascia rim around all 4 sides
+  pushQuad([-hw, eaveDrop, hd], [hw, eaveDrop, hd], [hw, 0, hd], [-hw, 0, hd], cFascia, cFascia, cFascia, cFascia);
+  pushQuad([hw, eaveDrop, -hd], [-hw, eaveDrop, -hd], [-hw, 0, -hd], [hw, 0, -hd], cFascia, cFascia, cFascia, cFascia);
+  pushQuad([hw, eaveDrop, hd], [hw, eaveDrop, -hd], [hw, 0, -hd], [hw, 0, hd], cFascia, cFascia, cFascia, cFascia);
+  pushQuad([-hw, eaveDrop, -hd], [-hw, eaveDrop, hd], [-hw, 0, hd], [-hw, 0, -hd], cFascia, cFascia, cFascia, cFascia);
+  // Shaded under-eave soffit (-Y)
+  pushQuad([-hw, eaveDrop, -hd], [hw, eaveDrop, -hd], [hw, eaveDrop, hd], [-hw, eaveDrop, hd], cSoffit, cSoffit, cSoffit, cSoffit);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
 }
@@ -1346,11 +1601,30 @@ export function populateNeighborhoodBuildings({
   const groundPads = [];      // { x, y, z, sx, sy, sz, rotY, color } (lawns, driveways, walkways, patios)
   const foliageSpheres = [];  // { x, y, z, sx, sy, sz, rotY, color } (garden shrubs, flowers, backyard trees)
   const contactShadows = [];  // { x, y, z, sx, sy, sz, rotY } (soft ground contact AO planes anchoring every building)
-  // Phase 2: 3D instanced doors, framed windows, garage doors & storefronts (Option C1 Hybrid)
+  // Phase 2: 3D instanced doors, framed windows, garage doors, storefronts & sidewalk micro-props
   const windowFrames = [];    // { x, y, z, sx, sy, sz, rotY, color }
   const windowGlass = [];     // { x, y, z, sx, sy, sz, rotY, color }
   const doorBoxes = [];       // { x, y, z, sx, sy, sz, rotY, color }
   const garageDoorBoxes = []; // { x, y, z, sx, sy, sz, rotY, color }
+  const urbanBollards = [];   // { x, y, z, sx, sy, sz, rotY, color }
+  const urbanPlanters = [];   // { x, y, z, sx, sy, sz, rotY, color }
+  const urbanBenches = [];    // { x, y, z, sx, sy, sz, rotY, color }
+  const placedMicroProps = [];
+
+  function isMicroPropSpacingClear(px, pz, minDist = 0.24) {
+    for (let i = 0; i < placedMicroProps.length; i++) {
+      const m = placedMicroProps[i];
+      if (Math.hypot(px - m.x, pz - m.z) < minDist) return false;
+    }
+    return true;
+  }
+
+  function isSidewalkMicroPropClear(px, pz, halfR = 0.095, minCurb = 0.085) {
+    if (!isFrontPropRoadClear(px, pz, halfR)) return false;
+    if (hasExactCurbSdf && sampleCurbSignedDist(px, pz) < minCurb) return false;
+    if (isNearZoneKeepout(px, pz, 0.45)) return false;
+    return isMicroPropSpacingClear(px, pz, 0.28);
+  }
 
   function isFrontPropRoadClear(px, pz, halfR = 0.085) {
     const minCurb = hasExactCurbSdf ? 0.08 : 0.02;
@@ -1425,32 +1699,38 @@ export function populateNeighborhoodBuildings({
     }
   }
 
-  // Push a 3D framed window flush on a facade (localZ is the outer wall face; dirSign = +1 front, -1 back)
+  // Push a 3D deeply-framed window with protruding sill (alféizar) & gradient glass
   function pushWindow(b, lx, ly, localZ, w, h, dirSign = 1, frameColor = 0xdad6ce, glassColor = 0x5c8098) {
-    const fPos = localToWorld(b, lx, localZ + dirSign * 0.008);
-    const gPos = localToWorld(b, lx, localZ + dirSign * 0.013);
-    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.022, sy: h + 0.022, sz: 0.016, rotY: b.facingRotY, color: frameColor });
-    windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.010, rotY: b.facingRotY, color: glassColor });
+    const fPos = localToWorld(b, lx, localZ + dirSign * 0.010);
+    const gPos = localToWorld(b, lx, localZ + dirSign * 0.016);
+    const sPos = localToWorld(b, lx, localZ + dirSign * 0.017);
+    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.026, sy: h + 0.026, sz: 0.022, rotY: b.facingRotY, color: frameColor });
+    windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.012, rotY: b.facingRotY, color: glassColor });
+    trimBoxes.push({ x: sPos.x, y: ly - h * 0.5 - 0.015, z: sPos.z, sx: w + 0.036, sy: 0.014, sz: 0.026, rotY: b.facingRotY, color: WORLD_PALETTE.plinths.concrete });
   }
 
-  // Push a 3D framed window on a side wall (localX is side wall face; sideSign = +1 right, -1 left)
+  // Push a 3D deeply-framed window with sill on a side wall (localX is side wall face; sideSign = +1 right, -1 left)
   function pushSideWindow(b, localX, ly, lz, w, h, sideSign = 1, frameColor = 0xdad6ce, glassColor = 0x5c8098) {
-    const fPos = localToWorld(b, localX + sideSign * 0.008, lz);
-    const gPos = localToWorld(b, localX + sideSign * 0.013, lz);
+    const fPos = localToWorld(b, localX + sideSign * 0.010, lz);
+    const gPos = localToWorld(b, localX + sideSign * 0.016, lz);
+    const sPos = localToWorld(b, localX + sideSign * 0.017, lz);
     const rot = b.facingRotY + Math.PI * 0.5;
-    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.020, sy: h + 0.020, sz: 0.016, rotY: rot, color: frameColor });
-    windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.010, rotY: rot, color: glassColor });
+    windowFrames.push({ x: fPos.x, y: ly, z: fPos.z, sx: w + 0.024, sy: h + 0.024, sz: 0.022, rotY: rot, color: frameColor });
+    windowGlass.push({ x: gPos.x, y: ly, z: gPos.z, sx: w, sy: h, sz: 0.012, rotY: rot, color: glassColor });
+    trimBoxes.push({ x: sPos.x, y: ly - h * 0.5 - 0.015, z: sPos.z, sx: w + 0.034, sy: 0.014, sz: 0.024, rotY: rot, color: WORLD_PALETTE.plinths.concrete });
   }
 
-  // Push a 3D entry door with clean frame & optional small entry awning (tejadillo)
+  // Push a 3D entry door with deep frame, stone threshold step (umbral) & optional pitched tejadillo canopy
   function pushDoor(b, lx, baseY, localZ, w, h, doorColor = 0x6b3e26, frameColor = 0xf1f5f9, withCanopy = false, canopyColor = 0x7c5338) {
-    const fPos = localToWorld(b, lx, localZ + 0.007);
-    const dPos = localToWorld(b, lx, localZ + 0.012);
-    windowFrames.push({ x: fPos.x, y: baseY + h * 0.5, z: fPos.z, sx: w + 0.016, sy: h + 0.010, sz: 0.014, rotY: b.facingRotY, color: frameColor });
-    doorBoxes.push({ x: dPos.x, y: baseY + h * 0.5, z: dPos.z, sx: w, sy: h, sz: 0.012, rotY: b.facingRotY, color: doorColor });
+    const fPos = localToWorld(b, lx, localZ + 0.009);
+    const dPos = localToWorld(b, lx, localZ + 0.014);
+    const tPos = localToWorld(b, lx, localZ + 0.016);
+    windowFrames.push({ x: fPos.x, y: baseY + h * 0.5, z: fPos.z, sx: w + 0.022, sy: h + 0.014, sz: 0.020, rotY: b.facingRotY, color: frameColor });
+    doorBoxes.push({ x: dPos.x, y: baseY + h * 0.5, z: dPos.z, sx: w, sy: h, sz: 0.014, rotY: b.facingRotY, color: doorColor });
+    trimBoxes.push({ x: tPos.x, y: baseY + 0.009, z: tPos.z, sx: w + 0.034, sy: 0.018, sz: 0.030, rotY: b.facingRotY, color: WORLD_PALETTE.plinths.concrete });
     if (withCanopy) {
-      const cPos = localToWorld(b, lx, localZ + 0.032);
-      trimBoxes.push({ x: cPos.x, y: baseY + h + 0.018, z: cPos.z, sx: w + 0.055, sy: 0.018, sz: 0.058, rotY: b.facingRotY, color: canopyColor });
+      const cPos = localToWorld(b, lx, localZ + 0.038);
+      trimBoxes.push({ x: cPos.x, y: baseY + h + 0.022, z: cPos.z, sx: w + 0.068, sy: 0.018, sz: 0.072, rotX: 0.24, rotY: b.facingRotY, color: canopyColor });
     }
   }
 
@@ -1592,7 +1872,7 @@ export function populateNeighborhoodBuildings({
       const winY = b.y + b.h * 0.54;
       const isWideWin = b.seed2 > 0.48;
       const winH = isWideWin ? Math.min(0.082, b.h * 0.30) : Math.min(0.105, b.h * 0.38);
-      const hasCanopy = b.seed > 0.52;
+      const hasCanopy = b.seed > 0.32;
 
       if (b.fw > 0.72) {
         // Wide merged classic house: centered door (some double-width) + 2 varied flanking windows
@@ -1649,7 +1929,7 @@ export function populateNeighborhoodBuildings({
       const doorH = Math.min(0.185, Math.max(0.165, b.h * 0.62));
       const winY = b.y + b.h * 0.54;
       const winH = Math.min(0.09, b.h * 0.34);
-      pushDoor(b, 0, b.y, frontWallZ, 0.094, doorH, doorColor, frameColor);
+      pushDoor(b, 0, b.y, frontWallZ, 0.094, doorH, doorColor, frameColor, b.seed2 > 0.42, roofColor);
       if (b.fw > 0.42) {
         const winW = Math.min(0.115, b.fw * 0.22);
         pushWindow(b, -b.fw * 0.29, winY, frontWallZ, winW, winH, 1, frameColor, glassColor);
@@ -1747,7 +2027,7 @@ export function populateNeighborhoodBuildings({
       const doorH = Math.min(0.185, Math.max(0.165, h1 * 0.72));
       const winY1 = b.y + h1 * 0.54;
       const winH1 = Math.min(0.088, h1 * 0.36);
-      pushDoor(b, -b.fw * 0.22, b.y, frontZ, 0.095, doorH, doorColor, frameColor);
+      pushDoor(b, -b.fw * 0.22, b.y, frontZ, 0.095, doorH, doorColor, frameColor, b.seed > 0.38, roofColor);
       pushWindow(b, b.fw * 0.18, winY1, frontZ, Math.min(0.14, b.fw * 0.32), winH1, 1, frameColor, glassColor);
 
       // Second floor: recessed back (front balcony) or L-offset to one side
@@ -1820,10 +2100,10 @@ export function populateNeighborhoodBuildings({
               ? 0x9e5d2a
               : 0xa85572
       );
-      const awDepth = b.tightFront ? 0.068 : 0.12;
-      const awOff = b.tightFront ? 0.026 : 0.05;
+      const awDepth = b.tightFront ? 0.072 : 0.128;
+      const awOff = b.tightFront ? 0.028 : 0.054;
       const awPos = localToWorld(b, 0, b.fd * 0.5 + awOff);
-      awningBoxes.push({ x: awPos.x, y: b.y + b.h * 0.66, z: awPos.z, sx: b.fw * 0.96, sy: 0.045, sz: awDepth, rotY: b.facingRotY, color: awningColor });
+      awningBoxes.push({ x: awPos.x, y: b.y + b.h * 0.66, z: awPos.z, sx: b.fw * 0.96, sy: 0.042, sz: awDepth, rotX: 0.25, rotY: b.facingRotY, color: awningColor });
 
       // Wide storefront display window + shop entrance door under the awning
       const frontZ = b.fd * 0.5;
@@ -1950,6 +2230,48 @@ export function populateNeighborhoodBuildings({
         color: WORLD_PALETTE.walls.stone,
       });
     }
+
+    // Phase 2 Urban Micro-Props (strictly on safe sidewalks/corners; zero road/collision intrusion)
+    if (!b.tightFront && b.facing.distToRoad < 1.05) {
+      const frontEdgeZ = b.fd * 0.5;
+      // 1) Corner safety bollards framing commercial / apartment / 2-story street corners
+      if (b.facing.isCorner && (b.type === "comercio" || b.type === "apartamentos" || b.type === "casa_dos_pisos")) {
+        const bSide = b.seed > 0.5 ? 1 : -1;
+        const bPos = localToWorld(b, bSide * (b.fw * 0.44), frontEdgeZ + 0.055);
+        if (isSidewalkMicroPropClear(bPos.x, bPos.z, 0.085, 0.08)) {
+          urbanBollards.push({ x: bPos.x, y: b.y, z: bPos.z, sx: 1, sy: 1, sz: 1, rotY: b.facingRotY, color: 0xffffff });
+          placedMicroProps.push({ x: bPos.x, z: bPos.z });
+        }
+      }
+      // 2) Sculpted terracotta/stone street planters with organic foliage along wider non-tight facades
+      if ((b.type === "comercio" || b.type === "casa_dos_pisos" || isBlvdFrontage) && b.seed2 > 0.68 && b.fw >= 0.42) {
+        const pSide = b.seed > 0.5 ? -1 : 1;
+        const pPos = localToWorld(b, pSide * (b.fw * 0.34), frontEdgeZ + 0.048);
+        if (isSidewalkMicroPropClear(pPos.x, pPos.z, 0.095, 0.085)) {
+          const potTint = b.seed > 0.5 ? 0xb86646 : 0xb4ada0;
+          urbanPlanters.push({ x: pPos.x, y: b.y, z: pPos.z, sx: 1, sy: 1, sz: 1, rotY: b.facingRotY, color: potTint });
+          pushShrubCluster(pPos.x, b.y + 0.072, pPos.z, 0.068, 0.056, 0.062, b.seed, {
+            puffs: 2,
+            flowerColor: b.seed2 > 0.80 ? flowerColors[Math.floor(b.seed * flowerColors.length)] : null,
+          });
+          placedMicroProps.push({ x: pPos.x, z: pPos.z });
+        }
+      }
+      // 3) Stylized wood-and-concrete sidewalk benches along wider boulevard / corner plazas (capped cleanly)
+      if (
+        urbanBenches.length < 22 &&
+        (isBlvdFrontage || (b.facing.isCorner && b.fw >= 0.56)) &&
+        b.type !== "casa_cochera" &&
+        b.seed > 0.72
+      ) {
+        const benchSide = b.seed2 > 0.5 ? 1 : -1;
+        const bnPos = localToWorld(b, benchSide * (b.fw * 0.22), frontEdgeZ + 0.058);
+        if (isSidewalkMicroPropClear(bnPos.x, bnPos.z, 0.115, 0.105)) {
+          urbanBenches.push({ x: bnPos.x, y: b.y, z: bnPos.z, sx: 1, sy: 1, sz: 1, rotY: b.facingRotY, color: 0xffffff });
+          placedMicroProps.push({ x: bnPos.x, z: bnPos.z });
+        }
+      }
+    }
   });
 
   // Add Option A1 gap-fill walled patios & pocket green lots with perimeter framing tapias
@@ -2008,6 +2330,7 @@ export function populateNeighborhoodBuildings({
 
   // Helper to bake a list of transforms/colors into one InstancedMesh
   const mDummy = new THREE.Object3D();
+  mDummy.rotation.order = "YXZ";
   const cTmp = new THREE.Color();
 
   function buildInstanced(list, geo, mat, castShadow = true, receiveShadow = true) {
@@ -2018,7 +2341,7 @@ export function populateNeighborhoodBuildings({
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       mDummy.position.set(it.x, it.y, it.z);
-      mDummy.rotation.set(0, it.rotY || 0, 0);
+      mDummy.rotation.set(it.rotX || 0, it.rotY || 0, it.rotZ || 0);
       mDummy.scale.set(it.sx, it.sy, it.sz);
       mDummy.updateMatrix();
       mesh.setMatrixAt(i, mDummy.matrix);
@@ -2030,17 +2353,23 @@ export function populateNeighborhoodBuildings({
     return mesh;
   }
 
-  // Shared procedural Canvas textures from proceduralTextures.js (Option C1 + Prompt E, zero VRAM duplication)
+  // Shared procedural Canvas textures (cached, <= 256px, zero VRAM duplication)
   const stuccoMaps = getStuccoFacadeMaps();
   const roofMaps = getRoofCorrugatedMaps();
+  const woodMaps = getWoodPlankMaps();
   const wallTex = stuccoMaps.map;
   const roofTex = roofMaps.map;
   const garageTex = createGarageDoorTexture();
+  const stripedAwningTex = getStripedAwningTexture();
+  const windowGlassTex = getWindowGlassTexture();
 
   const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   const gableGeo = createGableRoofGeometry();
   const shedGeo = createShedRoofGeometry();
   const hipGeo = createHipRoofGeometry();
+  const bollardGeo = createUrbanBollardGeometry();
+  const planterGeo = createUrbanPlanterGeometry();
+  const benchGeo = createUrbanBenchGeometry();
   const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
   {
     const sPos = shrubGeo.attributes.position;
@@ -2079,7 +2408,7 @@ export function populateNeighborhoodBuildings({
   const wallMat = new THREE.MeshStandardMaterial({
     map: wallTex,
     bumpMap: stuccoMaps.bumpMap || null,
-    bumpScale: stuccoMaps.bumpMap ? 0.0045 : 0,
+    bumpScale: stuccoMaps.bumpMap ? 0.005 : 0,
     roughness: 0.90,
     metalness: 0.02,
     envMapIntensity: 0.15,
@@ -2087,32 +2416,61 @@ export function populateNeighborhoodBuildings({
   const roofMat = new THREE.MeshStandardMaterial({
     map: roofTex,
     bumpMap: roofMaps.bumpMap || null,
-    bumpScale: roofMaps.bumpMap ? 0.007 : 0,
-    roughness: 0.88,
-    metalness: 0.04,
-    envMapIntensity: 0.15,
+    bumpScale: roofMaps.bumpMap ? 0.009 : 0,
+    vertexColors: true,
+    roughness: 0.84,
+    metalness: 0.08,
+    envMapIntensity: 0.18,
   });
   const flatRoofMat = new THREE.MeshStandardMaterial({
     bumpMap: stuccoMaps.bumpMap || null,
-    bumpScale: stuccoMaps.bumpMap ? 0.003 : 0,
-    roughness: 0.92,
+    bumpScale: stuccoMaps.bumpMap ? 0.0035 : 0,
+    roughness: 0.90,
     metalness: 0.02,
     envMapIntensity: 0.14,
   });
-  const trimMat = new THREE.MeshStandardMaterial({ roughness: 0.90, metalness: 0.03, envMapIntensity: 0.15 });
-  const awningMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02, envMapIntensity: 0.16 });
+  const trimMat = new THREE.MeshStandardMaterial({
+    map: wallTex,
+    bumpMap: stuccoMaps.bumpMap || null,
+    bumpScale: stuccoMaps.bumpMap ? 0.0038 : 0,
+    roughness: 0.89,
+    metalness: 0.03,
+    envMapIntensity: 0.15,
+  });
+  const awningMat = new THREE.MeshStandardMaterial({
+    map: stripedAwningTex,
+    roughness: 0.72,
+    metalness: 0.02,
+    envMapIntensity: 0.18,
+  });
   const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02, envMapIntensity: 0.12 });
   const foliageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
-  const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04, envMapIntensity: 0.18 });
+  const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.04, envMapIntensity: 0.18 });
   const windowGlassMat = new THREE.MeshStandardMaterial({
-    roughness: 0.22,
-    metalness: 0.35,
-    envMapIntensity: 0.85,
+    map: windowGlassTex,
+    roughness: 0.20,
+    metalness: 0.34,
+    envMapIntensity: 0.88,
     emissive: new THREE.Color(0x000000),
     emissiveIntensity: 0,
   });
-  const doorMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.04, envMapIntensity: 0.16 });
-  const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.88, metalness: 0.10, envMapIntensity: 0.18 });
+  const doorMat = new THREE.MeshStandardMaterial({
+    map: woodMaps.map || null,
+    bumpMap: woodMaps.bumpMap || null,
+    bumpScale: woodMaps.bumpMap ? 0.006 : 0,
+    roughness: 0.86,
+    metalness: 0.04,
+    envMapIntensity: 0.16,
+  });
+  const garageMat = new THREE.MeshStandardMaterial({ map: garageTex, roughness: 0.86, metalness: 0.12, envMapIntensity: 0.18 });
+  const microPropMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    bumpMap: stuccoMaps.bumpMap || null,
+    bumpScale: stuccoMaps.bumpMap ? 0.003 : 0,
+    roughness: 0.84,
+    metalness: 0.06,
+    envMapIntensity: 0.16,
+  });
   const contactShadowMat = getContactShadowMaterial({ opacity: 0.36, polygonOffset: true });
 
   const neighborhoodGroup = new THREE.Group();
@@ -2130,6 +2488,9 @@ export function populateNeighborhoodBuildings({
     buildInstanced(windowGlass, unitBoxGeo, windowGlassMat, false, false),
     buildInstanced(doorBoxes, unitBoxGeo, doorMat, false, true),
     buildInstanced(garageDoorBoxes, unitBoxGeo, garageMat, false, true),
+    buildInstanced(urbanBollards, bollardGeo, microPropMat, true, true),
+    buildInstanced(urbanPlanters, planterGeo, microPropMat, true, true),
+    buildInstanced(urbanBenches, benchGeo, microPropMat, true, true),
   ];
 
   meshes.forEach((m) => {

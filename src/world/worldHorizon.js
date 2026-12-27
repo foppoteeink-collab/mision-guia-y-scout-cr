@@ -8,6 +8,7 @@ import {
   getContactShadowPlaneGeo,
   getContactShadowMaterial,
 } from "./artDirection.js";
+import { getRoofCorrugatedMaps, getStuccoFacadeMaps } from "./proceduralTextures.js";
 
 // =========================================================================
 // HORIZONTE DEL VALLE CENTRAL + COLCHÓN DE NUBES 3D + FRONTERA DE PATRULLA
@@ -730,13 +731,30 @@ export function createValleCentralHorizon({
   let distantWindowMat = null;
   let distantWindowMesh = null;
   if (distantHouses.length > 0) {
+    const stuccoMaps = getStuccoFacadeMaps();
+    const roofMaps = getRoofCorrugatedMaps();
+
     const wallGeo = new THREE.BoxGeometry(1, 1, 1);
-    const wallMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02, envMapIntensity: 0.14 });
+    const wallMat = new THREE.MeshStandardMaterial({
+      map: stuccoMaps.map || null,
+      bumpMap: stuccoMaps.bumpMap || null,
+      bumpScale: stuccoMaps.bumpMap ? 0.004 : 0,
+      roughness: 0.90,
+      metalness: 0.02,
+      envMapIntensity: 0.15,
+    });
     const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, distantHouses.length);
 
     const roofGeo = new THREE.ConeGeometry(0.76, 0.44, 4);
     roofGeo.rotateY(Math.PI * 0.25);
-    const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02, envMapIntensity: 0.14 });
+    const roofMat = new THREE.MeshStandardMaterial({
+      map: roofMaps.map || null,
+      bumpMap: roofMaps.bumpMap || null,
+      bumpScale: roofMaps.bumpMap ? 0.0065 : 0,
+      roughness: 0.84,
+      metalness: 0.06,
+      envMapIntensity: 0.16,
+    });
     const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, distantHouses.length);
 
     const winGeo = new THREE.BoxGeometry(0.76, 0.28, 1.04);
@@ -780,7 +798,7 @@ export function createValleCentralHorizon({
       wallMesh.setColorAt(i, cTmp);
 
       dummy.position.set(h.x, h.y + h.h + 0.12 - 0.08, h.z);
-      dummy.scale.set(h.w * 1.09, 0.72, h.d * 1.09);
+      dummy.scale.set(h.w * 1.16, 0.78, h.d * 1.16);
       dummy.updateMatrix();
       roofMesh.setMatrixAt(i, dummy.matrix);
       cTmp.setHex(roofPalette[Math.floor(rng() * roofPalette.length)]);

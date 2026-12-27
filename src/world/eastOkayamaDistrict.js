@@ -1,12 +1,15 @@
 import * as THREE from "three";
 import { NAV_RES } from "../config/constants.js";
 import {
+  WORLD_PALETTE,
+  clampAlbedoHex,
   createContactPlinth,
   getUnifiedAccentMat,
   getUnifiedGlassMat,
   getUnifiedRoofMat,
   getUnifiedWallMat,
 } from "./artDirection.js";
+import { getStripedAwningTexture, getWindowGlassTexture } from "./neighborhood.js";
 import {
   AV62_SLOPE,
   CALLE_45_SLOPE,
@@ -98,19 +101,60 @@ export function buildEastOkayamaDistrictGroup({
 
   const wallMats = wallKeys.map((k) => getUnifiedWallMat(k));
   const roofMats = roofKeys.map((k) => getUnifiedRoofMat(k));
-  const awningMats = awningKeys.map((k) => getUnifiedAccentMat(k));
+  const stripedAwningTex = getStripedAwningTexture();
+  const awningMats = awningKeys.map((k) =>
+    stripedAwningTex
+      ? new THREE.MeshStandardMaterial({
+          color: clampAlbedoHex(WORLD_PALETTE.commercialAccents[k]),
+          map: stripedAwningTex,
+          roughness: 0.72,
+          metalness: 0.02,
+        })
+      : getUnifiedAccentMat(k)
+  );
   const creamWallMat = getUnifiedWallMat("cream");
   const ochreWallMat = getUnifiedWallMat("ochre");
   const terracottaRoofMat = getUnifiedRoofMat("terracotta");
   const brickRoofMat = getUnifiedRoofMat("brick");
   const parkWallMat = getUnifiedWallMat("sand");
   const parkWallCapMat = getUnifiedWallMat("stone", { textured: false });
-  const glassMat = getUnifiedGlassMat("day");
+  const windowGlassTex = getWindowGlassTexture();
+  const glassMat = windowGlassTex
+    ? new THREE.MeshStandardMaterial({
+        color: clampAlbedoHex(WORLD_PALETTE.glass.day),
+        map: windowGlassTex,
+        roughness: 0.20,
+        metalness: 0.30,
+        envMapIntensity: 0.82,
+      })
+    : getUnifiedGlassMat("day");
   const frameMat = getUnifiedWallMat("slate", { textured: false });
   const doorMat = getUnifiedRoofMat("brown", { textured: false });
 
-  // Shared unit geometries to keep draw calls & geometry allocations minimal
+  // Shared unit geometries to keep draw calls & geometry allocations minimal (+0 draw calls for framed sills)
   const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const unitWindowFrameSillGeo = (() => {
+    const pos = [];
+    const pushBox = (x, y, z, sx, sy, sz) => {
+      const x0 = x - sx * 0.5, x1 = x + sx * 0.5;
+      const y0 = y - sy * 0.5, y1 = y + sy * 0.5;
+      const z0 = z - sz * 0.5, z1 = z + sz * 0.5;
+      const q = (a, b, c, d) => { pos.push(...a, ...b, ...c, ...a, ...c, ...d); };
+      q([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+      q([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]);
+      q([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]);
+      q([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+      q([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]);
+      q([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+    };
+    // Deeper window frame surround + protruding lower sill (alféizar) in a single BufferGeometry
+    pushBox(0, 0, 0, 1.0, 1.0, 1.0);
+    pushBox(0, -0.56, 0, 1.12, 0.14, 1.40);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    return geo;
+  })();
   const unitGableXGeo = (() => {
     // Triangular prism with ridge along X: x in [-0.5, 0.5], y in [0, 1], z in [-0.5, 0.5]
     const pos = new Float32Array([
@@ -138,13 +182,14 @@ export function buildEastOkayamaDistrictGroup({
 
   function addFramedWindow(parent, cx, cy, cz, width, height, axis = "z") {
     const isZ = axis === "z";
-    const frame = new THREE.Mesh(unitBoxGeo, frameMat);
-    frame.scale.set(isZ ? width + 0.018 : 0.016, height + 0.018, isZ ? 0.016 : width + 0.018);
+    const frame = new THREE.Mesh(unitWindowFrameSillGeo, frameMat);
+    frame.scale.set(width + 0.024, height + 0.024, 0.022);
+    if (!isZ) frame.rotation.y = Math.PI * 0.5;
     frame.position.set(cx, cy, cz);
     parent.add(frame);
 
     const glass = new THREE.Mesh(unitBoxGeo, glassMat);
-    glass.scale.set(isZ ? width : 0.020, height, isZ ? 0.020 : width);
+    glass.scale.set(isZ ? width : 0.026, height, isZ ? 0.026 : width);
     glass.position.set(cx, cy, cz);
     parent.add(glass);
   }
@@ -157,22 +202,22 @@ export function buildEastOkayamaDistrictGroup({
 
     const rw = ridgeAlongX ? w : d;
     const rd = ridgeAlongX ? d : w;
-    const eaveX = 0.036;
-    const eaveZ = 0.040;
+    const eaveX = 0.056;
+    const eaveZ = 0.062;
 
     if (monoPitch) {
-      const pitchH = Math.min(0.085, rd * 0.18);
+      const pitchH = Math.min(0.088, rd * 0.19);
       const slopeLen = Math.hypot(rd + eaveZ * 2, pitchH);
       const slopeAng = Math.atan2(pitchH, rd + eaveZ * 2);
       const slab = new THREE.Mesh(unitBoxGeo, roofMat);
-      slab.scale.set(rw + eaveX * 2, 0.024, slopeLen);
+      slab.scale.set(rw + eaveX * 2, 0.026, slopeLen);
       slab.position.set(0, pitchH * 0.5 + 0.008, 0);
       slab.rotation.x = slopeAng;
       slab.castShadow = true;
       slab.receiveShadow = true;
       roofGroup.add(slab);
     } else {
-      const pitchH = Math.min(0.135, rd * 0.28);
+      const pitchH = Math.min(0.142, rd * 0.29);
       const halfSpan = rd * 0.5 + eaveZ;
       const slopeLen = Math.hypot(halfSpan, pitchH);
       const slopeAng = Math.atan2(pitchH, halfSpan);
@@ -185,7 +230,7 @@ export function buildEastOkayamaDistrictGroup({
 
       [-1, 1].forEach((sgn) => {
         const plane = new THREE.Mesh(unitBoxGeo, roofMat);
-        plane.scale.set(rw + eaveX * 2, 0.022, slopeLen);
+        plane.scale.set(rw + eaveX * 2, 0.024, slopeLen);
         plane.position.set(0, pitchH * 0.5 + 0.006, sgn * halfSpan * 0.5);
         plane.rotation.x = sgn * slopeAng;
         plane.castShadow = true;
@@ -323,9 +368,9 @@ export function buildEastOkayamaDistrictGroup({
         g.add(door);
 
         const porch = new THREE.Mesh(unitBoxGeo, roofMat);
-        porch.scale.set(doorW + 0.045, 0.018, 0.046);
-        porch.position.set(-w * 0.20, plinthH + doorH + 0.020, sgn * (d * 0.5 + 0.022));
-        porch.rotation.x = sgn * 0.16;
+        porch.scale.set(doorW + 0.056, 0.018, 0.062);
+        porch.position.set(-w * 0.20, plinthH + doorH + 0.022, sgn * (d * 0.5 + 0.028));
+        porch.rotation.x = sgn * 0.22;
         porch.castShadow = true;
         g.add(porch);
 
@@ -345,9 +390,9 @@ export function buildEastOkayamaDistrictGroup({
         g.add(door);
 
         const porch = new THREE.Mesh(unitBoxGeo, roofMat);
-        porch.scale.set(0.046, 0.018, doorW + 0.045);
-        porch.position.set(sgn * (w * 0.5 + 0.022), plinthH + doorH + 0.020, -d * 0.20);
-        porch.rotation.z = -sgn * 0.16;
+        porch.scale.set(0.062, 0.018, doorW + 0.056);
+        porch.position.set(sgn * (w * 0.5 + 0.028), plinthH + doorH + 0.022, -d * 0.20);
+        porch.rotation.z = -sgn * 0.22;
         porch.castShadow = true;
         g.add(porch);
 
