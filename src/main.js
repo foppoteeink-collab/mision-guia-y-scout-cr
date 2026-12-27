@@ -1119,6 +1119,9 @@ function startTerrainLoad(retryCount = 0) {
     // Phase 3: Parked cars, live moving traffic & street details
     const parked = populateParkedVehicles({ scene, nav, neighborhoodBuildings: rt.neighborhoodBuildings });
     const traffic = initTrafficVehicles({ scene, nav });
+    if (typeof nav.setRoadGraph === "function") {
+      nav.setRoadGraph(traffic.roadGraph, traffic.zebraZones);
+    }
     rt.trafficLanes = traffic.trafficLanes;
     rt.trafficVehicles = traffic.trafficVehicles;
     rt.parkedVehicleColliders = parked.parkedVehicleColliders || [];

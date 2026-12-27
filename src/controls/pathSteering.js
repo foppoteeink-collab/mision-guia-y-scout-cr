@@ -122,6 +122,7 @@ export function smoothSmartPath(
   { isWalkable, getCost = null, mode = "walk" } = {}
 ) {
   if (!Array.isArray(rawPath) || rawPath.length <= 1) return rawPath || [];
+  if (rawPath.isDirectedLanePath) return rawPath;
   if (typeof isWalkable !== "function") return rawPath;
 
   const params = getRoutingSteeringParams(mode);

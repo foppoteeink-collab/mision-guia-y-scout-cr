@@ -18,6 +18,10 @@ import {
   getBoulevardCenterX,
   isInBoulevardMedian,
 } from "../src/world/geometry.js";
+import {
+  buildConnectedRoadGraph,
+  findDirectedBikePath,
+} from "../src/world/trafficPlan.js";
 
 test("computeWallDistanceGrid measures exact Manhattan clearance from blocked cells", () => {
   const res = 7;
@@ -57,8 +61,8 @@ test("getRoutingCellCost enforces mode hierarchy (bike->road, walk/sprint->sidew
 
   assert.equal(walkSidewalk, 1.0);
   assert.equal(walkPark, 1.1);
-  assert.ok(walkRoad >= 2.8 && walkRoad <= 3.0, `Walk road cost must be in [2.8, 3.0], got ${walkRoad}`);
-  assert.ok(walkLot >= 5.5, `Walk lot cost must be >= 5.5, got ${walkLot}`);
+  assert.ok(walkRoad >= 8.0, `Walk road cost must strongly penalize asphalt (>= 8.0), got ${walkRoad}`);
+  assert.ok(walkLot >= 12.0, `Walk lot cost must be >= 12.0, got ${walkLot}`);
   assert.ok(walkSidewalk < walkPark && walkPark < walkRoad && walkRoad < walkLot);
   assert.ok(walkWallHug > walkSidewalk + 1.5, "Walk should penalize hugging walls");
 
@@ -68,8 +72,8 @@ test("getRoutingCellCost enforces mode hierarchy (bike->road, walk/sprint->sidew
   const sprintLot = getRoutingCellCost(ROUTING_SURFACE.LOT, 3, "sprint");
   assert.equal(sprintSidewalk, 1.0);
   assert.equal(sprintPark, 1.1);
-  assert.ok(sprintRoad >= 2.8 && sprintRoad <= 3.0, `Sprint road cost must be in [2.8, 3.0], got ${sprintRoad}`);
-  assert.ok(sprintLot >= 5.5, `Sprint lot cost must be >= 5.5, got ${sprintLot}`);
+  assert.ok(sprintRoad >= 7.5, `Sprint road cost must strongly penalize asphalt (>= 7.5), got ${sprintRoad}`);
+  assert.ok(sprintLot >= 11.0, `Sprint lot cost must be >= 11.0, got ${sprintLot}`);
   assert.ok(sprintSidewalk < sprintPark && sprintPark < sprintRoad && sprintRoad < sprintLot);
 });
 
@@ -487,4 +491,84 @@ test("Route recovers cleanly when starting jammed against a blocked corner or me
   for (const pt of recoveredPath) {
     assert.equal(nav.isWalkable(pt.x, pt.z, 0), true, "Recovered waypoints must remain walkable");
   }
+});
+
+test("Directed right-hand bike routing follows Costa Rica right-hand lane on Bulevar C. 39 and preserves lane path in smoothSmartPath", () => {
+  const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+
+  // Travel northbound along Bulevar C. 39 from z = 5.0 to z = -4.0 -> right-hand lane is EAST (+X of centerline)
+  const startX = getBoulevardCenterX(5.0) + 0.36;
+  const endX = getBoulevardCenterX(-4.0) + 0.36;
+  const northBikePts = findDirectedBikePath(graph, startX, 5.0, endX, -4.0);
+  assert.ok(Array.isArray(northBikePts) && northBikePts.length >= 2, "Expected directed right-hand bike route");
+  for (let i = 0; i < northBikePts.length - 1; i++) {
+    const p = northBikePts[i];
+    const centerX = getBoulevardCenterX(p.z);
+    assert.ok(
+      p.x > centerX + 0.10,
+      `Northbound bike on Bulevar C. 39 must stay on east right-hand lane (x=${p.x.toFixed(2)} > ${centerX.toFixed(2)})`
+    );
+  }
+
+  // Travel southbound along Bulevar C. 39 from z = -4.0 to z = 5.0 -> right-hand lane is WEST (-X of centerline)
+  const sStartX = getBoulevardCenterX(-4.0) - 0.36;
+  const sEndX = getBoulevardCenterX(5.0) - 0.36;
+  const southBikePts = findDirectedBikePath(graph, sStartX, -4.0, sEndX, 5.0);
+  assert.ok(Array.isArray(southBikePts) && southBikePts.length >= 2);
+  for (let i = 0; i < southBikePts.length - 1; i++) {
+    const p = southBikePts[i];
+    const centerX = getBoulevardCenterX(p.z);
+    assert.ok(
+      p.x < centerX - 0.10,
+      `Southbound bike on Bulevar C. 39 must stay on west right-hand lane (x=${p.x.toFixed(2)} < ${centerX.toFixed(2)})`
+    );
+  }
+
+  // smoothSmartPath preserves directed lane paths without string-pulling across opposing lanes
+  const tagged = northBikePts.map((p) => new THREE.Vector3(p.x, 1.12, p.z));
+  tagged.isDirectedLanePath = true;
+  const preserved = smoothSmartPath(new THREE.Vector3(startX, 1.12, 5.0), tagged, {
+    isWalkable: () => true,
+    mode: "bike",
+  });
+  assert.equal(preserved, tagged);
+});
+
+test("Walk mode prefers painted zebra crosswalk when crossing a street between two sidewalks", () => {
+  const mapCenter = new THREE.Vector3(0, 0, 0);
+  const mapSize = new THREE.Vector3(42, 4, 42);
+  const nav = createNavigationSystem({ mapCenter, mapSize, mapRadius: 21 });
+
+  const dummyGeom = new THREE.BufferGeometry();
+  dummyGeom.setAttribute("position", new THREE.Float32BufferAttribute([0, 1.08, 0, 0.1, 1.08, 0, 0, 1.08, 0.1], 3));
+  const dummyRoot = new THREE.Mesh(dummyGeom);
+  dummyRoot.updateMatrixWorld(true);
+  nav.buildNavigationGrid(dummyRoot, { mapCenter, mapSize, mapRadius: 21 });
+
+  const navData = nav.getNavData();
+  navData.obstacleGrid.fill(0);
+  navData.roadGrid.fill(0);
+  navData.parkGrid.fill(0);
+
+  // Horizontal street along z = 5.0 (road z in [4.3, 5.7], sidewalks at z in [3.6, 4.3] and [5.7, 6.4]), away from Bulevar median
+  nav.setExactSurfaceSampler((wx, wz) => {
+    const az = Math.abs(wz - 5.0);
+    if (az < 0.7) return -0.25;
+    if (az <= 1.4) return 0.10;
+    return 1.5;
+  }, 1.122, 1.148);
+
+  // Place a painted zebra crosswalk at x = -3.5 spanning across the road
+  nav.setRoadGraph(null, [
+    { cx: -3.5, cz: 5.0, ox: 1, oz: 0, rx: 0, rz: 1, halfLen: 0.35, halfW: 0.85 },
+  ]);
+  nav.invalidateRoutingCache();
+
+  // Pedestrian starts on north sidewalk at (-5.2, 4.1) and crosses to south sidewalk at (-5.2, 5.9)
+  const walkPath = nav.findWalkablePath(-5.2, 4.1, -5.2, 5.9, { mode: "walk" });
+  assert.ok(walkPath.length >= 2);
+  assert.ok(
+    walkPath.some((p) => p.x >= -4.0),
+    `Pedestrian should walk along the sidewalk to cross via the nearby painted zebra crosswalk (maxX=${Math.max(...walkPath.map((p) => p.x)).toFixed(2)})`
+  );
 });

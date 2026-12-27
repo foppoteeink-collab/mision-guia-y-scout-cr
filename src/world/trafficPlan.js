@@ -986,6 +986,7 @@ export const TRAFFIC_LIGHT_ALL_RED_S = 0.7;
 export const TRAFFIC_LIGHT_AXIS_CYCLE_S =
   TRAFFIC_LIGHT_GREEN_S + TRAFFIC_LIGHT_YELLOW_S + TRAFFIC_LIGHT_ALL_RED_S;
 export const TRAFFIC_LIGHT_FULL_CYCLE_S = TRAFFIC_LIGHT_AXIS_CYCLE_S * 2;
+export const BOULEVARD_GREEN_WAVE_SPEED = 1.36;
 export const STOP_SIGN_PAUSE_S = 0.65;
 export const SIGNAL_STOP_LINE_DIST = 0.86;
 export const SIGNAL_SLOW_DIST = 1.55;
@@ -1050,30 +1051,44 @@ export function buildTrafficControls(nodes, edges) {
 
   const trafficLights = [];
   const usedLightNodeIds = new Set();
-  const addLight = (candidate, label) => {
-    if (!candidate || usedLightNodeIds.has(candidate.node.id)) return;
+  const addLight = (candidate, label, customPhaseOffset = null) => {
+    if (!candidate || usedLightNodeIds.has(candidate.node.id)) return null;
     usedLightNodeIds.add(candidate.node.id);
-    trafficLights.push({
+    const tl = {
       id: `tl_${trafficLights.length}`,
       nodeId: candidate.node.id,
       x: candidate.node.x,
       z: candidate.node.z,
-      phaseOffset: trafficLights.length * 3.3,
+      phaseOffset:
+        Number.isFinite(customPhaseOffset)
+          ? customPhaseOffset
+          : trafficLights.length * 3.3,
       label,
       streets: Array.from(candidate.streetIds),
-    });
+    };
+    trafficLights.push(tl);
+    return tl;
   };
 
-  // 1. bulevar_c39 x av60_east / av60_west
-  addLight(
+  // 1. bulevar_c39 x av60_east / av60_west (anchor phase = 0)
+  const tlAv60 = addLight(
     pickBestNode((s) => s.has("bulevar_c39") && (s.has("av60_east") || s.has("av60_west"))),
-    "Bulevar C.39 × Av. 60"
+    "Bulevar C.39 × Av. 60",
+    0
   );
-  // 2. bulevar_c39 x av66_east
-  addLight(
-    pickBestNode((s) => s.has("bulevar_c39") && s.has("av66_east")),
-    "Bulevar C.39 × Av. 66"
-  );
+  // 2. bulevar_c39 x av66_east (Green Wave synchronized to travel time from Av. 60 at BOULEVARD_GREEN_WAVE_SPEED)
+  const candAv66 = pickBestNode((s) => s.has("bulevar_c39") && s.has("av66_east"));
+  let av66Offset = 15.0;
+  if (tlAv60 && candAv66) {
+    const distBlvd = Math.hypot(candAv66.node.x - tlAv60.x, candAv66.node.z - tlAv60.z);
+    const travelS = distBlvd / BOULEVARD_GREEN_WAVE_SPEED;
+    // Offset so a platoon leaving Av. 60 at NS green start (t=0) hits Av. 66 ~1.0s into its NS green window
+    av66Offset = Number(
+      (((TRAFFIC_LIGHT_FULL_CYCLE_S - travelS + 1.0) % TRAFFIC_LIGHT_FULL_CYCLE_S) + TRAFFIC_LIGHT_FULL_CYCLE_S)
+        .toFixed(2)
+    ) % TRAFFIC_LIGHT_FULL_CYCLE_S;
+  }
+  addLight(candAv66, "Bulevar C.39 × Av. 66", av66Offset);
   // 3. ruta_207 x av66_east (or ruta_207 x av60_east if it has better graph connectivity)
   const r207Av66 = pickBestNode((s) => s.has("ruta_207") && s.has("av66_east"));
   const r207Av60 = pickBestNode((s) => s.has("ruta_207") && s.has("av60_east"));
@@ -1081,7 +1096,7 @@ export function buildTrafficControls(nodes, edges) {
     r207Av60 && (!r207Av66 || r207Av60.degree > r207Av66.degree)
       ? { meta: r207Av60, label: "Ruta 207 × Av. 60" }
       : { meta: r207Av66, label: "Ruta 207 × Av. 66" };
-  addLight(thirdCandidate.meta, thirdCandidate.label);
+  addLight(thirdCandidate.meta, thirdCandidate.label, 7.5);
 
   // Stop signs ("ALTO") where residential streets (tier 4) enter arterials (tier <= 2) without a signal
   const stopSigns = [];
@@ -2255,6 +2270,247 @@ export const STUCK_RELEASE_THRESHOLD = 2.0;
 export const STUCK_RELEASE_WINDOW = 1.6;
 export const COURTESY_WAIT_THRESHOLD = 2.5;
 
+function segmentsMinDist2D(ax, az, bx, bz, cx, cz, dx, dz) {
+  if (segmentIntersection2D(ax, az, bx, bz, cx, cz, dx, dz)) return 0;
+  const d1 = closestPointOnSegment(ax, az, cx, cz, dx, dz).dist;
+  const d2 = closestPointOnSegment(bx, bz, cx, cz, dx, dz).dist;
+  const d3 = closestPointOnSegment(cx, cz, ax, az, bx, bz).dist;
+  const d4 = closestPointOnSegment(dx, dz, ax, az, bx, bz).dist;
+  return Math.min(d1, d2, d3, d4);
+}
+
+/**
+ * Pure conflict predicate between two directed trajectories `(fromEdge -> toEdge)` sharing the same node.
+ * - Parallel opposite straight-throughs on the same street do NOT conflict (both pass simultaneously).
+ * - Merging onto the same `toEdge`, U-turns, or crossing/close chords DO conflict.
+ */
+export function doIntersectionTrajectoriesConflict(a, b) {
+  if (!a || !b) return false;
+  if (a.nodeId !== b.nodeId) return false;
+  if (a.toEdgeId !== undefined && b.toEdgeId !== undefined && a.toEdgeId === b.toEdgeId) {
+    return true;
+  }
+  if (a.isUturn || b.isUturn) return true;
+
+  // Opposite straight-through vehicles on the same street (e.g., N-S on Bulevar or E-W on Av. 66) pass cleanly in parallel
+  const fromDot = a.fromDir && b.fromDir ? (a.fromDir.x * b.fromDir.x + a.fromDir.z * b.fromDir.z) : 0;
+  if (a.isStraight && b.isStraight && fromDot < -0.7) {
+    return false;
+  }
+
+  // Crossing approaches (perpendicular / skewed cross streets meeting at the same junction node) always conflict
+  if (Math.abs(fromDot) < 0.70) {
+    return true;
+  }
+
+  // Opposite approaches where at least one turns (e.g. left turn across oncoming traffic vs parallel opposite right turns)
+  if (a.p0 && a.p1 && b.p0 && b.p1) {
+    const clearance = a.isBus || b.isBus ? 0.30 : 0.22;
+    const minDist = segmentsMinDist2D(
+      a.p0.x, a.p0.z, a.p1.x, a.p1.z,
+      b.p0.x, b.p0.z, b.p1.x, b.p1.z
+    );
+    return minDist < clearance;
+  }
+
+  return true;
+}
+
+/**
+ * Deadlock-free Intersection Reservation Manager (Fase 1).
+ * Grants trajectory passage tokens per multi-street junction node with:
+ * - Parallel passage for non-conflicting trajectories (e.g. opposite straight-throughs).
+ * - Strict backpressure: refuses entry if the exit edge right past the box is occupied by a slow/stopped vehicle.
+ * - Priority + "uno y uno" courtesy promotion for waiting secondary vehicles (> 2.5 s).
+ */
+export function createIntersectionReservationManager(graph) {
+  const byNode = new Map(); // nodeId -> Map<vehicleId, Reservation>
+
+  const buildTrajectoryMeta = (vehicleId, fromEdge, toEdge, { isBus = false, tier = 4 } = {}) => {
+    const nodeId = fromEdge?.to;
+    const fromDir = fromEdge?.endDir || { x: 0, z: 1 };
+    const toDir = toEdge?.startDir || fromDir;
+    const dot = Math.max(-1, Math.min(1, fromDir.x * toDir.x + fromDir.z * toDir.z));
+    const isStraight = Boolean(toEdge && fromEdge.streetId === toEdge.streetId && dot > 0.7);
+    const isUturn = Boolean(
+      toEdge &&
+      fromEdge.streetId === toEdge.streetId &&
+      (fromEdge.from === toEdge.to || dot <= -0.82)
+    );
+    const p0 = fromEdge?.pts?.[fromEdge.pts.length - 1] || null;
+    const p1 = toEdge?.pts?.[0] || null;
+    return {
+      vehicleId,
+      nodeId,
+      fromEdgeId: fromEdge?.id,
+      toEdgeId: toEdge?.id,
+      fromStreetId: fromEdge?.streetId,
+      toStreetId: toEdge?.streetId,
+      fromDir,
+      toDir,
+      isStraight,
+      isUturn,
+      isBus: Boolean(isBus),
+      tier,
+      p0,
+      p1,
+    };
+  };
+
+  const isExitEdgeClear = (toEdge, vehicleSnapshot, selfId, selfKind = "sedan") => {
+    if (!toEdge || !Array.isArray(vehicleSnapshot)) return true;
+    const myHalfL = getVehicleHalfLength(selfKind);
+    const startPt = toEdge.pts?.[0];
+    const dir = toEdge.startDir;
+    if (!startPt || !dir) return true;
+    const rightX = -dir.z;
+    const rightZ = dir.x;
+    const checkDepth =
+      (toEdge.totalLen || 1.2) < 0.95
+        ? Math.min((toEdge.totalLen || 0.6) * 0.72, myHalfL + 0.26)
+        : Math.min(toEdge.totalLen || 1.2, myHalfL * 2 + 0.52);
+
+    for (let i = 0; i < vehicleSnapshot.length; i++) {
+      const ov = vehicleSnapshot[i];
+      if (!ov || ov.id === selfId) continue;
+      const otherSpeed = Number.isFinite(ov.curSpeed) ? ov.curSpeed : 0;
+      if (otherSpeed >= 0.24) continue;
+      const dx = ov.posX - startPt.x;
+      const dz = ov.posZ - startPt.z;
+      const along = dx * dir.x + dz * dir.z;
+      const otherHalfL = getVehicleHalfLength(ov.kind);
+      if (along < -0.10 || along > checkDepth + otherHalfL) continue;
+      const lat = Math.abs(dx * rightX + dz * rightZ);
+      if (lat > 0.22) continue;
+      const ovFwdX = Math.sin(ov.rotY || 0);
+      const ovFwdZ = Math.cos(ov.rotY || 0);
+      if (ovFwdX * dir.x + ovFwdZ * dir.z < 0.45) continue;
+      return false;
+    }
+    return true;
+  };
+
+  const releaseVehicle = (vehicleId, nodeId = null) => {
+    if (nodeId !== null && nodeId !== undefined) {
+      const nodeMap = byNode.get(nodeId);
+      if (nodeMap) {
+        nodeMap.delete(vehicleId);
+        if (nodeMap.size === 0) byNode.delete(nodeId);
+      }
+      return;
+    }
+    for (const [nid, nodeMap] of byNode.entries()) {
+      if (nodeMap.delete(vehicleId) && nodeMap.size === 0) {
+        byNode.delete(nid);
+      }
+    }
+  };
+
+  const releaseCleared = (vehicles, simTime = 0) => {
+    if (!Array.isArray(vehicles)) return;
+    const byId = new Map();
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      if (v) byId.set(Number.isFinite(v.id) ? v.id : i, v);
+    }
+
+    for (const [nid, nodeMap] of byNode.entries()) {
+      for (const [vid, res] of nodeMap.entries()) {
+        const v = byId.get(vid);
+        if (!v) {
+          nodeMap.delete(vid);
+          continue;
+        }
+        const stillTurningForNode = Boolean(
+          v.inTurn && v.edge && (v.edge.to === nid || v.turnTargetEdge?.from === nid)
+        );
+        const stillApproachingNode = Boolean(
+          !v.inTurn && v.edge && v.edge.to === nid && (v.edge.totalLen - v.dist) <= UNIVERSAL_STOP_LINE_DIST + 0.45
+        );
+        const stillExitingNode = Boolean(
+          !v.inTurn && v.edge && v.edge.from === nid && v.dist < 0.26
+        );
+        const expired = simTime > 0 && res.grantedAt > 0 && (simTime - res.grantedAt) > 6.5 && (v.curSpeed || 0) < 0.06;
+        if ((!stillTurningForNode && !stillApproachingNode && !stillExitingNode) || expired) {
+          nodeMap.delete(vid);
+        }
+      }
+      if (nodeMap.size === 0) byNode.delete(nid);
+    }
+  };
+
+  const requestReservation = (
+    vehicle,
+    fromEdge,
+    toEdge,
+    vehicleSnapshot = [],
+    { simTime = 0, signalRed = false } = {}
+  ) => {
+    if (!vehicle || !fromEdge) return { granted: true, reason: "no_edge" };
+    const nodeId = fromEdge.to;
+    if (graph && !isMultiStreetJunction(graph, nodeId)) {
+      return { granted: true, reason: "not_junction" };
+    }
+    const vid = Number.isFinite(vehicle.id) ? vehicle.id : 0;
+    const nodeMap = byNode.get(nodeId);
+    if (nodeMap && nodeMap.has(vid)) {
+      return { granted: true, reason: "already_reserved" };
+    }
+    if (vehicle.inTurn) {
+      const meta = buildTrajectoryMeta(vid, fromEdge, toEdge, {
+        isBus: vehicle.isBus || vehicle.kind === "bus",
+        tier: fromEdge.tier ?? 4,
+      });
+      meta.grantedAt = simTime;
+      if (!byNode.has(nodeId)) byNode.set(nodeId, new Map());
+      byNode.get(nodeId).set(vid, meta);
+      return { granted: true, reason: "already_turning" };
+    }
+    if (signalRed) {
+      return { granted: false, reason: "signal_red" };
+    }
+
+    // Backpressure: never reserve entry if the exit edge right past the intersection is blocked
+    if (toEdge && !isExitEdgeClear(toEdge, vehicleSnapshot, vid, vehicle.kind)) {
+      return { granted: false, reason: "exit_blocked" };
+    }
+
+    const req = buildTrajectoryMeta(vid, fromEdge, toEdge, {
+      isBus: vehicle.isBus || vehicle.kind === "bus",
+      tier: fromEdge.tier ?? 4,
+    });
+
+    if (nodeMap) {
+      for (const existing of nodeMap.values()) {
+        if (doIntersectionTrajectoriesConflict(req, existing)) {
+          return { granted: false, reason: "conflict", conflictingVehicleId: existing.vehicleId };
+        }
+      }
+    }
+
+    req.grantedAt = simTime;
+    if (!byNode.has(nodeId)) byNode.set(nodeId, new Map());
+    byNode.get(nodeId).set(vid, req);
+    return { granted: true, reason: "approved" };
+  };
+
+  const getActiveCount = (nodeId = null) => {
+    if (nodeId !== null && nodeId !== undefined) {
+      return byNode.get(nodeId)?.size || 0;
+    }
+    let total = 0;
+    for (const m of byNode.values()) total += m.size;
+    return total;
+  };
+
+  return {
+    requestReservation,
+    releaseCleared,
+    releaseVehicle,
+    getActiveCount,
+  };
+}
+
 /**
  * Strict total-order priority comparator for multi-vehicle conflict resolution.
  * Returns < 0 if `a` has higher priority than `b`, > 0 if `b` has higher priority.
@@ -2340,6 +2596,308 @@ export function testObbOverlap2D(a, b) {
 }
 
 /**
+ * Intelligent Driver Model (IDM) continuous longitudinal acceleration (Fase 2).
+ * Computes smooth, human-like acceleration/braking toward desired speed `v0` while respecting
+ * either a real lead vehicle or a virtual stationary leader (red light, stop line, player, bus stop).
+ */
+export function computeIdmAcceleration(
+  v,
+  v0,
+  leadObstacle = null,
+  {
+    kind = "sedan",
+    aMax = undefined,
+    bComf = 1.75,
+    bMax = 4.6,
+    s0 = undefined,
+    timeHeadway = undefined,
+  } = {}
+) {
+  const isHeavy = kind === "bus" || kind === "truck";
+  const effA = Number.isFinite(aMax) ? aMax : (isHeavy ? 0.85 : 1.15);
+  const effS0 = Number.isFinite(s0) ? s0 : (isHeavy ? 0.22 : 0.16);
+  const effT = Number.isFinite(timeHeadway) ? timeHeadway : (isHeavy ? 0.48 : 0.38);
+  const safeV = Math.max(0, Number.isFinite(v) ? v : 0);
+  const safeV0 = Math.max(0, Number.isFinite(v0) ? v0 : 0);
+
+  // Free-road acceleration term
+  let freeTerm;
+  if (safeV0 <= 0.01) {
+    // Desired speed is 0 (stopped at signal/stop-line/yield): smooth comfortable braking to halt
+    freeTerm = safeV > 0.01 ? -Math.min(bMax, Math.max(bComf, safeV * 3.8)) : 0;
+  } else {
+    const ratio = safeV / safeV0;
+    const ratio4 = ratio * ratio * ratio * ratio;
+    freeTerm = effA * (1 - Math.min(4.0, ratio4));
+  }
+
+  // Interaction term against closest physical or virtual leader
+  let interactionTerm = 0;
+  if (leadObstacle && Number.isFinite(leadObstacle.gap)) {
+    const gap = Math.max(0.03, leadObstacle.gap);
+    const leadV = Math.max(0, Number.isFinite(leadObstacle.leadSpeed) ? leadObstacle.leadSpeed : 0);
+    const deltaV = safeV - leadV;
+    const sStar =
+      (leadObstacle.isVirtual ? 0.05 : effS0) +
+      Math.max(0, safeV * effT + (safeV * deltaV) / (2 * Math.sqrt(Math.max(0.05, effA * bComf))));
+    const ratioGap = sStar / gap;
+    interactionTerm = effA * ratioGap * ratioGap;
+  }
+
+  const maxBrake = leadObstacle?.urgent ? Math.max(bMax, 6.5) : bMax;
+  return Math.max(-maxBrake, Math.min(effA, freeTerm - interactionTerm));
+}
+
+/**
+ * Returns true if `playerPos` is standing on or stepping into any painted zebra crosswalk zone.
+ */
+export function isPlayerInCrosswalkZone(playerPos, zebraZones, pad = 0.24) {
+  if (!playerPos || !Array.isArray(zebraZones) || zebraZones.length === 0) return false;
+  for (let i = 0; i < zebraZones.length; i++) {
+    const zf = zebraZones[i];
+    if (!zf) continue;
+    const dx = playerPos.x - zf.cx;
+    const dz = playerPos.z - zf.cz;
+    const along = Math.abs(dx * zf.ox + dz * zf.oz);
+    const across = Math.abs(dx * zf.rx + dz * zf.rz);
+    if (along <= zf.halfLen + pad && across <= zf.halfW + pad) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Directed right-hand lane-graph pathfinder for the player's bicycle auto-navigation.
+ * Routes strictly along Costa Rica right-hand directed edges of `graph` (with smooth Bézier
+ * corner turns) so cycling follows the proper traffic lane instead of cutting across or going wrong-way.
+ * Returns an array of `{ x, z }` waypoints (or `null` if start/goal are too close or off the road network,
+ * e.g. inside Parque El Bosque, so the caller can cleanly fall back to grid A*).
+ */
+export function findDirectedBikePath(
+  graph,
+  sx,
+  sz,
+  tx,
+  tz,
+  { maxConnectDist = 2.6, minDirectDist = 1.6, sampleCurbSignedDist = null } = {}
+) {
+  if (!graph || !Array.isArray(graph.edges) || !Array.isArray(graph.nodes) || graph.edges.length === 0) {
+    return null;
+  }
+  const directDist = Math.hypot(tx - sx, tz - sz);
+  if (!Number.isFinite(directDist) || directDist < minDirectDist) return null;
+
+  const projectOntoEdge = (edge, px, pz) => {
+    const pts = edge.pts;
+    const cum = edge.cum;
+    if (!pts || pts.length < 2 || !cum) return null;
+    let bestDist = Infinity;
+    let bestAlong = 0;
+    let bestPt = pts[0];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const cp = closestPointOnSegment(px, pz, pts[i].x, pts[i].z, pts[i + 1].x, pts[i + 1].z);
+      if (cp.dist < bestDist) {
+        bestDist = cp.dist;
+        bestAlong = cum[i] + cp.t * (cum[i + 1] - cum[i]);
+        bestPt = { x: cp.x, z: cp.z };
+      }
+    }
+    return { edge, dist: bestDist, along: bestAlong, pt: bestPt };
+  };
+
+  const findNearestCandidates = (px, pz, limit = 3) => {
+    const hits = [];
+    for (let i = 0; i < graph.edges.length; i++) {
+      const e = graph.edges[i];
+      if (!e || e.totalLen < 0.35) continue;
+      const proj = projectOntoEdge(e, px, pz);
+      if (proj && proj.dist <= maxConnectDist) {
+        hits.push(proj);
+      }
+    }
+    hits.sort((a, b) => a.dist - b.dist);
+    return hits.slice(0, limit);
+  };
+
+  const startCands = findNearestCandidates(sx, sz, 3);
+  const goalCands = findNearestCandidates(tx, tz, 3);
+  if (startCands.length === 0 || goalCands.length === 0) return null;
+
+  const sampleEdgeSlice = (edge, dStart, dEnd) => {
+    const pts = edge.pts;
+    const cum = edge.cum;
+    const total = edge.totalLen;
+    if (dEnd <= dStart + 0.05) return [sampleEdgeAtDist(edge, dStart).pt];
+    const out = [sampleEdgeAtDist(edge, dStart).pt];
+    for (let i = 1; i < pts.length - 1; i++) {
+      if (cum[i] > dStart + 0.12 && cum[i] < dEnd - 0.12) {
+        out.push({ x: pts[i].x, z: pts[i].z });
+      }
+    }
+    out.push(sampleEdgeAtDist(edge, Math.min(total, dEnd)).pt);
+    return out;
+  };
+
+  // Fast path: start & goal lie along the exact same directed right-hand edge in forward order
+  for (const sc of startCands) {
+    for (const gc of goalCands) {
+      if (sc.edge.id === gc.edge.id && gc.along > sc.along + 0.25) {
+        const slice = sampleEdgeSlice(sc.edge, sc.along, gc.along);
+        slice.push({ x: tx, z: tz });
+        return slice;
+      }
+    }
+  }
+
+  // Dijkstra over directed edges (minimizing travel distance + mild turn penalty, avoiding U-turns)
+  const numEdges = graph.edges.length;
+  const distTo = new Float64Array(numEdges).fill(Infinity);
+  const prevEdge = new Int32Array(numEdges).fill(-1);
+  const visited = new Uint8Array(numEdges);
+  const startProjById = new Map();
+  const goalProjById = new Map();
+
+  for (const sc of startCands) {
+    const rem = Math.max(0.05, sc.edge.totalLen - sc.along);
+    const initCost = sc.dist * 1.6 + rem;
+    if (initCost < distTo[sc.edge.id]) {
+      distTo[sc.edge.id] = initCost;
+      startProjById.set(sc.edge.id, sc);
+    }
+  }
+  for (const gc of goalCands) {
+    if (!goalProjById.has(gc.edge.id) || gc.dist < goalProjById.get(gc.edge.id).dist) {
+      goalProjById.set(gc.edge.id, gc);
+    }
+  }
+
+  let bestGoalEdgeId = -1;
+  let bestTotalCost = Infinity;
+
+  for (let iter = 0; iter < numEdges; iter++) {
+    let u = -1;
+    let bestD = Infinity;
+    for (let e = 0; e < numEdges; e++) {
+      if (!visited[e] && distTo[e] < bestD) {
+        bestD = distTo[e];
+        u = e;
+      }
+    }
+    if (u === -1 || bestD >= bestTotalCost) break;
+    visited[u] = 1;
+
+    const curEdge = graph.edges[u];
+    const node = graph.nodes[curEdge.to];
+    if (!node) continue;
+
+    for (let k = 0; k < node.outEdges.length; k++) {
+      const v = node.outEdges[k];
+      const nextEdge = graph.edges[v];
+      if (!nextEdge) continue;
+      const isSameStreetUturn =
+        nextEdge.streetId === curEdge.streetId &&
+        (nextEdge.to === curEdge.from ||
+          (nextEdge.direction && curEdge.direction && nextEdge.direction !== curEdge.direction));
+      const dot = curEdge.endDir.x * nextEdge.startDir.x + curEdge.endDir.z * nextEdge.startDir.z;
+      const turnPenalty = isSameStreetUturn
+        ? (node.outEdges.length > 1 ? 6.5 : 1.5)
+        : (dot > 0.7 ? 0 : 0.35);
+
+      // Check if nextEdge contains one of the goal projections
+      const gp = goalProjById.get(v);
+      if (gp) {
+        const goalCost = bestD + turnPenalty + gp.along + gp.dist * 1.6;
+        if (goalCost < bestTotalCost) {
+          bestTotalCost = goalCost;
+          bestGoalEdgeId = v;
+          prevEdge[v] = u;
+        }
+      }
+
+      const candCost = bestD + turnPenalty + nextEdge.totalLen;
+      if (candCost < distTo[v]) {
+        distTo[v] = candCost;
+        prevEdge[v] = u;
+      }
+    }
+  }
+
+  if (bestGoalEdgeId === -1) return null;
+  // Guard: if the road-graph route is disproportionately long (e.g. destination is inside a park), let A* handle it
+  if (bestTotalCost > Math.max(9.0, directDist * 2.8)) return null;
+
+  // Reconstruct directed edge chain
+  const edgeChain = [];
+  let cur = bestGoalEdgeId;
+  const guard = new Set();
+  while (cur !== -1 && !guard.has(cur)) {
+    guard.add(cur);
+    edgeChain.push(cur);
+    if (startProjById.has(cur)) break;
+    cur = prevEdge[cur];
+  }
+  edgeChain.reverse();
+  if (edgeChain.length === 0 || !startProjById.has(edgeChain[0])) return null;
+
+  const startProj = startProjById.get(edgeChain[0]);
+  const goalProj = goalProjById.get(bestGoalEdgeId);
+  const rawPts = [];
+
+  for (let i = 0; i < edgeChain.length; i++) {
+    const e = graph.edges[edgeChain[i]];
+    const isFirst = i === 0;
+    const isLast = i === edgeChain.length - 1;
+    const nextE = !isLast ? graph.edges[edgeChain[i + 1]] : null;
+    const prevE = !isFirst ? graph.edges[edgeChain[i - 1]] : null;
+
+    let d0 = isFirst ? startProj.along : 0;
+    let d1 = isLast ? goalProj.along : e.totalLen;
+    if (prevE) {
+      const sameStraight =
+        prevE.streetId === e.streetId &&
+        prevE.endDir.x * e.startDir.x + prevE.endDir.z * e.startDir.z > 0.7;
+      if (!sameStraight) {
+        const arc = buildTurnTransitionPoints(prevE, e, graph.nodes[prevE.to], 6, sampleCurbSignedDist, {
+          kind: "moto",
+        });
+        for (let a = 0; a < arc.length; a++) rawPts.push({ x: arc[a].x, z: arc[a].z });
+        d0 = Math.min(e.totalLen * 0.85, arc.targetStartDist || 0);
+      }
+    }
+    if (nextE) {
+      const sameStraight =
+        e.streetId === nextE.streetId &&
+        e.endDir.x * nextE.startDir.x + e.endDir.z * nextE.startDir.z > 0.7;
+      if (!sameStraight) {
+        const trim = computeTurnEntryTrim(e, nextE);
+        d1 = Math.max(d0, e.totalLen - trim);
+      }
+    }
+
+    if (d1 > d0 + 0.05) {
+      const seg = sampleEdgeSlice(e, d0, d1);
+      for (let s = 0; s < seg.length; s++) rawPts.push(seg[s]);
+    }
+  }
+
+  rawPts.push({ x: tx, z: tz });
+
+  // Deduplicate very close consecutive points
+  const out = [];
+  for (let i = 0; i < rawPts.length; i++) {
+    const p = rawPts[i];
+    if (out.length === 0 || Math.hypot(p.x - out[out.length - 1].x, p.z - out[out.length - 1].z) >= 0.16) {
+      out.push(p);
+    }
+  }
+  if (out.length === 0 || Math.hypot(out[out.length - 1].x - tx, out[out.length - 1].z - tz) > 0.05) {
+    out.push({ x: tx, z: tz });
+  }
+  return out;
+}
+
+/**
  * Pure, deadlock-free target speed calculator for a vehicle at `vIndex`.
  * - Always yields unconditionally to the player.
  * - Uses real bumper-to-bumper spacing (myHalfL + otherHalfL + safetyGap) and a lightweight
@@ -2369,6 +2927,10 @@ export function computeVehicleTargetSpeed(
     tier = undefined,
     id = undefined,
     signalState = null,
+    reservationGranted = undefined,
+    playerOnCrosswalk = false,
+    streetId = null,
+    edgeLen = null,
   } = {}
 ) {
   const fwdX = Math.sin(pose.rotY);
@@ -2385,6 +2947,14 @@ export function computeVehicleTargetSpeed(
   let imminentCollision = false;
   let courtesyYielding = false;
   let blockedByMovingCrossTraffic = false;
+  let leadObstacle = null;
+  const recordLeadObstacle = (gap, leadSpeed = 0, isVirtual = true, urgent = false) => {
+    if (!Number.isFinite(gap)) return;
+    const safeGap = Math.max(0, gap);
+    if (!leadObstacle || safeGap < leadObstacle.gap) {
+      leadObstacle = { gap: safeGap, leadSpeed: Math.max(0, leadSpeed), isVirtual, urgent };
+    }
+  };
 
   // Scale lookahead and braking buffers proportionally with cruise speed so faster traffic never overlaps
   const speedScale = Math.max(1, baseSpeed / 0.85);
@@ -2412,8 +2982,10 @@ export function computeVehicleTargetSpeed(
             imminentCollision: false,
             courtesyYielding: false,
             blockedByMovingCrossTraffic: false,
+            leadObstacle: { gap: Math.max(0, longDist - playerStopDist), leadSpeed: 0, isVirtual: true, urgent: true },
           };
         }
+        recordLeadObstacle(longDist - playerStopDist, 0, true, true);
         const ratio = (longDist - playerStopDist) / Math.max(0.01, playerSlowDist - playerStopDist);
         targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.18, ratio));
       }
@@ -2437,6 +3009,10 @@ export function computeVehicleTargetSpeed(
   const selfId = Number.isFinite(id)
     ? id
     : (Number.isFinite(selfVeh.id) ? selfVeh.id : vIndex);
+  const selfStreetId = streetId || selfVeh.streetId || null;
+  const effStopLineDist = Number.isFinite(edgeLen) && edgeLen > 0 && edgeLen < 1.05
+    ? Math.max(INTERSECTION_BOX_RADIUS + 0.06, Math.min(UNIVERSAL_STOP_LINE_DIST, edgeLen * 0.58))
+    : UNIVERSAL_STOP_LINE_DIST;
   const selfReleaseTimer = Math.max(releaseTimer || 0, selfVeh.releaseTimer || 0);
   const selfWaitTimer = Math.max(waitTimer || 0, selfVeh.waitTimer || 0, stuckTimer || 0, selfVeh.stuckTimer || 0);
   const selfSpeed = Number.isFinite(selfVeh.curSpeed) ? selfVeh.curSpeed : 0;
@@ -2449,6 +3025,36 @@ export function computeVehicleTargetSpeed(
     distToIntersection: selfDistToIntersection,
     releaseTimer: selfReleaseTimer,
   };
+
+  // 1a-crosswalk) Pedestrian crosswalk respect (Fase 3):
+  // When the player steps onto the crosswalk of the upcoming intersection, decelerate smoothly
+  // and stop cleanly behind the white stop line (SIGNAL_STOP_LINE_DIST).
+  if (
+    playerOnCrosswalk &&
+    !selfInIntersection &&
+    selfDistToIntersection !== null &&
+    selfDistToIntersection >= 0.42 &&
+    selfDistToIntersection <= SIGNAL_SLOW_DIST
+  ) {
+    if (selfDistToIntersection <= SIGNAL_STOP_LINE_DIST) {
+      return {
+        targetSpeed: 0,
+        blockedByPlayer: true,
+        blockedByVehicle: false,
+        blockedBySignal: false,
+        isJamLeader: false,
+        imminentCollision: false,
+        courtesyYielding: false,
+        blockedByMovingCrossTraffic: false,
+        leadObstacle: { gap: 0, leadSpeed: 0, isVirtual: true, urgent: true },
+      };
+    }
+    recordLeadObstacle(selfDistToIntersection - SIGNAL_STOP_LINE_DIST, 0, true, true);
+    const cwRatio =
+      (selfDistToIntersection - SIGNAL_STOP_LINE_DIST) /
+      Math.max(0.01, SIGNAL_SLOW_DIST - SIGNAL_STOP_LINE_DIST);
+    targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.14, cwRatio));
+  }
 
   // 1b) Traffic signal control (never stops a vehicle already inside the intersection box or past the crosswalk)
   const pastStopLineClearing =
@@ -2464,14 +3070,50 @@ export function computeVehicleTargetSpeed(
         imminentCollision: false,
         courtesyYielding: false,
         blockedByMovingCrossTraffic: false,
+        leadObstacle: { gap: 0, leadSpeed: 0, isVirtual: true, urgent: false },
       };
     }
     if (selfDistToIntersection <= SIGNAL_SLOW_DIST) {
+      recordLeadObstacle(selfDistToIntersection - SIGNAL_STOP_LINE_DIST, 0, true, false);
       const ratio =
         (selfDistToIntersection - SIGNAL_STOP_LINE_DIST) /
         Math.max(0.01, SIGNAL_SLOW_DIST - SIGNAL_STOP_LINE_DIST);
       targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.18, ratio));
       blockedBySignal = true;
+    }
+  }
+
+  // 1c) Intersection Reservation Manager hold (Fase 1):
+  // If the upcoming junction denied passage (conflicting reservation or exit lane blocked by backpressure),
+  // decelerate smoothly and wait behind UNIVERSAL_STOP_LINE_DIST without invading the box.
+  if (
+    !selfInIntersection &&
+    reservationGranted === false &&
+    selfDistToIntersection !== null &&
+    selfDistToIntersection >= 0.42
+  ) {
+    const resApproachZone = 0.58 * speedScale;
+    if (selfDistToIntersection <= effStopLineDist) {
+      return {
+        targetSpeed: 0,
+        blockedByPlayer: false,
+        blockedByVehicle: true,
+        blockedBySignal: false,
+        isJamLeader: false,
+        imminentCollision: false,
+        courtesyYielding: false,
+        blockedByMovingCrossTraffic: false,
+        leadObstacle: { gap: 0, leadSpeed: 0, isVirtual: true, urgent: false },
+      };
+    }
+    if (selfDistToIntersection <= effStopLineDist + resApproachZone) {
+      recordLeadObstacle(selfDistToIntersection - effStopLineDist, 0, true, false);
+      const rT = Math.max(
+        0,
+        Math.min(1, (selfDistToIntersection - effStopLineDist) / resApproachZone)
+      );
+      const smoothR = rT * rT * (3 - 2 * rT);
+      targetSpeed = Math.min(targetSpeed, baseSpeed * Math.max(0.08, smoothR));
     }
   }
 
@@ -2633,8 +3275,11 @@ export function computeVehicleTargetSpeed(
       !involvesBus && !otherInTurn && !otherAtBusStop && headingDot < -0.35 && !bodyAlreadyOverlapping;
     const isNonBusIntersectionExit =
       !involvesBus && !otherAtBusStop && selfInIntersection && !otherInIntersection && headingDot <= 0.35 && !bodyAlreadyOverlapping;
+    const isDifferentStreetAcuteMerge = Boolean(
+      headingDot > 0.35 && selfStreetId && other.streetId && selfStreetId !== other.streetId
+    );
     const isNarrowOrIntersectionConflict =
-      headingDot <= 0.35 || selfInIntersection || otherInIntersection || inTurn || otherInTurn;
+      headingDot <= 0.35 || isDifferentStreetAcuteMerge || selfInIntersection || otherInIntersection || inTurn || otherInTurn;
     const isStaticStandoff =
       !otherAtBusStop &&
       isNarrowOrIntersectionConflict &&
@@ -2649,6 +3294,8 @@ export function computeVehicleTargetSpeed(
       otherSpeed < 0.12 &&
       iHavePriority &&
       (selfReleaseTimer > 0 || stuckTimer > STUCK_RELEASE_THRESHOLD);
+    const isAcuteMergePriorityPass =
+      isDifferentStreetAcuteMerge && !otherAtBusStop && iHavePriority && !bodyAlreadyOverlapping && otherSpeed < 0.12;
     const isBusClearingTurnaround =
       isBusPair && selfInIntersection && !otherInIntersection && !bodyAlreadyOverlapping;
 
@@ -2657,6 +3304,7 @@ export function computeVehicleTargetSpeed(
       (frontStopHit &&
         !isNonBusHeadOnTieBreak &&
         !isNonBusIntersectionExit &&
+        !isAcuteMergePriorityPass &&
         !isBusClearingTurnaround &&
         !isLeaderClearingDeadlock)
     ) {
@@ -2682,6 +3330,7 @@ export function computeVehicleTargetSpeed(
     if (
       !isNonBusHeadOnTieBreak &&
       !isNonBusIntersectionExit &&
+      !isAcuteMergePriorityPass &&
       !isLeaderClearingDeadlock &&
       !isBusClearingTurnaround &&
       along > 0 &&
@@ -2716,8 +3365,8 @@ export function computeVehicleTargetSpeed(
     const effSameLaneWidth = Math.max(sameLaneWidth, myHalfW + otherProjLat + 0.04);
     const effCrossLaneWidth = Math.max(crossLaneWidth, myHalfW + otherProjLat + 0.14);
 
-    if (headingDot > 0.35) {
-      // Case A: Same-direction vehicle ahead in our lane corridor
+    if (headingDot > 0.35 && !isDifferentStreetAcuteMerge) {
+      // Case A: Same-direction vehicle ahead in our lane corridor (same street)
       if (lat > effSameLaneWidth) continue;
       const minPhysGap = myHalfLen + otherHalfLen + (involvesBus ? 0.18 : 0.10);
       if (along <= stopGap) {
@@ -2756,13 +3405,14 @@ export function computeVehicleTargetSpeed(
         }
       } else if (along < stopGap + followZone) {
         // Progressive deceleration zone (anticipation + comfortable stop buffer)
+        recordLeadObstacle(along - myHalfLen - otherHalfLen, otherSpeed, false, false);
         const blend = smoothstep01((along - stopGap) / followZone);
         const matchSpeed = Math.max(0.08, otherSpeed * 0.92);
         const followCap = matchSpeed + (baseSpeed - matchSpeed) * blend;
         targetSpeed = Math.min(targetSpeed, followCap);
       }
-    } else if (headingDot >= -0.35) {
-      // Case B: Crossing / merging vehicle at an intersection, T-junction, or bus turnaround
+    } else if (headingDot >= -0.35 || isDifferentStreetAcuteMerge) {
+      // Case B: Crossing / merging vehicle at an intersection, T-junction, Y-merge (e.g. Ruta 207 x Diag. 66), or bus turnaround
       const effectiveCrossLaneWidth = busTurnaroundConflict ? 0.78 : effCrossLaneWidth;
       const effectiveCrossBuffer = busTurnaroundConflict
         ? crossBuffer + 0.34
@@ -2949,6 +3599,7 @@ export function computeVehicleTargetSpeed(
     imminentCollision,
     courtesyYielding,
     blockedByMovingCrossTraffic,
+    leadObstacle,
   };
 }
 

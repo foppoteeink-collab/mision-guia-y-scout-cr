@@ -30,6 +30,7 @@ import {
   isOnScoutTributaryFootbridge,
   isOnWestPedestrianBridge,
 } from "./geometry.js";
+import { findDirectedBikePath, isPlayerInCrosswalkZone } from "./trafficPlan.js";
 
 export function pointInTri2D(px, pz, ax, az, bx, bz, cx, cz) {
   const v0x = cx - ax;
@@ -422,16 +423,16 @@ export function getRoutingCellCost(surface, wallDist, mode = "walk") {
   } else if (m === "sprint") {
     if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 1.0;
     else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.1;
-    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 2.8;
-    else baseCost = 5.5;
+    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 8.5;
+    else baseCost = 13.0;
 
     if (wallDist <= 1) baseCost += 2.2;
     else if (wallDist === 2) baseCost += 0.25;
   } else {
     if (surface === ROUTING_SURFACE.SIDEWALK) baseCost = 1.0;
     else if (surface === ROUTING_SURFACE.PARK) baseCost = 1.1;
-    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 3.0;
-    else baseCost = 5.8;
+    else if (surface === ROUTING_SURFACE.ROAD) baseCost = 9.5;
+    else baseCost = 14.0;
 
     if (wallDist <= 1) baseCost += 2.0;
     else if (wallDist === 2) baseCost += 0.2;
@@ -457,6 +458,13 @@ export function createNavigationSystem(options = {}) {
   let exactCurbSampler = null;
   let exactRoadY = 1.122;
   let exactSidewalkY = DEFAULT_SIDEWALK_Y;
+  let linkedRoadGraph = null;
+  let linkedZebraZones = [];
+
+  function setRoadGraph(graph, zebraZones = []) {
+    linkedRoadGraph = graph || null;
+    linkedZebraZones = Array.isArray(zebraZones) ? zebraZones : [];
+  }
 
   // Cached 128x128 street-aware A* routing layers (rebuilt lazily after world stamping)
   const ASTAR_RES = 128;
@@ -993,6 +1001,35 @@ export function createNavigationSystem(options = {}) {
     ensureRoutingCache();
 
     const mode = normalizeRoutingMode(options && options.mode);
+    // Bike mode: route strictly along Costa Rica right-hand directed lanes on the connected road graph
+    if (mode === "bike" && linkedRoadGraph) {
+      const safeGoalBike = findNearestWalkable(tx, tz, 4.5, { mode: "bike", clearance: 0.042 });
+      const directedPts = findDirectedBikePath(
+        linkedRoadGraph,
+        sx,
+        sz,
+        safeGoalBike.x,
+        safeGoalBike.z,
+        { sampleCurbSignedDist: exactCurbSampler }
+      );
+      if (directedPts && directedPts.length >= 2) {
+        const bikeWaypoints = [];
+        let allSafe = true;
+        for (let i = 0; i < directedPts.length; i++) {
+          const p = directedPts[i];
+          if (isInBoulevardMedian(p.x, p.z, 0.04) || isInTiribiWaterwayBlocked(p.x, p.z, 0.04)) {
+            allSafe = false;
+            break;
+          }
+          bikeWaypoints.push(new THREE.Vector3(p.x, getWalkableGroundY(p.x, p.z), p.z));
+        }
+        if (allSafe && bikeWaypoints.length >= 2) {
+          bikeWaypoints.isDirectedLanePath = true;
+          return bikeWaypoints;
+        }
+      }
+    }
+
     const RES = ASTAR_RES;
     const minX = mapCenter.x - mapSize.x * 0.5;
     const minZ = mapCenter.z - mapSize.z * 0.5;
@@ -1158,13 +1195,32 @@ export function createNavigationSystem(options = {}) {
 
         const nwx = minX + (nx / (RES - 1)) * mapSize.x;
         const nwz = minZ + (nz / (RES - 1)) * mapSize.z;
-        const baseCellCost =
+        const curSurf = surface128[cur];
+        const nextSurf = surface128[nIdx];
+        const onZebra =
+          mode !== "bike" &&
+          nextSurf === ROUTING_SURFACE.ROAD &&
+          linkedZebraZones.length > 0 &&
+          isPlayerInCrosswalkZone({ x: nwx, z: nwz }, linkedZebraZones, 0.22);
+        let baseCellCost =
           nIdx === goalIdx
             ? 1.0
-            : getRoutingCellCost(surface128[nIdx], wallDist128[nIdx], mode);
+            : (onZebra
+                ? 1.5
+                : getRoutingCellCost(nextSurf, wallDist128[nIdx], mode));
+        // Discourage pedestrians from stepping off the sidewalk onto non-crosswalk asphalt for tiny shortcuts
+        if (
+          mode !== "bike" &&
+          nIdx !== goalIdx &&
+          !onZebra &&
+          curSurf !== ROUTING_SURFACE.ROAD &&
+          nextSurf === ROUTING_SURFACE.ROAD
+        ) {
+          baseCellCost += 3.5;
+        }
         const medianPenalty =
           nIdx !== goalIdx && mode !== "bike" && isInBoulevardMedian(nwx, nwz, bikeMedianPad)
-            ? 14.0
+            ? 45.0
             : 0;
         const cellCost = baseCellCost + medianPenalty;
         const tentativeG = gScore[cur] + dirs[d][2] * cellCost;
@@ -1217,6 +1273,7 @@ export function createNavigationSystem(options = {}) {
   return {
     setMapBounds,
     setExactSurfaceSampler,
+    setRoadGraph,
     buildNavigationGrid,
     invalidateRoutingCache,
     getNavData,

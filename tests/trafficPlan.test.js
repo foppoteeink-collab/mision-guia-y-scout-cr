@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
+  BOULEVARD_GREEN_WAVE_SPEED,
   BUS_STOP_CURB_PULL_OFFSET,
   BUS_STOP_DWELL_S,
   BUS_STOP_MIN_JUNCTION_CLEARANCE,
@@ -38,12 +39,16 @@ import {
   clampPointInsideAsphalt,
   compareVehiclePriority,
   computeEdgeCruiseSpeed,
+  computeIdmAcceleration,
   computeVehicleTargetSpeed,
+  createIntersectionReservationManager,
+  doIntersectionTrajectoriesConflict,
   evaluateBusStopControl,
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
   isMultiStreetJunction,
+  isPlayerInCrosswalkZone,
   resolvePlayerVehicleCollision,
   testObbOverlap2D,
 } from "../src/world/trafficPlan.js";
@@ -51,11 +56,13 @@ import {
   canAlightLaPeriBus,
   createTrafficVehicleMesh,
   findBoardableLaPeriBus,
+  initTrafficVehicles,
   isPlanterSpotSafe,
   populateStreetDetails,
   resolveLaPeriRideTransition,
   resolveSafeBusAlightPosition,
   sharedVehicleGeometries,
+  updateTrafficVehicles,
 } from "../src/world/traffic.js";
 import { AVATAR_SCALE, BIKE_SPEED, SPRINT_SPEED, WALK_SPEED } from "../src/config/constants.js";
 import {
@@ -642,6 +649,213 @@ describe("Deadlock-free vehicle spacing & intersection right-of-way", () => {
       }
     }
     assert.ok(simLock[0].posZ > 0.65, `Leader must physically clear nose-to-nose OBB deadlock, got z=${simLock[0].posZ.toFixed(2)}`);
+  });
+
+  it("Fase 1: IntersectionReservationManager allows parallel non-crossing flows, blocks conflicting trajectories, and enforces exit backpressure", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const mgr = createIntersectionReservationManager(graph);
+
+    // Find Bulevar C. 39 x Av. 66 node (4-way junction with opposite straight-throughs and cross streets)
+    const tl = graph.trafficControls.trafficLights.find((t) => t.label.includes("Av. 66"));
+    assert.ok(tl, "Expected Bulevar x Av. 66 junction");
+    const node = graph.nodes[tl.nodeId];
+
+    const blvdInFwd = node.inEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "bulevar_c39" && e.direction === "fwd");
+    const blvdOutFwd = node.outEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "bulevar_c39" && e.direction === "fwd");
+    const blvdInRev = node.inEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "bulevar_c39" && e.direction === "rev");
+    const blvdOutRev = node.outEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "bulevar_c39" && e.direction === "rev");
+    const av66In = node.inEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "av66_east");
+    const av66Out = node.outEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "av66_west");
+    assert.ok(blvdInFwd && blvdOutFwd && blvdInRev && blvdOutRev && av66In && av66Out);
+
+    const vNorth = { id: 1, kind: "sedan", isBus: false, inTurn: false, edge: blvdInRev, dist: blvdInRev.totalLen - 0.6 };
+    const vSouth = { id: 2, kind: "sedan", isBus: false, inTurn: false, edge: blvdInFwd, dist: blvdInFwd.totalLen - 0.6 };
+    const vCross = { id: 3, kind: "sedan", isBus: false, inTurn: false, edge: av66In, dist: av66In.totalLen - 0.6 };
+
+    // 1) Opposite straight-throughs on Bulevar C. 39 are both approved in parallel
+    const r1 = mgr.requestReservation(vNorth, blvdInRev, blvdOutRev, []);
+    const r2 = mgr.requestReservation(vSouth, blvdInFwd, blvdOutFwd, []);
+    assert.equal(r1.granted, true);
+    assert.equal(r2.granted, true);
+
+    // 2) Conflicting perpendicular crossing is denied while Bulevar vehicles hold reservations
+    const r3 = mgr.requestReservation(vCross, av66In, av66Out, []);
+    assert.equal(r3.granted, false);
+    assert.equal(r3.reason, "conflict");
+
+    // 3) Once Bulevar vehicles clear the node, releaseCleared frees the junction and vCross is approved
+    vNorth.edge = blvdOutRev;
+    vNorth.dist = 1.0;
+    vSouth.edge = blvdOutFwd;
+    vSouth.dist = 1.0;
+    mgr.releaseCleared([vNorth, vSouth, vCross]);
+    assert.equal(mgr.getActiveCount(tl.nodeId), 0);
+
+    // 4) Backpressure: if a stopped car occupies the start of av66Out, vCross is denied with reason 'exit_blocked'
+    const exitBlocker = {
+      id: 99,
+      posX: av66Out.pts[0].x + av66Out.startDir.x * 0.25,
+      posZ: av66Out.pts[0].z + av66Out.startDir.z * 0.25,
+      rotY: Math.atan2(av66Out.startDir.x, av66Out.startDir.z),
+      curSpeed: 0,
+      kind: "sedan",
+    };
+    const r3Blocked = mgr.requestReservation(vCross, av66In, av66Out, [exitBlocker]);
+    assert.equal(r3Blocked.granted, false);
+    assert.equal(r3Blocked.reason, "exit_blocked");
+
+    // 5) With exit clear, vCross is approved
+    const r3Clear = mgr.requestReservation(vCross, av66In, av66Out, []);
+    assert.equal(r3Clear.granted, true);
+
+    // 6) Verify doIntersectionTrajectoriesConflict symmetry
+    assert.equal(
+      doIntersectionTrajectoriesConflict(
+        { nodeId: 1, toEdgeId: 10, isStraight: false, isUturn: false },
+        { nodeId: 1, toEdgeId: 10, isStraight: false, isUturn: false }
+      ),
+      true
+    );
+  });
+
+  it("Fase 2: IDM computes smooth continuous acceleration/braking and Bulevar C. 39 traffic lights form a coordinated Green Wave", () => {
+    // 1) Free-road launch from rest accelerates smoothly (sedan faster than bus)
+    const aSedan = computeIdmAcceleration(0, 1.35, null, { kind: "sedan" });
+    const aBus = computeIdmAcceleration(0, 1.35, null, { kind: "bus" });
+    assert.ok(aSedan > 0.8 && aSedan <= 1.2, `Expected smooth sedan launch accel, got ${aSedan}`);
+    assert.ok(aBus > 0.5 && aBus < aSedan, `Expected bus to accelerate gentler than sedan, got ${aBus} vs ${aSedan}`);
+
+    // 2) Approaching a virtual stationary leader (red light / stop line) produces smooth deceleration
+    const aApproach = computeIdmAcceleration(1.30, 1.35, { gap: 0.55, leadSpeed: 0, isVirtual: true, urgent: false }, { kind: "sedan" });
+    assert.ok(aApproach < -0.5 && aApproach >= -4.6, `Expected smooth IDM deceleration toward stop line, got ${aApproach}`);
+
+    // 3) Closed-loop IDM approach to a stationary virtual leader comes to a clean smooth stop without overshoot
+    let v = 1.35;
+    let gap = 1.2;
+    const dt = 0.05;
+    for (let step = 0; step < 80; step++) {
+      const a = computeIdmAcceleration(v, 1.35, { gap, leadSpeed: 0, isVirtual: true }, { kind: "sedan" });
+      v = Math.max(0, v + a * dt);
+      gap -= v * dt;
+      assert.ok(gap > -0.05, `IDM overshot stop line at step ${step}: gap=${gap.toFixed(3)}`);
+    }
+    assert.ok(v < 0.08, `IDM should slow nearly to rest at stop line, got v=${v.toFixed(3)}`);
+
+    // 4) Bulevar C. 39 Green Wave: a vehicle leaving Av. 60 at NS green start (t=0) hits Av. 66 on NS green
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const tlAv60 = graph.trafficControls.trafficLights.find((t) => t.label.includes("Av. 60"));
+    const tlAv66 = graph.trafficControls.trafficLights.find((t) => t.label.includes("Av. 66"));
+    assert.ok(tlAv60 && tlAv66);
+    const dist = Math.hypot(tlAv66.x - tlAv60.x, tlAv66.z - tlAv60.z);
+    const travelTime = dist / BOULEVARD_GREEN_WAVE_SPEED;
+    const phStart = evaluateTrafficLightPhase(0, tlAv60.phaseOffset);
+    const phArrival = evaluateTrafficLightPhase(travelTime, tlAv66.phaseOffset);
+    assert.equal(phStart.ns, "green", "Bulevar Av. 60 should be NS green at t=0");
+    assert.equal(phArrival.ns, "green", `Bulevar Av. 66 should be NS green upon arrival at t=${travelTime.toFixed(2)}s`);
+  });
+
+  it("Fase 3: supports dynamic brake lights, turn signals, crosswalk pedestrian yielding, and 120s 28-vehicle stress test with zero permanent jams", () => {
+    // 1) Crosswalk pedestrian detection & stop-line yielding
+    const mockZebras = [
+      { cx: 0.65, cz: 1.56, ox: 0, oz: -1, rx: 1, rz: 0, halfW: 0.55, halfLen: 0.11 },
+    ];
+    assert.equal(isPlayerInCrosswalkZone({ x: 0.85, z: 1.58 }, mockZebras), true);
+    assert.equal(isPlayerInCrosswalkZone({ x: 3.5, z: 1.58 }, mockZebras), false);
+
+    const cwYield = computeVehicleTargetSpeed(
+      0,
+      [{ id: 0, posX: 0.65, posZ: 2.75, rotY: Math.PI, curSpeed: 1.2, kind: "sedan", tier: 2, distToIntersection: 0.80, stuckTimer: 0 }],
+      { x: 0.65, z: 2.75, rotY: Math.PI },
+      1.35,
+      { kind: "sedan", tier: 2, id: 0, distToIntersection: 0.80, playerOnCrosswalk: true }
+    );
+    assert.equal(cwYield.targetSpeed, 0, "Vehicle approaching crosswalk with player on zebra must stop at stop line");
+    assert.equal(cwYield.blockedByPlayer, true);
+
+    // 2) Vehicle meshes expose taillight & left/right turn signal arrays
+    const sedanMesh = createTrafficVehicleMesh("sedan", 0x2563eb);
+    assert.ok(sedanMesh.userData.taillightMeshes.length >= 2);
+    assert.ok(sedanMesh.userData.leftSignalMeshes.length >= 2);
+    assert.ok(sedanMesh.userData.rightSignalMeshes.length >= 2);
+
+    // 3) 120-second (2400-frame) full 28-vehicle neighborhood stress test
+    const scene = new THREE.Scene();
+    const res = 256;
+    const roadGrid = new Uint8Array(res * res);
+    const parkGrid = new Uint8Array(res * res);
+    const obstacleGrid = new Uint8Array(res * res);
+    const mapCenter = { x: 0, y: 0, z: 0 };
+    const mapSize = { x: 42, y: 4, z: 42 };
+    const nav = {
+      getNavData: () => ({ mapCenter, mapSize, mapRadius: 21, roadGrid, parkGrid, obstacleGrid }),
+      worldToNavGrid: (wx, wz) => ({
+        gx: Math.round(((wx - (mapCenter.x - mapSize.x * 0.5)) / mapSize.x) * (res - 1)),
+        gz: Math.round(((wz - (mapCenter.z - mapSize.z * 0.5)) / mapSize.z) * (res - 1)),
+      }),
+      isInAnyPark: () => false,
+      getWalkableGroundY: () => 1.122,
+    };
+    const { trafficVehicles } = initTrafficVehicles({ scene, nav });
+    assert.equal(trafficVehicles.length, 28);
+
+    const prevPos = trafficVehicles.map((v) => ({ x: v.posX, z: v.posZ }));
+    const zeroTime = trafficVehicles.map(() => 0);
+    let jumps = 0;
+    let sawBrakeLight = false;
+    let sawTurnSignal = false;
+
+    for (let step = 0; step < 2400; step++) {
+      updateTrafficVehicles(0.05, { trafficVehicles, nav });
+      for (let i = 0; i < trafficVehicles.length; i++) {
+        const v = trafficVehicles[i];
+        assert.ok(Number.isFinite(v.posX) && Number.isFinite(v.posZ), `Vehicle ${v.id} produced non-finite position`);
+        if (Math.hypot(v.posX - prevPos[i].x, v.posZ - prevPos[i].z) > 0.35) jumps++;
+        if (v.brakeLightOn) sawBrakeLight = true;
+        if (v.turnSignalDir !== 0) sawTurnSignal = true;
+        if (v.curSpeed < 0.05 && !(v.isBus && (v.busStopState?.dwellTimer || 0) > 0) && !v._lastSpeedCheck?.blockedBySignal) {
+          zeroTime[i] += 0.05;
+        } else {
+          zeroTime[i] = 0;
+        }
+        prevPos[i] = { x: v.posX, z: v.posZ };
+      }
+    }
+
+    const stuckAtEnd = trafficVehicles.filter((_, i) => zeroTime[i] > 5.0).length;
+    assert.equal(jumps, 0, `Expected 0 position jumps in 120s simulation, got ${jumps}`);
+    assert.equal(stuckAtEnd, 0, `Expected 0 vehicles permanently stuck at end of 120s simulation, got ${stuckAtEnd}`);
+    assert.equal(sawBrakeLight, true, "Expected dynamic brake lights to activate during simulation");
+    assert.equal(sawTurnSignal, true, "Expected amber turn signals to activate before/during turns");
+
+    // 4) Acute-angle Y-merge (Ruta 207 tier 1 vs Diag. 66 tier 4, ~22° angle -> headingDot > 0.9):
+    //    Ruta 207 vehicle keeps flowing without treating a waiting Diag. 66 car as a same-lane blocker,
+    //    while Diag. 66 yields cleanly behind its merge line.
+    const yMerge = [
+      {
+        id: 1, posX: 14.22, posZ: 3.35, rotY: Math.atan2(0.57, -0.82), curSpeed: 1.25, kind: "sedan",
+        tier: 1, streetId: "ruta_207", inIntersection: false, distToIntersection: 0.45, stuckTimer: 0,
+      },
+      {
+        id: 2, posX: 14.44, posZ: 3.48, rotY: Math.atan2(0.24, -0.97), curSpeed: 0.0, kind: "sedan",
+        tier: 4, streetId: "diag_66", inIntersection: false, distToIntersection: 0.45, stuckTimer: 0,
+      },
+    ];
+    const r207Merge = computeVehicleTargetSpeed(
+      0,
+      yMerge,
+      { x: yMerge[0].posX, z: yMerge[0].posZ, rotY: yMerge[0].rotY },
+      1.35,
+      { kind: "sedan", tier: 1, id: 1, streetId: "ruta_207", edgeLen: 0.58, distToIntersection: 0.45 }
+    );
+    const diag66Merge = computeVehicleTargetSpeed(
+      1,
+      yMerge,
+      { x: yMerge[1].posX, z: yMerge[1].posZ, rotY: yMerge[1].rotY },
+      1.12,
+      { kind: "sedan", tier: 4, id: 2, streetId: "diag_66", distToIntersection: 0.35 }
+    );
+    assert.ok(r207Merge.targetSpeed > 0.8, `Ruta 207 arterial must not deadlock for waiting Diag. 66 merge car, got ${r207Merge.targetSpeed}`);
+    assert.equal(diag66Merge.targetSpeed, 0, "Tier 4 Diag. 66 car must yield to Tier 1 Ruta 207 at acute Y-merge");
   });
 });
 

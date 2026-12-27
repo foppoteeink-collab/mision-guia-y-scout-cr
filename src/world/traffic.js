@@ -49,12 +49,15 @@ import {
   computeTurnEntryTrim,
   clampPointInsideAsphalt,
   computeEdgeCruiseSpeed,
+  computeIdmAcceleration,
   computeVehicleTargetSpeed,
+  createIntersectionReservationManager,
   evaluateBusStopControl,
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
   isMultiStreetJunction,
+  isPlayerInCrosswalkZone,
   resolvePlayerVehicleCollision,
 } from "./trafficPlan.js";
 import { getStoneMasonryMaps, getWoodPlankMaps } from "./proceduralTextures.js";
@@ -673,6 +676,27 @@ function getSharedVehicleMaterials() {
       roughness: 0.22,
       metalness: 0.10,
     }),
+    brakeLightOn: new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(0xff3b30),
+      emissive: 0xff1a1a,
+      emissiveIntensity: 2.6,
+      roughness: 0.18,
+      metalness: 0.08,
+    }),
+    turnSignalOff: new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(0x6b3e06),
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      roughness: 0.45,
+      metalness: 0.08,
+    }),
+    turnSignalOn: new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(0xfbbf24),
+      emissive: 0xf59e0b,
+      emissiveIntensity: 2.8,
+      roughness: 0.20,
+      metalness: 0.08,
+    }),
     taxiRed: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdc2626), roughness: 0.35, metalness: 0.21 }),
     taxiYellow: new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(0xfacc15),
@@ -1109,6 +1133,12 @@ export function populateParkedVehicles({
 export function createTrafficVehicleMesh(kind, colorHex) {
   const g = new THREE.Group();
   g.userData.kind = kind;
+  const taillightMeshes = [];
+  const leftSignalMeshes = [];
+  const rightSignalMeshes = [];
+  g.userData.taillightMeshes = taillightMeshes;
+  g.userData.leftSignalMeshes = leftSignalMeshes;
+  g.userData.rightSignalMeshes = rightSignalMeshes;
   const geo = sharedVehicleGeometries;
   const mats = getSharedVehicleMaterials();
   const paintMat = getCachedPaintMaterial(colorHex);
@@ -1143,8 +1173,22 @@ export function createTrafficVehicleMesh(kind, colorHex) {
 
     addPart(geo.unitBox, lightW + 0.005, lightH + 0.004, 0.007, -lx, y, rearZ + 0.002, mats.grille, false);
     addPart(geo.unitBox, lightW + 0.005, lightH + 0.004, 0.007, lx, y, rearZ + 0.002, mats.grille, false);
-    addPart(geo.unitBox, lightW, lightH, 0.006, -lx, y, rearZ - 0.001, mats.taillight, false);
-    addPart(geo.unitBox, lightW, lightH, 0.006, lx, y, rearZ - 0.001, mats.taillight, false);
+    taillightMeshes.push(
+      addPart(geo.unitBox, lightW, lightH, 0.006, -lx, y, rearZ - 0.001, mats.taillight, false),
+      addPart(geo.unitBox, lightW, lightH, 0.006, lx, y, rearZ - 0.001, mats.taillight, false)
+    );
+    // Compact front & rear amber turn-signal lamps (local +X = left side, local -X = right side)
+    const sigX = halfW * 0.90;
+    const sigW = Math.max(0.007, lightW * 0.42);
+    const sigH = Math.max(0.007, lightH * 0.72);
+    rightSignalMeshes.push(
+      addPart(geo.unitBox, sigW, sigH, 0.006, -sigX, y, frontZ + 0.001, mats.turnSignalOff, false),
+      addPart(geo.unitBox, sigW, sigH, 0.006, -sigX, y, rearZ - 0.001, mats.turnSignalOff, false)
+    );
+    leftSignalMeshes.push(
+      addPart(geo.unitBox, sigW, sigH, 0.006, sigX, y, frontZ + 0.001, mats.turnSignalOff, false),
+      addPart(geo.unitBox, sigW, sigH, 0.006, sigX, y, rearZ - 0.001, mats.turnSignalOff, false)
+    );
   };
 
   const addBumpers = (w, y, frontZ, rearZ, h = 0.015, depth = 0.015) => {
@@ -1224,8 +1268,18 @@ export function createTrafficVehicleMesh(kind, colorHex) {
     }
     addPart(geo.unitBox, 0.014, 0.028, 0.007, -0.056, 0.054, -0.237, mats.grille, false);
     addPart(geo.unitBox, 0.014, 0.028, 0.007, 0.056, 0.054, -0.237, mats.grille, false);
-    addPart(geo.unitBox, 0.010, 0.022, 0.006, -0.056, 0.054, -0.240, mats.taillight, false);
-    addPart(geo.unitBox, 0.010, 0.022, 0.006, 0.056, 0.054, -0.240, mats.taillight, false);
+    taillightMeshes.push(
+      addPart(geo.unitBox, 0.010, 0.022, 0.006, -0.056, 0.054, -0.240, mats.taillight, false),
+      addPart(geo.unitBox, 0.010, 0.022, 0.006, 0.056, 0.054, -0.240, mats.taillight, false)
+    );
+    rightSignalMeshes.push(
+      addPart(geo.unitBox, 0.008, 0.010, 0.006, -0.064, 0.068, 0.240, mats.turnSignalOff, false),
+      addPart(geo.unitBox, 0.008, 0.010, 0.006, -0.064, 0.068, -0.240, mats.turnSignalOff, false)
+    );
+    leftSignalMeshes.push(
+      addPart(geo.unitBox, 0.008, 0.010, 0.006, 0.064, 0.068, 0.240, mats.turnSignalOff, false),
+      addPart(geo.unitBox, 0.008, 0.010, 0.006, 0.064, 0.068, -0.240, mats.turnSignalOff, false)
+    );
     // 4 volumetric wheels with recessed metallic rims & wheel arches
     [[-0.063, 0.142], [0.063, 0.142], [-0.063, -0.142], [0.063, -0.142]].forEach(([wx, wz]) => {
       addWheelWithRim(wx, 0.024, wz, 0.026, 0.048, true);
@@ -1315,7 +1369,15 @@ export function createTrafficVehicleMesh(kind, colorHex) {
     addPart(geo.cargoBox, 0.046, 0.044, 0.046, 0, 0.070, -0.042, paintMat);
     // Headlight & rear taillight
     addPart(geo.roundLightCyl, 0.014, 0.012, 0.008, 0, 0.052, 0.058, mats.headlight, false);
-    addPart(geo.unitBox, 0.018, 0.010, 0.008, 0, 0.044, -0.062, mats.taillight, false);
+    taillightMeshes.push(
+      addPart(geo.unitBox, 0.018, 0.010, 0.008, 0, 0.044, -0.062, mats.taillight, false)
+    );
+    rightSignalMeshes.push(
+      addPart(geo.unitBox, 0.006, 0.006, 0.006, -0.016, 0.044, -0.060, mats.turnSignalOff, false)
+    );
+    leftSignalMeshes.push(
+      addPart(geo.unitBox, 0.006, 0.006, 0.006, 0.016, 0.044, -0.060, mats.turnSignalOff, false)
+    );
   } else if (kind === "hatchback") {
     // Stylized compact urban hatchback: short sloped nose, long roofline, steep rear hatch
     addPart(geo.chassisHatch, 0.098, 0.042, 0.180, 0, 0.038, 0, paintMat);
@@ -1611,6 +1673,7 @@ export function initTrafficVehicles({
     maxR: Math.max(12.0, mapRadius * 0.94),
     sampleCurbSignedDist,
   });
+  const reservationManager = createIntersectionReservationManager(roadGraph);
   const isCoarsePointer = isCoarsePointerDevice();
   const totalVehicles = isCoarsePointer
     ? Math.max(1, Math.round(DEFAULT_TOTAL_VEHICLES * 0.48))
@@ -1645,6 +1708,7 @@ export function initTrafficVehicles({
     trafficVehicles.push({
       id: i,
       graph: roadGraph,
+      reservationManager,
       sampleCurbSignedDist,
       edge: entry.edge,
       lane: entry.edge, // keep alias for any external readers
@@ -1737,6 +1801,7 @@ export function initTrafficVehicles({
     simTime: 0,
     trafficLights: trafficControls.trafficLights,
     stopSigns: trafficControls.stopSigns,
+    zebraZones: signalVisuals.zebraZones || [],
     tlByNodeId: new Map(trafficControls.trafficLights.map((tl) => [tl.nodeId, tl])),
     stopEdgeIds: new Set(trafficControls.stopSigns.map((s) => s.edgeId)),
     phaseByNodeId: new Map(),
@@ -1755,6 +1820,7 @@ export function initTrafficVehicles({
     trafficVehicleColliders,
     roadGraph,
     trafficControls,
+    zebraZones: signalVisuals.zebraZones || [],
     headlightBeamMesh,
     setTimeOfDay: setTrafficTimeOfDay,
   };
@@ -2757,6 +2823,7 @@ function buildTrafficControls3D(
     trafficGroup.add(markingMesh);
   }
 
+  visuals.zebraZones = zebraZones;
   return visuals;
 }
 
@@ -3043,6 +3110,7 @@ export function updateTrafficVehicles(
           curSpeed: tv.curSpeed,
           kind: tv.kind,
           tier: tv.edge?.tier ?? 4,
+          streetId: tv.edge?.streetId || null,
           inTurn: Boolean(tv.inTurn),
           isUturn: Boolean(tv.inTurn && tv.activeTurnIsUturn),
           atBusStop: Boolean(tv.isBus && (tv.busStopState?.dwellTimer || 0) > 0),
@@ -3056,6 +3124,75 @@ export function updateTrafficVehicles(
         };
       })
     : null;
+
+  const simTime = signalStateCtx?.simTime || 0;
+  const reservationManager = trafficVehicles[0]?.reservationManager || null;
+  const reservationGrantedByIdx = new Array(trafficVehicles.length);
+
+  if (runHeavyChecks && reservationManager && vehicleSnapshot) {
+    reservationManager.releaseCleared(trafficVehicles, simTime);
+
+    // Pre-resolve approaching vehicles in priority order (already turning -> courtesy-waiting secondary -> arterial -> closest -> id)
+    // so array order never causes lower-priority vehicles to steal an intersection slot.
+    const candidates = [];
+    for (let idx = 0; idx < trafficVehicles.length; idx++) {
+      const tv = trafficVehicles[idx];
+      if (!tv || !tv.edge || !tv.graph) continue;
+      const snap = vehicleSnapshot[idx];
+      if (tv.inTurn) {
+        reservationManager.requestReservation(tv, tv.edge, tv.turnTargetEdge, vehicleSnapshot, { simTime });
+        reservationGrantedByIdx[idx] = true;
+        continue;
+      }
+      if (!isMultiStreetJunction(tv.graph, tv.edge.to)) continue;
+      if (snap.distToIntersection > UNIVERSAL_STOP_LINE_DIST + 0.62) continue;
+
+      let isSignalRed = false;
+      if (signalStateCtx) {
+        const ph = signalStateCtx.phaseByNodeId.get(tv.edge.to);
+        if (ph) {
+          const isNS = Math.abs(tv.edge.endDir.z) >= Math.abs(tv.edge.endDir.x);
+          const st = isNS ? ph.ns : ph.ew;
+          isSignalRed = st === "red" || st === "yellow";
+        }
+      }
+      const nextEdge = resolvePlannedNextEdge(tv);
+      const waitT = tv.yieldWaitTimer || 0;
+      const courtesyBoost = (tv.edge.tier ?? 4) >= 3 && waitT > 2.5 && !isSignalRed ? 0 : 1;
+      candidates.push({
+        idx,
+        tv,
+        nextEdge,
+        isSignalRed,
+        courtesyBoost,
+        isBus: tv.isBus ? 0 : 1,
+        tier: tv.edge.tier ?? 4,
+        dist: snap.distToIntersection,
+        id: Number.isFinite(tv.id) ? tv.id : idx,
+      });
+    }
+
+    candidates.sort((a, b) => {
+      if (a.isBus !== b.isBus) return a.isBus - b.isBus;
+      if (a.courtesyBoost !== b.courtesyBoost) return a.courtesyBoost - b.courtesyBoost;
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      const dDiff = Math.round(a.dist * 20) - Math.round(b.dist * 20);
+      if (dDiff !== 0) return dDiff;
+      return a.id - b.id;
+    });
+
+    for (let c = 0; c < candidates.length; c++) {
+      const cand = candidates[c];
+      const res = reservationManager.requestReservation(
+        cand.tv,
+        cand.tv.edge,
+        cand.nextEdge,
+        vehicleSnapshot,
+        { simTime, signalRed: cand.isSignalRed }
+      );
+      reservationGrantedByIdx[cand.idx] = res.granted;
+    }
+  }
 
   for (let i = 0; i < trafficVehicles.length; i++) {
     const v = trafficVehicles[i];
@@ -3077,6 +3214,7 @@ export function updateTrafficVehicles(
           : sampledPose;
       const snapSelf = vehicleSnapshot ? vehicleSnapshot[i] : null;
       let vehicleSignalState = null;
+      let playerOnCrosswalk = false;
       if (
         signalStateCtx &&
         !v.inTurn &&
@@ -3088,6 +3226,16 @@ export function updateTrafficVehicles(
         if (ph) {
           const isNS = Math.abs(v.edge.endDir.z) >= Math.abs(v.edge.endDir.x);
           vehicleSignalState = isNS ? ph.ns : ph.ew;
+        }
+        if (playerPos && signalStateCtx.zebraZones && signalStateCtx.zebraZones.length > 0) {
+          const toNode = v.graph?.nodes?.[v.edge.to];
+          if (
+            toNode &&
+            Math.hypot(playerPos.x - toNode.x, playerPos.z - toNode.z) <= 1.65 &&
+            isPlayerInCrosswalkZone(playerPos, signalStateCtx.zebraZones, 0.24)
+          ) {
+            playerOnCrosswalk = true;
+          }
         }
       }
 
@@ -3109,6 +3257,10 @@ export function updateTrafficVehicles(
               tier: v.edge?.tier ?? 4,
               id: Number.isFinite(v.id) ? v.id : i,
               signalState: vehicleSignalState,
+              reservationGranted: reservationGrantedByIdx[i],
+              playerOnCrosswalk,
+              streetId: v.edge?.streetId || null,
+              edgeLen: v.edge?.totalLen ?? null,
             }
           )
         : {
@@ -3270,25 +3422,25 @@ export function updateTrafficVehicles(
     }
 
     if (speedCheck.imminentCollision && targetSpeed === 0) {
+      v.curAccel = v.curSpeed > 0.02 ? -6.0 : 0;
       v.curSpeed = 0;
     } else {
-      let speedLerpRate;
-      if (targetSpeed < v.curSpeed) {
-        if (speedCheck.blockedByPlayer) {
-          speedLerpRate = 8.5;
-        } else if (speedCheck.courtesyYielding) {
-          speedLerpRate = 4.2;
-        } else if (speedCheck.blockedByVehicle) {
-          speedLerpRate = targetSpeed <= 0.02 ? 6.2 : 4.5;
-        } else {
-          speedLerpRate = 5.2;
-        }
-      } else {
-        // Gentle launch from rest, then smooth normal acceleration once rolling
-        speedLerpRate = v.curSpeed < 0.25 ? (isLargeVeh ? 1.9 : 2.3) : 3.0;
+      // Fase 2: Intelligent Driver Model (IDM) continuous acceleration toward targetSpeed & leadObstacle
+      const prevSpeed = v.curSpeed;
+      const idmAccel = computeIdmAcceleration(prevSpeed, targetSpeed, speedCheck.leadObstacle || null, {
+        kind: v.kind,
+      });
+      let nextSpeed = Math.max(0, prevSpeed + idmAccel * dt);
+      // Never overshoot desired targetSpeed cap on acceleration (preserves cornering/bus-stop/cruise limits)
+      if (idmAccel > 0 && nextSpeed > targetSpeed) {
+        nextSpeed = targetSpeed;
       }
-      const speedAlpha = 1 - Math.exp(-dt * speedLerpRate);
-      v.curSpeed = Math.max(0, THREE.MathUtils.lerp(v.curSpeed, targetSpeed, speedAlpha));
+      // Clean rest snap when desired speed is 0 and speed has tapered to negligible crawl
+      if (targetSpeed <= 0.01 && nextSpeed < 0.02) {
+        nextSpeed = 0;
+      }
+      v.curAccel = dt > 1e-4 ? (nextSpeed - prevSpeed) / dt : 0;
+      v.curSpeed = nextSpeed;
     }
     v.dist += v.curSpeed * dt;
 
@@ -3452,6 +3604,69 @@ export function updateTrafficVehicles(
     v.mesh.scale.setScalar(v.vehicleScale || getVehicleScale(v.kind));
     v.mesh.position.set(drawX, roadY + 0.002, drawZ);
     v.mesh.rotation.y = v.rotY;
+
+    // Fase 3: Dynamic brake lights & blinking amber turn signals (zero allocations, shared materials)
+    const vehMats = _sharedVehicleMaterials;
+    if (vehMats && v.mesh.userData) {
+      const wantBrake =
+        (v.curAccel || 0) < -0.35 ||
+        (v.curSpeed < 0.08 &&
+          (speedCheck.blockedByVehicle || speedCheck.blockedBySignal || speedCheck.blockedByPlayer || atBusStop));
+      if (wantBrake !== Boolean(v.brakeLightOn)) {
+        v.brakeLightOn = wantBrake;
+        const tailList = v.mesh.userData.taillightMeshes;
+        if (tailList) {
+          const mat = wantBrake ? vehMats.brakeLightOn : vehMats.taillight;
+          for (let m = 0; m < tailList.length; m++) tailList[m].material = mat;
+        }
+      }
+
+      let sigDir = 0; // -1 = left, +1 = right, 0 = off
+      if (v.inTurn) {
+        if (v.activeTurnIsUturn) {
+          sigDir = -1;
+        } else if (v.edge?.endDir && v.turnTargetEdge?.startDir) {
+          const det =
+            v.edge.endDir.x * v.turnTargetEdge.startDir.z -
+            v.edge.endDir.z * v.turnTargetEdge.startDir.x;
+          if (det > 0.22) sigDir = 1;
+          else if (det < -0.22) sigDir = -1;
+        }
+      } else if (v.edge && v.plannedNextEdge && !v.plannedSameStreetStraight) {
+        const remD = Math.max(0, v.edge.totalLen - v.dist);
+        if (remD <= 1.65) {
+          if (v.plannedIsUturn) {
+            sigDir = -1;
+          } else if (v.edge.endDir && v.plannedNextEdge.startDir) {
+            const det =
+              v.edge.endDir.x * v.plannedNextEdge.startDir.z -
+              v.edge.endDir.z * v.plannedNextEdge.startDir.x;
+            if (det > 0.22) sigDir = 1;
+            else if (det < -0.22) sigDir = -1;
+          }
+        }
+      }
+      v.turnSignalDir = sigDir;
+      const blinkOn = sigDir !== 0 && (Math.floor(simTime * 2.8) % 2 === 0);
+      const leftOn = sigDir < 0 && blinkOn;
+      const rightOn = sigDir > 0 && blinkOn;
+      if (leftOn !== Boolean(v._leftSigOn)) {
+        v._leftSigOn = leftOn;
+        const lList = v.mesh.userData.leftSignalMeshes;
+        if (lList) {
+          const mat = leftOn ? vehMats.turnSignalOn : vehMats.turnSignalOff;
+          for (let m = 0; m < lList.length; m++) lList[m].material = mat;
+        }
+      }
+      if (rightOn !== Boolean(v._rightSigOn)) {
+        v._rightSigOn = rightOn;
+        const rList = v.mesh.userData.rightSignalMeshes;
+        if (rList) {
+          const mat = rightOn ? vehMats.turnSignalOn : vehMats.turnSignalOff;
+          for (let m = 0; m < rList.length; m++) rList[m].material = mat;
+        }
+      }
+    }
 
     if (v._beamMesh) {
       writeVehicleHeadlightBeamMatrices(
