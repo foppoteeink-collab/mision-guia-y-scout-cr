@@ -16,59 +16,66 @@ export const MAX_ALBEDO_HEX = 0xded8ce; // Brightest allowed white
 export const MIN_ALBEDO_HEX = 0x1c2128; // Darkest allowed black (slate, never #000000)
 
 export const ROUGHNESS = Object.freeze({
-  stucco: 0.92,
-  wood: 0.90,
-  roof: 0.92,
-  road: 0.90,
-  accent: 0.78, // painted signage, slightly satin (still matte-ish)
+  stucco: 0.90,
+  wood: 0.86,
+  roof: 0.84,
+  road: 0.88,
+  accent: 0.68, // painted signage & awnings, satin diorama sheen
   glass: 0.20,
 });
 
 /**
- * Subtle per-surface roughness variation within the stylized matte band [0.88, 0.95].
- * Differentiates warm stucco, stone/concrete, corrugated zinc vs clay tile roofs,
- * and worn asphalt vs brushed sidewalks without losing diorama cohesion.
+ * Per-surface roughness variation calibrated for "Diorama Tico Vivo":
+ * differentiates matte stucco/concrete, sunlit clay tile vs corrugated zinc roofs,
+ * worn asphalt vs warm cream sidewalks, and satin commercial accents.
  */
 export const SURFACE_ROUGHNESS = Object.freeze({
   walls: Object.freeze({
-    cream: 0.93,
-    sand: 0.93,
-    ochre: 0.91,
-    peach: 0.93,
-    mint: 0.91,
-    sky: 0.91,
-    stone: 0.95,
-    slate: 0.94,
+    cream: 0.90,
+    sand: 0.90,
+    ochre: 0.88,
+    peach: 0.90,
+    mint: 0.88,
+    sky: 0.88,
+    stone: 0.93,
+    slate: 0.91,
   }),
   roofs: Object.freeze({
-    terracotta: 0.94, // porous clay tile
-    brick: 0.94,
-    zinc: 0.88,       // corrugated metal zinc (paired with subtle metalness)
-    olive: 0.91,      // painted corrugated / fiber-cement
-    brown: 0.91,
-    graphite: 0.90,   // architectural dark metal / membrane
+    terracotta: 0.84, // sun-baked clay tile
+    brick: 0.85,
+    zinc: 0.72,       // corrugated metal zinc catches crisp sunlit sheen
+    olive: 0.82,      // painted corrugated / fiber-cement
+    brown: 0.84,
+    graphite: 0.78,   // architectural dark metal / membrane
   }),
   roads: Object.freeze({
-    asphalt: 0.89,    // worn bitumen
-    asphaltLot: 0.91, // coarser parking lot aggregate
-    curb: 0.94,       // brushed matte concrete
-    sidewalk: 0.94,   // brushed matte concrete
-    lineYellow: 0.88, // thermoplastic road paint
-    lineWhite: 0.88,
+    asphalt: 0.86,    // worn bitumen with subtle sunlit grain
+    asphaltLot: 0.89, // coarser parking lot aggregate
+    curb: 0.88,       // beveled concrete curb
+    sidewalk: 0.88,   // warm brushed sidewalk tiles
+    lineYellow: 0.82, // thermoplastic road paint
+    lineWhite: 0.82,
   }),
 });
 
+const SURFACE_ROUGHNESS_BOUNDS = Object.freeze({
+  walls: [0.84, 0.95],
+  roofs: [0.68, 0.94],
+  roads: [0.80, 0.95],
+});
+
 /**
- * Resolves a surface-specific roughness value within the category's matte band [0.88, 0.95].
+ * Resolves a surface-specific roughness value within its category's calibrated PBR band.
  * Falls back to ROUGHNESS defaults when `key` is a raw hex or unmapped key.
  */
 export function getSurfaceRoughness(category, key, override) {
+  const [lo, hi] = SURFACE_ROUGHNESS_BOUNDS[category] || [0.68, 0.95];
   if (typeof override === "number" && Number.isFinite(override)) {
-    return clampRough(override, 0.88, 0.95);
+    return clampRough(override, lo, hi);
   }
   const group = SURFACE_ROUGHNESS[category];
   if (group && typeof key === "string" && key in group) {
-    return clampRough(group[key], 0.88, 0.95);
+    return clampRough(group[key], lo, hi);
   }
   const fallback =
     category === "walls"
@@ -78,61 +85,61 @@ export function getSurfaceRoughness(category, key, override) {
         : category === "roads"
           ? ROUGHNESS.road
           : ROUGHNESS.stucco;
-  return clampRough(fallback, 0.88, 0.95);
+  return clampRough(fallback, lo, hi);
 }
 
 export const WORLD_PALETTE = Object.freeze({
   walls: Object.freeze({
     cream: 0xded8ce,
-    sand: 0xd6c9ad,
-    ochre: 0xd1ae6a,
-    peach: 0xd9b59c,
-    mint: 0xb9ccb4,
-    sky: 0xb8c7d1,
-    stone: 0x8e949a,
-    slate: 0x5b646d,
+    sand: 0xd8c9aa,
+    ochre: 0xd6b066,
+    peach: 0xdcb496,
+    mint: 0xb5d0b2,
+    sky: 0xb4c9d6,
+    stone: 0x8f969c,
+    slate: 0x5a6570,
   }),
   roofs: Object.freeze({
-    terracotta: 0xa94a2b,
-    brick: 0x8a3a28,
-    zinc: 0x7d868d,
-    olive: 0x4d6a50,
-    brown: 0x6e4a33,
-    graphite: 0x3d444c,
+    terracotta: 0xb84e2c,
+    brick: 0x943d29,
+    zinc: 0x828c94,
+    olive: 0x4b704f,
+    brown: 0x734d34,
+    graphite: 0x3b444e,
   }),
   commercialAccents: Object.freeze({
-    periRed: 0xb53c38,
-    popsPink: 0xb85f83,
-    papaGreen: 0x357e4e,
-    acuarioBlue: 0x357da6,
-    sodaYellow: 0xd4ad42,
+    periRed: 0xb83c38,
+    popsPink: 0xbc5e84,
+    papaGreen: 0x34824f,
+    acuarioBlue: 0x3480ab,
+    sodaYellow: 0xd6ae40,
     impactNavy: 0x25384f,
     signFrame: 0x20262e,
-    awningOrange: 0xc97336,
+    awningOrange: 0xcc7434,
   }),
   roads: Object.freeze({
-    asphalt: 0x434c56,
-    asphaltLot: 0x49525c,
-    curb: 0xa49f95,
-    sidewalk: 0xbdb8ae,
+    asphalt: 0x46505c,
+    asphaltLot: 0x4c5662,
+    curb: 0xb2aa9d,
+    sidewalk: 0xc6bfb2,
     lineYellow: 0xe0b73a,
     lineWhite: 0xd8d4cb,
   }),
   nature: Object.freeze({
-    grassDark: 0x2a5a2c,
-    grassLight: 0x4b8a38,
-    foliage: 0x2f6a35,
-    soil: 0x4a3a28,
-    bark: 0x5c4630,
-    water: 0x2d6b63,
+    grassDark: 0x286234,
+    grassLight: 0x55963a,
+    foliage: 0x32753a,
+    soil: 0x4e3d2a,
+    bark: 0x5f4831,
+    water: 0x277d78,
   }),
   plinths: Object.freeze({
-    concrete: 0xa9a49a,
-    darkConcrete: 0x6f6e67,
+    concrete: 0xaea99f,
+    darkConcrete: 0x6c6c66,
     shadowSkirt: 0x10141a,
   }),
   glass: Object.freeze({
-    day: 0x5c8098,
+    day: 0x557e99,
     night: 0xf2d58a,
   }),
   camp: Object.freeze({
@@ -253,12 +260,12 @@ export function getUnifiedWallMat(key = "cream", options = {}) {
   );
 }
 
-/** Matte roofs. `key` = roofs palette key or raw hex. roughness clamped to [0.88, 0.95]; low metalness for zinc/graphite. */
+/** Calibrated roofs. `key` = roofs palette key or raw hex. roughness clamped to [0.68, 0.94]; subtle metalness for zinc/graphite. */
 export function getUnifiedRoofMat(key = "terracotta", options = {}) {
   const hex = clampAlbedoHex(resolveHex("roofs", key));
   const rough = getSurfaceRoughness("roofs", key, options.roughness);
-  const defaultMetal = key === "zinc" ? 0.12 : key === "graphite" ? 0.06 : 0.0;
-  const metal = clampRough(options.metalness ?? defaultMetal, 0, 0.15);
+  const defaultMetal = key === "zinc" ? 0.22 : key === "graphite" ? 0.12 : 0.03;
+  const metal = clampRough(options.metalness ?? defaultMetal, 0, 0.28);
   const useTex = options.textured !== false;
   const maps = useTex ? getRoofCorrugatedMaps() : { map: null, bumpMap: null };
   const texTag = maps.map ? "roof" : "flat";
@@ -267,7 +274,7 @@ export function getUnifiedRoofMat(key = "terracotta", options = {}) {
       color: hex,
       map: maps.map || null,
       bumpMap: maps.bumpMap || null,
-      bumpScale: maps.bumpMap ? 0.007 : 0,
+      bumpScale: maps.bumpMap ? 0.0095 : 0,
       roughness: rough,
       metalness: metal,
     })
@@ -280,7 +287,7 @@ export function getUnifiedRoofMat(key = "terracotta", options = {}) {
  */
 export function getUnifiedAccentMat(key = "periRed", options = {}) {
   const hex = clampAlbedoHex(resolveHex("commercialAccents", key));
-  const rough = clampRough(options.roughness ?? ROUGHNESS.accent, 0.7, 0.95);
+  const rough = clampRough(options.roughness ?? ROUGHNESS.accent, 0.62, 0.95);
   const emissive = clampRough(options.emissive ?? 0, 0, 1.4);
   const map = options.map || null;
   const mapId = map ? map.uuid : "none";

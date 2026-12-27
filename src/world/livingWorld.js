@@ -16,7 +16,7 @@ import { buildRuta207CorridorGroup, getRuta207SlopeFactor } from "./ruta207Corri
 import { buildEastOkayamaDistrictGroup } from "./eastOkayamaDistrict.js";
 import { getSoftContactShadowTexture } from "./proceduralTextures.js";
 import { getTimeOfDayPreset, MOBILE_HEMI_MULTIPLIER } from "./lightingPresets.js";
-import { isCoarsePointerDevice } from "./sceneSetup.js";
+import { isCoarsePointerDevice, updateSkyDomeFromPreset } from "./sceneSetup.js";
 import {
   scene, renderer, hemiLight, sunLight, rt, nav, zoneWorldPositions, peerActors,
   findNearestWalkable, getWalkableGroundY, isWalkable, isInAnyPark, getCurbSignedDist,
@@ -129,6 +129,7 @@ export function applyTimeOfDay(mode) {
   if (typeof scene.fog.density === "number") {
     scene.fog.density = preset.fogDensity;
   }
+  updateSkyDomeFromPreset(scene, preset);
   scene.environmentIntensity = preset.environmentIntensity;
 
   const isCoarsePointer = isCoarsePointerDevice();

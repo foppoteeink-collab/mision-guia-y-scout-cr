@@ -220,22 +220,33 @@ export function getAsphaltDetailMaps(maxAnisotropy = 4) {
   if (!ctx || !bctx) return { map: null, bumpMap: null };
 
   // Neutral near-white bitumen base so material color (WORLD_PALETTE.roads.asphalt) stays calibrated
-  ctx.fillStyle = "#e6e8eb";
+  ctx.fillStyle = "#e6e8ec";
   ctx.fillRect(0, 0, size, size);
   bctx.fillStyle = "#808080";
   bctx.fillRect(0, 0, bumpSize, bumpSize);
 
   const coarseSize = 16;
   const cell = size / coarseSize;
-  // Subtle tileable low-frequency aggregate / tire-wear tonal variation
+  // Subtle tileable low-frequency aggregate / weathering tonal variation
   for (let cy = 0; cy < coarseSize; cy++) {
     for (let cx = 0; cx < coarseSize; cx++) {
       const h = deterministicHash2D(cx, cy, 811);
-      const delta = Math.round((h - 0.5) * 18);
-      const v = Math.max(204, Math.min(246, 229 + delta));
+      const delta = Math.round((h - 0.5) * 22);
+      const v = Math.max(202, Math.min(248, 230 + delta));
       ctx.fillStyle = `rgb(${v}, ${v + 1}, ${Math.min(255, v + 3)})`;
       ctx.fillRect(cx * cell, cy * cell, cell, cell);
     }
+  }
+
+  // Subtle tileable longitudinal tire-wear tracks (tactile street read in Scout Cam & Vert)
+  for (const trackCenter of [size * 0.28, size * 0.72]) {
+    const trackW = size * 0.16;
+    const tGrad = ctx.createLinearGradient(trackCenter - trackW, 0, trackCenter + trackW, 0);
+    tGrad.addColorStop(0.0, "rgba(22, 28, 38, 0.0)");
+    tGrad.addColorStop(0.5, "rgba(22, 28, 38, 0.085)");
+    tGrad.addColorStop(1.0, "rgba(22, 28, 38, 0.0)");
+    ctx.fillStyle = tGrad;
+    ctx.fillRect(trackCenter - trackW, 0, trackW * 2, size);
   }
 
   // Fine mineral grit speckles (removes smooth plastic sheen)
@@ -243,10 +254,10 @@ export function getAsphaltDetailMaps(maxAnisotropy = 4) {
     for (let x = 0; x < size; x += 2) {
       const f = deterministicHash2D(x >> 1, y >> 1, 823);
       if (f < 0.28) {
-        ctx.fillStyle = "rgba(18, 22, 30, 0.09)";
+        ctx.fillStyle = "rgba(18, 22, 30, 0.105)";
         ctx.fillRect(x, y, 2, 2);
-      } else if (f > 0.78) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+      } else if (f > 0.77) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.095)";
         ctx.fillRect(x, y, 2, 2);
       }
     }
@@ -282,20 +293,32 @@ export function getStuccoFacadeMaps(maxAnisotropy = 4) {
   if (!ctx || !bctx) return { map: null, bumpMap: null };
 
   // Clean neutral alabaster stucco base so instanceColor / palette tint stays crisp
-  ctx.fillStyle = "#f5f4f1";
+  ctx.fillStyle = "#f6f5f2";
   ctx.fillRect(0, 0, size, size);
   bctx.fillStyle = "#848484";
   bctx.fillRect(0, 0, bumpSize, bumpSize);
+
+  // Painterly plaster trowel mottling (low-frequency warm/cool tonal softness)
+  const patchCells = 8;
+  const pSize = size / patchCells;
+  for (let py = 0; py < patchCells; py++) {
+    for (let px = 0; px < patchCells; px++) {
+      const h = deterministicHash2D(px, py, 619);
+      const tone = Math.round(240 + (h - 0.5) * 14);
+      ctx.fillStyle = `rgba(${tone}, ${tone - 1}, ${tone - 3}, 0.42)`;
+      ctx.fillRect(px * pSize, py * pSize, pSize, pSize);
+    }
+  }
 
   // Subtle horizontal-tileable mineral repello / plaster micro-grain
   for (let y = 0; y < size; y += 2) {
     for (let x = 0; x < size; x += 2) {
       const n = deterministicHash2D((x >> 1) & 127, (y >> 1) & 127, 613);
       if (n < 0.24) {
-        ctx.fillStyle = "rgba(18, 22, 28, 0.045)";
+        ctx.fillStyle = "rgba(20, 26, 36, 0.052)";
         ctx.fillRect(x, y, 2, 2);
       } else if (n > 0.80) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.040)";
+        ctx.fillStyle = "rgba(255, 253, 248, 0.048)";
         ctx.fillRect(x, y, 2, 2);
       }
     }
@@ -304,31 +327,36 @@ export function getStuccoFacadeMaps(maxAnisotropy = 4) {
   for (let y = 0; y < bumpSize; y += 2) {
     for (let x = 0; x < bumpSize; x += 2) {
       const n = deterministicHash2D(x >> 1, y >> 1, 613);
-      const bv = Math.round(114 + n * 36);
+      const bv = Math.round(112 + n * 42);
       bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
       bctx.fillRect(x, y, 2, 2);
     }
   }
 
-  // Subtle ambient occlusion band right below the roof eaves (top 9%)
-  const topGrad = ctx.createLinearGradient(0, 0, 0, Math.round(size * 0.10));
-  topGrad.addColorStop(0, "rgba(15, 18, 24, 0.20)");
-  topGrad.addColorStop(1, "rgba(15, 18, 24, 0)");
+  // Cool-tinted ambient occlusion band right below the roof eaves (top 14% — carves depth even without shadows on mobile)
+  const topH = Math.round(size * 0.14);
+  const topGrad = ctx.createLinearGradient(0, 0, 0, topH);
+  topGrad.addColorStop(0.0, "rgba(18, 28, 46, 0.30)");
+  topGrad.addColorStop(0.55, "rgba(18, 28, 46, 0.11)");
+  topGrad.addColorStop(1.0, "rgba(18, 28, 46, 0.0)");
   ctx.fillStyle = topGrad;
-  ctx.fillRect(0, 0, size, Math.round(size * 0.10));
+  ctx.fillRect(0, 0, size, topH);
 
-  // Subtle base moisture / ground-contact AO dark gradient (bottom 22% anchors walls to ground)
-  const baseStart = Math.round(size * 0.78);
+  // Ground-contact plinth / moisture AO dark gradient (bottom 24% anchors walls firmly to sidewalks)
+  const baseStart = Math.round(size * 0.76);
   const baseGrad = ctx.createLinearGradient(0, baseStart, 0, size);
-  baseGrad.addColorStop(0.0, "rgba(20, 24, 30, 0.0)");
-  baseGrad.addColorStop(0.55, "rgba(20, 24, 30, 0.10)");
-  baseGrad.addColorStop(1.0, "rgba(16, 20, 26, 0.26)");
+  baseGrad.addColorStop(0.0, "rgba(20, 26, 36, 0.0)");
+  baseGrad.addColorStop(0.50, "rgba(20, 26, 36, 0.14)");
+  baseGrad.addColorStop(1.0, "rgba(16, 22, 32, 0.34)");
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, baseStart, size, size - baseStart);
 
-  // Subtle horizontal damp/plinth reveal line near bottom 14%
-  ctx.fillStyle = "rgba(16, 20, 26, 0.11)";
-  ctx.fillRect(0, Math.round(size * 0.86), size, 2);
+  // Subtle horizontal damp/plinth reveal line + top highlight near bottom 15%
+  const plinthY = Math.round(size * 0.85);
+  ctx.fillStyle = "rgba(255, 252, 245, 0.16)";
+  ctx.fillRect(0, plinthY - 2, size, 2);
+  ctx.fillStyle = "rgba(16, 22, 32, 0.16)";
+  ctx.fillRect(0, plinthY, size, 2);
 
   const map = new THREE.CanvasTexture(cCol);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -361,45 +389,57 @@ export function getRoofCorrugatedMaps(maxAnisotropy = 4) {
   if (!ctx || !bctx) return { map: null, bumpMap: null };
 
   // Neutral warm-light base so terracotta, zinc, olive, brown & graphite tint cleanly
-  ctx.fillStyle = "#dbd6cf";
+  ctx.fillStyle = "#e2ddd6";
   ctx.fillRect(0, 0, size, size);
   bctx.fillStyle = "#808080";
   bctx.fillRect(0, 0, bumpSize, bumpSize);
 
-  // Crisp corrugated zinc / clay-tile ribs running down slope (rhythmic read from Vert & Scout Cam)
+  // Crisp sculpted corrugated zinc / clay-tile ribs running down slope (high readability in Vert & Scout Cam)
   const ribPitch = 16;
   for (let x = 0; x < size; x += ribPitch) {
-    ctx.fillStyle = "rgba(18, 20, 26, 0.21)";
+    ctx.fillStyle = "rgba(18, 24, 36, 0.27)";
     ctx.fillRect(x, 0, 3, size);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.13)";
-    ctx.fillRect(x + 3, 0, 3, size);
-    ctx.fillStyle = "rgba(18, 20, 26, 0.06)";
-    ctx.fillRect(x + 11, 0, 2, size);
+    ctx.fillStyle = "rgba(255, 250, 238, 0.22)";
+    ctx.fillRect(x + 3, 0, 4, size);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.fillRect(x + 7, 0, 3, size);
+    ctx.fillStyle = "rgba(18, 22, 32, 0.09)";
+    ctx.fillRect(x + 11, 0, 3, size);
   }
-  // Horizontal sheet / tile course overlap lines
+  // Horizontal sheet / clay-tile course overlap lines with warm sunlit lip
   for (let y = 0; y < size; y += 32) {
-    ctx.fillStyle = "rgba(16, 18, 24, 0.14)";
+    ctx.fillStyle = "rgba(16, 22, 34, 0.20)";
     ctx.fillRect(0, y, size, 2);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.07)";
-    ctx.fillRect(0, y + 2, size, 1);
+    ctx.fillStyle = "rgba(255, 250, 236, 0.14)";
+    ctx.fillRect(0, y + 2, size, 2);
   }
+  // Subtle sunlit ridge-to-eave tonal gradient for tactile roof depth
+  const slopeGrad = ctx.createLinearGradient(0, 0, 0, size);
+  slopeGrad.addColorStop(0.0, "rgba(255, 248, 228, 0.09)");
+  slopeGrad.addColorStop(0.65, "rgba(255, 255, 255, 0.0)");
+  slopeGrad.addColorStop(1.0, "rgba(16, 24, 38, 0.14)");
+  ctx.fillStyle = slopeGrad;
+  ctx.fillRect(0, 0, size, size);
+
   // Very subtle weathering grain
   for (let i = 0; i < 180; i++) {
     const gx = Math.floor(deterministicHash2D(i, 1, 941) * size);
     const gy = Math.floor(deterministicHash2D(i, 2, 941) * size);
-    ctx.fillStyle = i % 2 === 0 ? "rgba(20, 22, 28, 0.05)" : "rgba(255, 255, 255, 0.05)";
+    ctx.fillStyle = i % 2 === 0 ? "rgba(20, 24, 32, 0.06)" : "rgba(255, 252, 244, 0.06)";
     ctx.fillRect(gx, gy, 3, 3);
   }
 
-  // Matching corrugated bump map
+  // Matching sculpted corrugated bump map
   for (let x = 0; x < bumpSize; x += 8) {
-    bctx.fillStyle = "#4c4c4c";
+    bctx.fillStyle = "#3c3c3c";
     bctx.fillRect(x, 0, 2, bumpSize);
-    bctx.fillStyle = "#c2c2c2";
+    bctx.fillStyle = "#d4d4d4";
     bctx.fillRect(x + 2, 0, 3, bumpSize);
+    bctx.fillStyle = "#949494";
+    bctx.fillRect(x + 5, 0, 2, bumpSize);
   }
   for (let y = 0; y < bumpSize; y += 16) {
-    bctx.fillStyle = "#525252";
+    bctx.fillStyle = "#484848";
     bctx.fillRect(0, y, bumpSize, 1);
   }
 

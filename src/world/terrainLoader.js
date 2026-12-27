@@ -41,7 +41,7 @@ import {
   isInWestPocketParks,
   isOnBoulevard,
 } from "./geometry.js";
-import { getStoneMasonryMaps } from "./proceduralTextures.js";
+import { getStoneMasonryMaps, getStuccoFacadeMaps } from "./proceduralTextures.js";
 import {
   buildVectorSidewalkGeometry,
   UNIFORM_SIDEWALK_WIDTH,
@@ -856,15 +856,18 @@ const FLAT_TERRAIN_GLSL_COMMON = `
 
   vec3 evalRealisticGrass(vec2 wxz) {
 #ifdef MOBILE_FAST_GRASS
-    float macroSwell = tNoise2D(wxz * 0.52);
+    float macroSun = tNoise2D(wxz * 0.24 + vec2(-3.1, 5.2));
+    float macroSwell = tNoise2D(wxz * 0.56);
     float medClump = tNoise2D(wxz * 2.25 + vec2(7.3, 4.1));
-    float swellMix = smoothstep(0.16, 0.84, macroSwell * 0.58 + medClump * 0.42);
-    vec3 base = mix(uGrassColA, uGrassColB, swellMix);
-    float warmPatch = smoothstep(0.52, 0.88, medClump);
-    base = mix(base, uGrassDryCol, warmPatch * 0.38);
-    return base * (0.90 + medClump * 0.16);
+    float swellMix = smoothstep(0.14, 0.86, macroSwell * 0.54 + medClump * 0.46);
+    vec3 coolHollow = uGrassColA * vec3(0.84, 0.96, 1.04);
+    vec3 base = mix(coolHollow, uGrassColB, swellMix);
+    float warmPatch = smoothstep(0.46, 0.86, macroSun * 0.65 + medClump * 0.35);
+    base = mix(base, uGrassDryCol, warmPatch * 0.44);
+    return base * (0.89 + medClump * 0.18);
 #else
-    float macroSwell = tNoise2D(wxz * 0.52);
+    float macroSun = tNoise2D(wxz * 0.22 + vec2(-3.1, 5.2));
+    float macroSwell = tNoise2D(wxz * 0.54);
     float medClump = tNoise2D(wxz * 2.25 + vec2(7.3, 4.1));
     float tuftCluster = tNoise2D(wxz * 5.6 + vec2(-4.2, 6.8));
 
@@ -874,18 +877,19 @@ const FLAT_TERRAIN_GLSL_COMMON = `
     float fineBladeB = tNoise2D(rotB * vec2(32.0, 12.5) + vec2(3.7, 9.2));
     float microSpeck = tNoise2D(wxz * 26.0 + vec2(1.9, -5.4));
 
-    float swellMix = smoothstep(0.16, 0.84, macroSwell * 0.58 + medClump * 0.42);
-    vec3 base = mix(uGrassColA, uGrassColB, swellMix);
+    float swellMix = smoothstep(0.15, 0.85, macroSwell * 0.56 + medClump * 0.44);
+    vec3 coolHollow = uGrassColA * vec3(0.84, 0.96, 1.04);
+    vec3 base = mix(coolHollow, uGrassColB, swellMix);
 
-    float warmPatch = smoothstep(0.48, 0.86, tNoise2D(wxz * 1.18 + vec2(14.2, -6.5)) * 0.72 + tuftCluster * 0.28);
+    float warmPatch = smoothstep(0.45, 0.85, macroSun * 0.58 + tNoise2D(wxz * 1.18 + vec2(14.2, -6.5)) * 0.42);
     base = mix(base, uGrassDryCol, warmPatch * 0.52);
 
     float blades = fineBladeA * 0.52 + fineBladeB * 0.48;
     float rootShadow = smoothstep(0.38, 0.08, blades * 0.65 + tuftCluster * 0.35);
-    base = mix(base, uGrassSoilCol, rootShadow * 0.50);
+    base = mix(base, uGrassSoilCol, rootShadow * 0.42);
 
-    float tipHighlight = smoothstep(0.54, 0.90, blades) * 0.32 + (microSpeck - 0.5) * 0.22;
-    return base * (0.88 + tipHighlight);
+    float tipHighlight = smoothstep(0.52, 0.88, blades) * 0.34 + (microSpeck - 0.5) * 0.20;
+    return base * (0.89 + tipHighlight);
 #endif
   }
 
@@ -893,10 +897,12 @@ const FLAT_TERRAIN_GLSL_COMMON = `
     vec2 tileCoord = tGridUv / 0.16;
     vec2 tileF = fract(tileCoord);
     float tileEdge = min(min(tileF.x, 1.0 - tileF.x), min(tileF.y, 1.0 - tileF.y));
-    float grout = 1.0 - smoothstep(0.025, 0.08, tileEdge);
-    float tileVar = 0.94 + tHash21(floor(tileCoord)) * 0.12;
-    vec3 sw = uSidewalkCol * tileVar * (1.0 - grout * 0.18) * (0.95 + tFineGrain * 0.10);
-    return mix(sw, uCurbCol * (0.94 + tFineGrain * 0.12), curbFactor * 0.55);
+    float grout = 1.0 - smoothstep(0.022, 0.072, tileEdge);
+    float hTile = tHash21(floor(tileCoord));
+    vec3 warmTint = mix(vec3(0.96, 0.95, 0.94), vec3(1.04, 1.01, 0.96), hTile);
+    vec3 sw = uSidewalkCol * warmTint * (1.0 - grout * 0.17) * (0.95 + tFineGrain * 0.10);
+    vec3 bevelLip = mix(uCurbCol * 1.05, vec3(0.87, 0.85, 0.80), 0.35) * (0.96 + tFineGrain * 0.08);
+    return mix(sw, bevelLip, clamp(curbFactor, 0.0, 1.0) * 0.72);
   }
 
   float distToSeg(vec2 p, vec2 a, vec2 b) {
@@ -1234,13 +1240,13 @@ function createFlatDiscMaterial({
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     bumpMap: isCoarse ? null : (stoneMaps?.bumpMap || null),
-    bumpScale: layerRole === "base" ? 0.0025 : 0.0038,
-    roughness: layerRole === "base" ? 0.92 : 0.94,
+    bumpScale: layerRole === "base" ? 0.0030 : 0.0042,
+    roughness: layerRole === "base" ? 0.86 : 0.89,
     metalness: 0.0,
-    envMapIntensity: 0.12,
+    envMapIntensity: 0.15,
   });
   mat.customProgramCacheKey = () =>
-    `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-${isCoarse ? "coarse" : "desk"}-v21`;
+    `flat-terrain-${layerRole}-${useExactCurbSdf ? "exact" : "cell"}-${isCoarse ? "coarse" : "desk"}-v22`;
 
   const curbCutoff = layerRole === "curbMid" ? -0.22 : layerRole === "curbTop" ? -0.09 : 0.0;
 
@@ -1255,7 +1261,7 @@ function createFlatDiscMaterial({
     shader.uniforms.uCurbCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roads.curb)) };
     shader.uniforms.uGrassColA = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark)) };
     shader.uniforms.uGrassColB = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassLight)) };
-    shader.uniforms.uGrassDryCol = { value: new THREE.Color(clampAlbedoHex(0x6b9438)) };
+    shader.uniforms.uGrassDryCol = { value: new THREE.Color(clampAlbedoHex(0x78a43b)) };
     shader.uniforms.uGrassSoilCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.soil)) };
     shader.uniforms.uAsphaltCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roads.asphalt)) };
     shader.uniforms.uAsphaltLotCol = { value: new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roads.asphaltLot)) };
@@ -1278,12 +1284,26 @@ function createFlatDiscMaterial({
     let roughChunk = "";
 
     if (layerRole === "base") {
+      const baseSdfSpan = useExactCurbSdf
+        ? CURB_SDF_ENCODE_SPAN.toFixed(2)
+        : SDF_ENCODE_SPAN.toFixed(1);
+      const gutterEdgeGlsl = useExactCurbSdf
+        ? `float roadIn = max(0.0, -bCurbDist);
+           float gutterAO = 1.0 - (1.0 - smoothstep(0.0, 0.13, roadIn)) * 0.24;
+           float laneTrack = exp(-pow((roadIn - 0.23) / 0.10, 2.0));`
+        : `float roadIn = max(0.0, -bCurbDist);
+           float gutterAO = 1.0 - (1.0 - smoothstep(0.0, 1.5, roadIn)) * 0.20;
+           float laneTrack = 0.0;`;
+
       colorChunk = `
         float tDistCenter = length(vTerrainWorldPos.xz - uMapCenter);
         float tFineGrain = tNoise2D(vTerrainWorldPos.xz * 24.0);
         float tMedPatch = tNoise2D(vTerrainWorldPos.xz * 1.45);
-        float asphaltGrain = 0.88 + tFineGrain * 0.20 + (tMedPatch - 0.5) * 0.08;
-        vec3 asphaltCol = uAsphaltCol * asphaltGrain;
+        vec2 bMaskUv = clamp((vTerrainWorldPos.xz - uMapRect.xy) / uMapRect.zw, 0.0, 1.0);
+        float bCurbDist = (texture2D(uUrbanMask, bMaskUv).r - 0.5) * ${baseSdfSpan};
+        ${gutterEdgeGlsl}
+        float asphaltGrain = 0.90 + tFineGrain * 0.18 + (tMedPatch - 0.5) * 0.09;
+        vec3 asphaltCol = uAsphaltCol * asphaltGrain * gutterAO * (1.0 - laneTrack * 0.075);
 
         bool onBridgeBase =
           (vTerrainWorldPos.x >= 4.2 && vTerrainWorldPos.z >= 10.6 && vTerrainWorldPos.z <= 16.0 && abs(vTerrainWorldPos.x - evalRuta207X(vTerrainWorldPos.z)) <= 0.43) ||
@@ -1296,24 +1316,25 @@ function createFlatDiscMaterial({
         bool inBlvdRoad = vTerrainWorldPos.z > -20.5 && vTerrainWorldPos.z < ${BOULEVARD_END_Z.toFixed(2)} && tDistCenter < uMapRadius * 0.946 && blvdDx <= 0.64;
 
         if (inBlvdRoad) {
-          // Discrete rounded 3D yellow-curbed grass islands are mounted in costaRicanFlora.js; keep intersections crisp black asphalt!
+          // Discrete rounded 3D yellow-curbed grass islands are mounted in costaRicanFlora.js; keep intersections crisp asphalt with curb AO!
           diffuseColor.rgb = asphaltCol;
         } else {
           float rimGrass = smoothstep(uMapRadius * 0.935, uMapRadius * 0.962, tDistCenter);
-          vec3 outerGrass = evalRealisticGrass(vTerrainWorldPos.xz) * 0.95;
-          diffuseColor.rgb = mix(asphaltCol, mix(outerGrass, uOuterGrassCol, 0.25), rimGrass);
+          vec3 outerGrass = evalRealisticGrass(vTerrainWorldPos.xz) * 0.96;
+          diffuseColor.rgb = mix(asphaltCol, mix(outerGrass, uOuterGrassCol, 0.22), rimGrass);
         }
       `;
       roughChunk = `
         float rDistCenter = length(vTerrainWorldPos.xz - uMapCenter);
-        roughnessFactor = mix(0.91, 0.95, smoothstep(uMapRadius * 0.935, uMapRadius * 0.962, rDistCenter));
+        float rAsphaltVar = 0.85 + tNoise2D(vTerrainWorldPos.xz * 2.1) * 0.04;
+        roughnessFactor = mix(rAsphaltVar, 0.93, smoothstep(uMapRadius * 0.935, uMapRadius * 0.962, rDistCenter));
       `;
     } else if (layerRole === "curbWall") {
       // Real 3D extruded vertical beveled concrete curb wall (zero discard, crisp MSAA edges!)
       colorChunk = `
         float tDistCenter = length(vTerrainWorldPos.xz - uMapCenter);
         float tFineGrain = tNoise2D(vTerrainWorldPos.xz * 26.0 + vec2(vTerrainWorldPos.y * 42.0, 0.0));
-        vec3 wallConcrete = uCurbCol * (0.86 + tFineGrain * 0.16);
+        vec3 wallConcrete = uCurbCol * vec3(0.84, 0.85, 0.88) * (0.86 + tFineGrain * 0.16);
         bool nearNoSidewalkBank =
           evalIsInDiag66MedianIsland(vTerrainWorldPos.xz + vec2(0.06, 0.0)) ||
           evalIsInRuta207WestMaleza(vTerrainWorldPos.xz - vec2(0.06, 0.0));
@@ -1322,7 +1343,7 @@ function createFlatDiscMaterial({
         float rimBlend = smoothstep(uMapRadius * 0.940, uMapRadius * 0.958, tDistCenter);
         diffuseColor.rgb = mix(wallCol, uOuterGrassCol * 0.92, rimBlend);
       `;
-      roughChunk = `roughnessFactor = 0.93;`;
+      roughChunk = `roughnessFactor = 0.89;`;
     } else if (layerRole === "curbMid" || layerRole === "curbTop") {
       colorChunk = `
         vec2 tMaskUv = clamp((vTerrainWorldPos.xz - uMapRect.xy) / uMapRect.zw, 0.0, 1.0);
@@ -1512,17 +1533,17 @@ function createFlatDiscMaterial({
         if (rCentral) {
           float rdWalk = evalParkWalkwayDist(vTerrainWorldPos.xz);
           float rdParkEdge = ${useExactCurbSdf ? "rCurbDist" : "evalCentralParkEdgeDist(vTerrainWorldPos.xz)"};
-          roughnessFactor = (rdWalk <= 0.14 || rdParkEdge <= ${swW}) ? 0.91 : rGrassVar;
+          roughnessFactor = (rdWalk <= 0.14 || rdParkEdge <= ${swW}) ? 0.88 : rGrassVar;
         } else if (rDistCenter > uMapRadius * 0.945) {
           roughnessFactor = rGrassVar;
         } else {
-          roughnessFactor = mix(0.91, rGrassVar, max(rOuterParkBlend, rYardGrass));
+          roughnessFactor = mix(0.88, rGrassVar, max(rOuterParkBlend, rYardGrass));
         }
       `;
     }
 
     if (isCoarse) {
-      roughChunk = `roughnessFactor = 0.93;`;
+      roughChunk = `roughnessFactor = ${layerRole === "base" ? "0.87" : "0.90"};`;
     }
 
     const commonGlsl = isCoarse
@@ -1599,25 +1620,7 @@ function createFlatTerrainStack({
   const stack = [];
   const noRaycast = () => {};
 
-  // 1) Continuous lower asphalt road base disc at avgRoadY + smooth Diag. 66 hillside elevation
-  const flatBaseMesh = new THREE.Mesh(
-    createSubdividedTerrainDiscGeometry(mapRadius * 0.988, mapCenter),
-    createFlatDiscMaterial({
-      layerRole: "base",
-      urbanMaskTex,
-      mapCenter,
-      mapSize,
-      mapRadius,
-      stoneMaps,
-    })
-  );
-  flatBaseMesh.name = "flatBaseRoadDisc";
-  flatBaseMesh.position.set(mapCenter.x, avgRoadY, mapCenter.z);
-  flatBaseMesh.receiveShadow = true;
-  flatBaseMesh.castShadow = false;
-  stack.push(flatBaseMesh);
-
-  // 2) Real 3D extruded vector sidewalk blocks, parks & beveled vertical concrete curb walls (zero discard!)
+  // 1) Build 3D extruded vector sidewalk blocks FIRST so exact curb SDF feeds both asphalt gutter AO and raised sidewalks
   const vectorResult = sdfField
     ? buildVectorSidewalkGeometry(sdfField, {
         srcRes: HI_MASK_RES,
@@ -1632,27 +1635,47 @@ function createFlatTerrainStack({
       })
     : { geometry: null };
 
-  if (vectorResult.geometry) {
-    // Write exact Euclidean distance-to-3D-vector-curb into urbanMaskTex channel R so visual sidewalk strip matches physical curbs 1:1
-    if (vectorResult.curbSdf && urbanMaskTex?.image?.data) {
-      const texData = urbanMaskTex.image.data;
-      const texRes = urbanMaskTex.image.width;
-      const srcRes = vectorResult.curbSdfRes;
-      const srcField = vectorResult.curbSdf;
-      const scale = (srcRes - 1) / (texRes - 1);
-      for (let hz = 0; hz < texRes; hz++) {
-        const fz = hz * scale;
-        const row = hz * texRes;
-        for (let hx = 0; hx < texRes; hx++) {
-          const fx = hx * scale;
-          const dWorld = sampleBilinearGrid(srcField, fx, fz, srcRes);
-          const norm = THREE.MathUtils.clamp(dWorld / CURB_SDF_ENCODE_SPAN + 0.5, 0, 1);
-          texData[(row + hx) * 4] = Math.round(norm * 255);
-        }
+  const hasExactCurbSdf = Boolean(vectorResult.curbSdf);
+  if (vectorResult.geometry && vectorResult.curbSdf && urbanMaskTex?.image?.data) {
+    // Write exact Euclidean distance-to-3D-vector-curb into urbanMaskTex channel R so asphalt AO & sidewalks match 1:1
+    const texData = urbanMaskTex.image.data;
+    const texRes = urbanMaskTex.image.width;
+    const srcRes = vectorResult.curbSdfRes;
+    const srcField = vectorResult.curbSdf;
+    const scale = (srcRes - 1) / (texRes - 1);
+    for (let hz = 0; hz < texRes; hz++) {
+      const fz = hz * scale;
+      const row = hz * texRes;
+      for (let hx = 0; hx < texRes; hx++) {
+        const fx = hx * scale;
+        const dWorld = sampleBilinearGrid(srcField, fx, fz, srcRes);
+        const norm = THREE.MathUtils.clamp(dWorld / CURB_SDF_ENCODE_SPAN + 0.5, 0, 1);
+        texData[(row + hx) * 4] = Math.round(norm * 255);
       }
-      urbanMaskTex.needsUpdate = true;
     }
+    urbanMaskTex.needsUpdate = true;
+  }
 
+  // 2) Continuous lower asphalt road base disc at avgRoadY + smooth Diag. 66 hillside elevation
+  const flatBaseMesh = new THREE.Mesh(
+    createSubdividedTerrainDiscGeometry(mapRadius * 0.988, mapCenter),
+    createFlatDiscMaterial({
+      layerRole: "base",
+      urbanMaskTex,
+      mapCenter,
+      mapSize,
+      mapRadius,
+      stoneMaps,
+      useExactCurbSdf: hasExactCurbSdf,
+    })
+  );
+  flatBaseMesh.name = "flatBaseRoadDisc";
+  flatBaseMesh.position.set(mapCenter.x, avgRoadY, mapCenter.z);
+  flatBaseMesh.receiveShadow = true;
+  flatBaseMesh.castShadow = false;
+  stack.push(flatBaseMesh);
+
+  if (vectorResult.geometry) {
     const topMat = createFlatDiscMaterial({
       layerRole: "vectorTop",
       urbanMaskTex,
@@ -1660,7 +1683,7 @@ function createFlatTerrainStack({
       mapSize,
       mapRadius,
       stoneMaps,
-      useExactCurbSdf: Boolean(vectorResult.curbSdf),
+      useExactCurbSdf: hasExactCurbSdf,
     });
     const wallMat = createFlatDiscMaterial({
       layerRole: "curbWall",
@@ -1669,7 +1692,7 @@ function createFlatTerrainStack({
       mapSize,
       mapRadius,
       stoneMaps,
-      useExactCurbSdf: Boolean(vectorResult.curbSdf),
+      useExactCurbSdf: hasExactCurbSdf,
     });
     const vectorSidewalkMesh = new THREE.Mesh(vectorResult.geometry, [topMat, wallMat]);
     vectorSidewalkMesh.name = "vectorExtrudedSidewalkBlocks";
@@ -1714,14 +1737,19 @@ export function applyTerrainSemanticColoring(
 ) {
   const cPlaque = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.plinths.darkConcrete));
   const cUrbanOuter = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark));
-  const cWall = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.cream));
-  const cRoofTerracotta = new THREE.Color(clampAlbedoHex(0x9e3d24));
-  const cRoofBrick = new THREE.Color(clampAlbedoHex(0x822f21));
-  const cRoofGreen = new THREE.Color(clampAlbedoHex(0x275d42));
-  const cRoofBrown = new THREE.Color(clampAlbedoHex(0x6e442b));
-  const cRoofOchre = new THREE.Color(clampAlbedoHex(0x9c6533));
+  const cWallCream = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.cream));
+  const cWallSand = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.sand));
+  const cWallPeach = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.peach));
+  const cWallMint = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.mint));
+  const cRoofTerracotta = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roofs.terracotta));
+  const cRoofBrick = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roofs.brick));
+  const cRoofGreen = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roofs.olive));
+  const cRoofBrown = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.roofs.brown));
+  const cRoofOchre = new THREE.Color(clampAlbedoHex(0xa86b34));
   const tmp = new THREE.Color();
+  const vCol = new THREE.Color();
   const stoneMaps = getStoneMasonryMaps();
+  const stuccoMaps = getStuccoFacadeMaps();
 
   const pMinX = mapCenter.x - mapSize.x * 0.5;
   const pMinZ = mapCenter.z - mapSize.z * 0.5;
@@ -2135,16 +2163,23 @@ export function applyTerrainSemanticColoring(
         }
       }
 
+      const isGlbBuilding = cy > OBSTACLE_HEIGHT_THRESHOLD;
+      const isGlbWall = isGlbBuilding && worldUpDot <= 0.25;
+      const triBaseY = sidewalkY + (isGlbBuilding ? getDiag66ElevationOffset(cx, cz) : 0);
+      const blockHash = Math.abs(
+        Math.sin(Math.floor(cx * 0.35) * 12.9898 + Math.floor(cz * 0.35) * 78.233)
+      );
+
       if (cy < 0.72) {
         tmp.copy(cPlaque);
-      } else if (cy <= OBSTACLE_HEIGHT_THRESHOLD) {
+      } else if (!isGlbBuilding) {
         tmp.copy(rCenter > mapRadius * 0.94 ? cUrbanOuter : cPlaque);
-      } else if (worldUpDot <= 0.25) {
-        tmp.copy(cWall);
+      } else if (isGlbWall) {
+        if (blockHash < 0.36) tmp.copy(cWallCream);
+        else if (blockHash < 0.64) tmp.copy(cWallSand);
+        else if (blockHash < 0.84) tmp.copy(cWallPeach);
+        else tmp.copy(cWallMint);
       } else {
-        const blockHash = Math.abs(
-          Math.sin(Math.floor(cx * 0.35) * 12.9898 + Math.floor(cz * 0.35) * 78.233)
-        );
         if (blockHash < 0.32) tmp.copy(cRoofTerracotta);
         else if (blockHash < 0.54) tmp.copy(cRoofBrick);
         else if (blockHash < 0.74) tmp.copy(cRoofGreen);
@@ -2157,10 +2192,21 @@ export function applyTerrainSemanticColoring(
         const uvIdx = (keptVerts + k) * 2;
         keptUvs[uvIdx] = v.x * 0.22;
         keptUvs[uvIdx + 1] = v.z * 0.22;
+        vCol.copy(tmp);
+        if (isGlbWall) {
+          // Baked vertical contact AO gradient so surviving GLB walls ground cleanly even without shadows on mobile
+          const hNorm = THREE.MathUtils.clamp((v.y - triBaseY) / 0.42, 0, 1);
+          const ao = 0.76 + 0.27 * Math.sqrt(hNorm);
+          vCol.r *= ao * (0.95 + 0.05 * hNorm);
+          vCol.g *= ao * (0.97 + 0.03 * hNorm);
+          vCol.b *= ao * (1.03 - 0.03 * hNorm);
+        } else if (isGlbBuilding) {
+          vCol.multiplyScalar(1.04);
+        }
         const colIdx = (keptVerts + k) * 3;
-        keptColors[colIdx] = tmp.r;
-        keptColors[colIdx + 1] = tmp.g;
-        keptColors[colIdx + 2] = tmp.b;
+        keptColors[colIdx] = Math.min(1, vCol.r);
+        keptColors[colIdx + 1] = Math.min(1, vCol.g);
+        keptColors[colIdx + 2] = Math.min(1, vCol.b);
       }
       keptVerts += 3;
     }
@@ -2191,11 +2237,11 @@ export function applyTerrainSemanticColoring(
     const prevMaterial = child.material;
     child.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      bumpMap: stoneMaps.bumpMap || null,
-      bumpScale: 0.004,
-      roughness: 0.92,
-      metalness: 0.01,
-      envMapIntensity: 0.13,
+      bumpMap: stuccoMaps.bumpMap || stoneMaps.bumpMap || null,
+      bumpScale: 0.0055,
+      roughness: 0.87,
+      metalness: 0.02,
+      envMapIntensity: 0.16,
     });
     // Release the original GLTF material(s); textures are left alone (shared/cached elsewhere)
     if (Array.isArray(prevMaterial)) {

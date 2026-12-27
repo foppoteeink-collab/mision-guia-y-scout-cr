@@ -471,16 +471,16 @@ export function createValleCentralHorizon({
   const cCanyonDeep = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark));
   const cRiverBank = new THREE.Color(clampAlbedoHex(0x245628));
 
-  // Cardinal Costa Rican verdant palettes (desaturated & clamped)
+  // Cardinal Costa Rican verdant palettes + cool turquoise-blue Valle Central atmospheric haze
   const cBarvaCloudForest = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassDark));
   const cBarvaCanopy = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.foliage));
   const cCartagoPasture = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassLight));
-  const cCartagoCrop = new THREE.Color(clampAlbedoHex(0x317230));
+  const cCartagoCrop = new THREE.Color(clampAlbedoHex(0x367d38));
   const cEscazuGreen = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.foliage));
-  const cEscazuOlive = new THREE.Color(clampAlbedoHex(0x4c8536));
+  const cEscazuOlive = new THREE.Color(clampAlbedoHex(0x528f3b));
   const cSouthMeadow = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.nature.grassLight));
-  const cSummitHaze = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.slate));
-  const cFarGreenHorizon = new THREE.Color(clampAlbedoHex(WORLD_PALETTE.walls.slate));
+  const cSummitHaze = new THREE.Color(clampAlbedoHex(0x6e95ae));
+  const cFarGreenHorizon = new THREE.Color(clampAlbedoHex(0x7ca7bf));
   const tmpCol = new THREE.Color();
   const cardCol = new THREE.Color();
 
@@ -541,13 +541,13 @@ export function createValleCentralHorizon({
       const mountainColorT = smoothstep(1.45, 5.2, wy);
       tmpCol.lerp(cardCol, mountainColorT * 0.92);
 
-      // Gentle green cloud-forest mist tint only at very high distant peaks
-      const highSummitT = smoothstep(19.0, 29.0, wy);
-      tmpCol.lerp(cSummitHaze, highSummitT * 0.34);
+      // Gentle blue-teal cloud-forest aerial perspective on distant high peaks & outer horizon
+      const highSummitT = smoothstep(17.5, 28.5, wy);
+      tmpCol.lerp(cSummitHaze, highSummitT * 0.42);
 
-      // Soft distant green aerial perspective near far horizon
-      const farDistT = smoothstep(mapRadius * 3.1, mapRadius * 4.45, r);
-      tmpCol.lerp(cFarGreenHorizon, farDistT * 0.44);
+      // Soft distant turquoise-blue aerial perspective blending smoothly into the procedural Sky Dome
+      const farDistT = smoothstep(mapRadius * 2.95, mapRadius * 4.45, r);
+      tmpCol.lerp(cFarGreenHorizon, farDistT * 0.54);
 
       colors[idx * 3] = tmpCol.r;
       colors[idx * 3 + 1] = tmpCol.g;
@@ -1113,8 +1113,8 @@ export function createValleCentralHorizon({
         uDrift: { value: cfg.drift },
         uOpacity: { value: cfg.opacity },
         uNoiseScale: { value: cfg.scale },
-        uColorLight: { value: new THREE.Color(0xf6fbff) },
-        uColorShade: { value: new THREE.Color(0xd2e7f5) },
+        uColorLight: { value: new THREE.Color(0xdcf1fc) },
+        uColorShade: { value: new THREE.Color(0x9ecae3) },
       },
       vertexShader: horizonMistVertexShader,
       fragmentShader: horizonMistFragmentShader,
@@ -1492,18 +1492,18 @@ export function createValleCentralHorizon({
   function setTimeOfDay(mode) {
     if (mode === "dusk") {
       if (mistMaterials[0]) {
-        mistMaterials[0].uniforms.uColorLight.value.setHex(0xe89b74);
-        mistMaterials[0].uniforms.uColorShade.value.setHex(0x9b5a63);
+        mistMaterials[0].uniforms.uColorLight.value.setHex(0xeba078);
+        mistMaterials[0].uniforms.uColorShade.value.setHex(0x8e576f);
         mistMaterials[0].uniforms.uOpacity.value = isCoarsePointer ? 0.28 : 0.24;
       }
       if (mistMaterials[1]) {
-        mistMaterials[1].uniforms.uColorLight.value.setHex(0xde8c6a);
-        mistMaterials[1].uniforms.uColorShade.value.setHex(0x7d4c5c);
+        mistMaterials[1].uniforms.uColorLight.value.setHex(0xe08f6c);
+        mistMaterials[1].uniforms.uColorShade.value.setHex(0x754b66);
         mistMaterials[1].uniforms.uOpacity.value = 0.18;
       }
 
-      vCloudMat.color.setHex(0xeba985);
-      vCloudMat.emissive.setHex(0x8d4743);
+      vCloudMat.color.setHex(0xefb089);
+      vCloudMat.emissive.setHex(0x8c4a4c);
       vCloudMat.emissiveIntensity = 0.16;
       vCloudMat.opacity = 0.30;
       vCloudMat.envMapIntensity = 0.15;
@@ -1521,18 +1521,18 @@ export function createValleCentralHorizon({
       cruzHaloMat.opacity = cruzHaloTex ? 0.24 : 0.0;
     } else if (mode === "night") {
       if (mistMaterials[0]) {
-        mistMaterials[0].uniforms.uColorLight.value.setHex(0x162645);
-        mistMaterials[0].uniforms.uColorShade.value.setHex(0x0a1326);
+        mistMaterials[0].uniforms.uColorLight.value.setHex(0x1c3259);
+        mistMaterials[0].uniforms.uColorShade.value.setHex(0x0c172e);
         mistMaterials[0].uniforms.uOpacity.value = isCoarsePointer ? 0.26 : 0.22;
       }
       if (mistMaterials[1]) {
-        mistMaterials[1].uniforms.uColorLight.value.setHex(0x111f38);
-        mistMaterials[1].uniforms.uColorShade.value.setHex(0x070e1f);
+        mistMaterials[1].uniforms.uColorLight.value.setHex(0x15284a);
+        mistMaterials[1].uniforms.uColorShade.value.setHex(0x081124);
         mistMaterials[1].uniforms.uOpacity.value = 0.16;
       }
 
-      vCloudMat.color.setHex(0x263a5c);
-      vCloudMat.emissive.setHex(0x101c36);
+      vCloudMat.color.setHex(0x283e63);
+      vCloudMat.emissive.setHex(0x12203d);
       vCloudMat.emissiveIntensity = 0.10;
       vCloudMat.opacity = 0.22;
       vCloudMat.envMapIntensity = 0.08;
@@ -1550,18 +1550,18 @@ export function createValleCentralHorizon({
       cruzHaloMat.opacity = cruzHaloTex ? 0.36 : 0.0;
     } else {
       if (mistMaterials[0]) {
-        mistMaterials[0].uniforms.uColorLight.value.setHex(0xe9f3fa);
-        mistMaterials[0].uniforms.uColorShade.value.setHex(0xb8d4e8);
+        mistMaterials[0].uniforms.uColorLight.value.setHex(0xdcf1fc);
+        mistMaterials[0].uniforms.uColorShade.value.setHex(0x9ecae3);
         mistMaterials[0].uniforms.uOpacity.value = isCoarsePointer ? 0.26 : 0.22;
       }
       if (mistMaterials[1]) {
-        mistMaterials[1].uniforms.uColorLight.value.setHex(0xe2eff8);
-        mistMaterials[1].uniforms.uColorShade.value.setHex(0xaccce0);
+        mistMaterials[1].uniforms.uColorLight.value.setHex(0xd3ecf8);
+        mistMaterials[1].uniforms.uColorShade.value.setHex(0x92c0dc);
         mistMaterials[1].uniforms.uOpacity.value = 0.16;
       }
 
-      vCloudMat.color.setHex(0xf4f8fc);
-      vCloudMat.emissive.setHex(0xc2daea);
+      vCloudMat.color.setHex(0xf4f9fd);
+      vCloudMat.emissive.setHex(0xb8dcf0);
       vCloudMat.emissiveIntensity = 0.12;
       vCloudMat.opacity = 0.30;
       vCloudMat.envMapIntensity = 0.15;
