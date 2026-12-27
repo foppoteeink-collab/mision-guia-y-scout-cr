@@ -466,6 +466,11 @@ export function shouldStripGlbTriangle({
   // Phase 3.6: Hard strip for residual triangular GLB building fragments south of Avenida 11 / west of SE curved street
   if (cx >= -4.2 && cx <= 4.8 && cz >= 17.85 && cz <= 21.0 && (cy >= 0.72 || triMaxY >= 1.05)) return true;
   if (isTreeTrunkFacet) return true;
+  // Strip all sliced/jagged elevated GLB building & roof shards sticking out past the circular playable rim
+  // (keeps the dark lower diorama base skirt below y=0.72 intact while leaving clean Valle Central terrain & horizon houses)
+  if (rCenter > mapRadius * 0.935 && (cy >= 0.72 || triMaxY >= 1.05)) {
+    return true;
+  }
   if (cy > OBSTACLE_HEIGHT_THRESHOLD) {
     const isSlopedCanopy = worldUpDot > 0.12 && worldUpDot < 0.84;
     if (inPark || onBlvd || isSlopedCanopy) return true;

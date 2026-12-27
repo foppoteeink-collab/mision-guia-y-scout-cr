@@ -413,7 +413,7 @@ export function buildRuta207CorridorGroup({
     polygonOffsetUnits: -1,
   });
   const arterialGeo = buildRuta207Ribbon({
-    wzStart: -7.58,
+    wzStart: -9.60,
     wzEnd: 19.45,
     step: 0.34,
     offsetMin: -RUTA_207_HALF_WIDTH,
@@ -441,9 +441,9 @@ export function buildRuta207CorridorGroup({
     polygonOffsetUnits: -2,
   });
 
-  // Double solid yellow centerlines (doble línea amarilla) along all of Ruta 207 (broken cleanly across Av. 11 / SE curve)
+  // Double solid yellow centerlines (doble línea amarilla) along all of Ruta 207 (broken cleanly across Av. 60 & Av. 11)
   for (const off of [-0.017, 0.017]) {
-    for (const [z0, z1] of [[-7.48, 18.18], [18.92, 19.40]]) {
+    for (const [z0, z1] of [[-9.52, -7.90], [-7.26, 18.18], [18.92, 19.40]]) {
       const lineGeo = buildRuta207Ribbon({
         wzStart: z0,
         wzEnd: z1,
@@ -456,9 +456,9 @@ export function buildRuta207CorridorGroup({
     }
   }
 
-  // Crisp continuous white shoulder edge lines (líneas blancas laterales, broken across Av. 11 / SE curve)
+  // Crisp continuous white shoulder edge lines (líneas blancas laterales, broken across Av. 60 & Av. 11)
   for (const off of [-RUTA_207_HALF_WIDTH + 0.028, RUTA_207_HALF_WIDTH - 0.028]) {
-    for (const [z0, z1] of [[-7.48, 18.18], [18.92, 19.40]]) {
+    for (const [z0, z1] of [[-9.52, -7.90], [-7.26, 18.18], [18.92, 19.40]]) {
       const edgeGeo = buildRuta207Ribbon({
         wzStart: z0,
         wzEnd: z1,
@@ -480,7 +480,8 @@ export function buildRuta207CorridorGroup({
   const _e = new THREE.Euler();
   const _s = new THREE.Vector3(1, 1, 1);
 
-  for (let wz = -7.25; wz <= 19.35; wz += 0.66) {
+  for (let wz = -9.30; wz <= 19.35; wz += 0.66) {
+    if (wz > -7.92 && wz < -7.24) continue;
     if (wz > 18.08 && wz < 19.02) continue;
     const s = sampleRuta207(wz);
     const y = sampleRoadSurfaceY(wz, s.x) + 0.0032;

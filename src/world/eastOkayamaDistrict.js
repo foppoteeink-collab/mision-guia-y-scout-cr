@@ -598,7 +598,8 @@ export function buildEastOkayamaDistrictGroup({
     if (Math.abs(z - getAv56NeCenterZ(x)) < 0.245 + pad * 0.6 && x >= 1.0 && x <= 13.0) return false;
     if (Math.abs(z - getAv58ANeCenterZ(x)) < 0.245 + pad * 0.6 && x >= 1.2 && x <= 17.6) return false;
     if (Math.abs(z - getAv60EastCenterZ(x)) < 0.245 + pad * 0.6 && x >= 1.2) return false;
-    if (Math.abs(x - getRuta207SectorCenterX(z)) < RUTA_207_HALF_WIDTH + pad * 0.6 && z >= -7.8) return false;
+    if (Math.abs(z - getAv62CenterZ(x)) < 0.245 + pad * 0.6 && x >= 10.8) return false;
+    if (Math.abs(x - getRuta207SectorCenterX(z)) < RUTA_207_HALF_WIDTH + pad * 0.65 && z >= -9.95) return false;
     return true;
   };
 
@@ -665,21 +666,75 @@ export function buildEastOkayamaDistrictGroup({
     }
   }
 
-  // 4c) Fill rim edge strip right north of Av. 60 east (x = 15.0..18.2, z = -8.6..-7.4)
-  for (const wx of [15.45, 16.05, 16.65, 17.25]) {
-    for (const wz of [-8.45, -7.80]) {
+  // 4c) Fill rim edge strip right north of Av. 60 east (west of Vía 207 north extension to Av. 58A)
+  const av60SlopeAngle = -Math.atan2(
+    getAv60EastCenterZ(18.0) - getAv60EastCenterZ(14.0),
+    4.0
+  );
+  for (const wz of [-8.88, -8.22]) {
+    const r207WestLimit = getRuta207SectorCenterX(wz) - RUTA_207_HALF_WIDTH - 0.56;
+    for (let wx = 15.15; wx <= r207WestLimit; wx += 0.58) {
       if (!isClearOfNeRoads(wx, wz, 0.34)) continue;
       neHouseIdx++;
       addRowHouse({
         x: wx,
         z: wz,
-        w: 0.42,
+        w: 0.44,
         d: 0.44,
-        h: 0.36 + (neHouseIdx % 3) * 0.05,
-        rotY: 0,
+        h: 0.35 + (neHouseIdx % 3) * 0.048,
+        rotY: av60SlopeAngle,
         idx: neHouseIdx + 3,
-        commercial: wx >= 16.6 && wz === -7.8,
-        faceDirZ: 1,
+        commercial: wx >= 16.4 && wz > -8.5,
+        faceDirZ: wz > -8.5 ? 1 : -1,
+      });
+    }
+  }
+
+  // 4d) Fill empty triangular lot NORTH of Av. 58A & east of C. 45A toward NE rim
+  const av58aSlopeAngle = -Math.atan2(
+    getAv58ANeCenterZ(17.0) - getAv58ANeCenterZ(13.5),
+    3.5
+  );
+  for (const rowOff of [-0.72, -1.36, -2.0]) {
+    for (let wx = 14.05; wx <= 17.15; wx += 0.58) {
+      const wz = getAv58ANeCenterZ(wx) + rowOff;
+      if (!isClearOfNeRoads(wx, wz, 0.34)) continue;
+      neHouseIdx++;
+      addRowHouse({
+        x: wx,
+        z: wz,
+        w: 0.44,
+        d: 0.44,
+        h: 0.33 + (neHouseIdx % 4) * 0.042,
+        rotY: av58aSlopeAngle,
+        idx: neHouseIdx + 1,
+        commercial: rowOff === -0.72 && wx >= 15.7,
+        faceDirZ: 1, // Facing south onto Av. 58A
+      });
+    }
+  }
+
+  // 4e) Fill empty triangular green block EAST of Vía 207 between Av. 62 and Av. 60
+  for (let wz = -6.45; wz <= -3.45; wz += 0.62) {
+    const r207X = getRuta207SectorCenterX(wz);
+    const slopeX = getRuta207SectorCenterX(wz + 0.3) - getRuta207SectorCenterX(wz - 0.3);
+    const r207Rot = Math.atan2(slopeX, 0.6);
+    const xStart = r207X + RUTA_207_HALF_WIDTH + 0.60;
+    for (let col = 0; col < 2; col++) {
+      const wx = xStart + col * 0.58;
+      if (Math.hypot(wx, wz) > 19.30) continue;
+      if (!isClearOfNeRoads(wx, wz, 0.34)) continue;
+      neHouseIdx++;
+      addRowHouse({
+        x: wx,
+        z: wz,
+        w: 0.44,
+        d: 0.46,
+        h: 0.36 + (neHouseIdx % 4) * 0.045,
+        rotY: r207Rot,
+        idx: neHouseIdx + 4,
+        commercial: col === 0,
+        faceDirZ: -2, // Facing west onto Vía 207!
       });
     }
   }

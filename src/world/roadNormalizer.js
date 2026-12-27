@@ -1293,8 +1293,8 @@ export function normalizeUrbanRoadNetwork(
         }
       }
 
-      // Dedicated uniform arterial highway width for Vía 207 / Ruta Nacional Secundaria 207 all the way to the south rim
-      if (wx >= -2.6 && wz >= -8.0 && wz <= 21.0) {
+      // Dedicated uniform arterial highway width for Vía 207 / Ruta Nacional Secundaria 207 (Av. 58A -> south rim)
+      if (wx >= -2.6 && wz >= -10.2 && wz <= 21.0) {
         const r207Sdf = distToPolySegs(wx, wz, r207PolySegs) - RUTA_207_HALF_WIDTH;
         if (r207Sdf < roadSdfWorld) {
           roadSdfWorld = r207Sdf;

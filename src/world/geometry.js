@@ -701,6 +701,7 @@ export const RUTA_207_NORTH_SLOPE = -0.648;
 export const RUTA_207_SOUTH_SLOPE = -0.85;
 
 export const RUTA_207_POLYLINE = [
+  [17.35, -9.60],  // North extension to Av. 58A NE rim junction (r=19.83, flush with rimRoadCutoff!)
   [18.35, -7.586], // Exact straightened Av. 60 NE rim junction (r=19.86, flush with rimRoadCutoff!)
   [17.90, -4.75], // North approach between Av. 60 and Av. 62
   [17.05, -2.70], // Av. 62 / north corner of Parque Okayama

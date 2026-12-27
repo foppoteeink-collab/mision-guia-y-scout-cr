@@ -1213,12 +1213,19 @@ describe("Arterial traffic lights & Costa Rica ALTO stop signs (Bloque Vial 1B)"
     }
 
     // 3. Skewed real-world intersection turn (ruta_207 -> av66_east) advances forward with no 170° flip
-    const r207Edge = graph.edges.find((e) => e.streetId === "ruta_207" && e.to === 5);
-    assert.ok(r207Edge, "Expected ruta_207 edge meeting av66_east at node 5");
-    const node5 = graph.nodes[5];
-    const av66Out = node5.outEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "av66_east");
-    assert.ok(av66Out, "Expected av66_east outgoing edge at node 5");
-    const skewArc = buildTurnTransitionPoints(r207Edge, av66Out, node5, 6, null);
+    const r207Av66Node = graph.nodes.find((n) => {
+      const hasR207In = n.inEdges.some((id) => graph.edges[id]?.streetId === "ruta_207");
+      const hasAv66Out = n.outEdges.some((id) => graph.edges[id]?.streetId === "av66_east");
+      return hasR207In && hasAv66Out;
+    });
+    assert.ok(r207Av66Node, "Expected ruta_207 x av66_east junction node");
+    const r207Edge = r207Av66Node.inEdges
+      .map((id) => graph.edges[id])
+      .find((e) => e.streetId === "ruta_207" && e.direction === "fwd");
+    assert.ok(r207Edge, "Expected ruta_207 fwd edge meeting av66_east");
+    const av66Out = r207Av66Node.outEdges.map((id) => graph.edges[id]).find((e) => e.streetId === "av66_east");
+    assert.ok(av66Out, "Expected av66_east outgoing edge at ruta_207 x av66_east junction");
+    const skewArc = buildTurnTransitionPoints(r207Edge, av66Out, r207Av66Node, 6, null);
     assert.ok((skewArc.targetStartDist || 0) > 0, "Expected forward entry advance on skewed av66_east turn");
     const skewEnd = skewArc[skewArc.length - 1];
     const skewStart = skewArc[0];
@@ -1226,6 +1233,17 @@ describe("Arterial traffic lights & Costa Rica ALTO stop signs (Bloque Vial 1B)"
       (skewEnd.x - skewStart.x) * av66Out.startDir.x + (skewEnd.z - skewStart.z) * av66Out.startDir.z > 0,
       "Turn transition chord must advance forward along av66_east instead of reversing backward"
     );
+
+    // 3b. Vía 207 extends north to Av. 58A and restricts heavy trucks south of Peri San Antonio
+    const r207Av58aNode = graph.nodes.find((n) => {
+      const s = new Set([...n.inEdges, ...n.outEdges].map((id) => graph.edges[id]?.streetId));
+      return s.has("ruta_207") && s.has("av58a_ne");
+    });
+    assert.ok(r207Av58aNode, "Expected ruta_207 to connect north to av58a_ne");
+    const southR207TruckEdges = graph.edges.filter(
+      (e) => e.streetId === "ruta_207" && e.allowTruck && e.pts[0].z > 16.6 && e.pts[e.pts.length - 1].z > 16.6
+    );
+    assert.equal(southR207TruckEdges.length, 0, "Heavy trucks must not enter south Vía 207 residential dead-end");
 
     // 4. All mid-corridor bus ("La Peri") transitions stay free of spurious heading reversals
     for (const e of graph.edges.filter((x) => x.allowBus)) {

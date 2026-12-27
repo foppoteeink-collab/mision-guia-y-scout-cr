@@ -308,7 +308,7 @@ export function buildTwoWayStreetCatalog() {
       offset: LANE_OFFSET_RUTA_207,
       allowBus: true,
       allowTruck: true,
-      centerPts: sampleZLine(-7.586, 18.62, getRuta207SectorCenterX, 0.55),
+      centerPts: sampleZLine(-9.60, 18.62, getRuta207SectorCenterX, 0.55),
     },
 
     // === TIER 2: SECOND — Bulevar C. 39, Av. 60, Av. 66 (south of Okayama -> Vía 207) ===
@@ -480,7 +480,7 @@ export function buildTwoWayStreetCatalog() {
       tier: 4,
       weight: 0.85,
       offset: LANE_OFFSET_RESIDENTIAL,
-      centerPts: sampleXLine(1.52, 17.0, getAv58ANeCenterZ, 0.55),
+      centerPts: sampleXLine(1.52, 17.35, getAv58ANeCenterZ, 0.55),
     },
     {
       id: "av62",
@@ -725,10 +725,10 @@ export function buildConnectedRoadGraph({
   const streets = [];
 
   // Clip each street cleanly inside the circular barrio rim & outside waterways (preserving real bridges!)
-  // Allow ruta_207 and av60_east to reach their exact NE junction (18.35, -7.586, r=19.856) flush with rimRoadCutoff.
+  // Allow ruta_207, av60_east, and av58a_ne to reach their exact NE junctions flush with rimRoadCutoff.
   for (const st of rawCatalog) {
     const streetMaxR =
-      st.id === "ruta_207" || st.id === "av60_east"
+      st.id === "ruta_207" || st.id === "av60_east" || st.id === "av58a_ne"
         ? Math.max(maxR, 19.87)
         : maxR;
     let best = [];
@@ -925,9 +925,17 @@ export function buildConnectedRoadGraph({
     const eLen = Math.max(1e-6, Math.hypot(pe1.x - pe0.x, pe1.z - pe0.z));
 
     const midCenterPt = rawCenterPts[Math.floor(rawCenterPts.length * 0.5)] || rawCenterPts[0];
-    // Restrict Ruta 207 bus access strictly to the north + Peri San Antonio section (never south toward Av. 11 / Los Dorados)
+    // Restrict Ruta 207 bus access strictly to Av. 60 <-> Peri San Antonio (never north of Av. 60 or south into Los Dorados)
+    // and keep heavy trucks out of the narrow south residential junction (Av. 11 / SE Plaza Loop) so they never jam in U-turns.
     const edgeAllowBus =
       Boolean(street.allowBus) &&
+      !(
+        street.id === "ruta_207" &&
+        midCenterPt &&
+        (midCenterPt.z > RUTA_207_PERI_BUS_MAX_Z + 0.05 || midCenterPt.z < -7.65)
+      );
+    const edgeAllowTruck =
+      Boolean(street.allowTruck) &&
       !(street.id === "ruta_207" && midCenterPt && midCenterPt.z > RUTA_207_PERI_BUS_MAX_Z + 0.05);
 
     const edge = {
@@ -937,7 +945,7 @@ export function buildConnectedRoadGraph({
       tier: street.tier,
       weight: street.weight,
       allowBus: edgeAllowBus,
-      allowTruck: Boolean(street.allowTruck),
+      allowTruck: edgeAllowTruck,
       from: fromId,
       to: toId,
       pts: lanePts,
@@ -1151,8 +1159,8 @@ export function buildTrafficControls(nodes, edges) {
 export const TURN_MAX_ANGLE_DOT_BY_KIND = Object.freeze({
   bus: -0.26,       // ~105° max turn (no sharp hooks/U-turns for "La Peri")
   truck: -0.42,     // ~115° max turn
-  pickup: -0.60,    // ~127° max turn
-  suv: -0.60,
+  pickup: -0.64,    // ~130° max turn (clean south Vía 207 <-> SE Plaza turn)
+  suv: -0.64,
   sedan: -0.64,     // ~130° max turn
   taxi: -0.64,
   hatchback: -0.64,
@@ -2471,7 +2479,10 @@ export function createIntersectionReservationManager(graph) {
     }
 
     // Backpressure: never reserve entry if the exit edge right past the intersection is blocked
-    if (toEdge && !isExitEdgeClear(toEdge, vehicleSnapshot, vid, vehicle.kind)) {
+    // (unless this vehicle is the deterministic deadlock-release leader draining a static standoff).
+    const isReleasingStandoff =
+      (vehicle.releaseTimer || 0) > 0 || (vehicle.stuckTimer || 0) > STUCK_RELEASE_THRESHOLD;
+    if (toEdge && !isReleasingStandoff && !isExitEdgeClear(toEdge, vehicleSnapshot, vid, vehicle.kind)) {
       return { granted: false, reason: "exit_blocked" };
     }
 
@@ -3087,20 +3098,46 @@ export function computeVehicleTargetSpeed(
   // 1c) Intersection Reservation Manager hold (Fase 1):
   // If the upcoming junction denied passage (conflicting reservation or exit lane blocked by backpressure),
   // decelerate smoothly and wait behind UNIVERSAL_STOP_LINE_DIST without invading the box.
+  // When a mutual static standoff persists past STUCK_RELEASE_THRESHOLD, elect the single highest-priority
+  // vehicle as jam leader so it receives a release window and drains the junction cleanly.
   if (
     !selfInIntersection &&
+    selfReleaseTimer <= 0 &&
     reservationGranted === false &&
     selfDistToIntersection !== null &&
     selfDistToIntersection >= 0.42
   ) {
     const resApproachZone = 0.58 * speedScale;
     if (selfDistToIntersection <= effStopLineDist) {
+      let resIsJamLeader = selfWaitTimer > STUCK_RELEASE_THRESHOLD;
+      if (resIsJamLeader && Array.isArray(vehicles)) {
+        for (let k = 0; k < vehicles.length; k++) {
+          if (k === vIndex) continue;
+          const ov = vehicles[k];
+          if (!ov) continue;
+          if (Math.hypot(ov.posX - pose.x, ov.posZ - pose.z) > 2.2) continue;
+          const oSpeed = Number.isFinite(ov.curSpeed) ? ov.curSpeed : 0;
+          if (oSpeed >= 0.14) continue;
+          const oMeta = {
+            id: Number.isFinite(ov.id) ? ov.id : k,
+            tier: Number.isFinite(ov.tier) ? ov.tier : 4,
+            inTurn: Boolean(ov.inTurn),
+            inIntersection: Boolean(ov.inIntersection ?? ov.inTurn),
+            distToIntersection: Number.isFinite(ov.distToIntersection) ? ov.distToIntersection : null,
+            releaseTimer: ov.releaseTimer || 0,
+          };
+          if (compareVehiclePriority(oMeta, selfMeta) < 0) {
+            resIsJamLeader = false;
+            break;
+          }
+        }
+      }
       return {
         targetSpeed: 0,
         blockedByPlayer: false,
         blockedByVehicle: true,
         blockedBySignal: false,
-        isJamLeader: false,
+        isJamLeader: resIsJamLeader,
         imminentCollision: false,
         courtesyYielding: false,
         blockedByMovingCrossTraffic: false,
