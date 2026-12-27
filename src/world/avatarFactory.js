@@ -41,8 +41,177 @@ export function applyGroupScarfColorsToAllAvatars({
   }
 }
 
-// --- MODULE-LEVEL SHARED GEOMETRY CACHE (ZERO DUPLICATION ACROSS AVATARS/BOTS) ---
+// --- MODULE-LEVEL SHARED GEOMETRY & PROCEDURAL FABRIC CACHE (ZERO DUPLICATION ACROSS AVATARS/BOTS) ---
 const sharedGeometries = new Map();
+let _uniformFabricMaps = null;
+let _uniformFabricInit = false;
+let _packCanvasMaps = null;
+let _packCanvasInit = false;
+
+/**
+ * Shared 128x128 procedural Scout uniform twill fabric texture (micro-weave + subtle seam/fold shading).
+ * Neutral near-white so institutional blue & scarf colors tint accurately and work with updateAvatarScarf.
+ */
+function getUniformFabricMaps() {
+  if (_uniformFabricInit) return _uniformFabricMaps;
+  _uniformFabricInit = true;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    _uniformFabricMaps = { map: null, bumpMap: null };
+    return _uniformFabricMaps;
+  }
+  const size = 128;
+  const col = document.createElement("canvas");
+  col.width = size;
+  col.height = size;
+  const ctx = col.getContext && col.getContext("2d");
+  const bmp = document.createElement("canvas");
+  bmp.width = size;
+  bmp.height = size;
+  const bctx = bmp.getContext && bmp.getContext("2d");
+  if (!ctx || !bctx) {
+    _uniformFabricMaps = { map: null, bumpMap: null };
+    return _uniformFabricMaps;
+  }
+
+  ctx.fillStyle = "#f4f5f7";
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = "#808080";
+  bctx.fillRect(0, 0, size, size);
+
+  // Fine diagonal cotton-twill weave micro-grain
+  for (let y = 0; y < size; y += 2) {
+    for (let x = 0; x < size; x += 2) {
+      const diag = ((x + y) >> 1) & 3;
+      if (diag === 0) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.fillRect(x, y, 2, 2);
+        bctx.fillStyle = "#969696";
+        bctx.fillRect(x, y, 2, 2);
+      } else if (diag === 2) {
+        ctx.fillStyle = "rgba(18, 28, 46, 0.065)";
+        ctx.fillRect(x, y, 2, 2);
+        bctx.fillStyle = "#6c6c6c";
+        bctx.fillRect(x, y, 2, 2);
+      }
+    }
+  }
+
+  // Subtle vertical cloth fold & tailored stitch seam highlights
+  for (const sx of [32, 64, 96]) {
+    ctx.fillStyle = "rgba(18, 28, 46, 0.10)";
+    ctx.fillRect(sx, 0, 1, size);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.fillRect(sx + 1, 0, 1, size);
+    bctx.fillStyle = "#545454";
+    bctx.fillRect(sx, 0, 1, size);
+  }
+  // Soft top-to-bottom fabric shading (lit shoulders -> soft waist crease)
+  const vGrad = ctx.createLinearGradient(0, 0, 0, size);
+  vGrad.addColorStop(0.0, "rgba(255, 255, 255, 0.10)");
+  vGrad.addColorStop(0.65, "rgba(0, 0, 0, 0.0)");
+  vGrad.addColorStop(1.0, "rgba(16, 24, 40, 0.14)");
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  const map = new THREE.CanvasTexture(col);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 2;
+
+  const bumpMap = new THREE.CanvasTexture(bmp);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = 2;
+
+  _uniformFabricMaps = { map, bumpMap };
+  return _uniformFabricMaps;
+}
+
+/**
+ * Shared 128x128 procedural expedition backpack canvas texture (coarser weave + stitched pocket seams).
+ */
+function getPackCanvasMaps() {
+  if (_packCanvasInit) return _packCanvasMaps;
+  _packCanvasInit = true;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    _packCanvasMaps = { map: null, bumpMap: null };
+    return _packCanvasMaps;
+  }
+  const size = 128;
+  const col = document.createElement("canvas");
+  col.width = size;
+  col.height = size;
+  const ctx = col.getContext && col.getContext("2d");
+  const bmp = document.createElement("canvas");
+  bmp.width = size;
+  bmp.height = size;
+  const bctx = bmp.getContext && bmp.getContext("2d");
+  if (!ctx || !bctx) {
+    _packCanvasMaps = { map: null, bumpMap: null };
+    return _packCanvasMaps;
+  }
+
+  ctx.fillStyle = "#f2f1ec";
+  ctx.fillRect(0, 0, size, size);
+  bctx.fillStyle = "#808080";
+  bctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? "rgba(24, 28, 34, 0.075)" : "rgba(255, 255, 250, 0.07)";
+    ctx.fillRect(0, y, size, 1);
+    bctx.fillStyle = y % 6 === 0 ? "#666666" : "#9c9c9c";
+    bctx.fillRect(0, y, size, 1);
+  }
+  for (let x = 0; x < size; x += 3) {
+    ctx.fillStyle = x % 6 === 0 ? "rgba(24, 28, 34, 0.065)" : "rgba(255, 255, 250, 0.06)";
+    ctx.fillRect(x, 0, 1, size);
+    bctx.fillStyle = x % 6 === 0 ? "#6e6e6e" : "#949494";
+    bctx.fillRect(x, 0, 1, size);
+  }
+  // Horizontal flap & pocket stitch seams
+  for (const sy of [36, 86]) {
+    ctx.fillStyle = "rgba(20, 24, 30, 0.22)";
+    ctx.fillRect(0, sy, size, 2);
+    ctx.fillStyle = "rgba(255, 252, 244, 0.18)";
+    ctx.fillRect(0, sy + 2, size, 1);
+    bctx.fillStyle = "#484848";
+    bctx.fillRect(0, sy, size, 2);
+  }
+
+  const map = new THREE.CanvasTexture(col);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 2;
+
+  const bumpMap = new THREE.CanvasTexture(bmp);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = 2;
+
+  _packCanvasMaps = { map, bumpMap };
+  return _packCanvasMaps;
+}
+
+/**
+ * Adds a cheap silhouette rim-light (pow(1 - NdotV)) so Scout & Guía avatars pop instantaneously
+ * against grass, asphalt, and tree shadows in both Scout Cam and Vert/Sat without glowing at night.
+ */
+function applyAvatarSilhouetteRim(material, rimStrength = 0.36) {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <lights_fragment_end>",
+      `#include <lights_fragment_end>
+      float avNdotV = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+      float avRim = pow(1.0 - avNdotV, 2.3);
+      float avLit = clamp(dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.333)), 0.14, 1.0);
+      reflectedLight.directDiffuse += mix(diffuseColor.rgb, vec3(1.0, 0.96, 0.86), 0.52) * (avRim * ${rimStrength.toFixed(2)} * avLit);`
+    );
+  };
+  material.customProgramCacheKey = () => `avatar_rim_v2_${rimStrength}`;
+  return material;
+}
 
 function getSharedGeometry(key, factory) {
   let geo = sharedGeometries.get(key);
@@ -114,17 +283,35 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   const skinColor = clampAlbedoHex(0xf1c27d);
   const hairColor = clampAlbedoHex(0x3b2314);
 
-  const uniformMat = new THREE.MeshStandardMaterial({
-    color: officialBlue,
-    emissive: officialBlue,
-    emissiveIntensity: 0,
-    roughness: 0.86,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.84 });
-  const legMat = new THREE.MeshStandardMaterial({
-    color: clampAlbedoHex(isGuia ? 0x334155 : navyPants),
-    roughness: 0.88,
-  });
+  const fabricMaps = getUniformFabricMaps();
+  const packCanvasMaps = getPackCanvasMaps();
+
+  const uniformMat = applyAvatarSilhouetteRim(
+    new THREE.MeshStandardMaterial({
+      color: officialBlue,
+      map: fabricMaps.map || null,
+      bumpMap: fabricMaps.bumpMap || null,
+      bumpScale: fabricMaps.bumpMap ? 0.008 : 0,
+      emissive: officialBlue,
+      emissiveIntensity: 0,
+      roughness: 0.84,
+    }),
+    0.38
+  );
+  const skinMat = applyAvatarSilhouetteRim(
+    new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.80 }),
+    0.24
+  );
+  const legMat = applyAvatarSilhouetteRim(
+    new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(isGuia ? 0x334155 : navyPants),
+      map: fabricMaps.map || null,
+      bumpMap: fabricMaps.bumpMap || null,
+      bumpScale: fabricMaps.bumpMap ? 0.006 : 0,
+      roughness: 0.86,
+    }),
+    0.28
+  );
   const bootMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x2b1d14), roughness: 0.86 });
   const soleMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x0f172a), roughness: 0.90 });
   const sockMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xe2e8f0), roughness: 0.88 });
@@ -588,12 +775,18 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
 
   // --- STYLIZED SCOUT BACKPACK (MOCHILA) WITH SHOULDER STRAPS + REFLECTIVE SAFETY STRIP ---
   const packColorHex = clampAlbedoHex(getPackHexColor(custom.packColor, avatarType));
-  const packMat = new THREE.MeshStandardMaterial({
-    color: packColorHex,
-    emissive: packColorHex,
-    emissiveIntensity: 0,
-    roughness: 0.88,
-  });
+  const packMat = applyAvatarSilhouetteRim(
+    new THREE.MeshStandardMaterial({
+      color: packColorHex,
+      map: packCanvasMaps.map || null,
+      bumpMap: packCanvasMaps.bumpMap || null,
+      bumpScale: packCanvasMaps.bumpMap ? 0.009 : 0,
+      emissive: packColorHex,
+      emissiveIntensity: 0,
+      roughness: 0.85,
+    }),
+    0.34
+  );
   const packReflectorMat = new THREE.MeshStandardMaterial({
     color: clampAlbedoHex(0xdbeafe),
     emissive: 0xbae6fd,
@@ -659,8 +852,20 @@ export function createScoutAvatar(colorHex, isSelf = false, options = {}) {
   upperBody.add(strapL, strapR);
 
   // --- OFFICIAL GROUP NECKERCHIEF (PAÑOLETA TRIANGULAR + BORDE DINÁMICO + WOGGLE) ---
-  const scarfPrimaryMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(scarfPrimaryColor), roughness: 0.84 });
-  const scarfBorderMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(scarfBorderColor), roughness: 0.84 });
+  const scarfPrimaryMat = applyAvatarSilhouetteRim(
+    new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(scarfPrimaryColor),
+      map: fabricMaps.map || null,
+      bumpMap: fabricMaps.bumpMap || null,
+      bumpScale: fabricMaps.bumpMap ? 0.006 : 0,
+      roughness: 0.82,
+    }),
+    0.42
+  );
+  const scarfBorderMat = applyAvatarSilhouetteRim(
+    new THREE.MeshStandardMaterial({ color: clampAlbedoHex(scarfBorderColor), roughness: 0.82 }),
+    0.36
+  );
 
   const scarfBorderGeo = getSharedGeometry("scarf_border", () => {
     const geo = new THREE.ConeGeometry(0.31, 0.35, 4);

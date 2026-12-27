@@ -411,11 +411,153 @@ export const sharedVehicleGeometries = buildSharedVehicleGeometries();
 
 let _sharedVehicleMaterials = null;
 const _paintMaterialCache = new Map();
+let _vehicleWindshieldTex = null;
+let _vehicleWindshieldTexInit = false;
+let _vehicleGrilleTex = null;
+let _vehicleGrilleTexInit = false;
 let _headlightBeamGeo = null;
 let _headlightBeamMat = null;
 let _activeHeadlightBeamMesh = null;
 let _trafficTimeOfDay = "day";
 const _beamDummy = new THREE.Object3D();
+
+/**
+ * Shared 64x64 procedural windshield glass reflection texture (sky sheen + diagonal glare + rubber trim).
+ * Node-safe: returns null when document/canvas 2D context is unavailable.
+ */
+function getVehicleWindshieldTexture() {
+  if (_vehicleWindshieldTexInit) return _vehicleWindshieldTex;
+  _vehicleWindshieldTexInit = true;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, size);
+  grad.addColorStop(0.0, "#dceffc");
+  grad.addColorStop(0.42, "#9bc2dc");
+  grad.addColorStop(0.82, "#5b7d99");
+  grad.addColorStop(1.0, "#3c546b");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Twin stylized diagonal sky-reflection bands
+  ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
+  ctx.beginPath();
+  ctx.moveTo(10, 0);
+  ctx.lineTo(26, 0);
+  ctx.lineTo(6, 46);
+  ctx.lineTo(0, 34);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.beginPath();
+  ctx.moveTo(32, 0);
+  ctx.lineTo(40, 0);
+  ctx.lineTo(14, 58);
+  ctx.lineTo(8, 58);
+  ctx.closePath();
+  ctx.fill();
+
+  // Thin dark rubber gasket frame
+  ctx.strokeStyle = "rgba(18, 24, 34, 0.62)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(1.5, 1.5, size - 3, size - 3);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 2;
+  _vehicleWindshieldTex = tex;
+  return tex;
+}
+
+/**
+ * Shared 64x64 procedural slatted radiator grille texture (crisp horizontal ribs + chrome lip).
+ * Node-safe: returns null when document/canvas 2D context is unavailable.
+ */
+function getVehicleGrilleTexture() {
+  if (_vehicleGrilleTexInit) return _vehicleGrilleTex;
+  _vehicleGrilleTexInit = true;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = "#525b68";
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 6; y < size - 4; y += 10) {
+    ctx.fillStyle = "#1a2028";
+    ctx.fillRect(4, y, size - 8, 5);
+    ctx.fillStyle = "rgba(220, 230, 242, 0.34)";
+    ctx.fillRect(4, y + 5, size - 8, 2);
+  }
+  ctx.strokeStyle = "rgba(215, 224, 236, 0.42)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  _vehicleGrilleTex = tex;
+  return tex;
+}
+
+/**
+ * Applies Diorama Tico Vivo stylized car paint finish (subtle vertical roof-highlight / rocker-AO gradient
+ * + cheap Fresnel clearcoat sky glint scaled by lighting so cars never glow at night).
+ */
+function applyStylizedCarPaintShader(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying float vCarLocalY;`
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        vCarLocalY = position.y;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying float vCarLocalY;`
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        float carVT = clamp(vCarLocalY + 0.5, 0.0, 1.0);
+        vec3 carGrad = mix(vec3(0.83, 0.85, 0.90), vec3(1.11, 1.10, 1.07), smoothstep(0.05, 0.92, carVT));
+        diffuseColor.rgb *= carGrad;`
+      )
+      .replace(
+        "#include <lights_fragment_end>",
+        `#include <lights_fragment_end>
+        float carNdotV = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+        float carFresnel = pow(1.0 - carNdotV, 3.0) * smoothstep(-0.2, 0.6, normal.y);
+        float carLit = clamp(dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.333)), 0.0, 1.0);
+        reflectedLight.directSpecular += vec3(0.86, 0.94, 1.0) * (carFresnel * 0.24 * carLit);`
+      );
+  };
+  material.customProgramCacheKey = () => "vehicle_paint_diorama_v2";
+  return material;
+}
 
 function getHeadlightBeamGeometry() {
   if (_headlightBeamGeo) return _headlightBeamGeo;
@@ -541,6 +683,13 @@ export function setTrafficTimeOfDay(mode = "day") {
   if (_activeHeadlightBeamMesh) {
     _activeHeadlightBeamMesh.visible = visible;
   }
+  if (_sharedVehicleMaterials) {
+    _sharedVehicleMaterials.headlight.emissiveIntensity = isNight ? 2.35 : isDusk ? 1.45 : 0.45;
+    _sharedVehicleMaterials.taillight.emissiveIntensity = isNight ? 1.95 : isDusk ? 1.25 : 0.42;
+    _sharedVehicleMaterials.glass.color.setHex(
+      clampAlbedoHex(isNight ? 0x1e304a : isDusk ? 0x4d5b7a : 0x3f6788)
+    );
+  }
 }
 
 function hexToCss(hex) {
@@ -645,11 +794,18 @@ function getSharedVehicleMaterials() {
         metalness: 0.1,
       });
 
+  const windshieldTex = getVehicleWindshieldTexture();
+  const grilleTex = getVehicleGrilleTexture();
+  const isNight = _trafficTimeOfDay === "night";
+  const isDusk = _trafficTimeOfDay === "dusk";
+
   _sharedVehicleMaterials = {
     glass: new THREE.MeshStandardMaterial({
-      color: clampAlbedoHex(0x2d4a66),
-      roughness: 0.15,
-      metalness: 0.30,
+      color: clampAlbedoHex(isNight ? 0x1e304a : isDusk ? 0x4d5b7a : 0x3f6788),
+      map: windshieldTex,
+      roughness: 0.14,
+      metalness: 0.36,
+      envMapIntensity: 1.05,
     }),
     windowFrame: new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(0x222933),
@@ -657,24 +813,29 @@ function getSharedVehicleMaterials() {
       metalness: 0.18,
     }),
     tire: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1c2128), roughness: 0.90, metalness: 0.05 }),
-    rim: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xb8c4d0), roughness: 0.28, metalness: 0.72 }),
-    bumper: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x2e3744), roughness: 0.82, metalness: 0.14 }),
-    grille: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e242d), roughness: 0.78, metalness: 0.24 }),
+    rim: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xb8c4d0), roughness: 0.26, metalness: 0.74 }),
+    bumper: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x2e3744), roughness: 0.78, metalness: 0.16 }),
+    grille: new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(0x262f3b),
+      map: grilleTex,
+      roughness: 0.62,
+      metalness: 0.34,
+    }),
     plate: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xd6d2c8), roughness: 0.55, metalness: 0.10 }),
     bedLiner: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.92, metalness: 0.05 }),
     headlight: new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(0xfef9c3),
       emissive: 0xfef08a,
-      emissiveIntensity: 0.72,
-      roughness: 0.18,
-      metalness: 0.12,
+      emissiveIntensity: isNight ? 2.35 : isDusk ? 1.45 : 0.45,
+      roughness: 0.16,
+      metalness: 0.14,
     }),
     taillight: new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(0xef4444),
       emissive: 0xdc2626,
-      emissiveIntensity: 0.64,
-      roughness: 0.22,
-      metalness: 0.10,
+      emissiveIntensity: isNight ? 1.95 : isDusk ? 1.25 : 0.42,
+      roughness: 0.20,
+      metalness: 0.12,
     }),
     brakeLightOn: new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(0xff3b30),
@@ -697,23 +858,23 @@ function getSharedVehicleMaterials() {
       roughness: 0.20,
       metalness: 0.08,
     }),
-    taxiRed: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdc2626), roughness: 0.35, metalness: 0.21 }),
+    taxiRed: applyStylizedCarPaintShader(new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xdc2626), roughness: 0.32, metalness: 0.22 })),
     taxiYellow: new THREE.MeshStandardMaterial({
       color: clampAlbedoHex(0xfacc15),
       emissive: 0xeab308,
       emissiveIntensity: 0.45,
-      roughness: 0.38,
+      roughness: 0.36,
       metalness: 0.16,
     }),
-    taxiDoorYellow: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.38, metalness: 0.16 }),
-    busWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.36, metalness: 0.20 }),
-    busGold: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.34, metalness: 0.22 }),
+    taxiDoorYellow: applyStylizedCarPaintShader(new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.34, metalness: 0.18 })),
+    busWhite: applyStylizedCarPaintShader(new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.34, metalness: 0.20 })),
+    busGold: applyStylizedCarPaintShader(new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xfacc15), roughness: 0.32, metalness: 0.22 })),
     busDoor: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.46, metalness: 0.18 }),
     laPeriSign: laPeriSignMat,
-    cargoWhite: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf1f5f9), roughness: 0.38, metalness: 0.18 }),
+    cargoWhite: applyStylizedCarPaintShader(new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf1f5f9), roughness: 0.36, metalness: 0.18 })),
     riderJacket: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e293b), roughness: 0.84, metalness: 0.06 }),
-    riderHelmet: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.36, metalness: 0.20 }),
-    chrome: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xe2e8f0), roughness: 0.24, metalness: 0.76 }),
+    riderHelmet: applyStylizedCarPaintShader(new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xf8fafc), roughness: 0.32, metalness: 0.20 })),
+    chrome: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xe2e8f0), roughness: 0.22, metalness: 0.78 }),
     contactShadow: getContactShadowMaterial({ opacity: 0.46, polygonOffset: true }),
   };
   return _sharedVehicleMaterials;
@@ -727,7 +888,9 @@ export function getCachedPaintMaterial(colorHex) {
   const key = clampAlbedoHex(Number(colorHex) || 0x3b82f6);
   let mat = _paintMaterialCache.get(key);
   if (!mat) {
-    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.35, metalness: 0.21 });
+    mat = applyStylizedCarPaintShader(
+      new THREE.MeshStandardMaterial({ color: key, roughness: 0.32, metalness: 0.22 })
+    );
     _paintMaterialCache.set(key, mat);
   }
   return mat;
