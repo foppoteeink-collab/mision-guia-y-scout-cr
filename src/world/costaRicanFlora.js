@@ -833,11 +833,30 @@ function buildSculptedLobe(radius, detail, phase, flattenBottom = 0.72) {
 }
 
 /**
+ * Helper to apply stylized canopy shading tinted by a base/top RGB pair (via clampAlbedoHex)
+ * so multi-colored merged geometries (e.g. veranera green leaves + fuchsia bracts) work in 1 draw call.
+ */
+function applyTintedCanopyShading(geo, baseHex, topHex, { centerYOffset = -0.44, normalBlend = 0.85 } = {}) {
+  const baseCol = new THREE.Color(clampAlbedoHex(baseHex));
+  const topCol = new THREE.Color(clampAlbedoHex(topHex));
+  return applyStylizedCanopyShading(geo, {
+    centerYOffset,
+    normalBlend,
+    bottomTint: [baseCol.r, baseCol.g, baseCol.b],
+    topTint: [topCol.r, topCol.g, topCol.b],
+  });
+}
+
+/**
  * Creates a single merged BufferGeometry with valid UVs and stylized canopy shading
  * (sunlit lime-yellow top -> luminous emerald-turquoise base) for zero-overhead InstancedMesh:
- * - "broad": 3-cluster multi-lobed tropical umbrella canopy (breaks single-sphere silhouettes)
+ * - "broad": 3-cluster multi-lobed tropical canopy (breaks single-sphere silhouettes)
+ * - "umbrella": wide flat-topped aparasolada canopy (Guanacaste / Higuerón)
+ * - "blossom": airy multi-cloud flowering crown (Jacaranda / Corteza / Malinche)
+ * - "fruit": compact rounded backyard fruit-tree crown (Mango)
+ * - "veranera": asymmetrical cascading tapia/patio bush with fuchsia/magenta bracts
  * - "cipres": 3-tier stepped scalloped mountain conifer silhouette
- * - "shrub": 3-mound low irregular perimeter/mountain bush
+ * - "shrub": 3-mound low irregular perimeter/patio bush
  */
 export function createClusteredCanopyGeometry(variant = "broad", { detail = 0 } = {}) {
   const sub = Math.max(0, Math.min(1, Math.floor(detail || 0)));
@@ -874,6 +893,112 @@ export function createClusteredCanopyGeometry(variant = "broad", { detail = 0 } 
       bottomTint: [0.68, 0.92, 0.98],
       topTint: [1.24, 1.26, 0.88],
     });
+  }
+
+  if (variant === "umbrella") {
+    // Wide flat-topped aparasolada crown (Guanacaste / Higuerón)
+    const padDefs = [
+      { r: 0.175, x: 0.0, y: 0.045, z: 0.0, sx: 1.48, sy: 0.50, sz: 1.42, phase: 0.4 },
+      { r: 0.135, x: 0.145, y: -0.015, z: 0.065, sx: 1.26, sy: 0.44, sz: 1.18, phase: 2.0 },
+      { r: 0.138, x: -0.142, y: -0.010, z: 0.072, sx: 1.28, sy: 0.45, sz: 1.16, phase: 3.6 },
+      { r: 0.130, x: 0.015, y: -0.020, z: -0.138, sx: 1.22, sy: 0.44, sz: 1.24, phase: 5.1 },
+    ];
+    const parts = padDefs.map((p, idx) => {
+      const lobe = buildSculptedLobe(p.r, idx === 0 ? sub : 0, p.phase, 0.44);
+      lobe.scale(p.sx, p.sy, p.sz);
+      lobe.translate(p.x, p.y, p.z);
+      return lobe;
+    });
+    const merged = mergeSimpleGeometries(parts);
+    return applyStylizedCanopyShading(merged, {
+      centerYOffset: -0.48,
+      normalBlend: 0.86,
+      bottomTint: [0.76, 0.98, 1.04],
+      topTint: [1.28, 1.26, 0.88],
+    });
+  }
+
+  if (variant === "blossom") {
+    // Lush airy flowering crown (Jacaranda / Corteza Amarilla / Malinche)
+    const cloudDefs = [
+      { r: 0.160, x: 0.0, y: 0.075, z: 0.0, sx: 1.16, sy: 0.78, sz: 1.12, phase: 0.5 },
+      { r: 0.136, x: 0.125, y: 0.005, z: 0.055, sx: 1.08, sy: 0.72, sz: 1.02, phase: 1.8 },
+      { r: 0.138, x: -0.118, y: 0.015, z: -0.062, sx: 1.10, sy: 0.74, sz: 1.04, phase: 3.4 },
+      { r: 0.120, x: -0.025, y: -0.020, z: 0.115, sx: 1.02, sy: 0.68, sz: 1.00, phase: 4.9 },
+    ];
+    const parts = cloudDefs.map((c, idx) => {
+      const lobe = buildSculptedLobe(c.r, idx === 0 ? sub : 0, c.phase, 0.70);
+      lobe.scale(c.sx, c.sy, c.sz);
+      lobe.translate(c.x, c.y, c.z);
+      return lobe;
+    });
+    const merged = mergeSimpleGeometries(parts);
+    // Neutral-warm shading so purple, yellow, pink & orange instanceColors stay pure
+    return applyStylizedCanopyShading(merged, {
+      centerYOffset: -0.42,
+      normalBlend: 0.86,
+      bottomTint: [0.80, 0.82, 0.90],
+      topTint: [1.18, 1.17, 1.15],
+    });
+  }
+
+  if (variant === "fruit") {
+    // Compact dense rounded patio fruit-tree crown (Mango)
+    const domeDefs = [
+      { r: 0.168, x: 0.0, y: 0.068, z: 0.0, sx: 1.04, sy: 0.92, sz: 1.02, phase: 0.7 },
+      { r: 0.132, x: 0.095, y: -0.012, z: 0.052, sx: 0.96, sy: 0.86, sz: 0.94, phase: 2.3 },
+      { r: 0.134, x: -0.092, y: -0.008, z: -0.048, sx: 0.98, sy: 0.88, sz: 0.96, phase: 3.9 },
+      { r: 0.118, x: -0.018, y: 0.018, z: 0.092, sx: 0.94, sy: 0.84, sz: 0.92, phase: 5.4 },
+    ];
+    const parts = domeDefs.map((d, idx) => {
+      const lobe = buildSculptedLobe(d.r, idx === 0 ? sub : 0, d.phase, 0.76);
+      lobe.scale(d.sx, d.sy, d.sz);
+      lobe.translate(d.x, d.y, d.z);
+      return lobe;
+    });
+    const merged = mergeSimpleGeometries(parts);
+    return applyStylizedCanopyShading(merged, {
+      centerYOffset: -0.40,
+      normalBlend: 0.84,
+      bottomTint: [0.72, 0.94, 0.98],
+      topTint: [1.28, 1.26, 0.84],
+    });
+  }
+
+  if (variant === "veranera") {
+    // Asymmetrical cascading bougainvillea for tapias & front yards with fuchsia/magenta bracts
+    const foliageDefs = [
+      { r: 0.25, x: -0.05, y: -0.02, z: -0.03, sx: 1.12, sy: 0.78, sz: 1.04, phase: 0.4 },
+      { r: 0.21, x: 0.14, y: -0.04, z: 0.05, sx: 1.02, sy: 0.72, sz: 0.96, phase: 2.2 },
+    ];
+    const bractDefs = [
+      { r: 0.22, x: 0.08, y: 0.08, z: 0.06, sx: 1.18, sy: 0.76, sz: 1.06, phase: 1.3 },
+      { r: 0.19, x: -0.17, y: 0.04, z: 0.10, sx: 1.08, sy: 0.72, sz: 1.02, phase: 3.1 },
+      { r: 0.17, x: 0.24, y: -0.03, z: -0.08, sx: 1.10, sy: 0.68, sz: 0.94, phase: 4.8 },
+    ];
+    const parts = [];
+    for (let i = 0; i < foliageDefs.length; i++) {
+      const f = foliageDefs[i];
+      const lobe = buildSculptedLobe(f.r, i === 0 ? sub : 0, f.phase, 0.64);
+      lobe.scale(f.sx, f.sy, f.sz);
+      lobe.translate(f.x, f.y, f.z);
+      applyTintedCanopyShading(lobe, 0x266934, 0x4b9a46, { centerYOffset: -0.45, normalBlend: 0.84 });
+      parts.push(lobe);
+    }
+    for (let i = 0; i < bractDefs.length; i++) {
+      const b = bractDefs[i];
+      const lobe = buildSculptedLobe(b.r, 0, b.phase, 0.68);
+      lobe.scale(b.sx, b.sy, b.sz);
+      lobe.translate(b.x, b.y, b.z);
+      applyTintedCanopyShading(
+        lobe,
+        i % 2 === 0 ? 0xc22770 : 0xb3246a,
+        i % 2 === 0 ? 0xed569e : 0xe44690,
+        { centerYOffset: -0.40, normalBlend: 0.86 }
+      );
+      parts.push(lobe);
+    }
+    return mergeSimpleGeometries(parts);
   }
 
   if (variant === "shrub") {
@@ -983,33 +1108,35 @@ function buildArchedBladeGeometry({
 let _understoryGeosCache = null;
 
 /**
- * Returns 3 lightweight shared vertex-colored tropical understory BufferGeometries
- * (zero alphaTest, ready for InstancedMesh in Phase B):
- * - broadLeaf: 6-leaf arching tropical fan (monstera / bijagua style)
+ * Returns lightweight shared vertex-colored tropical understory BufferGeometries
+ * (zero alphaTest, ready for InstancedMesh):
+ * - broadLeaf: 6-leaf arching tropical fan (Monstera / Bijagua style)
  * - fern: 7-frond radiating tropical fern tuft
  * - bromeliad: outer green rosette cradling warm orange/fuchsia central bracts
+ * - heliconia: upright broad tropical leaves with erect orange-red flame bracts
+ * - arecaSmall: low multi-stem patio palm clump with arching compact fronds
  */
 export function createTropicalUnderstoryGeometries() {
   if (_understoryGeosCache) return _understoryGeosCache;
 
-  // 1) broadLeaf: 6 arching broad tropical leaves radiating from a central crown
+  // 1) broadLeaf: 6 arching broad tropical leaves radiating from a central crown (Monstera / Bijagua)
   const broadLeafParts = [];
   const leafCount = 6;
   for (let i = 0; i < leafCount; i++) {
     const ang = (i / leafCount) * Math.PI * 2 + (i % 2) * 0.18;
     const isInner = i % 2 === 0;
     const leaf = buildArchedBladeGeometry({
-      length: isInner ? 0.29 : 0.25,
-      maxHalfW: isInner ? 0.088 : 0.076,
+      length: isInner ? 0.30 : 0.26,
+      maxHalfW: isInner ? 0.092 : 0.080,
       segs: 3,
-      lift: isInner ? 0.19 : 0.13,
+      lift: isInner ? 0.20 : 0.13,
       droop: isInner ? 0.08 : 0.11,
-      vCrest: 0.016,
+      vCrest: 0.017,
       widthProfile: (t) => Math.sin(Math.pow(t, 0.65) * Math.PI) * (0.85 + 0.15 * Math.sin(t * 9.0)),
-      baseHex: 0x1f6435,
+      baseHex: 0x1e6334,
       tipHex: isInner ? 0x76c242 : 0x5aa83a,
     });
-    leaf.rotateX(isInner ? -0.32 : -0.14);
+    leaf.rotateX(isInner ? -0.34 : -0.14);
     leaf.rotateY(ang);
     broadLeafParts.push(leaf);
   }
@@ -1076,7 +1203,96 @@ export function createTropicalUnderstoryGeometries() {
   }
   const bromeliad = mergeSimpleGeometries(bromParts);
 
-  _understoryGeosCache = { broadLeaf, fern, bromeliad };
+  // 4) heliconia: 5 upright broad leaves framing 3 tall orange-red lobster-claw bracts
+  const heliconiaParts = [];
+  for (let i = 0; i < 5; i++) {
+    const ang = (i / 5) * Math.PI * 2 + 0.15;
+    const blade = buildArchedBladeGeometry({
+      length: 0.29,
+      maxHalfW: 0.056,
+      segs: 3,
+      lift: 0.22,
+      droop: 0.06,
+      vCrest: 0.012,
+      widthProfile: (t) => Math.sin(Math.pow(t, 0.62) * Math.PI),
+      baseHex: 0x1d5f31,
+      tipHex: i % 2 === 0 ? 0x5fb03e : 0x4b9938,
+    });
+    blade.rotateX(-0.46);
+    blade.rotateY(ang);
+    heliconiaParts.push(blade);
+  }
+  for (let i = 0; i < 3; i++) {
+    const ang = (i / 3) * Math.PI * 2 + 0.52;
+    const bract = buildArchedBladeGeometry({
+      length: 0.25,
+      maxHalfW: 0.034,
+      segs: 3,
+      lift: 0.24,
+      droop: 0.015,
+      vCrest: 0.013,
+      widthProfile: (t) => Math.sin(Math.pow(t, 0.52) * Math.PI) * (0.78 + 0.22 * Math.sin(t * 11.0)),
+      baseHex: 0xd6361c,
+      tipHex: 0xf4882a,
+    });
+    bract.rotateX(-0.78);
+    bract.rotateY(ang);
+    bract.translate(Math.cos(ang) * 0.018, 0.035, Math.sin(ang) * 0.018);
+    heliconiaParts.push(bract);
+  }
+  const heliconia = mergeSimpleGeometries(heliconiaParts);
+
+  // 5) arecaSmall: low multi-stem patio palm (3 clustered slender stems + 9 arching compact fronds)
+  const arecaParts = [];
+  const stemBaseCol = new THREE.Color(clampAlbedoHex(0x6d7448));
+  const stemTopCol = new THREE.Color(clampAlbedoHex(0x889e52));
+  const stemDefs = [
+    { x: 0.0, z: 0.0, h: 0.165, leanX: 0.04, leanZ: 0.02, fronds: 4 },
+    { x: 0.034, z: 0.022, h: 0.135, leanX: 0.14, leanZ: -0.10, fronds: 3 },
+    { x: -0.032, z: -0.020, h: 0.120, leanX: -0.14, leanZ: 0.12, fronds: 2 },
+  ];
+  for (let sIdx = 0; sIdx < stemDefs.length; sIdx++) {
+    const st = stemDefs[sIdx];
+    const cyl = new THREE.CylinderGeometry(0.009, 0.014, st.h, 5, 1);
+    const cPos = cyl.attributes.position;
+    const cCols = new Float32Array(cPos.count * 3);
+    for (let i = 0; i < cPos.count; i++) {
+      const t = THREE.MathUtils.clamp((cPos.getY(i) + st.h * 0.5) / st.h, 0, 1);
+      cCols[i * 3] = stemBaseCol.r + (stemTopCol.r - stemBaseCol.r) * t;
+      cCols[i * 3 + 1] = stemBaseCol.g + (stemTopCol.g - stemBaseCol.g) * t;
+      cCols[i * 3 + 2] = stemBaseCol.b + (stemTopCol.b - stemBaseCol.b) * t;
+    }
+    cyl.setAttribute("color", new THREE.BufferAttribute(cCols, 3));
+    cyl.rotateZ(st.leanX);
+    cyl.rotateX(st.leanZ);
+    cyl.translate(st.x, st.h * 0.5, st.z);
+    arecaParts.push(cyl);
+
+    const crownX = st.x - Math.sin(st.leanX) * st.h * 0.45;
+    const crownY = st.h * 0.94;
+    const crownZ = st.z + Math.sin(st.leanZ) * st.h * 0.45;
+    for (let f = 0; f < st.fronds; f++) {
+      const ang = (f / st.fronds) * Math.PI * 2 + sIdx * 0.9;
+      const frond = buildArchedBladeGeometry({
+        length: 0.23,
+        maxHalfW: 0.036,
+        segs: 3,
+        lift: 0.11,
+        droop: 0.11,
+        vCrest: 0.009,
+        widthProfile: (t) => Math.sin(Math.pow(t, 0.62) * Math.PI),
+        baseHex: 0x246b36,
+        tipHex: f % 2 === 0 ? 0x72c244 : 0x56a83a,
+      });
+      frond.rotateX(-0.22);
+      frond.rotateY(ang);
+      frond.translate(crownX, crownY, crownZ);
+      arecaParts.push(frond);
+    }
+  }
+  const arecaSmall = mergeSimpleGeometries(arecaParts);
+
+  _understoryGeosCache = { broadLeaf, fern, bromeliad, heliconia, arecaSmall };
   return _understoryGeosCache;
 }
 
@@ -1195,6 +1411,23 @@ export function createHeroNativeTree(speciesId, scale = 1.0, rotY = 0) {
   if (parts.blossomClumps.length > 0) addFoliageList(parts.blossomClumps, createOrganicCanopyGeometry(0.118), 0.76);
   if (parts.palmFronds.length > 0) addFoliageList(parts.palmFronds, createPalmFrondGeometry(), 0.78, true);
   if (parts.coniferTiers.length > 0) addFoliageList(parts.coniferTiers, new THREE.ConeGeometry(0.118, 0.24, 8), 0.88);
+
+  const heroMapped = resolveTreeSpeciesToGlb(speciesId, Math.round(Math.abs(rotY * 100)));
+  registerFloraGlbSwap({
+    parent: group,
+    proceduralMeshes: [...group.children],
+    entries: [
+      {
+        prefab: heroMapped.prefab,
+        x: 0,
+        y: 0,
+        z: 0,
+        scale: scale * heroMapped.heightMul,
+        rotY,
+        tintHex: heroMapped.tintHex,
+      },
+    ],
+  });
 
   return group;
 }
@@ -1568,6 +1801,7 @@ export function buildCostaRicanArboretum({
   });
 
   // Render all median flowering plants & rounded end-cap shrubs in 1 smooth cached-material InstancedMesh
+  let blvdFlowerInst = null;
   if (blvdFlowers.length > 0) {
     const fDummy = new THREE.Object3D();
     const fColor = new THREE.Color();
@@ -1593,6 +1827,7 @@ export function buildCostaRicanArboretum({
     flowerInst.instanceMatrix.needsUpdate = true;
     if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
     blvdMedianGroup.add(flowerInst);
+    blvdFlowerInst = flowerInst;
   }
 
   // 3a) Parque del Grafitti (east of Iglesia El Bosque) now has its own curated high-canopy shade trees in parqueDelGrafitti.js
@@ -1987,6 +2222,61 @@ export function buildCostaRicanArboretum({
 
   if (scene) {
     created.forEach((m) => scene.add(m));
+
+    // Register park & boulevard trees + median shrubs/flowers for async GLB InstancedMesh swap
+    const arboretumGlbEntries = [];
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i];
+      const mapped = resolveTreeSpeciesToGlb(t.species, i);
+      const glbScale = (t.scale || 1.0) * mapped.heightMul;
+      const widthMul = (mapped.widthMul || 1.0) * (0.98 + (i % 3) * 0.045);
+      const heightVar = 0.96 + ((i + 1) % 3) * 0.045;
+      arboretumGlbEntries.push({
+        prefab: mapped.prefab,
+        x: t.x,
+        y: t.y,
+        z: t.z,
+        sx: glbScale * widthMul,
+        sy: glbScale * heightVar,
+        sz: glbScale * widthMul,
+        rotY: t.rotY || 0,
+        tintHex: mapped.tintHex,
+      });
+    }
+    const blvdUnderstoryPrefabs = [
+      "sotobosque",
+      "veranera",
+      "flores_clump",
+    ];
+    for (let i = 0; i < blvdFlowers.length; i += 2) {
+      const bf = blvdFlowers[i];
+      const prefab = blvdUnderstoryPrefabs[i % blvdUnderstoryPrefabs.length];
+      const baseScale = THREE.MathUtils.clamp(((bf.sx + bf.sz) * 0.5) * 0.068, 0.075, 0.145);
+      arboretumGlbEntries.push({
+        prefab,
+        x: bf.x,
+        y: bf.y - 0.024,
+        z: bf.z,
+        scale: baseScale,
+        rotY: bf.rotY || 0,
+        tintHex: null,
+      });
+    }
+
+    registerFloraGlbSwap({
+      scene,
+      proceduralMeshes: [
+        trunkMesh,
+        branchMesh,
+        canopyMesh,
+        umbrellaMesh,
+        blossomMesh,
+        palmFrondMesh,
+        cipresMesh,
+        blvdFlowerInst,
+      ].filter(Boolean),
+      entries: arboretumGlbEntries,
+    });
   }
 
   return {
@@ -2296,41 +2586,365 @@ export function buildParkGrassTufts({
 }
 
 // =========================================================================
-// HYBRID INSTANCED .GLB FLORA CATALOG (SAFE FALLBACK WHEN FILES ARE ABSENT)
+// HYBRID INSTANCED .GLB FLORA CATALOG (QUATERNIUS MAY 2022 + SAFE FALLBACK)
 // =========================================================================
 export const FLORA_GLB_PREFABS = Object.freeze({
+  // Frondosos / río / parque (May 2022, textured leaves)
   guanacaste: "guanacaste.glb",
-  cipres: "cipres.glb",
+  higueron: "higueron.glb",
+  copa_2022_a: "copa_2022_a.glb",
+  copa_2022_b: "copa_2022_b.glb",
+  copa_2022_c: "copa_2022_c.glb",
+  // Altos / esbeltos / floridos (May 2022, textured leaves)
+  jacaranda: "jacaranda.glb",
   roble_sabana: "roble_sabana.glb",
-  palma_real: "palma_real.glb",
+  alto_2022_a: "alto_2022_a.glb",
+  alto_2022_b: "alto_2022_b.glb",
+  alto_2022_c: "alto_2022_c.glb",
+  // Palmeras
+  palma_1: "palma_1.glb",
+  palma_2: "palma_2.glb",
+  // Arbustos / sotobosque (May 2022) & detalles de estanque/río
   sotobosque: "sotobosque.glb",
+  veranera: "veranera.glb",
+  flores_clump: "flores_clump.glb",
+  roca_musgo: "roca_musgo.glb",
+  nenufar: "nenufar.glb",
+});
+
+const HERO_ALPHA_LEAF_PREFABS = new Set([
+  "guanacaste",
+  "higueron",
+  "copa_2022_a",
+  "copa_2022_b",
+  "copa_2022_c",
+  "jacaranda",
+  "roble_sabana",
+  "alto_2022_a",
+  "alto_2022_b",
+  "alto_2022_c",
+]);
+const SOLID_FOLIAGE_TREE_PREFABS = new Set([
+  "palma_1",
+  "palma_2",
+  "sotobosque",
+]);
+
+/**
+ * Unified Costa Rican tropical canopy palette (~80-85% luminous greens, ~15-20% soft blossoms;
+ * zero blood-red, crimson, rust-orange, or dark autumn brown).
+ */
+export const TROPICAL_CANOPY_PALETTE = Object.freeze({
+  greens: Object.freeze([
+    clampAlbedoHex(0x174d2c), // 0: verde bosque oscuro / esmeralda (árboles altos y fondo)
+    clampAlbedoHex(0x1f6268), // 1: verde pino-azulado fresco (contraste frío)
+    clampAlbedoHex(0x388636), // 2: verde tropical medio vivo
+    clampAlbedoHex(0x7aa832), // 3: verde oliva-lima soleado (árboles bajos y bordes)
+  ]),
+  willowGreens: Object.freeze([
+    clampAlbedoHex(0x1f6268),
+    clampAlbedoHex(0x388636),
+    clampAlbedoHex(0x7aa832),
+  ]),
+  cipresGreens: Object.freeze([
+    clampAlbedoHex(0x154729),
+    clampAlbedoHex(0x1d5d62),
+    clampAlbedoHex(0x286b34),
+  ]),
+  palmGreens: Object.freeze([
+    clampAlbedoHex(0x226836),
+    clampAlbedoHex(0x4b9436),
+  ]),
+  roblePink: Object.freeze([
+    clampAlbedoHex(0xe89ec0),
+    clampAlbedoHex(0xefaec9),
+  ]),
+  cortezaYellow: Object.freeze([
+    clampAlbedoHex(0xe6c858),
+    clampAlbedoHex(0xedd36b),
+  ]),
+  jacarandaLilac: Object.freeze([
+    clampAlbedoHex(0xb8a0ea),
+    clampAlbedoHex(0xc4b0f0),
+  ]),
 });
 
 const _floraGlbCatalogCache = new Map();
+const _floraGlbLoadPromises = new Map();
+const _neutralizedLeafTextureCache = new Map();
 let _lastLoadedFloraGlbCatalog = {};
 
-function calibrateGlbFloraMaterial(rawMat) {
-  const mat = rawMat && typeof rawMat.clone === "function" ? rawMat.clone() : new THREE.MeshStandardMaterial();
-  if ("roughness" in mat) {
-    mat.roughness = THREE.MathUtils.clamp(
-      typeof mat.roughness === "number" ? mat.roughness : 0.90,
-      0.88,
-      0.92
-    );
-  }
-  if ("metalness" in mat) mat.metalness = 0.0;
-  if ("envMapIntensity" in mat) mat.envMapIntensity = 0.25;
-  if ("alphaTest" in mat && mat.alphaTest > 0) mat.alphaTest = 0;
-  mat.fog = true;
-  // Keep color bright-neutral if untextured so per-instance color tinting works cleanly
-  if (mat.color && !mat.map) {
-    mat.color.setHex(clampAlbedoHex(mat.color.getHex()));
-  }
-  mat.needsUpdate = true;
-  return mat;
+function pickFromPalette(arr, idx) {
+  return arr[Math.abs(Math.floor(idx || 0)) % arr.length];
 }
 
-function normalizeGlbSceneToPrefabParts(rootScene) {
+const LEAFY_2022_PREFABS = Object.freeze(["copa_2022_a", "copa_2022_b", "copa_2022_c"]);
+const TALL_2022_PREFABS = Object.freeze(["alto_2022_a", "alto_2022_b", "alto_2022_c"]);
+
+/**
+ * Maps a logical Costa Rican tree species to a May 2022 GLB prefab key, height multiplier,
+ * and unified luminous Costa Rican tropical tintHex (~80-85% greens, ~15-20% soft yellow/pink/lilac).
+ */
+export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = null) {
+  const idx = Math.abs(Math.floor(variantIndex || 0));
+  // Deterministic 4-tone green ramp:
+  // 0 = deep forest emerald, 1 = cool blue-pine, 2 = medium tropical, 3 = sunny olive-lime
+  // Tall canopy trees lean deeper (0/1); lower & edge trees lean warmer/lime (2/3).
+  const canopyGreenOrder = [0, 1, 2, 3, 0, 2, 1, 3];
+  const greenTint = TROPICAL_CANOPY_PALETTE.greens[canopyGreenOrder[idx % canopyGreenOrder.length]];
+  const deepContrastGreen = TROPICAL_CANOPY_PALETTE.greens[[0, 1, 0, 2, 1, 0][idx % 6]];
+  const edgeSunlitGreen = TROPICAL_CANOPY_PALETTE.greens[[3, 2, 3, 1, 2][idx % 5]];
+  const stratumGreen =
+    stratum === "tall"
+      ? deepContrastGreen
+      : stratum === "low"
+      ? edgeSunlitGreen
+      : greenTint;
+
+  switch (species) {
+    case "guanacaste": {
+      const pool = ["guanacaste", "guanacaste", "copa_2022_a", "copa_2022_b", "alto_2022_a"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.76,
+        widthMul: 1.08,
+        tintHex: stratum === "low" ? edgeSunlitGreen : deepContrastGreen,
+      };
+    }
+    case "higueron": {
+      const pool = ["higueron", "higueron", "copa_2022_b", "copa_2022_c", "alto_2022_b"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.74,
+        widthMul: 1.06,
+        tintHex: stratum === "low" ? edgeSunlitGreen : deepContrastGreen,
+      };
+    }
+    case "poro": {
+      const pool = ["copa_2022_a", "copa_2022_b", "copa_2022_c", "guanacaste"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.72,
+        widthMul: 1.04,
+        tintHex: edgeSunlitGreen,
+      };
+    }
+    case "roble_sabana": {
+      const inBloom = idx % 5 < 2;
+      const pool = ["roble_sabana", "copa_2022_a", "guanacaste", "copa_2022_b", "alto_2022_a"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.71,
+        widthMul: 1.05,
+        tintHex: inBloom ? pickFromPalette(TROPICAL_CANOPY_PALETTE.roblePink, idx) : stratumGreen,
+      };
+    }
+    case "corteza_amarilla":
+    case "malinche": {
+      const inBloom = idx % 5 < 2;
+      const pool = ["copa_2022_b", "alto_2022_b", "copa_2022_c", "guanacaste", "higueron"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.71,
+        widthMul: 1.05,
+        tintHex: inBloom ? pickFromPalette(TROPICAL_CANOPY_PALETTE.cortezaYellow, idx) : edgeSunlitGreen,
+      };
+    }
+    case "jacaranda": {
+      const inBloom = idx % 5 < 2;
+      const pool = ["jacaranda", "copa_2022_c", "alto_2022_c", "guanacaste", "copa_2022_a"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.71,
+        widthMul: 1.04,
+        tintHex: inBloom ? pickFromPalette(TROPICAL_CANOPY_PALETTE.jacarandaLilac, idx) : stratumGreen,
+      };
+    }
+    case "cipres": {
+      const pool = ["alto_2022_a", "alto_2022_c", "higueron", "copa_2022_a"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.77,
+        widthMul: 1.02,
+        tintHex: pickFromPalette(TROPICAL_CANOPY_PALETTE.cipresGreens, idx),
+      };
+    }
+    case "palma_real":
+      return {
+        prefab: idx % 2 === 0 ? "palma_1" : "palma_2",
+        heightMul: 0.80,
+        widthMul: 1.0,
+        tintHex: pickFromPalette(TROPICAL_CANOPY_PALETTE.palmGreens, idx),
+      };
+    case "sauce": {
+      const pool = ["copa_2022_a", "copa_2022_b", "copa_2022_c", "higueron", "guanacaste"];
+      return {
+        prefab: pool[idx % pool.length],
+        heightMul: 0.74,
+        widthMul: 1.06,
+        tintHex: pickFromPalette(TROPICAL_CANOPY_PALETTE.willowGreens, idx),
+      };
+    }
+    default:
+      return {
+        prefab: LEAFY_2022_PREFABS[idx % LEAFY_2022_PREFABS.length],
+        heightMul: 0.72,
+        widthMul: 1.04,
+        tintHex: stratumGreen,
+      };
+  }
+}
+
+/**
+ * Desaturates & lifts a leaf PNG texture into a neutral luminous grayscale albedo (256x256)
+ * once at load time while preserving its exact alpha cutout mask. This removes baked Quaternius
+ * autumn reds/oranges/dark browns so per-instance Costa Rican tropical tints render cleanly.
+ */
+function createNeutralizedLeafTexture(srcTex) {
+  if (!srcTex || typeof document === "undefined" || typeof document.createElement !== "function") {
+    return srcTex;
+  }
+  const cacheKey = srcTex.uuid || srcTex.id;
+  if (cacheKey && _neutralizedLeafTextureCache.has(cacheKey)) {
+    return _neutralizedLeafTextureCache.get(cacheKey);
+  }
+  const img = srcTex.image;
+  if (!img || (!img.width && !img.naturalWidth)) {
+    return srcTex;
+  }
+
+  try {
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext && canvas.getContext("2d");
+    if (!ctx) return srcTex;
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(img, 0, 0, size, size);
+    const imgData = ctx.getImageData(0, 0, size, size);
+    const data = imgData.data;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a === 0) continue;
+      const lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+      // Lift dark autumn pigments into a bright neutral [0.76..1.00] leaf-shading range
+      const neutral = Math.round((0.76 + Math.pow(lum, 0.72) * 0.24) * 255);
+      data[i] = neutral;
+      data[i + 1] = neutral;
+      data[i + 2] = neutral;
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = srcTex.wrapS;
+    tex.wrapT = srcTex.wrapT;
+    tex.repeat.copy(srcTex.repeat);
+    tex.offset.copy(srcTex.offset);
+    tex.flipY = srcTex.flipY;
+    tex.anisotropy = 2;
+    tex.needsUpdate = true;
+
+    if (cacheKey) _neutralizedLeafTextureCache.set(cacheKey, tex);
+    return tex;
+  } catch {
+    return srcTex;
+  }
+}
+
+function classifyAndCalibrateGlbMaterial(rawMat, meshName = "", prefabId = "", normMinY = 0, normMaxY = 1) {
+  const mat = rawMat && typeof rawMat.clone === "function" ? rawMat.clone() : new THREE.MeshStandardMaterial();
+  const label = `${meshName || ""} ${rawMat?.name || ""}`.toLowerCase();
+
+  const hasAlphaTexture = Boolean(
+    rawMat &&
+      rawMat.map &&
+      (rawMat.transparent === true ||
+        (typeof rawMat.alphaTest === "number" && rawMat.alphaTest > 0) ||
+        Boolean(rawMat.alphaMap) ||
+        (HERO_ALPHA_LEAF_PREFABS.has(prefabId) &&
+          /leaf|leaves|foliage|canopy|crown|blossom|flower|petal/.test(label)))
+  );
+
+  let isTrunk = false;
+  if (/bark|trunk|wood|stem|log|branch|stump|brown/.test(label)) {
+    isTrunk = true;
+  } else if (
+    !hasAlphaTexture &&
+    !/leaf|leaves|foliage|canopy|crown|blossom|flower|petal|frond|green|red|orange|yellow|autumn|berry|fruit|lily|pad|rock|stone|moss/.test(
+      label
+    )
+  ) {
+    if (HERO_ALPHA_LEAF_PREFABS.has(prefabId) && rawMat?.map) {
+      isTrunk = true;
+    } else if (rawMat?.color) {
+      const { r, g, b } = rawMat.color;
+      if (r > g * 1.06 && g >= b * 0.9 && normMinY < 0.08 && normMaxY < 0.82) {
+        isTrunk = true;
+      }
+    }
+  }
+
+  const isFoliage =
+    !isTrunk &&
+    (hasAlphaTexture ||
+      HERO_ALPHA_LEAF_PREFABS.has(prefabId) ||
+      SOLID_FOLIAGE_TREE_PREFABS.has(prefabId));
+
+  if (hasAlphaTexture && !isTrunk) {
+    mat.map = createNeutralizedLeafTexture(mat.map);
+    if (mat.color) mat.color.setHex(0xffffff);
+    mat.vertexColors = false;
+    mat.alphaTest = 0.45;
+    mat.transparent = false;
+    mat.depthWrite = true;
+    mat.side = THREE.DoubleSide;
+    if ("roughness" in mat) mat.roughness = 0.88;
+    if ("metalness" in mat) mat.metalness = 0.0;
+    if ("envMapIntensity" in mat) mat.envMapIntensity = 0.25;
+  } else if (isFoliage) {
+    // Solid low-poly foliage (Jun 2019 trees & sotobosque): reset baked dark/autumn albedo to neutral white
+    // so instanceColor paints exact luminous Costa Rican greens / soft blossoms without darkening.
+    if (mat.color) mat.color.setHex(0xffffff);
+    mat.vertexColors = false;
+    mat.transparent = false;
+    mat.alphaTest = 0;
+    if ("roughness" in mat) {
+      mat.roughness = THREE.MathUtils.clamp(
+        typeof mat.roughness === "number" ? mat.roughness : 0.90,
+        0.90,
+        0.92
+      );
+    }
+    if ("metalness" in mat) mat.metalness = 0.0;
+    if ("envMapIntensity" in mat) mat.envMapIntensity = 0.25;
+  } else {
+    // Trunks (warm natural wood tones, untouched by instanceColor) & non-tree details (flowers/rocks/lilies)
+    mat.transparent = false;
+    mat.alphaTest = 0;
+    if ("roughness" in mat) {
+      mat.roughness = THREE.MathUtils.clamp(
+        typeof mat.roughness === "number" ? mat.roughness : 0.91,
+        0.90,
+        0.92
+      );
+    }
+    if ("metalness" in mat) mat.metalness = 0.0;
+    if ("envMapIntensity" in mat) mat.envMapIntensity = 0.22;
+    if (mat.color && !mat.map) {
+      mat.color.setHex(clampAlbedoHex(mat.color.getHex()));
+    }
+  }
+
+  mat.fog = true;
+  mat.needsUpdate = true;
+  return { material: mat, isTrunk, isFoliage, hasAlphaTexture };
+}
+
+function normalizeGlbSceneToPrefabParts(rootScene, prefabId = "") {
   rootScene.updateMatrixWorld(true);
   const rawMeshes = [];
   rootScene.traverse((obj) => {
@@ -2338,7 +2952,7 @@ function normalizeGlbSceneToPrefabParts(rootScene) {
       rawMeshes.push(obj);
     }
   });
-  if (rawMeshes.length === 0) return [];
+  if (rawMeshes.length === 0) return { parts: [], normalizedXZ: 1.0 };
 
   const bounds = new THREE.Box3();
   const tmpBox = new THREE.Box3();
@@ -2348,14 +2962,14 @@ function normalizeGlbSceneToPrefabParts(rootScene) {
     tmpBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
     bounds.union(tmpBox);
   }
-  if (bounds.isEmpty()) return [];
+  if (bounds.isEmpty()) return { parts: [], normalizedXZ: 1.0 };
 
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
   bounds.getSize(size);
   bounds.getCenter(center);
 
-  // Normalize pivot to ground (y = 0, centered XZ) and base height = 1.0
+  // Normalize base to y = 0 (centered XZ) and total height = 1.0
   const invHeight = 1.0 / Math.max(1e-4, size.y);
   const normMatrix = new THREE.Matrix4().compose(
     new THREE.Vector3(-center.x * invHeight, -bounds.min.y * invHeight, -center.z * invHeight),
@@ -2369,24 +2983,38 @@ function normalizeGlbSceneToPrefabParts(rootScene) {
     const bakedMatrix = new THREE.Matrix4().multiplyMatrices(normMatrix, mesh.matrixWorld);
     geo.applyMatrix4(bakedMatrix);
     if (!geo.attributes.normal) geo.computeVertexNormals();
+    geo.computeBoundingBox();
     geo.computeBoundingSphere();
 
+    const normMinY = geo.boundingBox ? geo.boundingBox.min.y : 0;
+    const normMaxY = geo.boundingBox ? geo.boundingBox.max.y : 1;
     const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    const mat = calibrateGlbFloraMaterial(srcMat);
-    parts.push({ geometry: geo, material: mat });
+    const { material, isTrunk, isFoliage, hasAlphaTexture } = classifyAndCalibrateGlbMaterial(
+      srcMat,
+      mesh.name,
+      prefabId,
+      normMinY,
+      normMaxY
+    );
+    parts.push({ geometry: geo, material, isTrunk, isFoliage, hasAlphaTexture });
   }
-  return parts;
+
+  const normalizedXZ = Math.max(size.x, size.z) * invHeight;
+  return { parts, normalizedXZ };
 }
 
 /**
- * Loads optional stylized flora .glb prefabs from `basePath` (default `/models/flora/`)
- * with silent Node/404 fallback so missing assets never break the procedural pipeline.
- * Supports: guanacaste.glb, cipres.glb, roble_sabana.glb, palma_real.glb, sotobosque.glb.
+ * Loads all 21 Quaternius CC0 flora .glb prefabs asynchronously from `basePath`
+ * (default `/models/flora/`) with silent Node/404 fallback so missing assets never
+ * break the procedural pipeline.
  */
 export async function loadFloraGlbCatalog(basePath = "/models/flora/") {
   const normalizedBase = basePath.endsWith("/") ? basePath : `${basePath}/`;
   if (_floraGlbCatalogCache.has(normalizedBase)) {
     return _floraGlbCatalogCache.get(normalizedBase);
+  }
+  if (_floraGlbLoadPromises.has(normalizedBase)) {
+    return _floraGlbLoadPromises.get(normalizedBase);
   }
 
   // Silent skip in headless Node / unit test environments
@@ -2397,42 +3025,46 @@ export async function loadFloraGlbCatalog(basePath = "/models/flora/") {
     return empty;
   }
 
-  let GLTFLoaderCtor = null;
-  try {
-    const mod = await import("three/examples/jsm/loaders/GLTFLoader.js");
-    GLTFLoaderCtor = mod.GLTFLoader;
-  } catch {
-    const empty = {};
-    _floraGlbCatalogCache.set(normalizedBase, empty);
-    _lastLoadedFloraGlbCatalog = empty;
-    return empty;
-  }
+  const loadPromise = (async () => {
+    let GLTFLoaderCtor = null;
+    try {
+      const mod = await import("three/examples/jsm/loaders/GLTFLoader.js");
+      GLTFLoaderCtor = mod.GLTFLoader;
+    } catch {
+      const empty = {};
+      _floraGlbCatalogCache.set(normalizedBase, empty);
+      _lastLoadedFloraGlbCatalog = empty;
+      return empty;
+    }
 
-  const loader = new GLTFLoaderCtor();
-  const catalog = {};
+    const loader = new GLTFLoaderCtor();
+    const catalog = {};
 
-  await Promise.all(
-    Object.entries(FLORA_GLB_PREFABS).map(async ([key, filename]) => {
-      const url = `${normalizedBase}${filename}`;
-      try {
-        // Lightweight HEAD/GET check so missing .glb files fall back silently without noisy loader errors
-        const headRes = await fetch(url, { method: "HEAD" });
-        if (!headRes || !headRes.ok) return;
-        const gltf = await loader.loadAsync(url);
-        if (!gltf || !gltf.scene) return;
-        const parts = normalizeGlbSceneToPrefabParts(gltf.scene);
-        if (parts.length > 0) {
-          catalog[key] = { id: key, url, parts };
+    await Promise.all(
+      Object.entries(FLORA_GLB_PREFABS).map(async ([key, filename]) => {
+        const url = `${normalizedBase}${filename}`;
+        try {
+          const headRes = await fetch(url, { method: "HEAD" });
+          if (!headRes || !headRes.ok) return;
+          const gltf = await loader.loadAsync(url);
+          if (!gltf || !gltf.scene) return;
+          const { parts, normalizedXZ } = normalizeGlbSceneToPrefabParts(gltf.scene, key);
+          if (parts.length > 0) {
+            catalog[key] = { id: key, url, parts, normalizedXZ };
+          }
+        } catch {
+          // Silent fallback to procedural geometry
         }
-      } catch {
-        // Silent fallback to procedural geometry
-      }
-    })
-  );
+      })
+    );
 
-  _floraGlbCatalogCache.set(normalizedBase, catalog);
-  _lastLoadedFloraGlbCatalog = catalog;
-  return catalog;
+    _floraGlbCatalogCache.set(normalizedBase, catalog);
+    _lastLoadedFloraGlbCatalog = catalog;
+    return catalog;
+  })();
+
+  _floraGlbLoadPromises.set(normalizedBase, loadPromise);
+  return loadPromise;
 }
 
 /**
@@ -2444,7 +3076,8 @@ export function getLoadedFloraGlbCatalog() {
 
 /**
  * Builds a low-draw-call THREE.Group of InstancedMeshes from a normalized GLB prefab entry
- * and an array of precomputed flora transforms ({ x, y, z, scale, sx, sy, sz, rotX, rotY, rotZ, color }).
+ * and an array of precomputed flora transforms ({ x, y, z, scale, sx, sy, sz, rotX, rotY, rotZ, color, tintHex }).
+ * Trunks (part.isTrunk) are never tinted with instanceColor.
  */
 export function createInstancedFloraFromGlb(
   prefabEntry,
@@ -2471,7 +3104,14 @@ export function createInstancedFloraFromGlb(
     inst.castShadow = castShadow;
     inst.receiveShadow = receiveShadow;
 
-    let hasInstanceColor = false;
+    const allowTint = !part.isTrunk;
+    const defaultFoliageHex = part.isFoliage
+      ? TROPICAL_CANOPY_PALETTE.greens[0]
+      : 0xffffff;
+    const anyTint =
+      allowTint &&
+      (part.isFoliage || transforms.some((t) => typeof (t.tintHex ?? t.color) === "number"));
+
     for (let i = 0; i < transforms.length; i++) {
       const t = transforms[i];
       const baseScale = typeof t.scale === "number" ? t.scale : 1.0;
@@ -2485,15 +3125,21 @@ export function createInstancedFloraFromGlb(
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
 
-      if (typeof t.color === "number") {
-        cTmp.setHex(clampAlbedoHex(t.color));
+      if (anyTint) {
+        const hex = t.tintHex ?? t.color;
+        if (typeof hex === "number") {
+          cTmp.setHex(clampAlbedoHex(hex));
+        } else if (part.isFoliage) {
+          cTmp.setHex(pickFromPalette(TROPICAL_CANOPY_PALETTE.greens, i));
+        } else {
+          cTmp.setHex(defaultFoliageHex);
+        }
         inst.setColorAt(i, cTmp);
-        hasInstanceColor = true;
       }
     }
 
     inst.instanceMatrix.needsUpdate = true;
-    if (hasInstanceColor && inst.instanceColor) {
+    if (anyTint && inst.instanceColor) {
       inst.instanceColor.needsUpdate = true;
     }
     inst.computeBoundingSphere();
@@ -2501,5 +3147,144 @@ export function createInstancedFloraFromGlb(
   }
 
   return group;
+}
+
+// Shared per-scene world-space batcher so all sectors (parks, boulevard, Tiribí, patios)
+// share ONE InstancedMesh per (prefab, subMesh) across the entire map.
+const _sceneGlbFloraBatches = new WeakMap();
+
+function getSceneGlbFloraBatch(scene) {
+  let batch = _sceneGlbFloraBatches.get(scene);
+  if (!batch) {
+    const container = new THREE.Group();
+    container.name = "worldGlbFloraInstanced";
+    scene.add(container);
+    batch = {
+      container,
+      entriesByPrefab: new Map(),
+      proceduralMeshes: new Set(),
+      scheduled: false,
+      loaded: false,
+    };
+    _sceneGlbFloraBatches.set(scene, batch);
+  }
+  return batch;
+}
+
+function rebuildSceneGlbFloraBatch(batch, catalog) {
+  if (!catalog || Object.keys(catalog).length === 0) return;
+
+  // Clear previous instanced meshes if rebuilt after late registration
+  while (batch.container.children.length > 0) {
+    batch.container.remove(batch.container.children[0]);
+  }
+
+  let builtAny = false;
+  for (const [prefabKey, list] of batch.entriesByPrefab.entries()) {
+    const prefabEntry = catalog[prefabKey];
+    if (!prefabEntry || !list.length) continue;
+    const instGroup = createInstancedFloraFromGlb(prefabEntry, list, {
+      castShadow: prefabKey !== "nenufar",
+      receiveShadow: true,
+    });
+    if (instGroup) {
+      batch.container.add(instGroup);
+      builtAny = true;
+    }
+  }
+
+  if (builtAny) {
+    for (const mesh of batch.proceduralMeshes) {
+      if (mesh) mesh.visible = false;
+    }
+  }
+}
+
+/**
+ * Registers flora transforms + procedural fallback meshes for asynchronous GLB InstancedMesh swap.
+ * - Pass `scene` (world-space) to merge into the shared scene-wide InstancedMesh batch (optimal draw calls).
+ * - Or pass `parent` (local-space transformed group, e.g. Parque Okayama pond or patio house group)
+ *   to attach a compact local InstancedMesh directly to that parent.
+ */
+export function registerFloraGlbSwap({
+  scene = null,
+  parent = null,
+  proceduralMeshes = [],
+  entries = [],
+  castShadow = true,
+  receiveShadow = true,
+  basePath = "/models/flora/",
+  fitDiameterByPrefab = false,
+} = {}) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+
+  if (scene && !parent) {
+    const batch = getSceneGlbFloraBatch(scene);
+    for (let i = 0; i < proceduralMeshes.length; i++) {
+      if (proceduralMeshes[i]) batch.proceduralMeshes.add(proceduralMeshes[i]);
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!e || !e.prefab) continue;
+      let list = batch.entriesByPrefab.get(e.prefab);
+      if (!list) {
+        list = [];
+        batch.entriesByPrefab.set(e.prefab, list);
+      }
+      list.push(e);
+    }
+
+    if (batch.loaded) {
+      rebuildSceneGlbFloraBatch(batch, getLoadedFloraGlbCatalog());
+      return;
+    }
+    if (!batch.scheduled) {
+      batch.scheduled = true;
+      loadFloraGlbCatalog(basePath).then((catalog) => {
+        batch.loaded = true;
+        rebuildSceneGlbFloraBatch(batch, catalog);
+      });
+    }
+    return;
+  }
+
+  if (parent) {
+    loadFloraGlbCatalog(basePath).then((catalog) => {
+      if (!catalog || Object.keys(catalog).length === 0) return;
+      const byPrefab = new Map();
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        if (!e || !e.prefab || !catalog[e.prefab]) continue;
+        let list = byPrefab.get(e.prefab);
+        if (!list) {
+          list = [];
+          byPrefab.set(e.prefab, list);
+        }
+        if (fitDiameterByPrefab && typeof e.diameter === "number") {
+          const xz = Math.max(1e-3, catalog[e.prefab].normalizedXZ || 1.0);
+          const s = e.diameter / xz;
+          list.push({ ...e, scale: s });
+        } else {
+          list.push(e);
+        }
+      }
+      let builtAny = false;
+      for (const [prefabKey, list] of byPrefab.entries()) {
+        const instGroup = createInstancedFloraFromGlb(catalog[prefabKey], list, {
+          castShadow,
+          receiveShadow,
+        });
+        if (instGroup) {
+          parent.add(instGroup);
+          builtAny = true;
+        }
+      }
+      if (builtAny) {
+        for (let i = 0; i < proceduralMeshes.length; i++) {
+          if (proceduralMeshes[i]) proceduralMeshes[i].visible = false;
+        }
+      }
+    });
+  }
 }
 

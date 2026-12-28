@@ -10,7 +10,7 @@ import {
 import { animateScoutAvatar, setAvatarTimeOfDay } from "./avatarFactory.js";
 import { setTrafficTimeOfDay } from "./traffic.js";
 import { setParkFountainTimeOfDay } from "./environment.js";
-import { createHeroNativeTree } from "./costaRicanFlora.js";
+import { createHeroNativeTree, registerFloraGlbSwap } from "./costaRicanFlora.js";
 import { clampAlbedoHex } from "./artDirection.js";
 import { buildRuta207CorridorGroup, getRuta207SlopeFactor } from "./ruta207Corridor.js";
 import { buildEastOkayamaDistrictGroup } from "./eastOkayamaDistrict.js";
@@ -286,6 +286,33 @@ export function createElBosqueLandmarks() {
     pondWater.scale.set(1.19, 1, 0.74);
     pondWater.position.y = 0.015;
     pondGroup.add(pondWater);
+
+    // Floating water lilies (nenufar.glb) on the koi pond surface, flanking the red arched bridge
+    const lilyPadSpots = [
+      { x: -0.36, z: -0.14, rotY: 0.4, diameter: 0.14 },
+      { x: -0.46, z: 0.06, rotY: 1.9, diameter: 0.12 },
+      { x: -0.28, z: 0.19, rotY: 3.1, diameter: 0.15 },
+      { x: -0.25, z: -0.23, rotY: 4.7, diameter: 0.11 },
+      { x: 0.34, z: -0.16, rotY: 0.9, diameter: 0.14 },
+      { x: 0.45, z: 0.04, rotY: 2.5, diameter: 0.13 },
+      { x: 0.29, z: 0.20, rotY: 4.1, diameter: 0.15 },
+      { x: 0.24, z: -0.23, rotY: 5.4, diameter: 0.11 },
+    ];
+    registerFloraGlbSwap({
+      parent: pondGroup,
+      entries: lilyPadSpots.map((lp) => ({
+        prefab: "nenufar",
+        x: lp.x,
+        y: 0.0295,
+        z: lp.z,
+        rotY: lp.rotY,
+        diameter: lp.diameter,
+        tintHex: null,
+      })),
+      castShadow: false,
+      receiveShadow: true,
+      fitDiameterByPrefab: true,
+    });
 
     // Proportionate arched footbridge spanning the compact pond
     const segs = 7;

@@ -7,6 +7,12 @@ import {
   isInChurchMiniPark,
 } from "./geometry.js";
 import { getBarkMaps, getGrassDetailMaps } from "./proceduralTextures.js";
+import {
+  createClusteredCanopyGeometry,
+  getSharedFoliageMaterial,
+  registerFloraGlbSwap,
+  resolveTreeSpeciesToGlb,
+} from "./costaRicanFlora.js";
 
 // =========================================================================
 // PARQUE DEL GRAFITTI (El Bosque, San Francisco de Dos Ríos, San José, CR)
@@ -601,7 +607,7 @@ function buildAiryParkShadeTree({
   }
 
   // Layered high leafy canopy puffs (lush from Satellite View, elevated from Street View)
-  const puffGeo = new THREE.DodecahedronGeometry(canopyRadius, 1);
+  const puffGeo = createClusteredCanopyGeometry(seedOffset % 2 === 0 ? "umbrella" : "broad", { detail: 1 });
   const canopyPads = [
     [leanX, height * 0.84, leanZ, 1.04, 0.52, 0.98, 0],
     [leanX + canopyRadius * 0.52, height * 0.79, leanZ + canopyRadius * 0.22, 0.78, 0.44, 0.74, 1],
@@ -609,16 +615,26 @@ function buildAiryParkShadeTree({
     [leanX - canopyRadius * 0.16, height * 0.83, leanZ + canopyRadius * 0.44, 0.70, 0.42, 0.70, 1],
     [leanX + canopyRadius * 0.20, height * 0.92, leanZ - canopyRadius * 0.14, 0.66, 0.40, 0.64, 2],
   ];
+  const puffInst = new THREE.InstancedMesh(puffGeo, getSharedFoliageMaterial("canopy"), canopyPads.length);
+  puffInst.castShadow = true;
+  puffInst.receiveShadow = true;
+  const puffDummy = new THREE.Object3D();
+  const puffColor = new THREE.Color();
+  const puffScale = canopyRadius / 0.24;
   for (let i = 0; i < canopyPads.length; i++) {
     const [px, py, pz, sx, sy, sz, mIdx] = canopyPads[i];
-    const puff = new THREE.Mesh(puffGeo, foliageMats[(mIdx + seedOffset) % foliageMats.length]);
-    puff.position.set(px, py, pz);
-    puff.scale.set(sx, sy, sz);
-    puff.rotation.y = (i + seedOffset) * 1.15;
-    puff.castShadow = true;
-    puff.receiveShadow = true;
-    g.add(puff);
+    puffDummy.position.set(px, py, pz);
+    puffDummy.scale.set(sx * puffScale, sy * puffScale, sz * puffScale);
+    puffDummy.rotation.set(0, (i + seedOffset) * 1.15, 0);
+    puffDummy.updateMatrix();
+    puffInst.setMatrixAt(i, puffDummy.matrix);
+    const srcMat = foliageMats[(mIdx + seedOffset) % foliageMats.length];
+    puffColor.copy(srcMat?.color || new THREE.Color(0x327d3b));
+    puffInst.setColorAt(i, puffColor);
   }
+  puffInst.instanceMatrix.needsUpdate = true;
+  if (puffInst.instanceColor) puffInst.instanceColor.needsUpdate = true;
+  g.add(puffInst);
 
   return g;
 }
@@ -954,9 +970,20 @@ export function createParqueDelGrafitti({
   swShrub.position.set(sw.x + 0.065, lawnY, sw.z - 0.055);
   const shrubStem = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.007, 0.032, 5), barkMat);
   shrubStem.position.y = 0.016;
-  const shrubCrown = new THREE.Mesh(new THREE.DodecahedronGeometry(0.040, 1), copperShrubMat);
-  shrubCrown.position.y = 0.052;
-  shrubCrown.scale.set(1.1, 0.92, 1.05);
+  const shrubCrown = new THREE.InstancedMesh(
+    createClusteredCanopyGeometry("shrub", { detail: 1 }),
+    getSharedFoliageMaterial("shrub"),
+    1
+  );
+  const swDummy = new THREE.Object3D();
+  const swScale = 0.040 / 0.34;
+  swDummy.position.set(0, 0.052, 0);
+  swDummy.scale.set(1.1 * swScale, 0.92 * swScale, 1.05 * swScale);
+  swDummy.updateMatrix();
+  shrubCrown.setMatrixAt(0, swDummy.matrix);
+  shrubCrown.setColorAt(0, copperShrubMat?.color ? copperShrubMat.color.clone() : new THREE.Color(0x9a4632));
+  shrubCrown.instanceMatrix.needsUpdate = true;
+  if (shrubCrown.instanceColor) shrubCrown.instanceColor.needsUpdate = true;
   shrubCrown.castShadow = true;
   swShrub.add(shrubStem, shrubCrown);
   parkGroup.add(swShrub);
@@ -979,6 +1006,18 @@ export function createParqueDelGrafitti({
     { x: ne.x - 0.11, z: ne.z + 0.26, h: 0.48, r: 0.162, lx: -0.02, lz: 0.03 },
   ];
 
+  const parkTreeSpecies = [
+    "higueron",
+    "guanacaste",
+    "roble_sabana",
+    "poro",
+    "jacaranda",
+    "guanacaste",
+    "higueron",
+  ];
+  const proceduralParkTrees = [];
+  const parkGlbEntries = [];
+
   for (let i = 0; i < treeSpecs.length; i++) {
     const ts = treeSpecs[i];
     const tree = buildAiryParkShadeTree({
@@ -992,6 +1031,23 @@ export function createParqueDelGrafitti({
     });
     tree.position.set(ts.x, lawnY - 0.004, ts.z);
     parkGroup.add(tree);
+    proceduralParkTrees.push(tree);
+
+    const wp = layout.localToWorld(ts.x, ts.z);
+    const mapped = resolveTreeSpeciesToGlb(parkTreeSpecies[i % parkTreeSpecies.length], i);
+    const glbScale = ts.h * 1.12;
+    const wMul = mapped.widthMul || 1.04;
+    parkGlbEntries.push({
+      prefab: mapped.prefab,
+      x: wp.x,
+      y: baseY + lawnY - 0.004,
+      z: wp.z,
+      sx: glbScale * wMul,
+      sy: glbScale,
+      sz: glbScale * wMul,
+      rotY: rotY + i * 1.15,
+      tintHex: mapped.tintHex,
+    });
 
     // Mount the iconic red-and-white "SEGURIDAD COMUNITARIA / BARRIO ORGANIZADO" sign on the C. 45 tree!
     if (ts.hasSign) {
@@ -1010,6 +1066,11 @@ export function createParqueDelGrafitti({
 
   if (scene) {
     scene.add(parkGroup);
+    registerFloraGlbSwap({
+      scene,
+      proceduralMeshes: proceduralParkTrees,
+      entries: parkGlbEntries,
+    });
   }
 
   // --- 7) KEEP ENTIRE LAWN & 3 SIDEWALKS 100% WALKABLE; ONLY STAMP THIN NORTH MURAL WALL ---

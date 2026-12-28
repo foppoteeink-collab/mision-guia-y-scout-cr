@@ -1,6 +1,10 @@
 import * as THREE from "three";
 import { CENTRAL_PARK_BOUNDS, NAV_RES } from "../config/constants.js";
 import {
+  createTropicalUnderstoryGeometries,
+  getSharedFoliageMaterial,
+} from "./costaRicanFlora.js";
+import {
   AV66_WEST_SLOPE,
   AV66_EAST_SLOPE,
   AV68_SLOPE,
@@ -5448,7 +5452,7 @@ export function populateStreetDetails({
   const baseGeo = new THREE.CylinderGeometry(0.82, 1.0, 1, 8);
   const globeGeo = new THREE.SphereGeometry(0.5, 10, 10);
   const finialGeo = new THREE.ConeGeometry(0.5, 1, 8);
-  const planterCrownGeo = new THREE.DodecahedronGeometry(0.5, 1);
+  const planterUnderstoryGeos = createTropicalUnderstoryGeometries();
 
   function makeInst(list, geo, mat, castShadow = false, receiveShadow = true) {
     if (list.length === 0) return null;
@@ -5498,7 +5502,25 @@ export function populateStreetDetails({
     bumpMap: stoneMaps?.bumpMap || null,
     bumpScale: 0.008,
   });
-  const planterFoliageMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02, envMapIntensity: 0.14 });
+  const planterFoliageMat = getSharedFoliageMaterial("understory");
+  const planterBroadLeaf = [];
+  const planterHeliconia = [];
+  for (let i = 0; i < planterFoliage.length; i++) {
+    const it = planterFoliage[i];
+    const entry = {
+      x: it.x,
+      y: it.y - it.sy * 0.42,
+      z: it.z,
+      sx: it.sx * 1.42,
+      sy: it.sy * 1.65,
+      sz: it.sz * 1.42,
+      rotY: it.rotY || 0,
+      rotZ: 0,
+      color: 0xffffff,
+    };
+    if (i % 2 === 0) planterBroadLeaf.push(entry);
+    else planterHeliconia.push(entry);
+  }
   const flagBandGeo = new THREE.CylinderGeometry(0.0112, 0.0120, 1, 8);
   const flagBandMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.08, envMapIntensity: 0.18 });
   const hydrantGeo = new THREE.CylinderGeometry(0.022, 0.027, 1, 8);
@@ -5529,7 +5551,8 @@ export function populateStreetDetails({
     makeInst(lampFinials, finialGeo, poleMat, true, true),
     makeInst(planterBoxes, boxGeo, planterMat, true, true),
     makeInst(planterTrunks, mastGeo, woodInstMat, true, true),
-    makeInst(planterFoliage, planterCrownGeo, planterFoliageMat, true, true),
+    makeInst(planterBroadLeaf, planterUnderstoryGeos.broadLeaf, planterFoliageMat, true, true),
+    makeInst(planterHeliconia, planterUnderstoryGeos.heliconia, planterFoliageMat, true, true),
     makeInst(crFlagBands, flagBandGeo, flagBandMat, false, true),
     makeInst(hydrantBodies, hydrantGeo, hydrantMat, true, true),
     makeInst(drainGrates, markPlaneGeo, drainGrateMat, false, true),

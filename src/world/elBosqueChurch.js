@@ -7,6 +7,13 @@ import {
   isInChurchLot,
 } from "./geometry.js";
 import { getBarkMaps, getGrassDetailMaps } from "./proceduralTextures.js";
+import {
+  createClusteredCanopyGeometry,
+  createTropicalUnderstoryGeometries,
+  getSharedFoliageMaterial,
+  registerFloraGlbSwap,
+  resolveTreeSpeciesToGlb,
+} from "./costaRicanFlora.js";
 
 // =========================================================================
 // TEMPLO CATÓLICO DE EL BOSQUE & CAPILLA CATÓLICA SANTA MARÍA
@@ -315,17 +322,27 @@ function buildGardenShadeTree(height, canopyRadius, barkMat, foliageMats) {
     [-canopyRadius * 0.18, height * 0.72, canopyRadius * 0.36, 0.66, 0.44, 0.66, 1],
     [canopyRadius * 0.22, height * 0.78, -canopyRadius * 0.16, 0.62, 0.42, 0.60, 2],
   ];
-  const crownGeo = new THREE.DodecahedronGeometry(canopyRadius, 1);
+  const crownGeo = createClusteredCanopyGeometry("umbrella", { detail: 1 });
+  const crownInst = new THREE.InstancedMesh(crownGeo, getSharedFoliageMaterial("canopy"), offsets.length);
+  crownInst.castShadow = true;
+  crownInst.receiveShadow = true;
+  const crownDummy = new THREE.Object3D();
+  const crownColor = new THREE.Color();
+  const crownScale = canopyRadius / 0.24;
   for (let i = 0; i < offsets.length; i++) {
     const [ox, oy, oz, sx, sy, sz, mIdx] = offsets[i];
-    const puff = new THREE.Mesh(crownGeo, foliageMats[mIdx % foliageMats.length]);
-    puff.position.set(ox, oy, oz);
-    puff.scale.set(sx, sy, sz);
-    puff.rotation.y = i * 1.1;
-    puff.castShadow = true;
-    puff.receiveShadow = true;
-    tree.add(puff);
+    crownDummy.position.set(ox, oy, oz);
+    crownDummy.scale.set(sx * crownScale, sy * crownScale, sz * crownScale);
+    crownDummy.rotation.set(0, i * 1.1, 0);
+    crownDummy.updateMatrix();
+    crownInst.setMatrixAt(i, crownDummy.matrix);
+    const srcMat = foliageMats[mIdx % foliageMats.length];
+    crownColor.copy(srcMat?.color || new THREE.Color(0x327d3b));
+    crownInst.setColorAt(i, crownColor);
   }
+  crownInst.instanceMatrix.needsUpdate = true;
+  if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+  tree.add(crownInst);
   return tree;
 }
 
@@ -340,9 +357,20 @@ function buildTrimmedSphericalShrub(radius, stemH, barkMat, shrubMat) {
   stem.castShadow = true;
   g.add(stem);
 
-  const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(radius, 2), shrubMat);
-  ball.position.y = stemH + radius * 0.72;
-  ball.scale.set(1.06, 0.88, 1.04);
+  const ball = new THREE.InstancedMesh(
+    createClusteredCanopyGeometry("shrub", { detail: 1 }),
+    getSharedFoliageMaterial("shrub"),
+    1
+  );
+  const bDummy = new THREE.Object3D();
+  const bScale = radius / 0.34;
+  bDummy.position.set(0, stemH + radius * 0.72, 0);
+  bDummy.scale.set(1.06 * bScale, 0.88 * bScale, 1.04 * bScale);
+  bDummy.updateMatrix();
+  ball.setMatrixAt(0, bDummy.matrix);
+  ball.setColorAt(0, shrubMat?.color ? shrubMat.color.clone() : new THREE.Color(0x2f7d3a));
+  ball.instanceMatrix.needsUpdate = true;
+  if (ball.instanceColor) ball.instanceColor.needsUpdate = true;
   ball.castShadow = true;
   ball.receiveShadow = true;
   g.add(ball);
@@ -1158,16 +1186,60 @@ export function createElBosqueChurchComplex({
     { x: -0.47, z: 0.24, sx: 0.10, sy: 0.062, sz: 0.18 },
     { x: -0.19, z: 0.34, sx: 0.08, sy: 0.052, sz: 0.07 },
   ];
-  const bushGeo = new THREE.DodecahedronGeometry(0.5, 1);
+  const bushGeo = createClusteredCanopyGeometry("shrub", { detail: 1 });
+  const churchUnderstory = createTropicalUnderstoryGeometries();
+  const hedgeShrubItems = [];
+  const hedgeTropicalItems = [];
   for (let i = 0; i < hedgeSpots.length; i++) {
     const h = hedgeSpots[i];
-    const bush = new THREE.Mesh(bushGeo, i % 2 === 0 ? hedgeMat : foliageMats[1]);
-    bush.position.set(h.x, gardenY + h.sy * 0.45, h.z);
-    bush.scale.set(h.sx, h.sy, h.sz);
-    bush.rotation.y = i * 0.8;
-    bush.castShadow = true;
-    bush.receiveShadow = true;
-    churchGroup.add(bush);
+    if (i % 3 === 2) {
+      hedgeTropicalItems.push({ h, i });
+    } else {
+      hedgeShrubItems.push({ h, i });
+    }
+  }
+  const hDummy = new THREE.Object3D();
+  const hCol = new THREE.Color();
+  if (hedgeShrubItems.length > 0) {
+    const bushInst = new THREE.InstancedMesh(bushGeo, getSharedFoliageMaterial("shrub"), hedgeShrubItems.length);
+    bushInst.castShadow = true;
+    bushInst.receiveShadow = true;
+    for (let k = 0; k < hedgeShrubItems.length; k++) {
+      const { h, i } = hedgeShrubItems[k];
+      hDummy.position.set(h.x, gardenY + h.sy * 0.45, h.z);
+      hDummy.scale.set(h.sx * 1.15, h.sy * 1.25, h.sz * 1.15);
+      hDummy.rotation.set(0, i * 0.8, 0);
+      hDummy.updateMatrix();
+      bushInst.setMatrixAt(k, hDummy.matrix);
+      const srcMat = i % 2 === 0 ? hedgeMat : foliageMats[1];
+      hCol.copy(srcMat?.color || new THREE.Color(0x2e7a38));
+      bushInst.setColorAt(k, hCol);
+    }
+    bushInst.instanceMatrix.needsUpdate = true;
+    if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+    churchGroup.add(bushInst);
+  }
+  if (hedgeTropicalItems.length > 0) {
+    const tropInst = new THREE.InstancedMesh(
+      churchUnderstory.broadLeaf,
+      getSharedFoliageMaterial("understory"),
+      hedgeTropicalItems.length
+    );
+    tropInst.castShadow = true;
+    tropInst.receiveShadow = true;
+    for (let k = 0; k < hedgeTropicalItems.length; k++) {
+      const { h, i } = hedgeTropicalItems[k];
+      hDummy.position.set(h.x, gardenY, h.z);
+      hDummy.scale.set(h.sx * 1.45, h.sy * 1.75, h.sz * 1.45);
+      hDummy.rotation.set(0, i * 0.8, 0);
+      hDummy.updateMatrix();
+      tropInst.setMatrixAt(k, hDummy.matrix);
+      hCol.setHex(0xffffff);
+      tropInst.setColorAt(k, hCol);
+    }
+    tropInst.instanceMatrix.needsUpdate = true;
+    if (tropInst.instanceColor) tropInst.instanceColor.needsUpdate = true;
+    churchGroup.add(tropInst);
   }
 
   // --- 8) WARM PORTICO DUSK / NIGHT ILLUMINATION ---
@@ -1177,6 +1249,32 @@ export function createElBosqueChurchComplex({
 
   if (scene) {
     scene.add(churchGroup);
+
+    const churchTreeSpecs = [
+      { lx: -0.46, lz: 0.52, species: "guanacaste", variant: 2, scale: 0.54, rotOffset: 0.45 },
+      { lx: 0.44, lz: 0.56, species: "roble_sabana", variant: 0, scale: 0.46, rotOffset: 1.85 },
+    ];
+    const churchGlbEntries = churchTreeSpecs.map((spec) => {
+      const wp = layout.localToWorld(spec.lx, spec.lz);
+      const mapped = resolveTreeSpeciesToGlb(spec.species, spec.variant);
+      const wMul = mapped.widthMul || 1.04;
+      return {
+        prefab: mapped.prefab,
+        x: wp.x,
+        y: baseY + gardenY,
+        z: wp.z,
+        sx: spec.scale * wMul,
+        sy: spec.scale,
+        sz: spec.scale * wMul,
+        rotY: rotY + spec.rotOffset,
+        tintHex: mapped.tintHex,
+      };
+    });
+    registerFloraGlbSwap({
+      scene,
+      proceduralMeshes: [swTree, seTree],
+      entries: churchGlbEntries,
+    });
   }
 
   // --- 9) STAMP WALLED COMPOUND INTO OBSTACLE GRID (keeping all 3 sidewalks 100% walkable!) ---

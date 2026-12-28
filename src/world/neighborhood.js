@@ -31,6 +31,12 @@ import {
   createBoulevardSoutheastCrosswalk,
 } from "./vectorSidewalks.js";
 import {
+  createClusteredCanopyGeometry,
+  createTropicalUnderstoryGeometries,
+  getSharedFoliageMaterial,
+  registerFloraGlbSwap,
+} from "./costaRicanFlora.js";
+import {
   WORLD_PALETTE,
   clampAlbedoHex,
   createContactPlinth,
@@ -289,8 +295,15 @@ function buildBoulevardPhaseB2Landmarks({
   const signFrameMat = getUnifiedAccentMat("signFrame");
   const glassMat = getUnifiedGlassMat("day");
   const barkMat = getUnifiedWallMat(WORLD_PALETTE.nature.bark, { textured: false, roughness: 0.94 });
-  const foliageMat = getUnifiedWallMat(WORLD_PALETTE.nature.foliage, { textured: false, roughness: 0.92 });
-  const foliageLightMat = getUnifiedWallMat(WORLD_PALETTE.nature.grassLight, { textured: false, roughness: 0.92 });
+  const foliageMat = getSharedFoliageMaterial("canopy");
+  const foliageLightMat = getSharedFoliageMaterial("blossom");
+  const patioCanopyGeos = {
+    fruit: createClusteredCanopyGeometry("fruit", { detail: 1 }),
+    umbrella: createClusteredCanopyGeometry("umbrella", { detail: 1 }),
+    blossom: createClusteredCanopyGeometry("blossom", { detail: 1 }),
+  };
+  const patioCanopyDummy = new THREE.Object3D();
+  const patioCanopyColor = new THREE.Color();
 
   // Collect all iron grille bars/rails into a single InstancedMesh (1 draw call vs ~29)
   const grilleParts = [];
@@ -415,19 +428,64 @@ function buildBoulevardPhaseB2Landmarks({
     trunk.castShadow = true;
     group.add(trunk);
 
+    const silhouetteIdx = Math.abs(Math.round((tx * 17 + tz * 11) * 10)) % 3;
+    const silhouetteKey = silhouetteIdx === 0 ? "fruit" : silhouetteIdx === 1 ? "umbrella" : "blossom";
+    const isJacaranda = Math.abs(Math.round((tx * 7 - tz * 13) * 10)) % 2 === 0;
+    const canopyPalette =
+      silhouetteKey === "fruit"
+        ? [0x2e7d36, 0x3e933e, 0x52a644]
+        : silhouetteKey === "umbrella"
+          ? [0x2b7236, 0x38883e, 0x4b9e45]
+          : isJacaranda
+            ? [0x9268f6, 0xae92fa, 0xc8bafd]
+            : [0xfacc15, 0xebb718, 0xfde047];
     const canopyOffsets = [
-      [0, 0.39, 0, 0.24, 0.19, 0.24, foliageMat],
-      [-0.08, 0.35, 0.06, 0.17, 0.15, 0.17, foliageLightMat],
-      [0.09, 0.41, -0.05, 0.16, 0.14, 0.16, foliageMat],
+      [0, 0.39, 0, 0.24, 0.19, 0.24, 0],
+      [-0.08, 0.35, 0.06, 0.17, 0.15, 0.17, 1],
+      [0.09, 0.41, -0.05, 0.16, 0.14, 0.16, 2],
     ];
-    for (const [ox, oy, oz, sx, sy, sz, mat] of canopyOffsets) {
-      const puff = new THREE.Mesh(shrubGeo, mat);
-      puff.scale.set(sx, sy, sz);
-      puff.position.set(tx + ox, oy, tz + oz);
-      puff.castShadow = true;
-      puff.receiveShadow = true;
-      group.add(puff);
+    const canopyMesh = new THREE.InstancedMesh(
+      patioCanopyGeos[silhouetteKey],
+      silhouetteKey === "blossom" ? foliageLightMat : foliageMat,
+      canopyOffsets.length
+    );
+    canopyMesh.castShadow = true;
+    canopyMesh.receiveShadow = true;
+    for (let ci = 0; ci < canopyOffsets.length; ci++) {
+      const [ox, oy, oz, sx, sy, sz, cIdx] = canopyOffsets[ci];
+      patioCanopyDummy.position.set(tx + ox, oy, tz + oz);
+      patioCanopyDummy.rotation.set(0, ci * 1.25 + silhouetteIdx * 0.7, 0);
+      patioCanopyDummy.scale.set(sx * 1.85, sy * 1.85, sz * 1.85);
+      patioCanopyDummy.updateMatrix();
+      canopyMesh.setMatrixAt(ci, patioCanopyDummy.matrix);
+      patioCanopyColor.setHex(clampAlbedoHex(canopyPalette[cIdx % canopyPalette.length]));
+      canopyMesh.setColorAt(ci, patioCanopyColor);
     }
+    canopyMesh.instanceMatrix.needsUpdate = true;
+    if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
+    group.add(canopyMesh);
+
+    const b2TreePrefab =
+      silhouetteKey === "umbrella"
+        ? "guanacaste"
+        : silhouetteKey === "blossom"
+          ? "roble_sabana"
+          : "copa_2022_a";
+    registerFloraGlbSwap({
+      parent: group,
+      proceduralMeshes: [trunk, canopyMesh],
+      entries: [
+        {
+          prefab: b2TreePrefab,
+          x: tx,
+          y: 0,
+          z: tz,
+          scale: 0.56,
+          rotY: silhouetteIdx * 1.15,
+          tintHex: silhouetteKey === "blossom" ? clampAlbedoHex(canopyPalette[0]) : null,
+        },
+      ],
+    });
 
     neighborhoodGroup.add(group);
   }
@@ -1740,18 +1798,70 @@ export function populateNeighborhoodBuildings({
     garageDoorBoxes.push({ x: gPos.x, y: baseY + h * 0.5, z: gPos.z, sx: w, sy: h, sz: 0.016, rotY: b.facingRotY, color });
   }
 
-  // Push 2-3 small irregular overlapping foliage puffs (shared geometry, varied green/scale) instead of 1 smooth ball
+  // Push varied Costa Rican tropical garden/tapia flora (veranera, shrub, broadLeaf, fern, heliconia, arecaSmall)
   function pushShrubCluster(cx, cy, cz, sx, sy, sz, seed, { puffs = 3, baseColor = null, flowerColor = null } = {}) {
     const baseIdx = Math.floor(seed * shrubColors.length) % shrubColors.length;
-    const count = Math.max(2, Math.min(3, puffs));
-    const offsets = [
-      { dx: -0.24, dy: -0.06, dz: 0.14, rx: 0.78, ry: 0.84, rz: 0.76, cOff: 0 },
-      { dx: 0.22, dy: 0.08, dz: -0.10, rx: 0.68, ry: 0.74, rz: 0.72, cOff: 1 },
-      { dx: -0.04, dy: 0.14, dz: -0.18, rx: 0.58, ry: 0.66, rz: 0.62, cOff: 2 },
-    ];
     const ang = seed * Math.PI * 2;
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
+
+    if (flowerColor !== null) {
+      // Flowering front-yard / tapia accent -> cascading fuchsia veranera + optional heliconia tuft
+      foliageSpheres.push({
+        x: cx,
+        y: cy + 0.04 * sy,
+        z: cz,
+        sx: sx * 1.05,
+        sy: sy * 1.02,
+        sz: sz * 1.05,
+        rotY: ang,
+        color: 0xffffff,
+        kind: "veranera",
+      });
+      if (seed > 0.55) {
+        foliageSpheres.push({
+          x: cx + 0.16 * sx * ca,
+          y: cy,
+          z: cz + 0.16 * sz * sa,
+          sx: sx * 0.72,
+          sy: sy * 0.85,
+          sz: sz * 0.72,
+          rotY: ang + 0.9,
+          color: 0xffffff,
+          kind: "heliconia",
+        });
+      }
+      return;
+    }
+
+    const r = (seed * 13.37) % 1;
+    if (r < 0.18) {
+      foliageSpheres.push({ x: cx, y: cy + 0.04 * sy, z: cz, sx: sx * 1.04, sy: sy * 1.02, sz: sz * 1.04, rotY: ang, color: 0xffffff, kind: "veranera" });
+      return;
+    }
+    if (r < 0.36) {
+      foliageSpheres.push({ x: cx, y: cy, z: cz, sx: sx * 0.96, sy: sy * 1.02, sz: sz * 0.96, rotY: ang, color: 0xffffff, kind: "broadLeaf" });
+      return;
+    }
+    if (r < 0.52) {
+      foliageSpheres.push({ x: cx, y: cy, z: cz, sx: sx * 0.96, sy: sy * 0.95, sz: sz * 0.96, rotY: ang, color: 0xffffff, kind: "fern" });
+      return;
+    }
+    if (r < 0.66) {
+      foliageSpheres.push({ x: cx, y: cy, z: cz, sx: sx * 0.92, sy: sy * 1.08, sz: sz * 0.92, rotY: ang, color: 0xffffff, kind: "heliconia" });
+      return;
+    }
+    if (r < 0.78) {
+      foliageSpheres.push({ x: cx, y: cy, z: cz, sx: sx * 0.95, sy: sy * 1.12, sz: sz * 0.95, rotY: ang, color: 0xffffff, kind: "arecaSmall" });
+      return;
+    }
+
+    const count = Math.max(2, Math.min(3, puffs));
+    const offsets = [
+      { dx: -0.20, dy: -0.05, dz: 0.12, rx: 0.78, ry: 0.84, rz: 0.76, cOff: 0 },
+      { dx: 0.18, dy: 0.07, dz: -0.09, rx: 0.68, ry: 0.74, rz: 0.72, cOff: 1 },
+      { dx: -0.04, dy: 0.12, dz: -0.15, rx: 0.58, ry: 0.66, rz: 0.62, cOff: 2 },
+    ];
     for (let i = 0; i < count; i++) {
       const o = offsets[i];
       const ox = (o.dx * ca - o.dz * sa) * sx;
@@ -1769,18 +1879,7 @@ export function populateNeighborhoodBuildings({
         sz: sz * o.rz,
         rotY: ang + i * 1.35,
         color: col,
-      });
-    }
-    if (flowerColor !== null) {
-      foliageSpheres.push({
-        x: cx + 0.14 * sx * ca,
-        y: cy + 0.34 * sy,
-        z: cz + 0.14 * sz * sa,
-        sx: sx * 0.42,
-        sy: sy * 0.36,
-        sz: sz * 0.42,
-        rotY: ang + 0.7,
-        color: clampAlbedoHex(flowerColor),
+        kind: "shrub",
       });
     }
   }
@@ -2370,39 +2469,9 @@ export function populateNeighborhoodBuildings({
   const bollardGeo = createUrbanBollardGeometry();
   const planterGeo = createUrbanPlanterGeometry();
   const benchGeo = createUrbanBenchGeometry();
-  const shrubGeo = new THREE.DodecahedronGeometry(0.5, 1);
-  {
-    const sPos = shrubGeo.attributes.position;
-    for (let i = 0; i < sPos.count; i++) {
-      const vx = sPos.getX(i);
-      const vy = sPos.getY(i);
-      const vz = sPos.getZ(i);
-      const bump = 1.0 + 0.11 * Math.sin(vx * 7.4 + vy * 5.2) * Math.cos(vz * 6.8 - vy * 4.1);
-      sPos.setXYZ(i, vx * bump, vy * bump, vz * bump);
-    }
-    sPos.needsUpdate = true;
-    shrubGeo.computeVertexNormals();
-    const sNorm = shrubGeo.attributes.normal;
-    const sCols = new Float32Array(sPos.count * 3);
-    for (let i = 0; i < sPos.count; i++) {
-      const x = sPos.getX(i);
-      const y = sPos.getY(i);
-      const z = sPos.getZ(i);
-      const sLen = Math.hypot(x, y + 0.12, z) || 1;
-      const nx = sNorm.getX(i) * 0.22 + (x / sLen) * 0.78;
-      const ny = sNorm.getY(i) * 0.22 + ((y + 0.12) / sLen) * 0.78;
-      const nz = sNorm.getZ(i) * 0.22 + (z / sLen) * 0.78;
-      const nLen = Math.hypot(nx, ny, nz) || 1;
-      sNorm.setXYZ(i, nx / nLen, ny / nLen, nz / nLen);
-      const t = THREE.MathUtils.clamp((y + 0.5) / 1.0, 0, 1);
-      const s = t * t * (3 - 2 * t);
-      sCols[i * 3] = 0.72 + 0.38 * s;
-      sCols[i * 3 + 1] = 0.78 + 0.32 * s;
-      sCols[i * 3 + 2] = 0.80 + 0.14 * s;
-    }
-    sNorm.needsUpdate = true;
-    shrubGeo.setAttribute("color", new THREE.BufferAttribute(sCols, 3));
-  }
+  const shrubGeo = createClusteredCanopyGeometry("shrub", { detail: 1 });
+  const veraneraGeo = createClusteredCanopyGeometry("veranera", { detail: 1 });
+  const understoryGeos = createTropicalUnderstoryGeometries();
   const shadowPlaneGeo = getContactShadowPlaneGeo();
 
   const wallMat = new THREE.MeshStandardMaterial({
@@ -2444,7 +2513,8 @@ export function populateNeighborhoodBuildings({
     envMapIntensity: 0.18,
   });
   const groundPadMat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02, envMapIntensity: 0.12 });
-  const foliageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90, metalness: 0.02, envMapIntensity: 0.15 });
+  const foliageMat = getSharedFoliageMaterial("shrub");
+  const understoryMat = getSharedFoliageMaterial("understory");
   const windowFrameMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.04, envMapIntensity: 0.18 });
   const windowGlassMat = new THREE.MeshStandardMaterial({
     map: windowGlassTex,
@@ -2473,7 +2543,151 @@ export function populateNeighborhoodBuildings({
   });
   const contactShadowMat = getContactShadowMaterial({ opacity: 0.36, polygonOffset: true });
 
+  // Partition foliageSpheres into tropical InstancedMesh buckets while strictly preserving safe positions
+  const shrubBucket = [];
+  const veraneraBucket = [];
+  const broadLeafBucket = [];
+  const fernBucket = [];
+  const heliconiaBucket = [];
+  const arecaSmallBucket = [];
+  const patioFloraGlbEntries = [];
+  const patioTreePrefabs = [
+    "copa_2022_a",
+    "roble_sabana",
+    "guanacaste",
+    "copa_2022_b",
+    "alto_2022_a",
+    "higueron",
+    "copa_2022_c",
+    "jacaranda",
+  ];
+  for (let i = 0; i < foliageSpheres.length; i++) {
+    const it = foliageSpheres[i];
+    let kind = it.kind;
+    if (!kind) {
+      const h = Math.abs(Math.sin(it.x * 41.3 + it.z * 27.7 + i * 1.13)) % 1;
+      if (it.sy >= 0.14 || it.sx >= 0.16) {
+        kind = h < 0.24 ? "veranera" : "shrub";
+      } else if (h < 0.22) {
+        kind = "veranera";
+      } else if (h < 0.42) {
+        kind = "broadLeaf";
+      } else if (h < 0.58) {
+        kind = "fern";
+      } else if (h < 0.72) {
+        kind = "heliconia";
+      } else if (h < 0.84) {
+        kind = "arecaSmall";
+      } else {
+        kind = "shrub";
+      }
+    }
+    const baseY = it.y - it.sy * 0.42;
+    if (kind === "veranera") {
+      veraneraBucket.push({
+        x: it.x,
+        y: it.y,
+        z: it.z,
+        sx: it.sx * 1.12,
+        sy: it.sy * 1.22,
+        sz: it.sz * 1.12,
+        rotY: it.rotY,
+        color: 0xffffff,
+      });
+      patioFloraGlbEntries.push({
+        prefab: "veranera",
+        x: it.x,
+        y: baseY,
+        z: it.z,
+        scale: THREE.MathUtils.clamp(it.sy * 1.55, 0.14, 0.28),
+        rotY: it.rotY || 0,
+        tintHex: null,
+      });
+    } else if (kind === "broadLeaf" || kind === "fern" || kind === "heliconia" || kind === "arecaSmall") {
+      const targetBucket =
+        kind === "broadLeaf"
+          ? broadLeafBucket
+          : kind === "fern"
+            ? fernBucket
+            : kind === "heliconia"
+              ? heliconiaBucket
+              : arecaSmallBucket;
+      targetBucket.push({
+        x: it.x,
+        y: baseY,
+        z: it.z,
+        sx: it.sx * 1.42,
+        sy: it.sy * 1.65,
+        sz: it.sz * 1.42,
+        rotY: it.rotY,
+        color: 0xffffff,
+      });
+      const understoryPrefab =
+        kind === "heliconia"
+          ? "flores_clump"
+          : kind === "broadLeaf" || kind === "fern"
+            ? "sotobosque"
+            : i % 2 === 0
+              ? "sotobosque"
+              : "flores_clump";
+      patioFloraGlbEntries.push({
+        prefab: understoryPrefab,
+        x: it.x,
+        y: baseY,
+        z: it.z,
+        scale: THREE.MathUtils.clamp(it.sy * 1.45, 0.11, 0.24),
+        rotY: it.rotY || 0,
+        tintHex: null,
+      });
+    } else {
+      shrubBucket.push({
+        x: it.x,
+        y: it.y,
+        z: it.z,
+        sx: it.sx * 1.14,
+        sy: it.sy * 1.24,
+        sz: it.sz * 1.14,
+        rotY: it.rotY,
+        color: it.color,
+      });
+      if (it.sy >= 0.155 && it.sx >= 0.165) {
+        const treePrefab = patioTreePrefabs[i % patioTreePrefabs.length];
+        patioFloraGlbEntries.push({
+          prefab: treePrefab,
+          x: it.x,
+          y: baseY,
+          z: it.z,
+          scale: THREE.MathUtils.clamp(it.sy * 2.25, 0.34, 0.44),
+          rotY: it.rotY || 0,
+          tintHex:
+            treePrefab === "roble_sabana" && i % 2 === 0
+              ? clampAlbedoHex(0xe89ec0)
+              : treePrefab === "jacaranda" && i % 2 === 0
+                ? clampAlbedoHex(0xb8a0ea)
+                : null,
+        });
+      } else {
+        patioFloraGlbEntries.push({
+          prefab: "sotobosque",
+          x: it.x,
+          y: baseY,
+          z: it.z,
+          scale: THREE.MathUtils.clamp(it.sy * 1.50, 0.13, 0.26),
+          rotY: it.rotY || 0,
+          tintHex: null,
+        });
+      }
+    }
+  }
+
   const neighborhoodGroup = new THREE.Group();
+  const shrubMesh = buildInstanced(shrubBucket, shrubGeo, foliageMat, true, true);
+  const veraneraMesh = buildInstanced(veraneraBucket, veraneraGeo, foliageMat, true, true);
+  const broadLeafMesh = buildInstanced(broadLeafBucket, understoryGeos.broadLeaf, understoryMat, true, true);
+  const fernMesh = buildInstanced(fernBucket, understoryGeos.fern, understoryMat, true, true);
+  const heliconiaMesh = buildInstanced(heliconiaBucket, understoryGeos.heliconia, understoryMat, true, true);
+  const arecaSmallMesh = buildInstanced(arecaSmallBucket, understoryGeos.arecaSmall, understoryMat, true, true);
+
   const meshes = [
     buildInstanced(wallBoxes, unitBoxGeo, wallMat, true, true),
     buildInstanced(gableRoofs, gableGeo, roofMat, true, true),
@@ -2483,7 +2697,12 @@ export function populateNeighborhoodBuildings({
     buildInstanced(trimBoxes, unitBoxGeo, trimMat, true, true),
     buildInstanced(awningBoxes, unitBoxGeo, awningMat, true, true),
     buildInstanced(groundPads, unitBoxGeo, groundPadMat, false, true),
-    buildInstanced(foliageSpheres, shrubGeo, foliageMat, true, true),
+    shrubMesh,
+    veraneraMesh,
+    broadLeafMesh,
+    fernMesh,
+    heliconiaMesh,
+    arecaSmallMesh,
     buildInstanced(windowFrames, unitBoxGeo, windowFrameMat, false, true),
     buildInstanced(windowGlass, unitBoxGeo, windowGlassMat, false, false),
     buildInstanced(doorBoxes, unitBoxGeo, doorMat, false, true),
@@ -2496,6 +2715,21 @@ export function populateNeighborhoodBuildings({
   meshes.forEach((m) => {
     if (m) neighborhoodGroup.add(m);
   });
+
+  if (scene && patioFloraGlbEntries.length > 0) {
+    registerFloraGlbSwap({
+      scene,
+      proceduralMeshes: [
+        shrubMesh,
+        veraneraMesh,
+        broadLeafMesh,
+        fernMesh,
+        heliconiaMesh,
+        arecaSmallMesh,
+      ].filter(Boolean),
+      entries: patioFloraGlbEntries,
+    });
+  }
 
   if (contactShadows.length > 0) {
     const shadowMesh = new THREE.InstancedMesh(shadowPlaneGeo, contactShadowMat, contactShadows.length);
