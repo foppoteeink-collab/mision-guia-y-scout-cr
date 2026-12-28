@@ -1786,13 +1786,52 @@ export function createTiribiRiverSector({
   }
 
   const bambooCaneFoliagePalette = [
-    clampAlbedoHex(0x8cb83a), // verde caña / lima cálido
-    clampAlbedoHex(0x79a834), // verde bambú soleado
-    clampAlbedoHex(0x9ac246), // brote lima claro
+    clampAlbedoHex(0x6e943e), // verde caña natural
+    clampAlbedoHex(0x5d8538), // verde bambú suave
+    clampAlbedoHex(0x7ca146), // brote caña claro
   ];
 
+  // Slender, elongated feathery bamboo leaf plume (replaces oversized DodecahedronGeometry blocks)
+  function createBambooPlumeGeometry() {
+    const positions = [];
+    const colors = [];
+    const pushTri = (a, b, c, ca, cb, cc) => {
+      positions.push(...a, ...b, ...c);
+      colors.push(...ca, ...cb, ...cc);
+    };
+    const baseC = [0.76, 0.84, 0.72];
+    const midC = [0.96, 1.0, 0.90];
+    const tipC = [1.08, 1.12, 0.94];
+    const sprays = 5;
+    for (let s = 0; s < sprays; s++) {
+      const ang = (s / sprays) * Math.PI * 2 + (s % 2) * 0.28;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const px = -sa;
+      const pz = ca;
+      const len = 0.20 + (s % 3) * 0.055;
+      const halfW = 0.022 + (s % 2) * 0.006;
+      const archY = 0.035 + (s % 3) * 0.018;
+      const droopY = -0.028 - (s % 2) * 0.014;
+      const mDist = len * 0.52;
+
+      const root = [0, 0, 0];
+      const midL = [ca * mDist - px * halfW, archY, sa * mDist - pz * halfW];
+      const midR = [ca * mDist + px * halfW, archY, sa * mDist + pz * halfW];
+      const tip = [ca * len, droopY, sa * len];
+
+      pushTri(root, midL, midR, baseC, midC, midC);
+      pushTri(midL, tip, midR, midC, tipC, midC);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   function queueBambooClump(cx, baseY, cz, scale = 1.0, leanDirX = 0, leanDirZ = 0) {
-    // Dense tall Costa Rican bamboo clumps (~2.2x-3.0x taller, arching gracefully over the bank)
+    // Dense tall Costa Rican bamboo clumps arching gracefully over the bank
     const culms = 9 + Math.floor(rng() * 5);
     const hasBias = Math.hypot(leanDirX, leanDirZ) > 0.01;
     const biasAng = hasBias ? Math.atan2(leanDirZ, leanDirX) : 0;
@@ -1817,25 +1856,25 @@ export function createTiribiRiverSector({
       partDummy.updateMatrix();
       bambooCulmInstances.push({
         matrix: partDummy.matrix.clone(),
-        color: clampAlbedoHex(rng() < 0.5 ? 0x86a33c : 0x9ab246),
+        color: clampAlbedoHex(rng() < 0.5 ? 0x7b983b : 0x8ea646),
       });
 
-      // Elevated, fuller feathery bamboo foliage plumes along the upper third of each culm
+      // Fine, proportional elongated bamboo leaf plumes along the upper third of each culm
       const plumeCount = c % 2 === 0 ? 3 : 2;
       for (let pIdx = 0; pIdx < plumeCount; pIdx++) {
-        const frac = plumeCount === 3 ? 0.74 + pIdx * 0.13 : 0.80 + pIdx * 0.17;
-        const archOff = h * lean * (0.68 + frac * 0.32);
-        const tipX = bx + Math.cos(ang) * archOff + (rng() - 0.5) * 0.06 * scale;
+        const frac = plumeCount === 3 ? 0.72 + pIdx * 0.13 : 0.78 + pIdx * 0.16;
+        const archOff = h * lean * (0.64 + frac * 0.32);
+        const tipX = bx + Math.cos(ang) * archOff + (rng() - 0.5) * 0.035 * scale;
         const tipY = baseY + h * frac;
-        const tipZ = bz + Math.sin(ang) * archOff + (rng() - 0.5) * 0.06 * scale;
+        const tipZ = bz + Math.sin(ang) * archOff + (rng() - 0.5) * 0.035 * scale;
         partDummy.position.set(tipX, tipY, tipZ);
         partDummy.rotation.set(
-          Math.sin(ang) * lean * 0.7 + (rng() - 0.5) * 0.28,
-          rng() * Math.PI * 2,
-          -Math.cos(ang) * lean * 0.7 + (rng() - 0.5) * 0.28
+          Math.sin(ang) * lean * 0.65 + (rng() - 0.5) * 0.22,
+          ang + (rng() - 0.5) * 1.4,
+          -Math.cos(ang) * lean * 0.65 + (rng() - 0.5) * 0.22
         );
-        const fs = (0.19 + rng() * 0.11) * scale * (0.88 + pIdx * 0.12);
-        partDummy.scale.set(fs * 1.65, fs * 0.90, fs * 1.35);
+        const fs = (0.42 + rng() * 0.20) * scale * (0.85 + pIdx * 0.10);
+        partDummy.scale.set(fs * 1.18, fs * 0.82, fs * 0.92);
         partDummy.updateMatrix();
         bambooFoliageInstances.push({
           matrix: partDummy.matrix.clone(),
@@ -2223,8 +2262,13 @@ export function createTiribiRiverSector({
   let bFolMesh = null;
   if (bambooFoliageInstances.length > 0) {
     bFolMesh = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(1.0, 0),
-      new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.02 }),
+      createBambooPlumeGeometry(),
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.84,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+      }),
       bambooFoliageInstances.length
     );
     bFolMesh.name = "tiribiBambooFoliage";
@@ -4851,10 +4895,11 @@ export function createTiribiRiverSector({
 
   if (scene) {
     scene.add(root);
-    // Keep tiribiBambooFoliage (bFolMesh) visible alongside tiribiBambooCulms!
+    // Keep slender tiribiBambooFoliage (bFolMesh) visible alongside tiribiBambooCulms;
+    // hide all procedural canyon tree & bush meshes when the 2022 GLB catalog swaps in.
     registerFloraGlbSwap({
       scene,
-      proceduralMeshes: [canyonTreesGroup, rockInstMesh, bushInstMesh].filter(Boolean),
+      proceduralMeshes: [canyonTreesGroup, ...canyonTreesGroup.children, rockInstMesh, bushInstMesh].filter(Boolean),
       entries: [...canyonTreeGlbEntries, ...bushGlbEntries, ...rockGlbEntries],
     });
   }
