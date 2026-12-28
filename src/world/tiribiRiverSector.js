@@ -64,6 +64,7 @@ import {
   sharedVehicleGeometries,
   getSharedVehicleMaterialsCache,
   getCachedPaintMaterial,
+  createAltoSignGroup,
 } from "./traffic.js";
 import { buildLosDoradosDistrictGroup } from "./losDoradosDistrict.js";
 
@@ -614,48 +615,6 @@ function createPeriOvalSignTexture() {
   ctx.fillStyle = "#fde68a";
   ctx.font = "700 22px system-ui, sans-serif";
   ctx.fillText("SAN ANTONIO", 256, 168);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createAltoSignTexture() {
-  if (typeof document === "undefined") return null;
-  const c = document.createElement("canvas");
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext("2d");
-  if (!ctx) return null;
-  ctx.clearRect(0, 0, 128, 128);
-
-  const cx = 64;
-  const cy = 64;
-  const drawOct = (r, fill) => {
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      const x = cx + Math.cos(a) * r;
-      const y = cy + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-  };
-
-  const redCss = hexToCss(0xb82424);
-  const offWhiteCss = hexToCss(0xe6e2d8);
-  drawOct(60, redCss);
-  drawOct(54, offWhiteCss);
-  drawOct(47, redCss);
-
-  ctx.fillStyle = offWhiteCss;
-  ctx.font = "bold 34px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("ALTO", cx, cy);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -4323,39 +4282,10 @@ export function createTiribiRiverSector({
   deadEndGate.castShadow = true;
   clavGroup.add(deadEndGate);
 
-  const altoTex = createAltoSignTexture();
-  const altoSignGroup = new THREE.Group();
-  altoSignGroup.name = "clavelonesAltoSign";
+  const altoSignGroup = createAltoSignGroup("clavelonesAltoSign");
   altoSignGroup.position.set(-9.08, sidewalkY, 8.18);
-  altoSignGroup.rotation.y = 0.22;
-  const altoBase = new THREE.Mesh(sharedSignBaseGeo, sharedSignBackMat);
-  altoBase.position.y = 0.012;
-  altoSignGroup.add(altoBase);
-  const altoPole = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.34, 8), postMat);
-  altoPole.position.y = 0.17;
-  altoSignGroup.add(altoPole);
-  const altoCollar = new THREE.Mesh(sharedSignCollarGeo, sharedSignBackMat);
-  altoCollar.position.y = 0.34;
-  altoSignGroup.add(altoCollar);
-  const altoFaceGeo = new THREE.CircleGeometry(0.075, 8);
-  altoFaceGeo.rotateZ(Math.PI / 8);
-  const altoBackGeo = new THREE.CircleGeometry(0.078, 8);
-  altoBackGeo.rotateZ(Math.PI / 8);
-  altoBackGeo.rotateY(Math.PI);
-  const altoPlate = new THREE.Mesh(
-    altoFaceGeo,
-    new THREE.MeshStandardMaterial({
-      map: altoTex || null,
-      color: clampAlbedoHex(altoTex ? 0xffffff : 0xb82424),
-      roughness: 0.52,
-      metalness: 0.08,
-    })
-  );
-  altoPlate.position.set(0, 0.34, 0.008);
-  altoSignGroup.add(altoPlate);
-  const altoPlateBack = new THREE.Mesh(altoBackGeo, sharedSignBackMat);
-  altoPlateBack.position.set(0, 0.34, -0.008);
-  altoSignGroup.add(altoPlateBack);
+  // Right-hand south sidewalk facing oncoming eastbound traffic exiting Av. 68 / Los Clavelones
+  altoSignGroup.rotation.y = -Math.PI * 0.5 - 0.14;
   clavGroup.add(altoSignGroup);
 
   const pinkMat = new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.42, metalness: 0.15 });

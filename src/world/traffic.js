@@ -2017,14 +2017,16 @@ let _activeTrafficSignalState = null;
 let _sharedSignalGeos = null;
 let _sharedSignalMats = null;
 let _sharedAltoTexture = undefined;
+let _sharedAltoPostTexture = undefined;
 
 function getSharedSignalGeometries() {
   if (_sharedSignalGeos) return _sharedSignalGeos;
-  const altoDisc = new THREE.CircleGeometry(0.115, 8);
-  altoDisc.rotateZ(Math.PI / 8); // flat horizontal top/bottom like a real octagon sign
-  const altoBack = new THREE.CircleGeometry(0.118, 8);
-  altoBack.rotateZ(Math.PI / 8);
-  altoBack.rotateY(Math.PI);
+  // Use thetaStart = Math.PI / 8 so BOTH vertex positions and UVs align with flat horizontal top/bottom edges
+  // without rotating the "ALTO" text texture.
+  const altoDisc = new THREE.CircleGeometry(0.045, 8, Math.PI / 8);
+  const altoPlateBody = new THREE.CylinderGeometry(0.046, 0.046, 0.004, 8);
+  altoPlateBody.rotateX(Math.PI / 2);
+  altoPlateBody.rotateZ(Math.PI / 8);
 
   _sharedSignalGeos = {
     tlPole: new THREE.CylinderGeometry(0.020, 0.025, 0.56, 8),
@@ -2035,16 +2037,87 @@ function getSharedSignalGeometries() {
     pedPost: new THREE.CylinderGeometry(0.013, 0.016, 0.36, 6),
     pedHead: new THREE.BoxGeometry(0.056, 0.115, 0.046),
     pedLens: new THREE.CircleGeometry(0.018, 10),
-    altoPost: new THREE.CylinderGeometry(0.013, 0.016, 0.44, 8),
     altoBase: new THREE.CylinderGeometry(0.026, 0.034, 0.028, 8),
-    altoCollar: new THREE.CylinderGeometry(0.020, 0.020, 0.026, 8),
+    // Compact Costa Rica MOPT R-1-1 "ALTO" stop sign scaled proportionally to the Scout avatar (~0.227 total height)
+    altoFooting: new THREE.BoxGeometry(0.036, 0.005, 0.036),
+    altoCollar: new THREE.BoxGeometry(0.017, 0.010, 0.013),
+    altoPost: new THREE.BoxGeometry(0.011, 0.168, 0.0065),
+    altoBracket: new THREE.BoxGeometry(0.013, 0.022, 0.003),
+    altoPlateBody,
     altoDisc,
-    altoBack,
     shelterSignFrame: new THREE.BoxGeometry(0.34, 0.085, 0.020),
     shelterSignFace: new THREE.PlaneGeometry(0.328, 0.075),
     shelterPostBase: new THREE.CylinderGeometry(0.018, 0.024, 0.022, 8),
   };
   return _sharedSignalGeos;
+}
+
+function getAltoPostTexture() {
+  if (_sharedAltoPostTexture !== undefined) return _sharedAltoPostTexture;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    _sharedAltoPostTexture = null;
+    return null;
+  }
+  const w = 64;
+  const h = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext && canvas.getContext("2d");
+  if (!ctx) {
+    _sharedAltoPostTexture = null;
+    return null;
+  }
+
+  // Light galvanized U-channel profile (multiplied by material color clampAlbedoHex(0xb4bcc4))
+  const grad = ctx.createLinearGradient(0, 0, w, 0);
+  grad.addColorStop(0.0, "#d4dae0");
+  grad.addColorStop(0.16, "#f4f7fa");
+  grad.addColorStop(0.24, "#cfd6dd");
+  grad.addColorStop(0.5, "#e4e9ee");
+  grad.addColorStop(0.76, "#cfd6dd");
+  grad.addColorStop(0.84, "#f4f7fa");
+  grad.addColorStop(1.0, "#d4dae0");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle vertical channel flange lines
+  ctx.fillStyle = "rgba(65, 76, 88, 0.22)";
+  ctx.fillRect(11, 0, 2, h);
+  ctx.fillRect(w - 13, 0, 2, h);
+
+  // Vertical row of circular perforations with subtle stamped relief/shadow
+  const holeCount = 13;
+  const topMargin = 26;
+  const bottomMargin = 26;
+  const step = (h - topMargin - bottomMargin) / (holeCount - 1);
+  const cx = w * 0.5;
+  const r = 7.5;
+  for (let i = 0; i < holeCount; i++) {
+    const cy = topMargin + i * step;
+    // Lower-right bevel highlight
+    ctx.beginPath();
+    ctx.arc(cx + 1.0, cy + 1.2, r + 1.1, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.62)";
+    ctx.fill();
+    // Upper-left inner shadow ring
+    ctx.beginPath();
+    ctx.arc(cx - 0.8, cy - 0.8, r + 0.8, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(38, 46, 56, 0.52)";
+    ctx.fill();
+    // Dark through-hole core
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = "#2b323b";
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  _sharedAltoPostTexture = tex;
+  return tex;
 }
 
 function getAltoSignTexture() {
@@ -2053,7 +2126,7 @@ function getAltoSignTexture() {
     _sharedAltoTexture = null;
     return null;
   }
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -2079,21 +2152,31 @@ function getAltoSignTexture() {
     ctx.fill();
   };
 
-  const redCss = hexToCss(0xb82424);
-  const offWhiteCss = hexToCss(0xe6e2d8);
-  ctx.clearRect(0, 0, size, size);
-  drawOctagon(124, redCss);
-  drawOctagon(114, offWhiteCss);
-  drawOctagon(100, redCss);
+  // Authentic Costa Rica MOPT R-1-1 crisp white/light-grey outer border & clean vivid red core
+  const redCss = "#d42323";
+  const borderCss = "#f2f4f6";
+  const rimCss = "#d6dce2";
+  const textCss = "#ffffff";
+  ctx.fillStyle = rimCss;
+  ctx.fillRect(0, 0, size, size);
+  drawOctagon(256, rimCss);
+  drawOctagon(249, borderCss);
+  drawOctagon(222, redCss);
 
-  ctx.fillStyle = offWhiteCss;
-  ctx.font = "900 66px system-ui, -apple-system, 'Segoe UI', Arial, sans-serif";
+  // Bold highway-style condensed uppercase "ALTO" centered strictly horizontally
+  ctx.save();
+  ctx.translate(cx, cy + 4);
+  ctx.scale(0.86, 1.04);
+  ctx.fillStyle = textCss;
+  ctx.font = "900 144px 'Arial Narrow', 'Helvetica Neue', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("ALTO", cx, cy);
+  ctx.fillText("ALTO", 0, 0);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   _sharedAltoTexture = tex;
   return tex;
@@ -2102,18 +2185,71 @@ function getAltoSignTexture() {
 function getSharedSignalMaterials() {
   if (_sharedSignalMats) return _sharedSignalMats;
   const altoTex = getAltoSignTexture();
+  const altoPostTex = getAltoPostTexture();
+  const altoPostFace = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(0xb4bcc4),
+    map: altoPostTex || null,
+    roughness: 0.42,
+    metalness: 0.62,
+  });
+  const altoPostSide = new THREE.MeshStandardMaterial({
+    color: clampAlbedoHex(0xb4bcc4),
+    roughness: 0.42,
+    metalness: 0.62,
+  });
   _sharedSignalMats = {
     pole: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x2f3540), roughness: 0.65, metalness: 0.55 }),
     housing: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x1e232b), roughness: 0.62, metalness: 0.38 }),
-    altoBack: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x272e38), roughness: 0.72, metalness: 0.35 }),
+    altoFooting: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xa8b1ba), roughness: 0.52, metalness: 0.48 }),
+    altoPost: altoPostFace,
+    altoPostMats: [altoPostSide, altoPostSide, altoPostSide, altoPostSide, altoPostFace, altoPostFace],
+    altoBracket: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0x98a2ac), roughness: 0.46, metalness: 0.58 }),
+    altoBack: new THREE.MeshStandardMaterial({ color: clampAlbedoHex(0xc6cdd4), roughness: 0.42, metalness: 0.56 }),
     altoFace: new THREE.MeshStandardMaterial({
-      color: clampAlbedoHex(altoTex ? 0xffffff : 0xb82424),
+      color: altoTex ? 0xffffff : 0xd42323,
       map: altoTex || null,
-      roughness: 0.52,
-      metalness: 0.08,
+      roughness: 0.38,
+      metalness: 0.06,
     }),
   };
   return _sharedSignalMats;
+}
+
+export function createAltoSignGroup(name = "altoSign") {
+  const geos = getSharedSignalGeometries();
+  const mats = getSharedSignalMaterials();
+  const signGroup = new THREE.Group();
+  signGroup.name = name;
+
+  const base = new THREE.Mesh(geos.altoFooting, mats.altoFooting);
+  base.position.set(0, 0.0025, 0);
+  signGroup.add(base);
+
+  const collar = new THREE.Mesh(geos.altoCollar, mats.altoFooting);
+  collar.position.set(0, 0.010, 0);
+  signGroup.add(collar);
+
+  // Perforated galvanized rectangular post strictly behind the plate (z = 0, top y = 0.173 < plate center 0.184)
+  const post = new THREE.Mesh(geos.altoPost, mats.altoPostMats);
+  post.position.set(0, 0.089, 0);
+  post.castShadow = true;
+  signGroup.add(post);
+
+  const bracket = new THREE.Mesh(geos.altoBracket, mats.altoBracket);
+  bracket.position.set(0, 0.166, 0.0048);
+  signGroup.add(bracket);
+
+  const plateBody = new THREE.Mesh(geos.altoPlateBody, mats.altoBack);
+  plateBody.position.set(0, 0.184, 0.0085);
+  plateBody.castShadow = true;
+  signGroup.add(plateBody);
+
+  // Front face separated by 0.0027 from plateBody front (+0.0105) to prevent z-fighting
+  const face = new THREE.Mesh(geos.altoDisc, mats.altoFace);
+  face.position.set(0, 0.184, 0.0132);
+  signGroup.add(face);
+
+  return signGroup;
 }
 
 function createLensMaterial(hexOn) {
@@ -2869,19 +3005,21 @@ function buildTrafficControls3D(
   };
   for (const s of trafficControls.stopSigns || []) {
     altoStats.total++;
-    const rightX = -s.dirZ;
-    const rightZ = s.dirX;
-    const baseX = s.approachX - s.dirX * 0.14 + rightX * 0.24;
-    const baseZ = s.approachZ - s.dirZ * 0.14 + rightZ * 0.24;
+    // Right-hand perpendicular vector for traffic traveling along (dirX, dirZ)
+    const dirLen = Math.max(1e-6, Math.hypot(s.dirX, s.dirZ));
+    const dx = s.dirX / dirLen;
+    const dz = s.dirZ / dirLen;
+    const rightX = -dz;
+    const rightZ = dx;
 
     const nearBlvd =
-      baseZ >= -20.5 &&
-      baseZ <= BOULEVARD_END_Z + 0.5 &&
-      getCorridorPerpDist(baseX, baseZ, getBoulevardCenterX) <= BOULEVARD_END_ENTRANCE_HALF_WIDTH + 1.2;
+      s.nodeZ >= -20.5 &&
+      s.nodeZ <= BOULEVARD_END_Z + 0.5 &&
+      getCorridorPerpDist(s.nodeX, s.nodeZ, getBoulevardCenterX) <= BOULEVARD_END_ENTRANCE_HALF_WIDTH + 1.2;
     const nearVia207 =
-      baseZ >= -8.0 &&
-      baseZ <= 21.0 &&
-      getCorridorPerpDist(baseX, baseZ, getRuta207SectorCenterX) <= RUTA_207_HALF_WIDTH + 1.2;
+      s.nodeZ >= -8.0 &&
+      s.nodeZ <= 21.0 &&
+      getCorridorPerpDist(s.nodeX, s.nodeZ, getRuta207SectorCenterX) <= RUTA_207_HALF_WIDTH + 1.2;
 
     const altoOpts = {
       minCurbDist: 0.08,
@@ -2889,25 +3027,31 @@ function buildTrafficControls3D(
       roadPad: 0.05,
       obstPad: 0.09,
       zebraPad: 0.08,
-      maxStep: 0.88,
+      maxStep: 0.28,
     };
 
-    // Prefer pushing straight out to the right-hand curb; if tight, step slightly further back before the stop line
-    let pos = findSafeSidewalkControlSpot(baseX, baseZ, rightX, rightZ, guardCtx, altoOpts);
-    if (!pos) {
-      for (const backOff of [0.10, 0.20]) {
-        pos = findSafeSidewalkControlSpot(
-          baseX - s.dirX * backOff,
-          baseZ - s.dirZ * backOff,
-          rightX,
-          rightZ,
-          guardCtx,
-          altoOpts
-        );
-        if (pos) {
-          pos.moved = true;
-          break;
-        }
+    // Always place strictly on the RIGHT-HAND sidewalk curb of the incoming approach,
+    // stepping upstream (-dir) to clear the cross-street/crosswalk instead of drifting sideways.
+    const startBackOff = nearBlvd ? 0.66 : nearVia207 ? 0.42 : 0.28;
+    const maxBackOff = nearBlvd ? 1.28 : 1.04;
+    let pos = null;
+    for (let backOff = startBackOff; backOff <= maxBackOff + 1e-6; backOff += 0.06) {
+      const candX = s.approachX - dx * backOff + rightX * 0.18;
+      const candZ = s.approachZ - dz * backOff + rightZ * 0.18;
+      const found = findSafeSidewalkControlSpot(candX, candZ, rightX, rightZ, guardCtx, altoOpts);
+      if (!found) continue;
+      // Verify strictly on the right-hand side of the incoming street and before the intersection
+      const relX = found.x - s.nodeX;
+      const relZ = found.z - s.nodeZ;
+      const alongRight = relX * rightX + relZ * rightZ;
+      const alongDir = relX * dx + relZ * dz;
+      if (alongRight >= 0.18 && alongDir <= -0.18) {
+        pos = {
+          x: found.x,
+          z: found.z,
+          moved: found.moved || backOff > startBackOff + 1e-4,
+        };
+        break;
       }
     }
 
@@ -2926,31 +3070,10 @@ function buildTrafficControls3D(
     }
 
     const gy = getGroundY(pos.x, pos.z);
-    const signGroup = new THREE.Group();
-    signGroup.name = `altoSign_${s.id}`;
+    const signGroup = createAltoSignGroup(`altoSign_${s.id}`);
     signGroup.position.set(pos.x, gy, pos.z);
-    // Face oncoming traffic traveling along (dirX, dirZ)
-    signGroup.rotation.y = Math.atan2(-s.dirX, -s.dirZ);
-
-    const base = new THREE.Mesh(geos.altoBase, mats.housing);
-    base.position.y = 0.014;
-    signGroup.add(base);
-
-    const post = new THREE.Mesh(geos.altoPost, mats.pole);
-    post.position.y = 0.22;
-    signGroup.add(post);
-
-    const collar = new THREE.Mesh(geos.altoCollar, mats.housing);
-    collar.position.set(0, 0.46, 0);
-    signGroup.add(collar);
-
-    const face = new THREE.Mesh(geos.altoDisc, mats.altoFace);
-    face.position.set(0, 0.46, 0.008);
-    signGroup.add(face);
-
-    const back = new THREE.Mesh(geos.altoBack, mats.altoBack);
-    back.position.set(0, 0.46, -0.008);
-    signGroup.add(back);
+    // Face oncoming traffic traveling along (dx, dz)
+    signGroup.rotation.y = Math.atan2(-dx, -dz);
 
     trafficGroup.add(signGroup);
   }
