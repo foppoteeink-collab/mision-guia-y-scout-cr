@@ -892,7 +892,8 @@ export function createValleCentralHorizon({
     }
   }
 
-  // Ring B: Dense low, mid, and upper mountain rainforest slopes (compact contour-hugging canopies, zero giant "motetes")
+  // Ring B: Dense continuous Costa Rican mountain rainforest across low, mid, and upper slopes
+  // Uses area-uniform radial sampling and properly seated canopies (above terrain surface, compact to avoid giant "motetes")
   const chompipeTowerCoords = chompipeSpots.map((sp) => ({
     x: cx + Math.cos(sp.ang) * (mapRadius * sp.rMult),
     z: cz + Math.sin(sp.ang) * (mapRadius * sp.rMult),
@@ -905,51 +906,52 @@ export function createValleCentralHorizon({
     return false;
   };
 
-  const hillGroveSeeds = isCoarsePointer ? 480 : 1180;
-  const maxRingBTrees = isCoarsePointer ? 1150 : 2850;
+  const hillGroveSeeds = isCoarsePointer ? 650 : 1550;
+  const maxRingBTrees = isCoarsePointer ? 1650 : 4200;
+  const rMinB = 1.20;
+  const rMaxB = 4.20;
+  const rMinB2 = rMinB * rMinB;
+  const rSpanB2 = rMaxB * rMaxB - rMinB2;
   let ringBCount = 0;
   for (let i = 0; i < hillGroveSeeds && ringBCount < maxRingBTrees; i++) {
     const ang = rng() * Math.PI * 2;
-    // Cover lower, mid, and upper mountain slopes (1.20*R..4.15*R) across all 360°
-    const rFactor = 1.20 + Math.pow(rng(), 0.76) * 2.95;
+    // Area-uniform radial distribution so far mountain slopes (2.2*R..4.2*R) have the same dense forest cover as foothills
+    const rFactor = Math.sqrt(rMinB2 + rng() * rSpanB2);
     const profSampleR = mapRadius * rFactor;
     const baseX = cx + Math.cos(ang) * profSampleR;
     const baseZ = cz + Math.sin(ang) * profSampleR;
     if (isNearLandmarkPeak(baseX, baseZ)) continue;
 
     const baseProf = sampleValleCentralProfile(baseX, baseZ, cx, cz, mapRadius);
-    if (baseProf.y < canyonFloorY + 0.22 || baseProf.y > 26.8) continue;
+    if (baseProf.y < canyonFloorY + 0.22 || baseProf.y > 28.5) continue;
 
-    const groveNoise = fbm2D(baseX * 0.058, baseZ * 0.058, 2);
-    const forestThreshold = THREE.MathUtils.clamp(
-      0.13 - baseProf.northWeight * 0.06 - baseProf.westWeight * 0.05 - baseProf.southWeight * 0.04 + baseProf.eastWeight * 0.01,
-      0.04,
-      0.16
-    );
+    // Gentle organic clearings only in lower valley; keep mid/upper mountain slopes richly forested
+    const groveNoise = fbm2D(baseX * 0.055, baseZ * 0.055, 2);
+    const forestThreshold = baseProf.y > 4.2 ? 0.04 : 0.10;
     if (groveNoise < forestThreshold) continue;
 
-    // 2 to 4 compact slope-hugging trees per grove cluster for lush continuous canopy cover
-    const clusterSize = rFactor > 2.2 ? (rng() < 0.55 ? 4 : 3) : rng() < 0.62 ? 3 : 2;
-    const distScaleBoost = 1.0 + Math.min(Math.max(0, rFactor - 1.20), 2.2) * 0.08;
-    const spreadRadius = 0.44 + Math.min(Math.max(0, rFactor - 1.20), 2.4) * 0.34;
+    // 3 to 4 overlapping compact trees per grove cluster for a lush continuous mountain forest
+    const clusterSize = rFactor > 1.85 ? (rng() < 0.60 ? 4 : 3) : rng() < 0.65 ? 3 : 2;
+    const distScaleBoost = 1.0 + Math.min(Math.max(0, rFactor - 1.20), 2.6) * 0.24;
+    const spreadRadius = 0.72 + Math.min(Math.max(0, rFactor - 1.20), 2.8) * 0.45;
 
     for (let k = 0; k < clusterSize && ringBCount < maxRingBTrees; k++) {
       const cAng = rng() * Math.PI * 2;
-      const cDist = k === 0 ? 0 : spreadRadius * (0.32 + rng() * 0.62);
+      const cDist = k === 0 ? 0 : spreadRadius * (0.34 + rng() * 0.66);
       const wx = baseX + Math.cos(cAng) * cDist;
       const wz = baseZ + Math.sin(cAng) * cDist;
       if (isNearLandmarkPeak(wx, wz)) continue;
 
       const prof = k === 0 ? baseProf : sampleValleCentralProfile(wx, wz, cx, cz, mapRadius);
       const wy = prof.y;
-      if (wy < canyonFloorY + 0.20 || wy > 27.2) continue;
+      if (wy < canyonFloorY + 0.20 || wy > 29.0) continue;
 
       const spRoll = rng();
-      const allowBlossom = wy < 8.5;
+      const allowBlossom = wy < 7.5;
       const species =
-        prof.northWeight > 0.42 && spRoll < 0.42
+        prof.northWeight > 0.42 && spRoll < 0.40
           ? "cipres"
-          : spRoll < 0.62
+          : spRoll < 0.64
           ? "ficus"
           : spRoll < 0.94 || !allowBlossom
           ? "cipres"
@@ -957,18 +959,16 @@ export function createValleCentralHorizon({
           ? "roble_sabana"
           : "poro";
 
-      // Keep upper ridge canopies compact and hugged into the terrain so no giant "motetes" break the crest silhouette
-      const crestTaper = 1.0 - smoothstep(12.0, 24.5, wy) * 0.34;
-      const slopeFactor = THREE.MathUtils.clamp((rFactor - 1.25) / 2.2, 0, 1);
-      const sinkY = 0.14 + slopeFactor * 0.24;
-      const clusterScaleVar = k === 0 ? 0.98 + rng() * 0.16 : 0.74 + rng() * 0.22;
+      // Gentle taper on the very highest crests so canopies hug the ridge cleanly without giant "motetes"
+      const crestTaper = 1.0 - smoothstep(16.0, 26.5, wy) * 0.22;
+      const clusterScaleVar = k === 0 ? 1.04 + rng() * 0.16 : 0.78 + rng() * 0.24;
 
       perimeterTrees.push({
         x: wx,
-        y: wy - sinkY,
+        y: wy - 0.08,
         z: wz,
         species,
-        scale: (0.62 + rng() * 0.36) * distScaleBoost * clusterScaleVar * crestTaper,
+        scale: (1.45 + rng() * 1.15) * distScaleBoost * clusterScaleVar * crestTaper,
         ring: "B",
         rFactor,
       });
@@ -1102,9 +1102,9 @@ export function createValleCentralHorizon({
       treeShadowMesh.setMatrixAt(i, dummy.matrix);
 
       if (t.species === "cipres" && cipresMesh) {
-        const cipresY = isRingB ? t.y + h * 0.40 : t.y + h * 0.88;
-        const cipresW = isRingB ? s * 0.72 : s * 0.74;
-        const cipresH = isRingB ? s * 1.02 : s * 1.26;
+        const cipresW = isRingB ? s * 0.92 : s * 0.74;
+        const cipresH = isRingB ? s * 0.96 : s * 1.26;
+        const cipresY = isRingB ? t.y + cipresH * 0.24 : t.y + h * 0.88;
         dummy.position.set(t.x, cipresY, t.z);
         dummy.rotation.set(0, treeRotY, 0);
         dummy.scale.set(cipresW, cipresH, cipresW);
@@ -1114,10 +1114,10 @@ export function createValleCentralHorizon({
         cipresMesh.setColorAt(cIdx, cTmp);
         cIdx++;
       } else if (canopyMesh) {
-        const widen = (t.species === "ficus" ? 1.04 : 0.94) * (isRingB ? 0.92 : 0.94);
-        const canopyY = isRingB ? t.y + h * 0.30 : t.y + h + 0.06 * s;
+        const widen = (t.species === "ficus" ? 1.18 : 1.02) * (isRingB ? 1.08 : 0.94);
         const canopyW = s * widen;
-        const canopyH = canopyW * (isRingB ? 0.68 : 0.88);
+        const canopyH = isRingB ? s * 0.72 : canopyW * 0.88;
+        const canopyY = isRingB ? t.y + canopyH * 0.22 : t.y + h + 0.06 * s;
         dummy.position.set(t.x, canopyY, t.z);
         dummy.rotation.set(0, treeRotY, 0);
         dummy.scale.set(canopyW, canopyH, canopyW);
