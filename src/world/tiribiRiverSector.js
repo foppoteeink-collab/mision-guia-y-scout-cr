@@ -1831,8 +1831,8 @@ export function createTiribiRiverSector({
   }
 
   function queueBambooClump(cx, baseY, cz, scale = 1.0, leanDirX = 0, leanDirZ = 0) {
-    // Dense tall Costa Rican bamboo clumps arching gracefully over the bank
-    const culms = 9 + Math.floor(rng() * 5);
+    // Tasteful Costa Rican bamboo accent clumps arching gently over the bank
+    const culms = 5 + Math.floor(rng() * 3);
     const hasBias = Math.hypot(leanDirX, leanDirZ) > 0.01;
     const biasAng = hasBias ? Math.atan2(leanDirZ, leanDirX) : 0;
     for (let c = 0; c < culms; c++) {
@@ -1840,9 +1840,9 @@ export function createTiribiRiverSector({
       // Bias ~70% of culms to arch gently toward the river without closing the center channel
       const archToRiver = hasBias && c % 4 !== 0;
       const ang = archToRiver ? biasAng + (rng() - 0.5) * 1.05 : spreadAng;
-      const rad = 0.025 + rng() * 0.11 * scale;
-      const h = (1.18 + rng() * 0.88) * scale;
-      const lean = archToRiver ? 0.20 + rng() * 0.20 : 0.09 + rng() * 0.15;
+      const rad = 0.02 + rng() * 0.08 * scale;
+      const h = (0.78 + rng() * 0.52) * scale;
+      const lean = archToRiver ? 0.16 + rng() * 0.16 : 0.08 + rng() * 0.12;
       const bx = cx + Math.cos(spreadAng) * rad;
       const bz = cz + Math.sin(spreadAng) * rad;
 
@@ -1852,7 +1852,7 @@ export function createTiribiRiverSector({
         bz + Math.sin(ang) * h * lean * 0.38
       );
       partDummy.rotation.set(Math.sin(ang) * lean, ang, -Math.cos(ang) * lean);
-      partDummy.scale.set(0.017 * scale, h, 0.017 * scale);
+      partDummy.scale.set(0.015 * scale, h, 0.015 * scale);
       partDummy.updateMatrix();
       bambooCulmInstances.push({
         matrix: partDummy.matrix.clone(),
@@ -1860,21 +1860,21 @@ export function createTiribiRiverSector({
       });
 
       // Fine, proportional elongated bamboo leaf plumes along the upper third of each culm
-      const plumeCount = c % 2 === 0 ? 3 : 2;
+      const plumeCount = 2;
       for (let pIdx = 0; pIdx < plumeCount; pIdx++) {
-        const frac = plumeCount === 3 ? 0.72 + pIdx * 0.13 : 0.78 + pIdx * 0.16;
+        const frac = 0.78 + pIdx * 0.16;
         const archOff = h * lean * (0.64 + frac * 0.32);
-        const tipX = bx + Math.cos(ang) * archOff + (rng() - 0.5) * 0.035 * scale;
+        const tipX = bx + Math.cos(ang) * archOff + (rng() - 0.5) * 0.03 * scale;
         const tipY = baseY + h * frac;
-        const tipZ = bz + Math.sin(ang) * archOff + (rng() - 0.5) * 0.035 * scale;
+        const tipZ = bz + Math.sin(ang) * archOff + (rng() - 0.5) * 0.03 * scale;
         partDummy.position.set(tipX, tipY, tipZ);
         partDummy.rotation.set(
           Math.sin(ang) * lean * 0.65 + (rng() - 0.5) * 0.22,
           ang + (rng() - 0.5) * 1.4,
           -Math.cos(ang) * lean * 0.65 + (rng() - 0.5) * 0.22
         );
-        const fs = (0.42 + rng() * 0.20) * scale * (0.85 + pIdx * 0.10);
-        partDummy.scale.set(fs * 1.18, fs * 0.82, fs * 0.92);
+        const fs = (0.36 + rng() * 0.16) * scale * (0.86 + pIdx * 0.10);
+        partDummy.scale.set(fs * 1.15, fs * 0.80, fs * 0.90);
         partDummy.updateMatrix();
         bambooFoliageInstances.push({
           matrix: partDummy.matrix.clone(),
@@ -2118,10 +2118,10 @@ export function createTiribiRiverSector({
       const bxN = p.x + normal.x * slopeOff;
       const bzN = p.z + normal.z * slopeOff;
       if (!isOnRuta207Bridge(bxN, bzN, 0.34)) {
-        if (rng() > 0.22) {
-          // Rooted right on the mid-upper talud, taller arching bamboo along north bank (backing Los Saucitos)
+        if (i % 3 === 0 && rng() > 0.30) {
+          // Occasional bamboo accent clumps along the north bank
           const isSaucitosBack = p.x >= 3.6 && p.x <= 6.8;
-          const bScale = isSaucitosBack ? 0.92 + rng() * 0.34 : 0.72 + rng() * 0.32;
+          const bScale = isSaucitosBack ? 0.80 + rng() * 0.24 : 0.64 + rng() * 0.24;
           queueBambooClump(bxN, waterY + 0.18 + rng() * 0.14, bzN, bScale, normal.x, normal.z);
         }
         if (rng() > 0.22) {
@@ -2145,8 +2145,8 @@ export function createTiribiRiverSector({
         queueGiantGrassCluster(bxS, waterY + 0.20, bzS, 1.15 + rng() * 0.30, 5);
         const rimOff = centerShift + (0.64 + rng() * 0.10) * rightFactor;
         queueGiantGrassCluster(p.x + normal.x * rimOff, sidewalkY - 0.04, p.z + normal.z * rimOff, 1.05 + rng() * 0.25, 4);
-        if (rng() > 0.45) {
-          queueBambooClump(bxS, waterY + 0.18 + rng() * 0.14, bzS, 0.68 + rng() * 0.28, -normal.x, -normal.z);
+        if (i % 4 === 1 && rng() > 0.35) {
+          queueBambooClump(bxS, waterY + 0.18 + rng() * 0.14, bzS, 0.60 + rng() * 0.22, -normal.x, -normal.z);
         }
         if (rng() > 0.25) {
           const bushOff = centerShift + (0.44 + rng() * 0.16) * rightFactor;
@@ -2183,13 +2183,13 @@ export function createTiribiRiverSector({
       const tribScale = tribStratum === "tall" ? 1.80 + rng() * 0.55 : 1.05 + rng() * 0.48;
       queueCanyonTree(corridorSpecies[Math.floor(rng() * corridorSpecies.length)], tribScale, rng() * Math.PI * 2, wxT, sidewalkY - 0.01, wzT, null, tribStratum);
     }
-    if (rng() > 0.38) {
+    if (i % 4 === 2) {
       const wSlopeOff = centerShift - (0.31 + rng() * 0.08) * leftFactor;
       queueBambooClump(
         p.x + normal.x * wSlopeOff,
         waterY + 0.17 + rng() * 0.14,
         p.z + normal.z * wSlopeOff,
-        0.58 + rng() * 0.26,
+        0.54 + rng() * 0.20,
         normal.x,
         normal.z
       );
@@ -2216,13 +2216,13 @@ export function createTiribiRiverSector({
         0.66 + rng() * 0.18
       );
     }
-    if (i % 4 === 0) {
+    if (i === 6) {
       const eBamOff = centerShift + (0.33 + rng() * 0.07) * rightFactor;
       queueBambooClump(
         p.x + normal.x * eBamOff,
         waterY + 0.19 + rng() * 0.12,
         p.z + normal.z * eBamOff,
-        0.52 + rng() * 0.20,
+        0.50 + rng() * 0.18,
         -normal.x,
         -normal.z
       );
