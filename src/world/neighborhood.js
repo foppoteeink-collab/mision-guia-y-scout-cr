@@ -36,6 +36,7 @@ import {
   getSharedFoliageMaterial,
   registerFloraGlbSwap,
 } from "./costaRicanFlora.js";
+import { registerCityPropEntries } from "./cityProps.js";
 import {
   WORLD_PALETTE,
   clampAlbedoHex,
@@ -283,6 +284,7 @@ function buildBoulevardPhaseB2Landmarks({
   getWalkableGroundY,
   unitBoxGeo,
   shrubGeo,
+  cityPropEntries = null,
 }) {
   const streetRotY = -0.23;
   const darkIronHex = clampAlbedoHex(WORLD_PALETTE.plinths.shadowSkirt);
@@ -374,6 +376,21 @@ function buildBoulevardPhaseB2Landmarks({
     roofCap.position.y = 0.022 + h + 0.014;
     roofCap.receiveShadow = true;
     group.add(roofCap);
+
+    if (Array.isArray(cityPropEntries)) {
+      const cR = Math.cos(streetRotY);
+      const sR = Math.sin(streetRotY);
+      const lx = w * 0.22;
+      const lz = d * 0.16;
+      cityPropEntries.push({
+        prefab: "ac_unit",
+        x: B2_FLORISTERIA_POS.x + lx * cR + lz * sR,
+        y: baseY + 0.022 + h + 0.028,
+        z: B2_FLORISTERIA_POS.z - lx * sR + lz * cR,
+        scale: 0.115,
+        rotY: streetRotY,
+      });
+    }
 
     const eaveFront = new THREE.Mesh(unitBoxGeo, terracottaRoofMat);
     eaveFront.scale.set(w + 0.08, 0.028, 0.14);
@@ -1668,6 +1685,7 @@ export function populateNeighborhoodBuildings({
   const urbanPlanters = [];   // { x, y, z, sx, sy, sz, rotY, color }
   const urbanBenches = [];    // { x, y, z, sx, sy, sz, rotY, color }
   const placedMicroProps = [];
+  const cityPropEntries = []; // shared InstancedMesh GLB entries (bolardo, macetero_acera, jardinera_acera, ac_unit)
 
   function isMicroPropSpacingClear(px, pz, minDist = 0.24) {
     for (let i = 0; i < placedMicroProps.length; i++) {
@@ -2330,6 +2348,36 @@ export function populateNeighborhoodBuildings({
       });
     }
 
+    // Flat commercial & apartment rooftop AC units (ac_unit.glb)
+    if (b.type === "comercio" || b.type === "apartamentos" || b.roofStyle === "flat_parapet") {
+      const roofTopY =
+        b.type === "comercio"
+          ? b.y + b.h + 0.036
+          : b.type === "apartamentos"
+            ? b.y + b.h + 0.030
+            : b.y + b.h + 0.040;
+      const ac1 = localToWorld(b, (b.seed > 0.5 ? 1 : -1) * b.fw * 0.22, -b.fd * 0.18);
+      cityPropEntries.push({
+        prefab: "ac_unit",
+        x: ac1.x,
+        y: roofTopY,
+        z: ac1.z,
+        scale: 0.12,
+        rotY: b.facingRotY,
+      });
+      if (b.type === "comercio" && b.fw >= 0.58 && b.fd >= 0.36) {
+        const ac2 = localToWorld(b, (b.seed > 0.5 ? -1 : 1) * b.fw * 0.20, -b.fd * 0.16);
+        cityPropEntries.push({
+          prefab: "ac_unit",
+          x: ac2.x,
+          y: roofTopY,
+          z: ac2.z,
+          scale: 0.11,
+          rotY: b.facingRotY + Math.PI * 0.5,
+        });
+      }
+    }
+
     // Phase 2 Urban Micro-Props (strictly on safe sidewalks/corners; zero road/collision intrusion)
     if (!b.tightFront && b.facing.distToRoad < 1.05) {
       const frontEdgeZ = b.fd * 0.5;
@@ -2339,21 +2387,53 @@ export function populateNeighborhoodBuildings({
         const bPos = localToWorld(b, bSide * (b.fw * 0.44), frontEdgeZ + 0.055);
         if (isSidewalkMicroPropClear(bPos.x, bPos.z, 0.085, 0.08)) {
           urbanBollards.push({ x: bPos.x, y: b.y, z: bPos.z, sx: 1, sy: 1, sz: 1, rotY: b.facingRotY, color: 0xffffff });
+          cityPropEntries.push({
+            prefab: "bolardo",
+            x: bPos.x,
+            y: b.y,
+            z: bPos.z,
+            scale: 0.12,
+            rotY: b.facingRotY,
+          });
           placedMicroProps.push({ x: bPos.x, z: bPos.z });
         }
       }
-      // 2) Sculpted terracotta/stone street planters with organic foliage along wider non-tight facades
-      if ((b.type === "comercio" || b.type === "casa_dos_pisos" || isBlvdFrontage) && b.seed2 > 0.68 && b.fw >= 0.42) {
+      // 2) Sculpted terracotta/stone street planters with organic foliage along wider non-tight facades (never blocking corners)
+      if (!b.facing.isCorner && (b.type === "comercio" || b.type === "casa_dos_pisos" || isBlvdFrontage) && b.seed2 > 0.68 && b.fw >= 0.42) {
         const pSide = b.seed > 0.5 ? -1 : 1;
         const pPos = localToWorld(b, pSide * (b.fw * 0.34), frontEdgeZ + 0.048);
         if (isSidewalkMicroPropClear(pPos.x, pPos.z, 0.095, 0.085)) {
           const potTint = b.seed > 0.5 ? 0xb86646 : 0xb4ada0;
           urbanPlanters.push({ x: pPos.x, y: b.y, z: pPos.z, sx: 1, sy: 1, sz: 1, rotY: b.facingRotY, color: potTint });
+          cityPropEntries.push({
+            prefab: "macetero_acera",
+            x: pPos.x,
+            y: b.y,
+            z: pPos.z,
+            scale: 0.056,
+            rotY: b.facingRotY,
+          });
           pushShrubCluster(pPos.x, b.y + 0.072, pPos.z, 0.068, 0.056, 0.062, b.seed, {
             puffs: 2,
             flowerColor: b.seed2 > 0.80 ? flowerColors[Math.floor(b.seed * flowerColors.length)] : null,
           });
           placedMicroProps.push({ x: pPos.x, z: pPos.z });
+        }
+      }
+      // 2b) Commercial storefront jardinera_acera.glb along wide non-corner shopfronts (hard anti-asphalt guard)
+      if (!b.facing.isCorner && b.type === "comercio" && b.fw >= 0.46) {
+        const jSide = b.seed > 0.5 ? 1 : -1;
+        const jPos = localToWorld(b, jSide * (b.fw * 0.32), frontEdgeZ + 0.052);
+        if (isSidewalkMicroPropClear(jPos.x, jPos.z, 0.105, 0.10) && !isOnBoulevard(jPos.x, jPos.z)) {
+          cityPropEntries.push({
+            prefab: "jardinera_acera",
+            x: jPos.x,
+            y: b.y,
+            z: jPos.z,
+            scale: 0.068,
+            rotY: b.facingRotY,
+          });
+          placedMicroProps.push({ x: jPos.x, z: jPos.z });
         }
       }
       // 3) Stylized wood-and-concrete sidewalk benches along wider boulevard / corner plazas (capped cleanly)
@@ -2688,6 +2768,10 @@ export function populateNeighborhoodBuildings({
   const heliconiaMesh = buildInstanced(heliconiaBucket, understoryGeos.heliconia, understoryMat, true, true);
   const arecaSmallMesh = buildInstanced(arecaSmallBucket, understoryGeos.arecaSmall, understoryMat, true, true);
 
+  const urbanBollardMesh = buildInstanced(urbanBollards, bollardGeo, microPropMat, true, true);
+  const urbanPlanterMesh = buildInstanced(urbanPlanters, planterGeo, microPropMat, true, true);
+  const urbanBenchMesh = buildInstanced(urbanBenches, benchGeo, microPropMat, true, true);
+
   const meshes = [
     buildInstanced(wallBoxes, unitBoxGeo, wallMat, true, true),
     buildInstanced(gableRoofs, gableGeo, roofMat, true, true),
@@ -2707,9 +2791,9 @@ export function populateNeighborhoodBuildings({
     buildInstanced(windowGlass, unitBoxGeo, windowGlassMat, false, false),
     buildInstanced(doorBoxes, unitBoxGeo, doorMat, false, true),
     buildInstanced(garageDoorBoxes, unitBoxGeo, garageMat, false, true),
-    buildInstanced(urbanBollards, bollardGeo, microPropMat, true, true),
-    buildInstanced(urbanPlanters, planterGeo, microPropMat, true, true),
-    buildInstanced(urbanBenches, benchGeo, microPropMat, true, true),
+    urbanBollardMesh,
+    urbanPlanterMesh,
+    urbanBenchMesh,
   ];
 
   meshes.forEach((m) => {
@@ -2755,7 +2839,18 @@ export function populateNeighborhoodBuildings({
     getWalkableGroundY,
     unitBoxGeo,
     shrubGeo,
+    cityPropEntries,
   });
+
+  const { counts: cityPropCounts } = registerCityPropEntries({
+    scene,
+    entries: cityPropEntries,
+    hideProceduralByPrefab: {
+      bolardo: urbanBollardMesh,
+      macetero_acera: urbanPlanterMesh,
+    },
+  });
+  neighborhoodGroup.userData.cityPropCounts = cityPropCounts;
 
   if (scene) {
     scene.add(neighborhoodGroup);

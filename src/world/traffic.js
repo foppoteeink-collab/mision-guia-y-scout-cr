@@ -4,6 +4,7 @@ import {
   createTropicalUnderstoryGeometries,
   getSharedFoliageMaterial,
 } from "./costaRicanFlora.js";
+import { registerCityPropEntries } from "./cityProps.js";
 import {
   AV66_WEST_SLOPE,
   AV66_EAST_SLOPE,
@@ -4457,6 +4458,8 @@ export function populateStreetDetails({
   const crFlagBands = [];    // Costa Rica flag stripes (blue-white-red-white-blue) on Bulevar C. 39 lamp masts
   const hydrantBodies = [];  // yellow Costa Rican fire hydrants along Bulevar C. 39 curbs
   const drainGrates = [];    // double metallic storm drain grates flush at Bulevar C. 39 corners
+  const zebraSpots = [];     // recorded zebra crosswalk centers so sidewalk props never obstruct crossings
+  const cityPropEntries = []; // shared InstancedMesh GLB entries (tapa_alcantarilla, bolardo, macetero_acera, jardinera_acera)
 
   function isRoadCell(wx, wz) {
     if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.96) return false;
@@ -4576,6 +4579,7 @@ export function populateStreetDetails({
         if (!isStrictAsphalt(p.x, p.z) || !isClearOfBlvdCrossings(p.x, p.z)) continue;
         const gy = getWalkableGroundY(p.x, p.z);
         const zebraY = THREE.MathUtils.clamp(gy + 0.0014, avgRoadY + 0.0010, avgRoadY + 0.0024);
+        zebraSpots.push({ x: p.x, z: p.z, rotY: p.rotY });
         const cR = Math.cos(p.rotY);
         const sR = Math.sin(p.rotY);
         for (let b = -1.5; b <= 1.5; b += 1.0) {
@@ -5225,12 +5229,22 @@ export function populateStreetDetails({
           }
           if (placedLampCoords.some((lp) => Math.hypot(tx - lp.x, tz - lp.z) < 0.68)) continue;
           if (placedPlanters.some((pp) => Math.hypot(tx - pp.x, tz - pp.z) < 1.25)) continue;
+          if (zebraSpots.some((zb) => Math.hypot(tx - zb.x, tz - zb.z) < 0.72)) continue;
 
           const gy = getWalkableGroundY(tx, tz);
           if (gy > 1.24 || gy < 0.92) continue;
           const isTreePlanter = planterRng() < 0.42;
           const boxColor = planterRng() < 0.55 ? 0x9e593e : 0xb29e88;
           planterBoxes.push({ x: tx, y: gy + 0.022, z: tz, sx: 0.11, sy: 0.044, sz: 0.17, rotY: p.rotY, color: boxColor });
+          const useJardinera = placedPlanters.length % 2 === 0;
+          cityPropEntries.push({
+            prefab: useJardinera ? "jardinera_acera" : "macetero_acera",
+            x: tx,
+            y: gy,
+            z: tz,
+            scale: useJardinera ? 0.076 : 0.060,
+            rotY: p.rotY,
+          });
           if (isTreePlanter) {
             const baseLeaf = planterShrubPalette[Math.floor(planterRng() * planterShrubPalette.length)];
             const bloomCrown = planterRng() < 0.32 ? planterFlowerPalette[Math.floor(planterRng() * planterFlowerPalette.length)] : baseLeaf;
@@ -5443,6 +5457,136 @@ export function populateStreetDetails({
     }
   }
 
+  // 7) Lightweight GLB urban props: tapa_alcantarilla (flush on asphalt) & bolardo (park corners / pedestrian accesses)
+  {
+    const placedManholes = [];
+    const blvdRotY = -0.23;
+    const blvdEndZ = Math.max(14.4, BOULEVARD_END_Z - 0.6);
+
+    // 7a) tapa_alcantarilla.glb flush on asphalt (y + 0.004, polygonOffset) along Bulevar C. 39
+    let blvdSide = 1;
+    for (let wz = -17.2; wz <= blvdEndZ; wz += 3.6) {
+      const bx = getBoulevardCenterX(wz);
+      if (isBlvdCrossStreet(bx, wz)) continue;
+      const mx = bx + blvdSide * 0.34;
+      blvdSide *= -1;
+      if (Math.hypot(mx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.94) continue;
+      if (!isStrictAsphalt(mx, wz)) continue;
+      if (placedManholes.some((pm) => Math.hypot(mx - pm.x, wz - pm.z) < 2.4)) continue;
+      const gy = getWalkableGroundY(mx, wz);
+      const mhY = THREE.MathUtils.clamp(gy, avgRoadY - 0.004, avgRoadY + 0.006) + 0.004;
+      cityPropEntries.push({
+        prefab: "tapa_alcantarilla",
+        x: mx,
+        y: mhY,
+        z: wz,
+        sx: 0.13,
+        sy: 0.08,
+        sz: 0.13,
+        rotY: blvdRotY,
+      });
+      placedManholes.push({ x: mx, z: wz });
+    }
+
+    // 7b) tapa_alcantarilla.glb along main neighborhood streets (Av. 66, Av. 68, Ruta 207, etc.)
+    trafficLanes.forEach((lane) => {
+      if (lane.isMain || lane.totalLen < 4.4) return;
+      for (let d = 2.0; d < lane.totalLen - 1.8; d += 4.8) {
+        const p = sampleLanePoint(lane, d);
+        if (Math.hypot(p.x - mapCenter.x, p.z - mapCenter.z) > mapRadius * 0.93) continue;
+        if (!isStrictAsphalt(p.x, p.z)) continue;
+        if (placedManholes.some((pm) => Math.hypot(p.x - pm.x, p.z - pm.z) < 2.8)) continue;
+        const gy = getWalkableGroundY(p.x, p.z);
+        const mhY = THREE.MathUtils.clamp(gy, avgRoadY - 0.004, avgRoadY + 0.006) + 0.004;
+        cityPropEntries.push({
+          prefab: "tapa_alcantarilla",
+          x: p.x,
+          y: mhY,
+          z: p.z,
+          sx: 0.13,
+          sy: 0.08,
+          sz: 0.13,
+          rotY: p.rotY || 0,
+        });
+        placedManholes.push({ x: p.x, z: p.z });
+      }
+    });
+
+    // 7c) bolardo.glb at Parque El Bosque corners & pedestrian accesses (strictly behind curb: !isStrictAsphalt)
+    const placedBollards = [];
+    const tryPlaceBollard = (bx, bz, rotY = blvdRotY, allowPark = true) => {
+      if (Math.hypot(bx - mapCenter.x, bz - mapCenter.z) > mapRadius * 0.94) return false;
+      if (isStrictAsphalt(bx, bz)) return false;
+      if (!isOutsideMajorCorridorAsphalt(bx, bz, 0.06)) return false;
+      if (
+        !isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, bx, bz, 0.055, {
+          sampleCurbSignedDist,
+          minCurbDist: 0.06,
+          allowPark,
+        })
+      ) {
+        return false;
+      }
+      if (LA_PERI_BUS_STOPS.some((st) => Math.hypot(bx - st.x, bz - st.z) < 0.80)) return false;
+      if (placedLampCoords.some((lp) => Math.hypot(bx - lp.x, bz - lp.z) < 0.32)) return false;
+      if (placedBollards.some((pb) => Math.hypot(bx - pb.x, bz - pb.z) < 0.18)) return false;
+      const gy = getWalkableGroundY(bx, bz);
+      if (!Number.isFinite(gy) || gy > 1.24 || gy < 0.94) return false;
+      cityPropEntries.push({
+        prefab: "bolardo",
+        x: bx,
+        y: gy,
+        z: bz,
+        scale: 0.12,
+        rotY,
+      });
+      placedBollards.push({ x: bx, z: bz });
+      return true;
+    };
+
+    const parkCornerAnchors = [
+      { x: CENTRAL_PARK_BOUNDS.minX + 0.35, z: CENTRAL_PARK_BOUNDS.minZ + 0.35 },
+      { x: CENTRAL_PARK_BOUNDS.maxX - 0.35, z: CENTRAL_PARK_BOUNDS.minZ + 0.35 },
+      { x: CENTRAL_PARK_BOUNDS.minX + 0.35, z: CENTRAL_PARK_BOUNDS.maxZ - 0.35 },
+      { x: CENTRAL_PARK_BOUNDS.maxX - 0.35, z: CENTRAL_PARK_BOUNDS.maxZ - 0.35 },
+      { x: CENTRAL_PARK_BOUNDS.maxX - 0.28, z: (CENTRAL_PARK_BOUNDS.minZ + CENTRAL_PARK_BOUNDS.maxZ) * 0.5 },
+      { x: (CENTRAL_PARK_BOUNDS.minX + CENTRAL_PARK_BOUNDS.maxX) * 0.5, z: CENTRAL_PARK_BOUNDS.maxZ - 0.28 },
+    ];
+    const parkCx = (CENTRAL_PARK_BOUNDS.minX + CENTRAL_PARK_BOUNDS.maxX) * 0.5;
+    const parkCz = (CENTRAL_PARK_BOUNDS.minZ + CENTRAL_PARK_BOUNDS.maxZ) * 0.5;
+    parkCornerAnchors.forEach((anc) => {
+      const dx = parkCx - anc.x;
+      const dz = parkCz - anc.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const inX = dx / len;
+      const inZ = dz / len;
+      const perpX = -inZ;
+      const perpZ = inX;
+      for (const side of [-0.14, 0.14]) {
+        for (let step = 0; step <= 0.48; step += 0.08) {
+          const tx = anc.x + inX * step + perpX * side;
+          const tz = anc.z + inZ * step + perpZ * side;
+          if (tryPlaceBollard(tx, tz, blvdRotY, true)) break;
+        }
+      }
+    });
+
+    // Pedestrian access bollards flanking Bulevar C. 39 zebra crossings (strictly behind curb)
+    zebraSpots.forEach((zb) => {
+      const bx = getBoulevardCenterX(zb.z);
+      if (isBlvdCrossStreet(bx, zb.z)) return;
+      for (const dir of [-1, 1]) {
+        for (let off = 0.76; off <= 0.92; off += 0.04) {
+          const tx = bx + dir * off;
+          if (tryPlaceBollard(tx, zb.z + 0.18, blvdRotY, true)) {
+            tryPlaceBollard(tx, zb.z - 0.18, blvdRotY, true);
+            break;
+          }
+        }
+      }
+    });
+  }
+
   const mDummy = new THREE.Object3D();
   mDummy.rotation.order = "YXZ";
   const cTmp = new THREE.Color();
@@ -5624,6 +5768,12 @@ export function populateStreetDetails({
     streetLightBulbHaloMesh.visible = false;
     streetDetailsGroup.add(streetLightBulbHaloMesh);
   }
+
+  const { counts: cityPropCounts } = registerCityPropEntries({
+    scene,
+    entries: cityPropEntries,
+  });
+  streetDetailsGroup.userData.cityPropCounts = cityPropCounts;
 
   if (scene) {
     scene.add(streetDetailsGroup);
