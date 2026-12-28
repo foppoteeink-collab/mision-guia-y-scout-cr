@@ -4,6 +4,7 @@ import { DEFAULT_AZIMUTH, ISO_HORIZ_DIST, ISO_HEIGHT } from "../world/sceneSetup
 import { createStrategyCameraController } from "../world/cameraController.js";
 import { applyTimeOfDay, neighborhoodWalkers } from "../world/livingWorld.js";
 import { BOT_COLLISION_RADIUS, resolvePlayerBotCollision } from "../world/pedestrians.js";
+import { getTreeColliders, resolvePlayerTreeCollision } from "../world/costaRicanFlora.js";
 import {
   getPlayableBoundaryRadius,
   isInBoulevardMedian,
@@ -1062,10 +1063,29 @@ function chooseVehicleDetourSide(dirX, dirZ, isBikeMode, bikeMedianRadius, vehRa
   return left.score >= right.score ? 1 : -1;
 }
 
+function applyTreeCollision(prevX, prevZ) {
+  if (rt.inMinigameArena) return false;
+  const colliders = getTreeColliders();
+  if (!Array.isArray(colliders) || colliders.length === 0) return false;
+  const res = resolvePlayerTreeCollision(
+    playerPos.x,
+    playerPos.z,
+    getPlayerBotRadius(),
+    colliders,
+    { isWalkable, prevX, prevZ }
+  );
+  if (res.collided) {
+    playerPos.x = res.x;
+    playerPos.z = res.z;
+  }
+  return res.collided;
+}
+
 function applyDynamicCollisions(prevX, prevZ) {
+  const hitTree = applyTreeCollision(prevX, prevZ);
   const hitBot = applyBotCollision(prevX, prevZ);
   const hitVehicle = applyVehicleCollision(prevX, prevZ);
-  return hitBot || hitVehicle;
+  return hitTree || hitBot || hitVehicle;
 }
 
 export function tryMovePlayer(dx, dz) {

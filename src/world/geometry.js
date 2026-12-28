@@ -1169,7 +1169,17 @@ export const DIAG_66_MAX_ELEVATION = 0.36;
  */
 export function getDiag66ElevationOffset(wx, wz) {
   if (wz <= 5.20 || wz >= 13.85 || wx <= 5.0) return 0;
-  const r207East = getRuta207SectorCenterX(wz) + RUTA_207_HALF_WIDTH + 0.04;
+  if (
+    isOnRuta207Bridge(wx, wz, 0.25) ||
+    isInSauquitosPark(wx, wz, 0.10) ||
+    isInOkayamaPark(wx, wz, 0.10) ||
+    isInParqueBamboo(wx, wz, 0.10) ||
+    isInCentralPark(wx, wz) ||
+    isInChurchMiniPark(wx, wz, 0.10)
+  ) {
+    return 0;
+  }
+  const r207East = getRuta207SectorCenterX(wz) + RUTA_207_HALF_WIDTH + 0.12;
   if (wx <= r207East) return 0;
   const diagWestEdge = getDiag66CenterX(wz) - 0.28;
   const rampEnd = Math.max(r207East + 0.35, diagWestEdge);

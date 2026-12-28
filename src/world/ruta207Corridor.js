@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CURB_HEIGHT } from "../config/constants.js";
 import {
   DIAG_66_MALEZA_MAX_WIDTH,
   RUTA_207_HALF_WIDTH,
@@ -9,7 +10,11 @@ import {
   isInDiag66MedianIsland,
   isInRuta207WestMaleza,
 } from "./geometry.js";
-import { createHeroNativeTree } from "./costaRicanFlora.js";
+import {
+  computeTreeTrunkRadius,
+  createHeroNativeTree,
+  registerTreeCollider,
+} from "./costaRicanFlora.js";
 
 /**
  * Smooth elevation factor along Ruta Nacional Secundaria 207:
@@ -387,19 +392,15 @@ function buildSlopedEmbankmentGeometry({
 export function buildRuta207CorridorGroup({
   getWalkableGroundY,
   avgRoadY = 1.122,
+  sidewalkY = avgRoadY + CURB_HEIGHT,
 } = {}) {
   const group = new THREE.Group();
   group.name = "ruta207CorridorUpgrade";
   const rng = createSeededRng(2072026);
 
-  const sampleRoadSurfaceY = (wz, rx) => {
-    // Keep arterial ribbon strictly flush with flat road level on NE/north & south bridge stretches
-    if ((wz >= -10.0 && wz <= 5.0) || (wz >= 12.48 && wz <= 21.0)) {
-      return avgRoadY + 0.005;
-    }
-    const groundY = getWalkableGroundY ? getWalkableGroundY(rx, wz) : avgRoadY;
-    return groundY + 0.006;
-  };
+  // Vía 207 is strictly flat at avgRoadY from end to end (getDiag66ElevationOffset === 0 on Vía 207).
+  // Keep arterial asphalt ribbon flush with avgRoadY (+0.001 with polygonOffset) so players & Bici Scout never sink.
+  const sampleRoadSurfaceY = () => avgRoadY + 0.001;
 
   // ------------------------------------------------------------------
   // 1) UNIFORM ARTERIAL ASPHALT + DOUBLE YELLOW & WHITE MARKINGS
@@ -449,7 +450,7 @@ export function buildRuta207CorridorGroup({
     step: 0.24,
     offsetMin: RUTA_207_HALF_WIDTH + 0.004,
     offsetMax: RUTA_207_HALF_WIDTH + 0.245,
-    getY: () => avgRoadY + 0.028,
+    getY: () => sidewalkY + 0.0005,
   });
   const neSwTopMesh = new THREE.Mesh(neSwTopGeo, neSidewalkMat);
   neSwTopMesh.receiveShadow = true;
@@ -462,7 +463,7 @@ export function buildRuta207CorridorGroup({
     step: 0.24,
     offsetMin: RUTA_207_HALF_WIDTH + 0.002,
     offsetMax: RUTA_207_HALF_WIDTH + 0.032,
-    getY: () => avgRoadY + 0.032,
+    getY: () => sidewalkY + 0.0015,
   });
   group.add(new THREE.Mesh(neCurbLipGeo, neCurbLipMat));
 
@@ -472,7 +473,7 @@ export function buildRuta207CorridorGroup({
     step: 0.24,
     offsetMin: RUTA_207_HALF_WIDTH + 0.235,
     offsetMax: RUTA_207_HALF_WIDTH + 0.275,
-    getY: () => avgRoadY + 0.052,
+    getY: () => sidewalkY + 0.022,
   });
   const neOuterBorderMesh = new THREE.Mesh(neOuterBorderGeo, neBorderWallMat);
   neOuterBorderMesh.castShadow = true;
@@ -513,9 +514,11 @@ export function buildRuta207CorridorGroup({
       const tx = s.x + s.nx * (RUTA_207_HALF_WIDTH + 0.68);
       const tz = s.z + s.nz * (RUTA_207_HALF_WIDTH + 0.68);
       const species = neFlowerSpecies[neTreeIdx % neFlowerSpecies.length];
-      const tree = createHeroNativeTree(species, 0.52 + rng() * 0.16, rng);
+      const scTree = 0.52 + rng() * 0.16;
+      const tree = createHeroNativeTree(species, scTree, rng);
       tree.position.set(tx, avgRoadY + 0.01, tz);
       group.add(tree);
+      registerTreeCollider(tx, tz, computeTreeTrunkRadius(species, scTree));
     }
     neTreeIdx++;
   }

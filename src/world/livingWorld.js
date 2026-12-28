@@ -10,7 +10,12 @@ import {
 import { animateScoutAvatar, setAvatarTimeOfDay } from "./avatarFactory.js";
 import { setTrafficTimeOfDay } from "./traffic.js";
 import { setParkFountainTimeOfDay } from "./environment.js";
-import { createHeroNativeTree, registerFloraGlbSwap } from "./costaRicanFlora.js";
+import {
+  computeTreeTrunkRadius,
+  createHeroNativeTree,
+  registerFloraGlbSwap,
+  registerTreeCollider,
+} from "./costaRicanFlora.js";
 import { clampAlbedoHex } from "./artDirection.js";
 import { buildRuta207CorridorGroup, getRuta207SlopeFactor } from "./ruta207Corridor.js";
 import { buildEastOkayamaDistrictGroup } from "./eastOkayamaDistrict.js";
@@ -429,6 +434,8 @@ export function createElBosqueLandmarks() {
     nightGlowLights.push(okLight);
 
     // 3 well-spaced tall native trees keeping the north sector as an open green lawn clearing
+    const okCos = Math.cos(okGroup.rotation.y);
+    const okSin = Math.sin(okGroup.rotation.y);
     [
       [-0.72, -1.48, "palma_real", 1.50, 2.7],
       [0.58, -1.42, "roble_sabana", 1.52, 0.4],
@@ -437,6 +444,9 @@ export function createElBosqueLandmarks() {
       const heroTree = createHeroNativeTree(species, sc, ry);
       heroTree.position.set(tx, 0, tz);
       okGroup.add(heroTree);
+      const wxT = okayama.x + (tx * okCos + tz * okSin) * fitScale;
+      const wzT = okayama.z + (-tx * okSin + tz * okCos) * fitScale;
+      registerTreeCollider(wxT, wzT, computeTreeTrunkRadius(species, sc * fitScale));
     });
 
     landmarkGroup.add(okGroup);
@@ -444,14 +454,16 @@ export function createElBosqueLandmarks() {
 
   // 4a) Squared east-sector district: Parque Okayama north-edge houses ("en el puro filo" on Av. 62),
   // full Calle 47 <-> Vía 207 street-aligned row houses, and C. 49 east houses inside the rim
-  landmarkGroup.add(buildEastOkayamaDistrictGroup({ getWalkableGroundY, sidewalkY: DEFAULT_SIDEWALK_Y, nav }));
+  const liveRoadY = Number.isFinite(navData?.roadY) ? navData.roadY : 1.122;
+  const liveSidewalkY = Number.isFinite(navData?.sidewalkY) ? navData.sidewalkY : DEFAULT_SIDEWALK_Y;
+  landmarkGroup.add(buildEastOkayamaDistrictGroup({ getWalkableGroundY, sidewalkY: liveSidewalkY, nav }));
 
   // 4b) Upgraded Ruta Nacional Secundaria 207 corridor: uniform arterial asphalt + double yellow & white markings,
   // concrete drainage gutters, sculpted green embankments (taludes) rising from Av. 66 along Diag. 66 and dropping
   // toward Parque Los Saucitos, plus lush arching tropical grass clumps, layered shrubs & crest canopy trees.
   {
     const islandGroup = new THREE.Group();
-    islandGroup.add(buildRuta207CorridorGroup({ getWalkableGroundY, avgRoadY: 1.122 }));
+    islandGroup.add(buildRuta207CorridorGroup({ getWalkableGroundY, avgRoadY: liveRoadY, sidewalkY: liveSidewalkY }));
 
     const retainingMat = new THREE.MeshStandardMaterial({ color: 0x6f6e67, roughness: 0.94, metalness: 0.02 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0xded8ce, roughness: 0.92, metalness: 0.0 });

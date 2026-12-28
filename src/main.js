@@ -27,6 +27,7 @@ import {
   updateParkEnvironment,
 } from "./world/environment.js";
 import { populateNeighborhoodBuildings } from "./world/neighborhood.js";
+import { resetTreeColliders } from "./world/costaRicanFlora.js";
 import { createElBosqueChurchComplex } from "./world/elBosqueChurch.js";
 import { createParqueDelGrafitti } from "./world/parqueDelGrafitti.js";
 import { createTiribiRiverSector } from "./world/tiribiRiverSector.js";
@@ -1039,6 +1040,9 @@ function startTerrainLoad(retryCount = 0) {
     if (rt.satelliteLabels && navData.roadGrid) {
       rt.satelliteLabels.calibrateToRoadGrid(navData.roadGrid, worldToNavGrid);
     }
+
+    // Clear any prior tree trunk colliders before rebuilding world flora
+    resetTreeColliders();
 
     // Mini Planché de Papifútbol (reubicado en sector NW) y Parque Infantil Norte en Parque El Bosque
     createMiniPlancheCourt({ scene, getWalkableGroundY });

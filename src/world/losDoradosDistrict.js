@@ -27,11 +27,13 @@ import {
 } from "./artDirection.js";
 import {
   buildNativeTreeParts,
+  computeTreeTrunkRadius,
   createFlaredTrunkGeometry,
   createOrganicCanopyGeometry,
   createPalmFrondGeometry,
   createUmbrellaCanopyGeometry,
   getLeafClusterMaps,
+  registerTreeCollider,
 } from "./costaRicanFlora.js";
 import { getBarkMaps } from "./proceduralTextures.js";
 import { getStripedAwningTexture, getWindowGlassTexture } from "./neighborhood.js";
@@ -453,26 +455,21 @@ export function buildLosDoradosDistrictGroup({
 
   const parkW = 1.24;
   const parkD = 0.92;
-  const lawn = new THREE.Mesh(unitBox, grassMat);
-  lawn.name = "parqueLosDoradosLawn";
-  lawn.scale.set(parkW, 0.016, parkD);
-  lawn.position.y = 0.005;
-  lawn.receiveShadow = true;
-  parkGroup.add(lawn);
+  // Lawn is rendered flush at sidewalkY by terrainLoader (removed redundant raised green slab)
 
-  // Pedestrian concrete walkway linking Av. 17 sidewalk toward Acceso 1 (west corridor point)
+  // Pedestrian concrete walkway linking Av. 17 sidewalk toward Acceso 1 (west corridor point), flush with sidewalkY
   const pathMain = new THREE.Mesh(unitBox, concreteMat);
-  pathMain.scale.set(0.24, 0.020, parkD * 0.92);
-  pathMain.position.set(0.18, 0.008, -0.02);
+  pathMain.scale.set(0.24, 0.003, parkD * 0.92);
+  pathMain.position.set(0.18, 0.0015, -0.02);
   pathMain.receiveShadow = true;
   parkGroup.add(pathMain);
 
   const westAccess = TIRIBI_CORRIDOR_ACCESS_POINTS[0];
   const accessLink = new THREE.Mesh(unitBox, concreteMat);
-  accessLink.scale.set(0.28, 0.020, 0.20);
+  accessLink.scale.set(0.28, 0.003, 0.20);
   accessLink.position.set(
     westAccess.x - PARQUE_LOS_DORADOS_CENTER.x - 0.08,
-    0.008,
+    0.0015,
     westAccess.z - PARQUE_LOS_DORADOS_CENTER.z
   );
   accessLink.receiveShadow = true;
@@ -508,7 +505,7 @@ export function buildLosDoradosDistrictGroup({
   // Two concrete benches flanking the pedestrian path
   for (const [bx, bz, ry] of [[-0.08, 0.08, Math.PI * 0.5], [0.42, -0.10, Math.PI * 0.5]]) {
     const bench = new THREE.Group();
-    bench.position.set(bx, 0.012, bz);
+    bench.position.set(bx, 0, bz);
     bench.rotation.y = ry;
     const seat = new THREE.Mesh(unitBox, curbMat);
     seat.scale.set(0.24, 0.026, 0.085);
@@ -528,7 +525,7 @@ export function buildLosDoradosDistrictGroup({
   // Playground (blue slide + compact swing frame) matching Street View
   const playGroup = new THREE.Group();
   playGroup.name = "parqueLosDoradosPlayground";
-  playGroup.position.set(-0.24, 0.012, 0.14);
+  playGroup.position.set(-0.24, 0, 0.14);
   const slideChute = new THREE.Mesh(unitBox, parkSlideBlueMat);
   slideChute.scale.set(0.095, 0.020, 0.26);
   slideChute.position.set(0, 0.085, 0.05);
@@ -573,9 +570,14 @@ export function buildLosDoradosDistrictGroup({
     palmFronds: [],
   };
   for (const spec of nativeTreeSpecs) {
+    registerTreeCollider(
+      PARQUE_LOS_DORADOS_CENTER.x + spec.x,
+      PARQUE_LOS_DORADOS_CENTER.z + spec.z,
+      computeTreeTrunkRadius(spec.species, spec.scale)
+    );
     const parts = buildNativeTreeParts({
       x: spec.x,
-      y: 0.01,
+      y: 0,
       z: spec.z,
       species: spec.species,
       scale: spec.scale,
@@ -654,15 +656,9 @@ export function buildLosDoradosDistrictGroup({
   const bambooY = sampleGround(PARQUE_BAMBOO_CENTER.x, PARQUE_BAMBOO_CENTER.z);
   bambooPark.position.set(PARQUE_BAMBOO_CENTER.x, bambooY, PARQUE_BAMBOO_CENTER.z);
 
-  // Clean lawn strictly inside the red rectangle (no overlap with L-Plaza or El Mundo Feliz)
-  const bambooLawn = new THREE.Mesh(unitBox, grassMat);
-  bambooLawn.name = "parqueBambooLawn";
-  bambooLawn.scale.set(1.06, 0.015, 1.24);
-  bambooLawn.position.set(0, 0.004, 0.02);
-  bambooLawn.receiveShadow = true;
-  bambooPark.add(bambooLawn);
+  // Lawn is rendered flush at sidewalkY by terrainLoader (removed redundant raised green slab)
 
-  // Stone stepping-stone path through Parque Bamboo straight to the Río Tiribí biological corridor
+  // Stone stepping-stone path through Parque Bamboo straight to the Río Tiribí biological corridor, flush with sidewalkY
   const bambooPathPts = [
     [0.04, 0.52], [0.02, 0.24], [0.00, -0.04], [-0.02, -0.32],
     [PARQUE_BAMBOO_ACCESS_POINT.x - PARQUE_BAMBOO_CENTER.x, PARQUE_BAMBOO_ACCESS_POINT.z - PARQUE_BAMBOO_CENTER.z],
@@ -670,8 +666,8 @@ export function buildLosDoradosDistrictGroup({
   for (let i = 0; i < bambooPathPts.length; i++) {
     const [px, pz] = bambooPathPts[i];
     const stone = new THREE.Mesh(unitCyl, concreteMat);
-    stone.scale.set(0.20, 0.016, 0.16);
-    stone.position.set(px, 0.008, pz);
+    stone.scale.set(0.20, 0.003, 0.16);
+    stone.position.set(px, 0.0015, pz);
     stone.rotation.y = i * 0.45;
     stone.receiveShadow = true;
     bambooPark.add(stone);
@@ -685,7 +681,7 @@ export function buildLosDoradosDistrictGroup({
   });
   for (const [bx, bz, ry] of [[-0.24, 0.16, Math.PI * 0.5], [0.24, -0.14, Math.PI * 0.5]]) {
     const bench = new THREE.Group();
-    bench.position.set(bx, 0.012, bz);
+    bench.position.set(bx, 0, bz);
     bench.rotation.y = ry;
     const seat = new THREE.Mesh(unitBox, bambooWoodMat);
     seat.scale.set(0.24, 0.024, 0.085);

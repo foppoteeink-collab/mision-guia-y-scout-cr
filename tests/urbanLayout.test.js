@@ -113,6 +113,11 @@ import {
   BOULEVARD_UNIFORM_SPECIES,
   pickNativeCostaRicanSpecies,
   buildNativeTreeParts,
+  computeTreeTrunkRadius,
+  registerTreeCollider,
+  getTreeColliders,
+  resetTreeColliders,
+  resolvePlayerTreeCollision,
   createGrassTuftGeometry,
   createPalmFrondGeometry,
 } from "../src/world/costaRicanFlora.js";
@@ -1698,4 +1703,111 @@ test("Diagonal 66 real 3D hillside offset is 0 on Vía 207 / Tiribí bridge, smo
     Math.abs((yDiag66 - yVia207) - z95) < 1e-4,
     `getWalkableGroundY delta (${(yDiag66 - yVia207).toFixed(4)}) must match getDiag66ElevationOffset (${z95.toFixed(4)})`
   );
+});
+
+test("Vía 207 stays strictly flat (getDiag66ElevationOffset === 0) and getWalkableGroundY is continuous along Vía 207 and inside main parks", () => {
+  // 1) getDiag66ElevationOffset must be 0 across the entire length of Vía 207 (center & both lane edges) + bridge
+  for (let wz = -9.5; wz <= 19.0; wz += 0.75) {
+    const cx = getRuta207SectorCenterX(wz);
+    for (const dx of [-RUTA_207_HALF_WIDTH, 0, RUTA_207_HALF_WIDTH]) {
+      assert.equal(
+        getDiag66ElevationOffset(cx + dx, wz),
+        0,
+        `getDiag66ElevationOffset must be 0 on Vía 207 at x=${(cx + dx).toFixed(2)}, z=${wz.toFixed(2)}`
+      );
+    }
+  }
+  assert.equal(
+    getDiag66ElevationOffset(RUTA_207_BRIDGE_CENTER_X, RUTA_207_BRIDGE_CENTER_Z),
+    0,
+    "Vía 207 bridge over Río Tiribí must have 0 elevation offset"
+  );
+
+  // 2) getWalkableGroundY must stay continuous on Vía 207 (including the Tiribí bridge) and flush at sidewalkY inside main parks
+  const roadY = 1.123;
+  const sidewalkY = 1.137;
+  const nav = createNavigationSystem();
+  nav.setExactSurfaceSampler(
+    (wx, wz) => {
+      const distR207 = Math.abs(wx - getRuta207SectorCenterX(wz)) - RUTA_207_HALF_WIDTH;
+      return distR207 < 0 ? distR207 : 0.25;
+    },
+    roadY,
+    sidewalkY
+  );
+
+  let prevY = null;
+  for (let wz = -9.0; wz <= 19.0; wz += 0.5) {
+    const cx = getRuta207SectorCenterX(wz);
+    const gy = nav.getWalkableGroundY(cx, wz);
+    assert.ok(Math.abs(gy - roadY) < 1e-6, `Vía 207 ground Y at z=${wz} must equal roadY (${roadY}), got ${gy}`);
+    if (prevY !== null) {
+      assert.ok(Math.abs(gy - prevY) < 1e-5, `Vía 207 must have zero vertical step between samples at z=${wz}`);
+    }
+    prevY = gy;
+  }
+
+  // Main parks must return exact sidewalkY continuously (no sunken/raised green plates)
+  const parkProbes = [
+    ["Parque El Bosque", -3.0, -2.5],
+    ["Parque Los Saucitos", SAUCITOS_PARK_CENTER.x, SAUCITOS_PARK_CENTER.z],
+    ["Parque Los Dorados", PARQUE_LOS_DORADOS_CENTER.x, PARQUE_LOS_DORADOS_CENTER.z],
+    ["Parque Bamboo", PARQUE_BAMBOO_CENTER.x, PARQUE_BAMBOO_CENTER.z],
+  ];
+  for (const [label, px, pz] of parkProbes) {
+    const gy = nav.getWalkableGroundY(px, pz);
+    assert.ok(
+      Math.abs(gy - sidewalkY) < 1e-6,
+      `${label} ground Y (${gy}) must stay flush with sidewalkY (${sidewalkY})`
+    );
+  }
+});
+
+test("treeColliders registers positive finite trunk radii and resolvePlayerTreeCollision pushes player/bike smoothly out of trunks", () => {
+  resetTreeColliders();
+  const scene = new THREE.Scene();
+  createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.136 });
+
+  const colliders = getTreeColliders();
+  assert.ok(colliders.length > 0, "getTreeColliders() must be populated after building sector trees");
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    assert.ok(Number.isFinite(c.x) && Number.isFinite(c.z), "Tree collider coordinates must be finite");
+    assert.ok(Number.isFinite(c.radius) && c.radius > 0 && c.radius <= 0.095, `Tree trunk radius must be positive finite & tight (got ${c.radius})`);
+  }
+
+  // Explicit trunk registration + circular push-out verification (foot & Scout Bike)
+  const testTrunks = [{ x: 2.0, z: -3.0, radius: computeTreeTrunkRadius("guanacaste", 1.1) }];
+  assert.ok(testTrunks[0].radius >= 0.03 && testTrunks[0].radius <= 0.085);
+
+  const playerRadius = 0.036;
+  const pushedWalk = resolvePlayerTreeCollision(2.02, -3.0, playerRadius, testTrunks);
+  assert.equal(pushedWalk.collided, true, "Player overlapping tree trunk must trigger collision");
+  const distAfterWalk = Math.hypot(pushedWalk.x - 2.0, pushedWalk.z - -3.0);
+  assert.ok(
+    distAfterWalk >= playerRadius + testTrunks[0].radius,
+    `Push-out distance (${distAfterWalk.toFixed(4)}) must clear playerRadius + trunkRadius`
+  );
+
+  // Outside trunk (under canopy) must stay completely free
+  const underCanopy = resolvePlayerTreeCollision(2.22, -3.0, playerRadius, testTrunks);
+  assert.equal(underCanopy.collided, false, "Space under tree canopy outside trunk must remain passable");
+
+  // Scout Bike larger radius also pushes cleanly out of trunk
+  const bikeRadius = 0.052;
+  const pushedBike = resolvePlayerTreeCollision(2.0, -2.97, bikeRadius, testTrunks);
+  assert.equal(pushedBike.collided, true, "Scout Bike overlapping trunk must trigger collision");
+  assert.ok(
+    Math.hypot(pushedBike.x - 2.0, pushedBike.z - -3.0) >= bikeRadius + testTrunks[0].radius,
+    "Scout Bike must be pushed cleanly outside trunk radius"
+  );
+
+  // registerTreeCollider ignores invalid radii and keeps access trails open
+  const beforeCount = getTreeColliders().length;
+  assert.equal(registerTreeCollider(0, 0, -0.05), false);
+  assert.equal(registerTreeCollider(NaN, 0, 0.05), false);
+  assert.equal(registerTreeCollider(PARQUE_BAMBOO_ACCESS_POINT.x, PARQUE_BAMBOO_ACCESS_POINT.z, 0.05), false);
+  assert.equal(getTreeColliders().length, beforeCount);
+
+  resetTreeColliders();
 });

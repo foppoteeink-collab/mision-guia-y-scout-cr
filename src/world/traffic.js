@@ -2760,6 +2760,7 @@ function buildTrafficControls3D(
         halfLen: ZEBRA_LENGTH * 0.5,
       });
 
+      const zebraRoadCapY = Number.isFinite(gridCtx?.roadY) ? gridCtx.roadY + 0.002 : 1.126;
       for (let s = 0; s < stripeCount; s++) {
         const off = -span * 0.5 + s * ZEBRA_PITCH;
         // Leave a clean gap so the crosswalk never paints over the boulevard median island
@@ -2770,7 +2771,7 @@ function buildTrafficControls3D(
           const sd = sampleCurbSignedDist(px, pz);
           if (Number.isFinite(sd) && sd >= -0.02) continue;
         }
-        const gy = Math.min(getGroundY(px, pz), 1.124);
+        const gy = Math.min(getGroundY(px, pz), zebraRoadCapY);
         markingItems.push({ x: px, y: gy + 0.0045, z: pz, yaw, sx: ZEBRA_STRIPE_W, sz: ZEBRA_LENGTH });
       }
 
@@ -2785,7 +2786,7 @@ function buildTrafficControls3D(
           const sd = sampleCurbSignedDist(slX, slZ);
           if (Number.isFinite(sd) && sd >= -0.01) continue;
         }
-        const slGy = Math.min(getGroundY(slX, slZ), 1.124);
+        const slGy = Math.min(getGroundY(slX, slZ), zebraRoadCapY);
         markingItems.push({ x: slX, y: slGy + 0.0045, z: slZ, yaw, sx: laneW, sz: STOP_LINE_LENGTH });
       }
     }
@@ -3862,7 +3863,7 @@ export function updateTrafficVehicles(
     if (runHeavyChecks || !Number.isFinite(roadY) || diagElev > 1e-4) {
       const rawGy = getWalkableGroundY(drawX, drawZ);
       const minRoadY = 1.116 + diagElev;
-      const maxRoadY = 1.124 + diagElev;
+      const maxRoadY = 1.128 + diagElev;
       roadY = Number.isFinite(rawGy) && rawGy >= 0.92
         ? Math.max(minRoadY, Math.min(rawGy, maxRoadY))
         : 1.122 + diagElev;

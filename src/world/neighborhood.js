@@ -31,10 +31,12 @@ import {
   createBoulevardSoutheastCrosswalk,
 } from "./vectorSidewalks.js";
 import {
+  computeTreeTrunkRadius,
   createClusteredCanopyGeometry,
   createTropicalUnderstoryGeometries,
   getSharedFoliageMaterial,
   registerFloraGlbSwap,
+  registerTreeCollider,
 } from "./costaRicanFlora.js";
 import { registerCityPropEntries } from "./cityProps.js";
 import {
@@ -488,6 +490,13 @@ function buildBoulevardPhaseB2Landmarks({
         : silhouetteKey === "blossom"
           ? "roble_sabana"
           : "copa_2022_a";
+    const cRTree = Math.cos(streetRotY);
+    const sRTree = Math.sin(streetRotY);
+    registerTreeCollider(
+      group.position.x + tx * cRTree + tz * sRTree,
+      group.position.z - tx * sRTree + tz * cRTree,
+      computeTreeTrunkRadius(silhouetteKey === "umbrella" ? "guanacaste" : "roble_sabana", 0.95)
+    );
     registerFloraGlbSwap({
       parent: group,
       proceduralMeshes: [trunk, canopyMesh],
@@ -2724,6 +2733,7 @@ export function populateNeighborhoodBuildings({
       });
       if (it.sy >= 0.155 && it.sx >= 0.165) {
         const treePrefab = patioTreePrefabs[i % patioTreePrefabs.length];
+        registerTreeCollider(it.x, it.z, computeTreeTrunkRadius(treePrefab, it.sy * 5.2));
         patioFloraGlbEntries.push({
           prefab: treePrefab,
           x: it.x,

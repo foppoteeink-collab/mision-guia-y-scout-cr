@@ -10,9 +10,11 @@ import {
   BOULEVARD_END_Z,
   BOULEVARD_MEDIAN_TOP_OFFSET,
   OKAYAMA_PARK_CENTER,
+  RUTA_207_HALF_WIDTH,
   getBoulevardCenterX,
   getDiag66ElevationOffset,
   getPlayableBoundaryRadius,
+  getRuta207SectorCenterX,
   isInCentralPark,
   isInCentralParkResidentialRing,
   isInAnyNeighborhoodPark,
@@ -532,6 +534,8 @@ export function createNavigationSystem(options = {}) {
       mapRadius: resolveMapRadius(),
       okayamaCenter,
       sampleCurbSignedDist: exactCurbSampler,
+      roadY: exactRoadY,
+      sidewalkY: exactSidewalkY,
     };
   }
 
@@ -762,9 +766,19 @@ export function createNavigationSystem(options = {}) {
 
   function getWalkableGroundY(wx, wz) {
     let baseY;
-    if (exactCurbSampler) {
-      if (isInCentralPark(wx, wz)) baseY = exactSidewalkY;
-      else baseY = exactCurbSampler(wx, wz) < 0 ? exactRoadY : exactSidewalkY;
+    const onRoadBridge =
+      isOnRuta207Bridge(wx, wz, 0) ||
+      isOnDiag66Bridge(wx, wz, 0) ||
+      isOnAv11TributaryBridge(wx, wz, 0);
+    if (isOnRuta207Bridge(wx, wz, 0)) {
+      const distFromR207 = Math.abs(wx - getRuta207SectorCenterX(wz));
+      baseY = distFromR207 <= RUTA_207_HALF_WIDTH ? exactRoadY : exactSidewalkY;
+    } else if (exactCurbSampler) {
+      if (!onRoadBridge && (isInCentralPark(wx, wz) || isInAnyNeighborhoodPark(wx, wz))) {
+        baseY = exactSidewalkY;
+      } else {
+        baseY = exactCurbSampler(wx, wz) < 0 ? exactRoadY : exactSidewalkY;
+      }
     } else if (!navGridReady) {
       baseY = DEFAULT_GROUND_Y;
     } else {
@@ -773,7 +787,7 @@ export function createNavigationSystem(options = {}) {
       else baseY = THREE.MathUtils.clamp(groundHeightGrid[gz * NAV_RES + gx], 0.92, 1.31);
     }
     if (isInBoulevardMedian(wx, wz)) {
-      return Math.min(baseY, 1.122 + 0.012) + BOULEVARD_MEDIAN_TOP_OFFSET;
+      return Math.min(baseY, exactRoadY + 0.012) + BOULEVARD_MEDIAN_TOP_OFFSET;
     }
     return baseY + getDiag66ElevationOffset(wx, wz);
   }

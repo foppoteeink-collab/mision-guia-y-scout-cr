@@ -1569,9 +1569,7 @@ function createFlatDiscMaterial({
 }
 
 function createSubdividedTerrainDiscGeometry(radius, mapCenter, radialSegs = 96, angularSegs = 160) {
-  const positions = [0, getDiag66ElevationOffset(mapCenter.x, mapCenter.z), 0];
-  const uvs = [0.5, 0.5];
-  const indices = [];
+  const basePositions = [[0, getDiag66ElevationOffset(mapCenter.x, mapCenter.z), 0, 0.5, 0.5]];
 
   for (let r = 1; r <= radialSegs; r++) {
     const rad = (radius * r) / radialSegs;
@@ -1581,15 +1579,71 @@ function createSubdividedTerrainDiscGeometry(radius, mapCenter, radialSegs = 96,
       const lz = Math.sin(theta) * rad;
       const wx = mapCenter.x + lx;
       const wz = mapCenter.z + lz;
-      positions.push(lx, getDiag66ElevationOffset(wx, wz), lz);
-      uvs.push(0.5 + lx / (2 * radius), 0.5 + lz / (2 * radius));
+      basePositions.push([
+        lx,
+        getDiag66ElevationOffset(wx, wz),
+        lz,
+        0.5 + lx / (2 * radius),
+        0.5 + lz / (2 * radius),
+      ]);
     }
   }
+
+  const outPositions = [];
+  const outUvs = [];
+  const maxHillEdgeSq = 0.20 * 0.20;
+  const maxHillSubdivDepth = 4;
+
+  const pushTri = (a, b, c) => {
+    outPositions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    outUvs.push(a[3], a[4], b[3], b[4], c[3], c[4]);
+  };
+
+  const makeMid = (p, q) => {
+    const lx = (p[0] + q[0]) * 0.5;
+    const lz = (p[2] + q[2]) * 0.5;
+    const wx = mapCenter.x + lx;
+    const wz = mapCenter.z + lz;
+    return [lx, getDiag66ElevationOffset(wx, wz), lz, (p[3] + q[3]) * 0.5, (p[4] + q[4]) * 0.5];
+  };
+
+  // Subdivide triangles straddling the Vía 207 / Diagonal 66 hillside boundary so coarse polar quads
+  // never bleed Diagonal 66's elevation onto flat Vía 207 asphalt.
+  const emitTri = (a, b, c, depth = 0) => {
+    const maxWx = Math.max(a[0], b[0], c[0]) + mapCenter.x;
+    const minWz = Math.min(a[2], b[2], c[2]) + mapCenter.z;
+    const maxWz = Math.max(a[2], b[2], c[2]) + mapCenter.z;
+    if (depth < maxHillSubdivDepth && maxWx > 5.0 && maxWz > 5.0 && minWz < 14.2) {
+      const abSq = (b[0] - a[0]) ** 2 + (b[2] - a[2]) ** 2;
+      const bcSq = (c[0] - b[0]) ** 2 + (c[2] - b[2]) ** 2;
+      const caSq = (a[0] - c[0]) ** 2 + (a[2] - c[2]) ** 2;
+      const longest = Math.max(abSq, bcSq, caSq);
+      if (longest > maxHillEdgeSq) {
+        if (abSq >= bcSq && abSq >= caSq) {
+          const m = makeMid(a, b);
+          emitTri(a, m, c, depth + 1);
+          emitTri(m, b, c, depth + 1);
+          return;
+        }
+        if (bcSq >= caSq) {
+          const m = makeMid(b, c);
+          emitTri(a, b, m, depth + 1);
+          emitTri(a, m, c, depth + 1);
+          return;
+        }
+        const m = makeMid(c, a);
+        emitTri(a, b, m, depth + 1);
+        emitTri(m, b, c, depth + 1);
+        return;
+      }
+    }
+    pushTri(a, b, c);
+  };
 
   // Center fan (ring 1)
   for (let a = 0; a < angularSegs; a++) {
     const aNext = (a + 1) % angularSegs;
-    indices.push(0, 1 + aNext, 1 + a);
+    emitTri(basePositions[0], basePositions[1 + aNext], basePositions[1 + a], 0);
   }
 
   // Concentric quad rings
@@ -1598,18 +1652,18 @@ function createSubdividedTerrainDiscGeometry(radius, mapCenter, radialSegs = 96,
     const outerStart = 1 + r * angularSegs;
     for (let a = 0; a < angularSegs; a++) {
       const aNext = (a + 1) % angularSegs;
-      const i0 = innerStart + a;
-      const i1 = innerStart + aNext;
-      const o0 = outerStart + a;
-      const o1 = outerStart + aNext;
-      indices.push(i0, i1, o1, i0, o1, o0);
+      const v0 = basePositions[innerStart + a];
+      const v1 = basePositions[innerStart + aNext];
+      const v2 = basePositions[outerStart + aNext];
+      const v3 = basePositions[outerStart + a];
+      emitTri(v0, v1, v2, 0);
+      emitTri(v0, v2, v3, 0);
     }
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(outPositions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(outUvs, 2));
   geo.computeVertexNormals();
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
@@ -1852,6 +1906,8 @@ export function applyTerrainSemanticColoring(
         const inBosqueTres = isInBosqueTresPark(wx, wz, 0.0);
         const inAv66bPocket = isInAv66bPocketPark(wx, wz, 0.0);
         const inWestPockets = isInWestPocketParks(wx, wz, 0.0);
+        const inLosDoradosPark = isInLosDoradosPark(wx, wz, 0.0);
+        const inParqueBamboo = isInParqueBamboo(wx, wz, 0.0);
         const inDiag66Island = isInDiag66MedianIsland(wx, wz, 0.0);
         const inRuta207WestBank = isInRuta207WestMaleza(wx, wz, 0.0);
         const inTiribiTrail = isInScoutRiverAccessTrail(wx, wz, 0.0);
@@ -1869,11 +1925,13 @@ export function applyTerrainSemanticColoring(
           !inBosqueTres &&
           !inAv66bPocket &&
           !inWestPockets &&
+          !inLosDoradosPark &&
+          !inParqueBamboo &&
           !inDiag66Island &&
           !inRuta207WestBank;
 
         roadGrid[idx] = isNowRoad ? 1 : 0;
-        if ((inChurchMiniPark || inOkayama || inClavelones || inSaucitos || inArpoza || inBosqueTres || inAv66bPocket || inWestPockets || inRuta207WestBank || inTiribiTrail) && parkGrid) {
+        if ((inChurchMiniPark || inOkayama || inClavelones || inSaucitos || inArpoza || inBosqueTres || inAv66bPocket || inWestPockets || inLosDoradosPark || inParqueBamboo || inRuta207WestBank || inTiribiTrail) && parkGrid) {
           parkGrid[idx] = 1;
           if (obstacleGrid) obstacleGrid[idx] = 0;
           if (recoveredLotGrid) recoveredLotGrid[idx] = 0;

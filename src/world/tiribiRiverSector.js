@@ -41,12 +41,14 @@ import {
   TROPICAL_CANOPY_PALETTE,
   applyStylizedCanopyShading,
   buildNativeTreeParts,
+  computeTreeTrunkRadius,
   createFlaredTrunkGeometry,
   createOrganicCanopyGeometry,
   createPalmFrondGeometry,
   createUmbrellaCanopyGeometry,
   getLeafClusterMaps,
   registerFloraGlbSwap,
+  registerTreeCollider,
   resolveTreeSpeciesToGlb,
 } from "./costaRicanFlora.js";
 import { getBarkMaps, getStoneMasonryMaps } from "./proceduralTextures.js";
@@ -1967,6 +1969,10 @@ export function createTiribiRiverSector({
       rotY,
       tintHex: mapped.tintHex,
     });
+    // Register solid trunk collider for walkable rim/park/corridor trees (skip submerged riverbed trees)
+    if (_glbTreePos.y >= avgRoadY - 0.15) {
+      registerTreeCollider(_glbTreePos.x, _glbTreePos.z, computeTreeTrunkRadius(speciesId, scale));
+    }
 
     const pushPart = (bucket, p) => {
       partDummy.position.set(p.x, p.y, p.z);
@@ -2439,10 +2445,11 @@ export function createTiribiRiverSector({
   const bridgeRailBeamMat = getUnifiedWallMat("stone");
   const bridgeParapetOffsetX = RUTA_207_HALF_WIDTH + 0.105;
 
+  const bridgeCurbH = Math.max(0.012, sidewalkY - avgRoadY);
   for (const side of [-1, 1]) {
     // Raised grey concrete curb / pedestrian ledge flush with roadway and native sidewalkY
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.032, deckLen), bridgeConcreteMat);
-    curb.position.set(side * (RUTA_207_HALF_WIDTH + 0.07), 0.016, 0);
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, bridgeCurbH, deckLen), bridgeConcreteMat);
+    curb.position.set(side * (RUTA_207_HALF_WIDTH + 0.07), bridgeCurbH * 0.5, 0);
     curb.castShadow = true;
     curb.receiveShadow = true;
     bridgeGroup.add(curb);
@@ -2512,8 +2519,8 @@ export function createTiribiRiverSector({
     pushBridgeDetail(diagBridgeX, avgRoadY, diagBridgeZ, diagBridgeRotY, 0, -0.094, pz, diagDeckW * 0.98, 0.042, 0.24, WORLD_PALETTE.roads.curb);
   }
   for (const side of [-1, 1]) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.042, diagDeckLen), bridgeConcreteMat);
-    curb.position.set(side * 0.31, 0.021, 0);
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.09, bridgeCurbH, diagDeckLen), bridgeConcreteMat);
+    curb.position.set(side * 0.31, bridgeCurbH * 0.5, 0);
     curb.castShadow = true;
     curb.receiveShadow = true;
     diagBridgeGroup.add(curb);
@@ -2666,11 +2673,6 @@ export function createTiribiRiverSector({
     roughness: 0.88,
     metalness: 0.02,
   });
-  const lotGrassMat = new THREE.MeshStandardMaterial({
-    color: 0x2a6627,
-    roughness: 0.94,
-    metalness: 0.01,
-  });
   const swW = 0.22;
   const swLen = 1.34;
   for (const side of [-1, 1]) {
@@ -2689,15 +2691,7 @@ export function createTiribiRiverSector({
   avFrontWest.position.set(-(entranceHalfW + swW + 0.47), -0.013, 0.05);
   avFrontWest.receiveShadow = true;
   bulevarEnd.add(avFrontWest);
-  // Subtle green yard pads beneath/around the lots flush with sidewalkY
-  const eastYard = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.018, 1.18), lotGrassMat);
-  eastYard.position.set(entranceHalfW + swW + 0.68, -0.009, 0.72);
-  eastYard.receiveShadow = true;
-  bulevarEnd.add(eastYard);
-  const westYard = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.018, 1.18), lotGrassMat);
-  westYard.position.set(-(entranceHalfW + swW + 0.50), -0.009, 0.72);
-  westYard.receiveShadow = true;
-  bulevarEnd.add(westYard);
+  // Lot grass is rendered flush at sidewalkY by terrainLoader (removed redundant coplanar eastYard/westYard green pads)
 
   // Helper: rounded-corner building footprint extruded vertically from Y=0 -> height
   const createRoundedCornerGeo = (xMin, xMax, zMin, zMax, cornerName, radius, height) => {

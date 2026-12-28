@@ -1189,8 +1189,8 @@ export function buildVectorSidewalkGeometry(
   const outPositions = [];
   const outUvs = [];
   const newGroups = [];
-  const maxEdgeSq = 0.45 * 0.45;
-  const maxSubdivDepth = 5;
+  const maxEdgeSq = 0.22 * 0.22;
+  const maxSubdivDepth = 6;
 
   const pushTri = (a, b, c) => {
     outPositions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);

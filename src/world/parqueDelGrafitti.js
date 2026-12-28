@@ -6,11 +6,13 @@ import {
   CALLE_45A_SLOPE,
   isInChurchMiniPark,
 } from "./geometry.js";
-import { getBarkMaps, getGrassDetailMaps } from "./proceduralTextures.js";
+import { getBarkMaps } from "./proceduralTextures.js";
 import {
+  computeTreeTrunkRadius,
   createClusteredCanopyGeometry,
   getSharedFoliageMaterial,
   registerFloraGlbSwap,
+  registerTreeCollider,
   resolveTreeSpeciesToGlb,
 } from "./costaRicanFlora.js";
 
@@ -673,17 +675,7 @@ export function createParqueDelGrafitti({
   const sunflowerPoleTex = createSunflowerPoleTexture();
   const crPoleTex = createCostaRicaPoleTexture();
   const securitySignTex = createSeguridadComunitariaTexture();
-  const grassMaps = getGrassDetailMaps();
   const barkMaps = getBarkMaps();
-
-  const lawnMat = new THREE.MeshStandardMaterial({
-    color: 0x3b8431,
-    map: grassMaps?.map || null,
-    bumpMap: grassMaps?.bumpMap || null,
-    bumpScale: 0.004,
-    roughness: 0.92,
-    metalness: 0.01,
-  });
 
   const muralMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -799,29 +791,8 @@ export function createParqueDelGrafitti({
     metalness: 0.02,
   });
 
-  // --- 1) OPEN, UNFENCED NATURAL GRASS MOUND (100% WALKABLE FROM ALL 3 SIDEWALKS) ---
-  const moundH = 0.018;
-  const moundShape = new THREE.Shape();
-  moundShape.moveTo(nw.x + 0.025, -(nw.z + 0.025));
-  moundShape.lineTo(ne.x - 0.025, -(ne.z + 0.025));
-  moundShape.lineTo(se.x - 0.035, -(se.z - 0.035));
-  moundShape.lineTo(sw.x + 0.035, -(sw.z - 0.035));
-  moundShape.closePath();
-
-  const moundGeo = new THREE.ExtrudeGeometry(moundShape, {
-    depth: moundH,
-    bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.025,
-    bevelSegments: 2,
-  });
-  moundGeo.rotateX(-Math.PI * 0.5);
-  const moundMesh = new THREE.Mesh(moundGeo, lawnMat);
-  moundMesh.position.y = 0.002;
-  moundMesh.receiveShadow = true;
-  parkGroup.add(moundMesh);
-
-  const lawnY = moundH + 0.010;
+  // --- 1) OPEN, UNFENCED PARK LAWN FLUSH WITH SIDEWALKY (rendered by terrainLoader without raised green slab) ---
+  const lawnY = 0;
 
   // --- 2) HERO SIGNATURE FULL-LENGTH NORTH GRAFFITI MURAL WALL (C. 45 -> C. 45A) ---
   const wallStartX = nw.x - 0.015;
@@ -1034,9 +1005,11 @@ export function createParqueDelGrafitti({
     proceduralParkTrees.push(tree);
 
     const wp = layout.localToWorld(ts.x, ts.z);
-    const mapped = resolveTreeSpeciesToGlb(parkTreeSpecies[i % parkTreeSpecies.length], i);
+    const sp = parkTreeSpecies[i % parkTreeSpecies.length];
+    const mapped = resolveTreeSpeciesToGlb(sp, i);
     const glbScale = ts.h * 1.12;
     const wMul = mapped.widthMul || 1.04;
+    registerTreeCollider(wp.x, wp.z, computeTreeTrunkRadius(sp, ts.h * 1.4));
     parkGlbEntries.push({
       prefab: mapped.prefab,
       x: wp.x,

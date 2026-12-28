@@ -25,6 +25,8 @@ import {
   isInTiribiTributaryWater,
   isInTiribiWater,
   isInWestPocketParks,
+  isOnParqueBambooAccessPoint,
+  isOnTiribiCorridorAccessPoint,
   isPointOnArpozaWalkway,
   isPointOnParkWalkway,
 } from "./geometry.js";
@@ -119,6 +121,158 @@ export const COSTA_RICAN_TREE_SPECIES = Object.freeze({
 
 export const COSTA_RICAN_SPECIES_LIST = Object.freeze(Object.keys(COSTA_RICAN_TREE_SPECIES));
 export const BOULEVARD_UNIFORM_SPECIES = "roble_sabana";
+
+// =========================================================================
+// LIGHTWEIGHT 2D CIRCULAR TREE TRUNK COLLIDER REGISTRY (TRUNKS ONLY, FREE UNDER CANOPY)
+// =========================================================================
+const treeColliders = [];
+
+/**
+ * Computes a calibrated trunk-only collision radius from species and tree scale.
+ * Keeps canopies 100% passable underneath while blocking walking/biking through solid trunks.
+ */
+export function computeTreeTrunkRadius(species, scale = 1.0) {
+  const spec = COSTA_RICAN_TREE_SPECIES[species] || COSTA_RICAN_TREE_SPECIES.higueron;
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
+  const trunkX = Array.isArray(spec.trunkScale) && Number.isFinite(spec.trunkScale[0])
+    ? spec.trunkScale[0]
+    : 1.0;
+  // Base flared trunk geometry radius is ~0.041 * s * trunkX; clamp tightly to avoid blocking sidewalks/accesses
+  const raw = 0.041 * s * trunkX;
+  return THREE.MathUtils.clamp(raw, 0.030, 0.085);
+}
+
+/**
+ * Clears all registered tree trunk colliders (called at world build start and in tests).
+ */
+export function resetTreeColliders() {
+  treeColliders.length = 0;
+}
+
+/**
+ * Registers a solid 2D circular tree trunk collider at (x, z) with given radius.
+ * Skips invalid values, deduplicates near-identical trunks, and keeps Tiribí/park access trails open.
+ */
+export function registerTreeCollider(x, z, radius) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || radius <= 0) {
+    return false;
+  }
+  if (
+    isOnTiribiCorridorAccessPoint(x, z, 0.14) ||
+    isOnParqueBambooAccessPoint(x, z, 0.14) ||
+    isInScoutRiverAccessTrail(x, z, 0.06)
+  ) {
+    return false;
+  }
+  const r = THREE.MathUtils.clamp(radius, 0.025, 0.095);
+  for (let i = 0; i < treeColliders.length; i++) {
+    const existing = treeColliders[i];
+    const dx = existing.x - x;
+    const dz = existing.z - z;
+    if (dx * dx + dz * dz < 0.08 * 0.08) {
+      if (r > existing.radius) existing.radius = r;
+      return false;
+    }
+  }
+  treeColliders.push({ x, z, radius: r });
+  return true;
+}
+
+/**
+ * Returns the live array of registered 2D circular tree trunk colliders ({ x, z, radius }).
+ */
+export function getTreeColliders() {
+  return treeColliders;
+}
+
+/**
+ * Pure 2D circular push-out collision resolver for tree trunks with smooth tangential sliding.
+ * Works identically for walking, sprinting, and Scout Bike without blocking overhead canopies.
+ */
+export function resolvePlayerTreeCollision(
+  px,
+  pz,
+  playerRadius,
+  colliders = treeColliders,
+  options = {}
+) {
+  if (!Array.isArray(colliders) || colliders.length === 0 || !(playerRadius > 0)) {
+    return { x: px, z: pz, collided: false };
+  }
+  const isWalkableFn = typeof options?.isWalkable === "function" ? options.isWalkable : null;
+  const hasPrev = Number.isFinite(options?.prevX) && Number.isFinite(options?.prevZ);
+  const eps = 1e-4;
+
+  let curX = px;
+  let curZ = pz;
+  let collided = false;
+
+  for (let pass = 0; pass < 3; pass++) {
+    let passHit = false;
+    for (let i = 0; i < colliders.length; i++) {
+      const t = colliders[i];
+      if (!t || !Number.isFinite(t.x) || !Number.isFinite(t.z) || !(t.radius > 0)) continue;
+      const minDist = playerRadius + t.radius;
+      const dx = curX - t.x;
+      if (dx >= minDist || dx <= -minDist) continue;
+      const dz = curZ - t.z;
+      if (dz >= minDist || dz <= -minDist) continue;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= minDist * minDist) continue;
+
+      let nx = 1;
+      let nz = 0;
+      if (distSq > 1e-10) {
+        const dist = Math.sqrt(distSq);
+        nx = dx / dist;
+        nz = dz / dist;
+      } else if (hasPrev) {
+        const pdx = options.prevX - t.x;
+        const pdz = options.prevZ - t.z;
+        const pLen = Math.hypot(pdx, pdz);
+        if (pLen > 1e-6) {
+          nx = pdx / pLen;
+          nz = pdz / pLen;
+        }
+      }
+
+      const pushDist = minDist + eps;
+      const candX = t.x + nx * pushDist;
+      const candZ = t.z + nz * pushDist;
+
+      if (!isWalkableFn || isWalkableFn(candX, candZ)) {
+        curX = candX;
+        curZ = candZ;
+      } else {
+        const perpX = -nz;
+        const perpZ = nx;
+        const alts = [
+          { x: t.x + perpX * pushDist, z: t.z + perpZ * pushDist },
+          { x: t.x - perpX * pushDist, z: t.z - perpZ * pushDist },
+        ];
+        let resolved = false;
+        for (let a = 0; a < alts.length; a++) {
+          if (isWalkableFn(alts[a].x, alts[a].z)) {
+            curX = alts[a].x;
+            curZ = alts[a].z;
+            resolved = true;
+            break;
+          }
+        }
+        if (!resolved && hasPrev && isWalkableFn(options.prevX, options.prevZ)) {
+          curX = options.prevX;
+          curZ = options.prevZ;
+        }
+      }
+
+      collided = true;
+      passHit = true;
+    }
+    if (!passHit) break;
+  }
+
+  return { x: curX, z: curZ, collided };
+}
 
 /**
  * Deterministic species picker tuned by ecological zone:
@@ -2222,6 +2376,12 @@ export function buildCostaRicanArboretum({
 
   if (scene) {
     created.forEach((m) => scene.add(m));
+
+    // Register solid circular trunk colliders for all arboretum trees (trunks only, excludes shrubs/flowers/zacate)
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i];
+      registerTreeCollider(t.x, t.z, computeTreeTrunkRadius(t.species, t.scale));
+    }
 
     // Register park & boulevard trees + median shrubs/flowers for async GLB InstancedMesh swap
     const arboretumGlbEntries = [];
