@@ -1685,7 +1685,7 @@ export function populateNeighborhoodBuildings({
   const urbanPlanters = [];   // { x, y, z, sx, sy, sz, rotY, color }
   const urbanBenches = [];    // { x, y, z, sx, sy, sz, rotY, color }
   const placedMicroProps = [];
-  const cityPropEntries = []; // shared InstancedMesh GLB entries (bolardo, macetero_acera, jardinera_acera, ac_unit)
+  const cityPropEntries = []; // shared InstancedMesh GLB entries (macetero_acera, jardinera_acera, ac_unit)
 
   function isMicroPropSpacingClear(px, pz, minDist = 0.24) {
     for (let i = 0; i < placedMicroProps.length; i++) {
@@ -2387,14 +2387,6 @@ export function populateNeighborhoodBuildings({
         const bPos = localToWorld(b, bSide * (b.fw * 0.44), frontEdgeZ + 0.055);
         if (isSidewalkMicroPropClear(bPos.x, bPos.z, 0.085, 0.08)) {
           urbanBollards.push({ x: bPos.x, y: b.y, z: bPos.z, sx: 1, sy: 1, sz: 1, rotY: b.facingRotY, color: 0xffffff });
-          cityPropEntries.push({
-            prefab: "bolardo",
-            x: bPos.x,
-            y: b.y,
-            z: bPos.z,
-            scale: 0.12,
-            rotY: b.facingRotY,
-          });
           placedMicroProps.push({ x: bPos.x, z: bPos.z });
         }
       }
@@ -2846,7 +2838,6 @@ export function populateNeighborhoodBuildings({
     scene,
     entries: cityPropEntries,
     hideProceduralByPrefab: {
-      bolardo: urbanBollardMesh,
       macetero_acera: urbanPlanterMesh,
     },
   });

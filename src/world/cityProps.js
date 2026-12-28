@@ -3,8 +3,8 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clampAlbedoHex } from "./artDirection.js";
 
 /**
- * 5 active lightweight urban props from /models/city/ (strict allowlist).
- * rejilla_drenaje.glb is intentionally excluded.
+ * 4 active lightweight urban props from /models/city/ (strict allowlist).
+ * bolardo.glb and rejilla_drenaje.glb are intentionally excluded.
  */
 export const CITY_PROP_PREFABS = Object.freeze({
   tapa_alcantarilla: {
@@ -13,14 +13,6 @@ export const CITY_PROP_PREFABS = Object.freeze({
     metalness: 0.12,
     polygonOffset: true,
     castShadow: false,
-    receiveShadow: true,
-  },
-  bolardo: {
-    url: "/models/city/bolardo.glb",
-    roughness: 0.87,
-    metalness: 0.10,
-    polygonOffset: false,
-    castShadow: true,
     receiveShadow: true,
   },
   macetero_acera: {
@@ -220,7 +212,6 @@ function flushSceneCityPropBatch(scene) {
 export function registerCityPropEntries({ scene, entries = [], hideProceduralByPrefab = null } = {}) {
   const counts = {
     tapa_alcantarilla: 0,
-    bolardo: 0,
     macetero_acera: 0,
     jardinera_acera: 0,
     ac_unit: 0,
@@ -243,7 +234,6 @@ export function registerCityPropEntries({ scene, entries = [], hideProceduralByP
     if (!scene.userData.cityPropCounts) {
       scene.userData.cityPropCounts = {
         tapa_alcantarilla: 0,
-        bolardo: 0,
         macetero_acera: 0,
         jardinera_acera: 0,
         ac_unit: 0,

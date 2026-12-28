@@ -4459,7 +4459,7 @@ export function populateStreetDetails({
   const hydrantBodies = [];  // yellow Costa Rican fire hydrants along Bulevar C. 39 curbs
   const drainGrates = [];    // double metallic storm drain grates flush at Bulevar C. 39 corners
   const zebraSpots = [];     // recorded zebra crosswalk centers so sidewalk props never obstruct crossings
-  const cityPropEntries = []; // shared InstancedMesh GLB entries (tapa_alcantarilla, bolardo, macetero_acera, jardinera_acera)
+  const cityPropEntries = []; // shared InstancedMesh GLB entries (tapa_alcantarilla, macetero_acera, jardinera_acera)
 
   function isRoadCell(wx, wz) {
     if (Math.hypot(wx - mapCenter.x, wz - mapCenter.z) > mapRadius * 0.96) return false;
@@ -5457,7 +5457,7 @@ export function populateStreetDetails({
     }
   }
 
-  // 7) Lightweight GLB urban props: tapa_alcantarilla (flush on asphalt) & bolardo (park corners / pedestrian accesses)
+  // 7) Lightweight GLB urban props: tapa_alcantarilla (flush on asphalt)
   {
     const placedManholes = [];
     const blvdRotY = -0.23;
@@ -5509,80 +5509,6 @@ export function populateStreetDetails({
           rotY: p.rotY || 0,
         });
         placedManholes.push({ x: p.x, z: p.z });
-      }
-    });
-
-    // 7c) bolardo.glb at Parque El Bosque corners & pedestrian accesses (strictly behind curb: !isStrictAsphalt)
-    const placedBollards = [];
-    const tryPlaceBollard = (bx, bz, rotY = blvdRotY, allowPark = true) => {
-      if (Math.hypot(bx - mapCenter.x, bz - mapCenter.z) > mapRadius * 0.94) return false;
-      if (isStrictAsphalt(bx, bz)) return false;
-      if (!isOutsideMajorCorridorAsphalt(bx, bz, 0.06)) return false;
-      if (
-        !isFootprintRoadClear(isRoadCell, isObstacleCell, isParkCell, bx, bz, 0.055, {
-          sampleCurbSignedDist,
-          minCurbDist: 0.06,
-          allowPark,
-        })
-      ) {
-        return false;
-      }
-      if (LA_PERI_BUS_STOPS.some((st) => Math.hypot(bx - st.x, bz - st.z) < 0.80)) return false;
-      if (placedLampCoords.some((lp) => Math.hypot(bx - lp.x, bz - lp.z) < 0.32)) return false;
-      if (placedBollards.some((pb) => Math.hypot(bx - pb.x, bz - pb.z) < 0.18)) return false;
-      const gy = getWalkableGroundY(bx, bz);
-      if (!Number.isFinite(gy) || gy > 1.24 || gy < 0.94) return false;
-      cityPropEntries.push({
-        prefab: "bolardo",
-        x: bx,
-        y: gy,
-        z: bz,
-        scale: 0.12,
-        rotY,
-      });
-      placedBollards.push({ x: bx, z: bz });
-      return true;
-    };
-
-    const parkCornerAnchors = [
-      { x: CENTRAL_PARK_BOUNDS.minX + 0.35, z: CENTRAL_PARK_BOUNDS.minZ + 0.35 },
-      { x: CENTRAL_PARK_BOUNDS.maxX - 0.35, z: CENTRAL_PARK_BOUNDS.minZ + 0.35 },
-      { x: CENTRAL_PARK_BOUNDS.minX + 0.35, z: CENTRAL_PARK_BOUNDS.maxZ - 0.35 },
-      { x: CENTRAL_PARK_BOUNDS.maxX - 0.35, z: CENTRAL_PARK_BOUNDS.maxZ - 0.35 },
-      { x: CENTRAL_PARK_BOUNDS.maxX - 0.28, z: (CENTRAL_PARK_BOUNDS.minZ + CENTRAL_PARK_BOUNDS.maxZ) * 0.5 },
-      { x: (CENTRAL_PARK_BOUNDS.minX + CENTRAL_PARK_BOUNDS.maxX) * 0.5, z: CENTRAL_PARK_BOUNDS.maxZ - 0.28 },
-    ];
-    const parkCx = (CENTRAL_PARK_BOUNDS.minX + CENTRAL_PARK_BOUNDS.maxX) * 0.5;
-    const parkCz = (CENTRAL_PARK_BOUNDS.minZ + CENTRAL_PARK_BOUNDS.maxZ) * 0.5;
-    parkCornerAnchors.forEach((anc) => {
-      const dx = parkCx - anc.x;
-      const dz = parkCz - anc.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const inX = dx / len;
-      const inZ = dz / len;
-      const perpX = -inZ;
-      const perpZ = inX;
-      for (const side of [-0.14, 0.14]) {
-        for (let step = 0; step <= 0.48; step += 0.08) {
-          const tx = anc.x + inX * step + perpX * side;
-          const tz = anc.z + inZ * step + perpZ * side;
-          if (tryPlaceBollard(tx, tz, blvdRotY, true)) break;
-        }
-      }
-    });
-
-    // Pedestrian access bollards flanking Bulevar C. 39 zebra crossings (strictly behind curb)
-    zebraSpots.forEach((zb) => {
-      const bx = getBoulevardCenterX(zb.z);
-      if (isBlvdCrossStreet(bx, zb.z)) return;
-      for (const dir of [-1, 1]) {
-        for (let off = 0.76; off <= 0.92; off += 0.04) {
-          const tx = bx + dir * off;
-          if (tryPlaceBollard(tx, zb.z + 0.18, blvdRotY, true)) {
-            tryPlaceBollard(tx, zb.z - 0.18, blvdRotY, true);
-            break;
-          }
-        }
       }
     });
   }
