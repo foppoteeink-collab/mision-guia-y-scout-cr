@@ -575,10 +575,10 @@ export function createFlaredTrunkGeometry() {
 export function applyStylizedCanopyShading(
   geo,
   {
-    centerYOffset = -0.40,
-    normalBlend = 0.84,
-    bottomTint = [0.82, 1.02, 1.06],
-    topTint = [1.24, 1.22, 0.92],
+    centerYOffset = -0.42,
+    normalBlend = 0.86,
+    bottomTint = [0.74, 0.96, 1.02],
+    topTint = [1.28, 1.27, 0.86],
   } = {}
 ) {
   geo.computeVertexNormals();
@@ -673,6 +673,411 @@ export function createUmbrellaCanopyGeometry() {
     bottomTint: [0.80, 1.02, 1.06],
     topTint: [1.28, 1.25, 0.90],
   });
+}
+
+// =========================================================================
+// CENTRAL REUSABLE FLORA FACTORY (MATERIALS, CLUSTERED CANOPIES, UNDERSTORY)
+// =========================================================================
+const _sharedFoliageMaterials = new Map();
+
+const FOLIAGE_MATERIAL_PRESETS = Object.freeze({
+  canopy: { roughness: 0.90, metalness: 0.02, bumpScale: 0.026, side: THREE.FrontSide },
+  cipres: { roughness: 0.91, metalness: 0.02, bumpScale: 0.028, side: THREE.FrontSide },
+  blossom: { roughness: 0.88, metalness: 0.02, bumpScale: 0.020, side: THREE.FrontSide },
+  shrub: { roughness: 0.92, metalness: 0.02, bumpScale: 0.024, side: THREE.FrontSide },
+  understory: { roughness: 0.89, metalness: 0.02, bumpScale: 0.018, side: THREE.DoubleSide },
+});
+
+/**
+ * Singleton-cached stylized foliage material per variant ("canopy", "cipres", "blossom",
+ * "shrub", "understory"). Connects procedural leaf cluster maps safely (Node fallback when
+ * document is unavailable), uses vertexColors, roughness 0.88-0.92, and zero alphaTest.
+ */
+export function getSharedFoliageMaterial(variant = "canopy") {
+  const key = Object.prototype.hasOwnProperty.call(FOLIAGE_MATERIAL_PRESETS, variant)
+    ? variant
+    : "canopy";
+  if (_sharedFoliageMaterials.has(key)) {
+    return _sharedFoliageMaterials.get(key);
+  }
+
+  const preset = FOLIAGE_MATERIAL_PRESETS[key];
+  const { map, bumpMap } = getLeafClusterMaps();
+  const matOptions = {
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: preset.roughness,
+    metalness: preset.metalness,
+    side: preset.side,
+    fog: true,
+  };
+  if (map) matOptions.map = map;
+  if (bumpMap) {
+    matOptions.bumpMap = bumpMap;
+    matOptions.bumpScale = preset.bumpScale;
+  }
+
+  const mat = new THREE.MeshStandardMaterial(matOptions);
+  _sharedFoliageMaterials.set(key, mat);
+  return mat;
+}
+
+/**
+ * Merges multiple BufferGeometries into a single indexed BufferGeometry with valid
+ * position, normal, uv, and optional color attributes, disposing temporary sources.
+ */
+function mergeSimpleGeometries(geometries) {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  let hasColor = false;
+
+  for (const g of geometries) {
+    const pos = g.attributes.position;
+    totalVerts += pos.count;
+    totalIndices += g.index ? g.index.count : pos.count;
+    if (g.attributes.color) hasColor = true;
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = hasColor ? new Float32Array(totalVerts * 3) : null;
+  const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+
+  let vOffset = 0;
+  let iOffset = 0;
+
+  for (const g of geometries) {
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const pos = g.attributes.position;
+    const norm = g.attributes.normal;
+    const uv = g.attributes.uv;
+    const col = g.attributes.color;
+    const vCount = pos.count;
+
+    positions.set(pos.array, vOffset * 3);
+    normals.set(norm.array, vOffset * 3);
+
+    if (uv) {
+      uvs.set(uv.array, vOffset * 2);
+    } else {
+      for (let i = 0; i < vCount; i++) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        const vz = pos.getZ(i);
+        uvs[(vOffset + i) * 2] = 0.5 + Math.atan2(vz, vx) / (Math.PI * 2);
+        uvs[(vOffset + i) * 2 + 1] = 0.5 + vy * 2.0;
+      }
+    }
+
+    if (colors) {
+      if (col) {
+        colors.set(col.array, vOffset * 3);
+      } else {
+        for (let i = 0; i < vCount; i++) {
+          colors[(vOffset + i) * 3] = 1;
+          colors[(vOffset + i) * 3 + 1] = 1;
+          colors[(vOffset + i) * 3 + 2] = 1;
+        }
+      }
+    }
+
+    if (g.index) {
+      const idxArr = g.index.array;
+      for (let i = 0; i < idxArr.length; i++) {
+        indices[iOffset + i] = idxArr[i] + vOffset;
+      }
+      iOffset += idxArr.length;
+    } else {
+      for (let i = 0; i < vCount; i++) {
+        indices[iOffset + i] = vOffset + i;
+      }
+      iOffset += vCount;
+    }
+
+    vOffset += vCount;
+    g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  if (colors) merged.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  return merged;
+}
+
+/**
+ * Sculpts a single lightweight organic foliage lobe with deterministic surface modulation.
+ */
+function buildSculptedLobe(radius, detail, phase, flattenBottom = 0.72) {
+  const geo = new THREE.IcosahedronGeometry(radius, detail);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    const nx = x / len;
+    const ny = y / len;
+    const nz = z / len;
+    const mod =
+      1.0 +
+      0.13 * Math.sin(nx * 5.2 + nz * 3.9 + phase) * Math.cos(ny * 4.2) +
+      0.06 * Math.cos(nx * 7.8 - ny * 5.4 - phase);
+    const yScale = ny < -0.18 ? flattenBottom : 1.0;
+    pos.setXYZ(i, x * mod, y * mod * yScale, z * mod);
+  }
+  return geo;
+}
+
+/**
+ * Creates a single merged BufferGeometry with valid UVs and stylized canopy shading
+ * (sunlit lime-yellow top -> luminous emerald-turquoise base) for zero-overhead InstancedMesh:
+ * - "broad": 3-cluster multi-lobed tropical umbrella canopy (breaks single-sphere silhouettes)
+ * - "cipres": 3-tier stepped scalloped mountain conifer silhouette
+ * - "shrub": 3-mound low irregular perimeter/mountain bush
+ */
+export function createClusteredCanopyGeometry(variant = "broad", { detail = 0 } = {}) {
+  const sub = Math.max(0, Math.min(1, Math.floor(detail || 0)));
+
+  if (variant === "cipres") {
+    const radialSegs = sub >= 1 ? 8 : 6;
+    const tiers = [
+      { r: 0.175, h: 0.21, y: -0.08, rotY: 0.0, scallopAmp: 0.12 },
+      { r: 0.135, h: 0.20, y: 0.04, rotY: Math.PI / radialSegs, scallopAmp: 0.11 },
+      { r: 0.092, h: 0.21, y: 0.16, rotY: 0.25, scallopAmp: 0.09 },
+    ];
+    const parts = tiers.map((t, idx) => {
+      const cone = new THREE.ConeGeometry(t.r, t.h, radialSegs, 1, false);
+      const pos = cone.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        const vz = pos.getZ(i);
+        // Subtle skirt flare & organic scallop along lower rim of each conifer tier
+        if (vy < 0) {
+          const ang = Math.atan2(vz, vx);
+          const flare = 1.0 + t.scallopAmp * Math.sin(ang * radialSegs * 0.5 + idx * 1.4);
+          pos.setXYZ(i, vx * flare, vy, vz * flare);
+        }
+      }
+      cone.rotateY(t.rotY);
+      cone.translate(0, t.y, 0);
+      return cone;
+    });
+    const merged = mergeSimpleGeometries(parts);
+    return applyStylizedCanopyShading(merged, {
+      centerYOffset: -0.38,
+      normalBlend: 0.78,
+      bottomTint: [0.68, 0.92, 0.98],
+      topTint: [1.24, 1.26, 0.88],
+    });
+  }
+
+  if (variant === "shrub") {
+    const moundDefs = [
+      { r: 0.28, x: 0.0, y: 0.05, z: 0.0, sx: 1.15, sy: 0.82, sz: 1.08, phase: 0.3 },
+      { r: 0.23, x: 0.19, y: -0.02, z: 0.10, sx: 1.04, sy: 0.74, sz: 0.96, phase: 1.9 },
+      { r: 0.24, x: -0.18, y: -0.01, z: -0.09, sx: 1.06, sy: 0.76, sz: 1.02, phase: 3.7 },
+    ];
+    const parts = moundDefs.map((m, idx) => {
+      const lobe = buildSculptedLobe(m.r, idx === 0 ? sub : 0, m.phase, 0.64);
+      lobe.scale(m.sx, m.sy, m.sz);
+      lobe.translate(m.x, m.y, m.z);
+      return lobe;
+    });
+    const merged = mergeSimpleGeometries(parts);
+    return applyStylizedCanopyShading(merged, {
+      centerYOffset: -0.46,
+      normalBlend: 0.86,
+      bottomTint: [0.72, 0.94, 0.98],
+      topTint: [1.26, 1.25, 0.88],
+    });
+  }
+
+  // Default: "broad" — multi-lobed umbrella/tiered tropical canopy (3 staggered clusters)
+  const clusterDefs = [
+    { r: 0.165, x: 0.0, y: 0.055, z: 0.0, sx: 1.14, sy: 0.76, sz: 1.08, phase: 0.2 },
+    { r: 0.132, x: 0.118, y: -0.018, z: 0.062, sx: 1.06, sy: 0.68, sz: 0.98, phase: 2.1 },
+    { r: 0.136, x: -0.112, y: -0.012, z: -0.054, sx: 1.08, sy: 0.70, sz: 1.02, phase: 4.3 },
+  ];
+  const parts = clusterDefs.map((c) => {
+    const lobe = buildSculptedLobe(c.r, sub, c.phase, 0.68);
+    lobe.scale(c.sx, c.sy, c.sz);
+    lobe.translate(c.x, c.y, c.z);
+    return lobe;
+  });
+  const merged = mergeSimpleGeometries(parts);
+  return applyStylizedCanopyShading(merged, {
+    centerYOffset: -0.44,
+    normalBlend: 0.86,
+    bottomTint: [0.74, 0.96, 1.02],
+    topTint: [1.30, 1.28, 0.86],
+  });
+}
+
+/**
+ * Helper to build a single arched, V-crested tropical blade/leaf with vertex-color gradient.
+ */
+function buildArchedBladeGeometry({
+  length = 0.28,
+  maxHalfW = 0.075,
+  segs = 4,
+  lift = 0.14,
+  droop = 0.10,
+  vCrest = 0.014,
+  widthProfile = (t) => Math.sin(Math.pow(t, 0.72) * Math.PI),
+  baseHex = 0x1f6435,
+  tipHex = 0x6eb840,
+} = {}) {
+  const baseCol = new THREE.Color(clampAlbedoHex(baseHex));
+  const tipCol = new THREE.Color(clampAlbedoHex(tipHex));
+  const tmpCol = new THREE.Color();
+
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const indices = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = t * length;
+    const y = Math.sin(t * Math.PI * 0.78) * lift - t * t * droop;
+    const halfW = maxHalfW * Math.max(0.04, widthProfile(t));
+    const ridgeY = y + vCrest * Math.sin(t * Math.PI);
+
+    tmpCol.copy(baseCol).lerp(tipCol, Math.pow(t, 0.85));
+
+    // Left edge, center spine, right edge
+    positions.push(-halfW, y, z);
+    uvs.push(0, t);
+    colors.push(tmpCol.r * 0.94, tmpCol.g * 0.96, tmpCol.b * 0.96);
+
+    positions.push(0, ridgeY, z);
+    uvs.push(0.5, t);
+    colors.push(tmpCol.r * 1.05, tmpCol.g * 1.05, tmpCol.b * 0.98);
+
+    positions.push(halfW, y, z);
+    uvs.push(1, t);
+    colors.push(tmpCol.r * 0.94, tmpCol.g * 0.96, tmpCol.b * 0.96);
+
+    if (i < segs) {
+      const a = i * 3;
+      const b = (i + 1) * 3;
+      indices.push(a, a + 1, b, a + 1, b + 1, b);
+      indices.push(a + 1, a + 2, b + 1, a + 2, b + 2, b + 1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+let _understoryGeosCache = null;
+
+/**
+ * Returns 3 lightweight shared vertex-colored tropical understory BufferGeometries
+ * (zero alphaTest, ready for InstancedMesh in Phase B):
+ * - broadLeaf: 6-leaf arching tropical fan (monstera / bijagua style)
+ * - fern: 7-frond radiating tropical fern tuft
+ * - bromeliad: outer green rosette cradling warm orange/fuchsia central bracts
+ */
+export function createTropicalUnderstoryGeometries() {
+  if (_understoryGeosCache) return _understoryGeosCache;
+
+  // 1) broadLeaf: 6 arching broad tropical leaves radiating from a central crown
+  const broadLeafParts = [];
+  const leafCount = 6;
+  for (let i = 0; i < leafCount; i++) {
+    const ang = (i / leafCount) * Math.PI * 2 + (i % 2) * 0.18;
+    const isInner = i % 2 === 0;
+    const leaf = buildArchedBladeGeometry({
+      length: isInner ? 0.29 : 0.25,
+      maxHalfW: isInner ? 0.088 : 0.076,
+      segs: 3,
+      lift: isInner ? 0.19 : 0.13,
+      droop: isInner ? 0.08 : 0.11,
+      vCrest: 0.016,
+      widthProfile: (t) => Math.sin(Math.pow(t, 0.65) * Math.PI) * (0.85 + 0.15 * Math.sin(t * 9.0)),
+      baseHex: 0x1f6435,
+      tipHex: isInner ? 0x76c242 : 0x5aa83a,
+    });
+    leaf.rotateX(isInner ? -0.32 : -0.14);
+    leaf.rotateY(ang);
+    broadLeafParts.push(leaf);
+  }
+  const broadLeaf = mergeSimpleGeometries(broadLeafParts);
+
+  // 2) fern: 7 slender radiating fronds in outer + inner tiers
+  const fernParts = [];
+  const frondCount = 7;
+  for (let i = 0; i < frondCount; i++) {
+    const ang = (i / frondCount) * Math.PI * 2 + (i % 2) * 0.14;
+    const isUpper = i % 2 === 1;
+    const frond = buildArchedBladeGeometry({
+      length: isUpper ? 0.27 : 0.31,
+      maxHalfW: isUpper ? 0.036 : 0.042,
+      segs: 3,
+      lift: isUpper ? 0.16 : 0.10,
+      droop: isUpper ? 0.09 : 0.12,
+      vCrest: 0.010,
+      widthProfile: (t) => Math.sin(Math.pow(t, 0.58) * Math.PI),
+      baseHex: 0x206133,
+      tipHex: isUpper ? 0x84ca46 : 0x5eb23c,
+    });
+    frond.rotateX(isUpper ? -0.36 : -0.12);
+    frond.rotateY(ang);
+    fernParts.push(frond);
+  }
+  const fern = mergeSimpleGeometries(fernParts);
+
+  // 3) bromeliad: 6 outer green rosette leaves + 5 upright warm orange/fuchsia central bracts
+  const bromParts = [];
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    const outer = buildArchedBladeGeometry({
+      length: 0.22,
+      maxHalfW: 0.042,
+      segs: 2,
+      lift: 0.09,
+      droop: 0.09,
+      vCrest: 0.008,
+      widthProfile: (t) => Math.sin(Math.pow(t, 0.55) * Math.PI),
+      baseHex: 0x246b34,
+      tipHex: 0x7bc23e,
+    });
+    outer.rotateX(-0.08);
+    outer.rotateY(ang);
+    bromParts.push(outer);
+  }
+  for (let i = 0; i < 5; i++) {
+    const ang = (i / 5) * Math.PI * 2 + 0.32;
+    const bract = buildArchedBladeGeometry({
+      length: 0.165,
+      maxHalfW: 0.034,
+      segs: 2,
+      lift: 0.14,
+      droop: 0.03,
+      vCrest: 0.009,
+      widthProfile: (t) => Math.sin(Math.pow(t, 0.5) * Math.PI),
+      baseHex: i % 2 === 0 ? 0xd94848 : 0xe05828,
+      tipHex: i % 2 === 0 ? 0xf276a0 : 0xf49334,
+    });
+    bract.rotateX(-0.62);
+    bract.rotateY(ang);
+    bromParts.push(bract);
+  }
+  const bromeliad = mergeSimpleGeometries(bromParts);
+
+  _understoryGeosCache = { broadLeaf, fern, bromeliad };
+  return _understoryGeosCache;
 }
 
 // Gracefully arching 3D feathered palm frond radiating from the crownshaft (+Z outward)
@@ -1561,6 +1966,7 @@ export function buildCostaRicanArboretum({
     okayamaCenter,
     fountainCenter,
     applyWindFn,
+    trees,
   });
 
   const created = [
@@ -1599,7 +2005,8 @@ export function buildCostaRicanArboretum({
   };
 }
 
-// Sculpted 3D tuft of 7 angled tapered tropical grass blades (zacate) with root-to-tip vertex color shading
+// Sculpted low-profile 3D tuft of 7 angled tapered tropical grass blades (zacate)
+// Scaled to ~33% of legacy height/width so grass hugs the ground and never competes with avatar height
 export function createGrassTuftGeometry() {
   const positions = [];
   const uvs = [];
@@ -1618,11 +2025,11 @@ export function createGrassTuftGeometry() {
     const sa = Math.sin(ang);
     const px = -sa;
     const pz = ca;
-    const w = 0.022 + (b % 2) * 0.004;
+    const w = 0.018 + (b % 2) * 0.003;
     const h = 0.072 + (b % 3) * 0.022;
-    const lean = 0.036 + (b % 3) * 0.014;
-    const ox = ca * (0.016 + (b % 2) * 0.010);
-    const oz = sa * (0.016 + (b % 2) * 0.010);
+    const lean = 0.032 + (b % 3) * 0.012;
+    const ox = ca * (0.015 + (b % 2) * 0.008);
+    const oz = sa * (0.015 + (b % 2) * 0.008);
 
     const base = b * 5;
     // Bottom-left, bottom-right, mid-left, mid-right, pointed tip leaning outward
@@ -1670,6 +2077,7 @@ export function buildParkGrassTufts({
   okayamaCenter = null,
   fountainCenter = { x: -2.95, z: -2.85 },
   applyWindFn = null,
+  trees = [],
 }) {
   const rng = createSeededRng(88421);
   const tufts = [];
@@ -1680,6 +2088,61 @@ export function buildParkGrassTufts({
   // Brighter painterly zacate tints (multiplied with luminous root-to-tip vertex shading!)
   const grassPalette = [0x50a441, 0x62b447, 0x42923c, 0x74be4a, 0x4b993f, 0x82bc46];
   const flowerPalette = [0xfefce8, 0xfef08a, 0xfbcfe8, 0xfde68a, 0xfba772, 0xc4b5fd];
+
+  const isNearTreeBase = (x, z, maxDist = 0.52) => {
+    const maxDistSq = maxDist * maxDist;
+    for (let i = 0; i < trees.length; i++) {
+      const dx = trees[i].x - x;
+      const dz = trees[i].z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= 0.014 && d2 <= maxDistSq) return true;
+    }
+    return false;
+  };
+
+  const isNearParkPerimeter = (x, z, probe = 0.48) => {
+    return (
+      !isInAnyPark(x + probe, z) ||
+      !isInAnyPark(x - probe, z) ||
+      !isInAnyPark(x, z + probe) ||
+      !isInAnyPark(x, z - probe)
+    );
+  };
+
+  // Dedicated low-profile grass clusters hugging park tree bases (keeps central lawns clean)
+  for (let i = 0; i < trees.length && tufts.length < MAX_TUFTS * 0.45; i++) {
+    const tr = trees[i];
+    if (!tr || !isInAnyPark(tr.x, tr.z)) continue;
+    const baseCount = 3 + Math.floor(rng() * 3);
+    for (let k = 0; k < baseCount && tufts.length < MAX_TUFTS * 0.45; k++) {
+      const ang = (k / baseCount) * Math.PI * 2 + (rng() - 0.5) * 0.55;
+      const rad = 0.14 + rng() * 0.24;
+      const tx = tr.x + Math.cos(ang) * rad;
+      const tz = tr.z + Math.sin(ang) * rad;
+      if (!isInAnyPark(tx, tz) || isNearRoad(tx, tz, 0.22)) continue;
+      if (isPointOnParkWalkway(tx, tz, 0.08) || isPointOnArpozaWalkway(tx, tz, 0.08)) continue;
+      const gy = getWalkableGroundY(tx, tz);
+      if (gy < 0.88 || gy >= 1.158) continue;
+      const scale = 0.34 + rng() * 0.16;
+      tufts.push({
+        x: tx,
+        y: gy - 0.002,
+        z: tz,
+        scale,
+        rotY: rng() * Math.PI * 2,
+        color: grassPalette[Math.floor(rng() * grassPalette.length)],
+      });
+      if (rng() < 0.24) {
+        wildflowers.push({
+          x: tx + (rng() - 0.5) * 0.03,
+          y: gy + 0.056 * scale,
+          z: tz + (rng() - 0.5) * 0.03,
+          scale: 0.72 + rng() * 0.45,
+          color: flowerPalette[Math.floor(rng() * flowerPalette.length)],
+        });
+      }
+    }
+  }
 
   for (let wx = mapCenter.x - maxR; wx <= mapCenter.x + maxR && tufts.length < MAX_TUFTS; wx += step) {
     for (let wz = mapCenter.z - maxR; wz <= mapCenter.z + maxR && tufts.length < MAX_TUFTS; wz += step) {
@@ -1719,28 +2182,32 @@ export function buildParkGrassTufts({
 
       const clumpWave = Math.sin(jx * 1.35 + jz * 0.95) * Math.cos(jz * 1.25 - jx * 0.8);
       let keepProb = 0;
-      let scaleBase = 1.04;
-      let scaleSpan = 0.68;
+      let scaleBase = 0.32;
+      let scaleSpan = 0.16;
 
       if (inPark) {
         // Keep tufts off raised park concrete footpaths (y >= 1.158) and concrete/arpoza walkways
         if (gy >= 1.158 || isPointOnParkWalkway(jx, jz, 0.10) || isPointOnArpozaWalkway(jx, jz, 0.10)) continue;
-        const nearWalkwayBorder = isPointOnParkWalkway(jx, jz, 0.28) || isPointOnArpozaWalkway(jx, jz, 0.24);
-        const inHeroPark =
-          isInCentralPark(jx, jz) ||
-          (okayamaCenter && Math.hypot(jx - okayamaCenter.x, jz - okayamaCenter.z) < 4.5);
-        keepProb = (inHeroPark ? 0.72 : 0.56) + (nearWalkwayBorder ? 0.16 : 0) + clumpWave * 0.14;
+        const nearWalkwayBorder = isPointOnParkWalkway(jx, jz, 0.34) || isPointOnArpozaWalkway(jx, jz, 0.30);
+        const nearTree = isNearTreeBase(jx, jz, 0.56);
+        const nearPerimeter = isNearParkPerimeter(jx, jz, 0.52);
+        // Cluster around tree bases, walkway borders, and park perimeters; keep central lawns clean & manicured
+        if (nearTree || nearWalkwayBorder || nearPerimeter) {
+          keepProb = (nearTree ? 0.68 : nearWalkwayBorder ? 0.58 : 0.48) + clumpWave * 0.12;
+        } else {
+          keepProb = 0.04 + Math.max(0, clumpWave) * 0.03;
+        }
       } else if (inRiparian) {
         if (isNearRoad(jx, jz, 0.36)) continue;
-        keepProb = 0.42 + clumpWave * 0.14;
-        scaleBase = 1.08;
-        scaleSpan = 0.72;
+        keepProb = 0.36 + clumpWave * 0.12;
+        scaleBase = 0.36;
+        scaleSpan = 0.18;
       } else {
         // Interior residential block gardens & recovered open corner lots (strictly off concrete sidewalks!)
         if (isNearRoad(jx, jz, 0.38)) continue;
-        keepProb = (inRecoveredLot ? 0.44 : 0.30) + clumpWave * 0.10;
-        scaleBase = 0.86;
-        scaleSpan = 0.50;
+        keepProb = (inRecoveredLot ? 0.34 : 0.22) + clumpWave * 0.08;
+        scaleBase = 0.28;
+        scaleSpan = 0.14;
       }
 
       if (rng() > keepProb) continue;
@@ -1748,19 +2215,19 @@ export function buildParkGrassTufts({
       const scale = scaleBase + rng() * scaleSpan;
       tufts.push({
         x: jx,
-        y: gy - 0.005,
+        y: gy - 0.002,
         z: jz,
         scale,
         rotY: rng() * Math.PI * 2,
         color: grassPalette[Math.floor(rng() * grassPalette.length)],
       });
 
-      if (inPark && rng() < 0.22) {
+      if (inPark && rng() < 0.20) {
         wildflowers.push({
-          x: jx + (rng() - 0.5) * 0.04,
+          x: jx + (rng() - 0.5) * 0.035,
           y: gy + 0.056 * scale,
-          z: jz + (rng() - 0.5) * 0.04,
-          scale: 0.85 + rng() * 0.60,
+          z: jz + (rng() - 0.5) * 0.035,
+          scale: 0.70 + rng() * 0.45,
           color: flowerPalette[Math.floor(rng() * flowerPalette.length)],
         });
       }
@@ -1772,12 +2239,12 @@ export function buildParkGrassTufts({
   const geo = createGrassTuftGeometry();
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.84,
-    metalness: 0.01,
-    envMapIntensity: 0.14,
+    roughness: 0.88,
+    metalness: 0.0,
+    envMapIntensity: 0.18,
     side: THREE.DoubleSide,
   });
-  if (typeof applyWindFn === "function") applyWindFn(mat, 0.015, "root");
+  if (typeof applyWindFn === "function") applyWindFn(mat, 0.012, "root");
 
   const mesh = new THREE.InstancedMesh(geo, mat, tufts.length);
   mesh.castShadow = false;
@@ -1789,7 +2256,7 @@ export function buildParkGrassTufts({
     const tf = tufts[i];
     dummy.position.set(tf.x, tf.y, tf.z);
     dummy.rotation.set(0, tf.rotY, 0);
-    dummy.scale.set(tf.scale, tf.scale * (0.88 + (i % 3) * 0.16), tf.scale);
+    dummy.scale.set(tf.scale, tf.scale * (0.88 + (i % 3) * 0.12), tf.scale);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
     cTmp.setHex(tf.color);
@@ -1801,11 +2268,11 @@ export function buildParkGrassTufts({
 
   let wildflowerMesh = null;
   if (wildflowers.length > 0) {
-    const flGeo = new THREE.DodecahedronGeometry(0.014, 0);
+    const flGeo = new THREE.DodecahedronGeometry(0.0075, 0);
     const flMat = new THREE.MeshStandardMaterial({
-      roughness: 0.65,
-      metalness: 0.01,
-      envMapIntensity: 0.16,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
     });
     wildflowerMesh = new THREE.InstancedMesh(flGeo, flMat, wildflowers.length);
     wildflowerMesh.castShadow = false;
@@ -1826,5 +2293,213 @@ export function buildParkGrassTufts({
   }
 
   return { grassTuftMesh: mesh, wildflowerMesh };
+}
+
+// =========================================================================
+// HYBRID INSTANCED .GLB FLORA CATALOG (SAFE FALLBACK WHEN FILES ARE ABSENT)
+// =========================================================================
+export const FLORA_GLB_PREFABS = Object.freeze({
+  guanacaste: "guanacaste.glb",
+  cipres: "cipres.glb",
+  roble_sabana: "roble_sabana.glb",
+  palma_real: "palma_real.glb",
+  sotobosque: "sotobosque.glb",
+});
+
+const _floraGlbCatalogCache = new Map();
+let _lastLoadedFloraGlbCatalog = {};
+
+function calibrateGlbFloraMaterial(rawMat) {
+  const mat = rawMat && typeof rawMat.clone === "function" ? rawMat.clone() : new THREE.MeshStandardMaterial();
+  if ("roughness" in mat) {
+    mat.roughness = THREE.MathUtils.clamp(
+      typeof mat.roughness === "number" ? mat.roughness : 0.90,
+      0.88,
+      0.92
+    );
+  }
+  if ("metalness" in mat) mat.metalness = 0.0;
+  if ("envMapIntensity" in mat) mat.envMapIntensity = 0.25;
+  if ("alphaTest" in mat && mat.alphaTest > 0) mat.alphaTest = 0;
+  mat.fog = true;
+  // Keep color bright-neutral if untextured so per-instance color tinting works cleanly
+  if (mat.color && !mat.map) {
+    mat.color.setHex(clampAlbedoHex(mat.color.getHex()));
+  }
+  mat.needsUpdate = true;
+  return mat;
+}
+
+function normalizeGlbSceneToPrefabParts(rootScene) {
+  rootScene.updateMatrixWorld(true);
+  const rawMeshes = [];
+  rootScene.traverse((obj) => {
+    if (obj && obj.isMesh && obj.geometry) {
+      rawMeshes.push(obj);
+    }
+  });
+  if (rawMeshes.length === 0) return [];
+
+  const bounds = new THREE.Box3();
+  const tmpBox = new THREE.Box3();
+  for (const mesh of rawMeshes) {
+    mesh.geometry.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) continue;
+    tmpBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+    bounds.union(tmpBox);
+  }
+  if (bounds.isEmpty()) return [];
+
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  bounds.getSize(size);
+  bounds.getCenter(center);
+
+  // Normalize pivot to ground (y = 0, centered XZ) and base height = 1.0
+  const invHeight = 1.0 / Math.max(1e-4, size.y);
+  const normMatrix = new THREE.Matrix4().compose(
+    new THREE.Vector3(-center.x * invHeight, -bounds.min.y * invHeight, -center.z * invHeight),
+    new THREE.Quaternion(),
+    new THREE.Vector3(invHeight, invHeight, invHeight)
+  );
+
+  const parts = [];
+  for (const mesh of rawMeshes) {
+    const geo = mesh.geometry.clone();
+    const bakedMatrix = new THREE.Matrix4().multiplyMatrices(normMatrix, mesh.matrixWorld);
+    geo.applyMatrix4(bakedMatrix);
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+
+    const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const mat = calibrateGlbFloraMaterial(srcMat);
+    parts.push({ geometry: geo, material: mat });
+  }
+  return parts;
+}
+
+/**
+ * Loads optional stylized flora .glb prefabs from `basePath` (default `/models/flora/`)
+ * with silent Node/404 fallback so missing assets never break the procedural pipeline.
+ * Supports: guanacaste.glb, cipres.glb, roble_sabana.glb, palma_real.glb, sotobosque.glb.
+ */
+export async function loadFloraGlbCatalog(basePath = "/models/flora/") {
+  const normalizedBase = basePath.endsWith("/") ? basePath : `${basePath}/`;
+  if (_floraGlbCatalogCache.has(normalizedBase)) {
+    return _floraGlbCatalogCache.get(normalizedBase);
+  }
+
+  // Silent skip in headless Node / unit test environments
+  if (typeof window === "undefined" || typeof fetch !== "function") {
+    const empty = {};
+    _floraGlbCatalogCache.set(normalizedBase, empty);
+    _lastLoadedFloraGlbCatalog = empty;
+    return empty;
+  }
+
+  let GLTFLoaderCtor = null;
+  try {
+    const mod = await import("three/examples/jsm/loaders/GLTFLoader.js");
+    GLTFLoaderCtor = mod.GLTFLoader;
+  } catch {
+    const empty = {};
+    _floraGlbCatalogCache.set(normalizedBase, empty);
+    _lastLoadedFloraGlbCatalog = empty;
+    return empty;
+  }
+
+  const loader = new GLTFLoaderCtor();
+  const catalog = {};
+
+  await Promise.all(
+    Object.entries(FLORA_GLB_PREFABS).map(async ([key, filename]) => {
+      const url = `${normalizedBase}${filename}`;
+      try {
+        // Lightweight HEAD/GET check so missing .glb files fall back silently without noisy loader errors
+        const headRes = await fetch(url, { method: "HEAD" });
+        if (!headRes || !headRes.ok) return;
+        const gltf = await loader.loadAsync(url);
+        if (!gltf || !gltf.scene) return;
+        const parts = normalizeGlbSceneToPrefabParts(gltf.scene);
+        if (parts.length > 0) {
+          catalog[key] = { id: key, url, parts };
+        }
+      } catch {
+        // Silent fallback to procedural geometry
+      }
+    })
+  );
+
+  _floraGlbCatalogCache.set(normalizedBase, catalog);
+  _lastLoadedFloraGlbCatalog = catalog;
+  return catalog;
+}
+
+/**
+ * Returns the most recently loaded flora GLB catalog (empty object before load or in Node).
+ */
+export function getLoadedFloraGlbCatalog() {
+  return _lastLoadedFloraGlbCatalog;
+}
+
+/**
+ * Builds a low-draw-call THREE.Group of InstancedMeshes from a normalized GLB prefab entry
+ * and an array of precomputed flora transforms ({ x, y, z, scale, sx, sy, sz, rotX, rotY, rotZ, color }).
+ */
+export function createInstancedFloraFromGlb(
+  prefabEntry,
+  transforms = [],
+  { castShadow = true, receiveShadow = true } = {}
+) {
+  if (!prefabEntry || !Array.isArray(prefabEntry.parts) || prefabEntry.parts.length === 0) {
+    return null;
+  }
+  if (!Array.isArray(transforms) || transforms.length === 0) {
+    return null;
+  }
+
+  const group = new THREE.Group();
+  group.name = `glbFloraInstanced_${prefabEntry.id || "prefab"}`;
+
+  const dummy = new THREE.Object3D();
+  dummy.rotation.order = "YXZ";
+  const cTmp = new THREE.Color();
+
+  for (let p = 0; p < prefabEntry.parts.length; p++) {
+    const part = prefabEntry.parts[p];
+    const inst = new THREE.InstancedMesh(part.geometry, part.material, transforms.length);
+    inst.castShadow = castShadow;
+    inst.receiveShadow = receiveShadow;
+
+    let hasInstanceColor = false;
+    for (let i = 0; i < transforms.length; i++) {
+      const t = transforms[i];
+      const baseScale = typeof t.scale === "number" ? t.scale : 1.0;
+      dummy.position.set(t.x || 0, t.y || 0, t.z || 0);
+      dummy.rotation.set(t.rotX || 0, t.rotY || 0, t.rotZ || 0);
+      dummy.scale.set(
+        typeof t.sx === "number" ? t.sx : baseScale,
+        typeof t.sy === "number" ? t.sy : baseScale,
+        typeof t.sz === "number" ? t.sz : baseScale
+      );
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+
+      if (typeof t.color === "number") {
+        cTmp.setHex(clampAlbedoHex(t.color));
+        inst.setColorAt(i, cTmp);
+        hasInstanceColor = true;
+      }
+    }
+
+    inst.instanceMatrix.needsUpdate = true;
+    if (hasInstanceColor && inst.instanceColor) {
+      inst.instanceColor.needsUpdate = true;
+    }
+    inst.computeBoundingSphere();
+    group.add(inst);
+  }
+
+  return group;
 }
 

@@ -9,6 +9,10 @@ import {
   getContactShadowMaterial,
 } from "./artDirection.js";
 import { getRoofCorrugatedMaps, getStuccoFacadeMaps } from "./proceduralTextures.js";
+import {
+  createClusteredCanopyGeometry,
+  getSharedFoliageMaterial,
+} from "./costaRicanFlora.js";
 
 // =========================================================================
 // HORIZONTE DEL VALLE CENTRAL + COLCHÓN DE NUBES 3D + FRONTERA DE PATRULLA
@@ -855,6 +859,8 @@ export function createValleCentralHorizon({
       z: wz,
       species,
       scale: 1.05 + rng() * 0.68,
+      ring: "A",
+      rFactor: r / mapRadius,
     });
 
     if (rng() < 0.72) {
@@ -873,52 +879,75 @@ export function createValleCentralHorizon({
     }
   }
 
-  // Ring B: Dense lush Costa Rican mountain rainforests blanketing ALL 4 quadrants (Barva, Chompipe, Escazú, Pico Blanco, Alajuelita, Cartago, Desamparados)
-  const hillTreeAttempts = isCoarsePointer ? 480 : 1500;
-  for (let i = 0; i < hillTreeAttempts; i++) {
+  // Ring B: Dense continuous overlapping Costa Rican mountain rainforest masses across ALL 4 quadrants
+  // Grouped into organic multi-tree groves with 1.8x-2.3x fuller canopies so mountains read as a continuous forest blanket
+  const hillGroveSeeds = isCoarsePointer ? 160 : 500;
+  const maxRingBTrees = isCoarsePointer ? 380 : 1200;
+  let ringBCount = 0;
+  for (let i = 0; i < hillGroveSeeds && ringBCount < maxRingBTrees; i++) {
     const ang = rng() * Math.PI * 2;
     const rFactor = 1.28 + Math.pow(rng(), 0.88) * 2.22; // 1.28*R out to 3.50*R (<= 73.5 u)
     const profSampleR = mapRadius * rFactor;
-    const wx = cx + Math.cos(ang) * profSampleR;
-    const wz = cz + Math.sin(ang) * profSampleR;
-    const prof = sampleValleCentralProfile(wx, wz, cx, cz, mapRadius);
-    const wy = prof.y;
-    if (wy < canyonFloorY + 0.22 || wy > 29.0) continue;
+    const baseX = cx + Math.cos(ang) * profSampleR;
+    const baseZ = cz + Math.sin(ang) * profSampleR;
+    const baseProf = sampleValleCentralProfile(baseX, baseZ, cx, cz, mapRadius);
+    if (baseProf.y < canyonFloorY + 0.22 || baseProf.y > 29.0) continue;
 
-    const groveNoise = fbm2D(wx * 0.062, wz * 0.062, 2);
-    // Dense tree cover across ALL mountain ranges with slight natural meadow breathing room
+    const groveNoise = fbm2D(baseX * 0.062, baseZ * 0.062, 2);
     const forestThreshold = THREE.MathUtils.clamp(
-      0.22 - prof.northWeight * 0.10 - prof.westWeight * 0.08 - prof.southWeight * 0.04 + prof.eastWeight * 0.03,
-      0.10,
-      0.28
+      0.20 - baseProf.northWeight * 0.10 - baseProf.westWeight * 0.08 - baseProf.southWeight * 0.04 + baseProf.eastWeight * 0.03,
+      0.08,
+      0.26
     );
     if (groveNoise < forestThreshold) continue;
 
-    const spRoll = rng();
-    const species =
-      prof.northWeight > 0.45 && spRoll < 0.22
-        ? "cipres"
-        : spRoll < 0.72
-        ? "ficus"
-        : spRoll < 0.84
-        ? "cipres"
-        : spRoll < 0.93
-        ? "roble_sabana"
-        : "poro";
+    // 2 to 3 tightly overlapping crowns per grove seed (same total mobile/PC instance budget, zero "separated mushrooms")
+    const clusterSize = rng() < 0.55 ? 3 : 2;
+    const distScaleBoost = 1.0 + Math.max(0, rFactor - 1.35) * 0.42;
+    const spreadRadius = (0.72 + Math.max(0, rFactor - 1.28) * 0.55) * 1.15;
 
-    const distScaleBoost = 1.0 + Math.max(0, rFactor - 1.5) * 0.34;
-    perimeterTrees.push({
-      x: wx,
-      y: wy - 0.28,
-      z: wz,
-      species,
-      scale: (1.55 + rng() * 1.30) * distScaleBoost,
-    });
+    for (let k = 0; k < clusterSize && ringBCount < maxRingBTrees; k++) {
+      const cAng = rng() * Math.PI * 2;
+      const cDist = k === 0 ? 0 : spreadRadius * (0.38 + rng() * 0.62);
+      const wx = baseX + Math.cos(cAng) * cDist;
+      const wz = baseZ + Math.sin(cAng) * cDist;
+      const prof = k === 0 ? baseProf : sampleValleCentralProfile(wx, wz, cx, cz, mapRadius);
+      const wy = prof.y;
+      if (wy < canyonFloorY + 0.20 || wy > 29.5) continue;
+
+      const spRoll = rng();
+      const species =
+        prof.northWeight > 0.45 && spRoll < 0.22
+          ? "cipres"
+          : spRoll < 0.74
+          ? "ficus"
+          : spRoll < 0.85
+          ? "cipres"
+          : spRoll < 0.93
+          ? "roble_sabana"
+          : "poro";
+
+      // Sink canopies deeper into mid/high mountain slopes so they read as a continuous lush carpet
+      const midHighFactor = THREE.MathUtils.clamp((rFactor - 1.45) / 1.4, 0, 1);
+      const sinkY = 0.34 + midHighFactor * 0.52;
+      const clusterScaleVar = k === 0 ? 1.06 + rng() * 0.22 : 0.82 + rng() * 0.30;
+
+      perimeterTrees.push({
+        x: wx,
+        y: wy - sinkY,
+        z: wz,
+        species,
+        scale: (2.85 + rng() * 2.15) * distScaleBoost * clusterScaleVar,
+        ring: "B",
+        rFactor,
+      });
+      ringBCount++;
+    }
   }
 
   if (rimShrubs.length > 0) {
-    const shrubGeo = new THREE.DodecahedronGeometry(0.42, 0);
-    const shrubMat = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0.02 });
+    const shrubGeo = createClusteredCanopyGeometry("shrub", { detail: 0 });
+    const shrubMat = getSharedFoliageMaterial("shrub");
     const shrubMesh = new THREE.InstancedMesh(shrubGeo, shrubMat, rimShrubs.length);
     const sDummy = new THREE.Object3D();
     const sCol = new THREE.Color();
@@ -952,45 +981,16 @@ export function createValleCentralHorizon({
       (t) => t.species === "roble_sabana" || t.species === "poro"
     );
 
-    const canopyGeo = applyStylizedCanopyShading(new THREE.DodecahedronGeometry(0.22, 1), {
-      centerYOffset: -0.18,
-      normalBlend: 0.80,
-      bottomTint: [0.72, 0.78, 0.80],
-      topTint: [1.10, 1.09, 0.94],
-    });
-    const canopyMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.02,
-    });
+    const canopyDetail = isCoarsePointer ? 0 : 1;
+    const canopyGeo = createClusteredCanopyGeometry("broad", { detail: canopyDetail });
+    const canopyMat = getSharedFoliageMaterial("canopy");
     const canopyMesh =
       broadTrees.length > 0
         ? new THREE.InstancedMesh(canopyGeo, canopyMat, broadTrees.length)
         : null;
 
-    const cipresBaseGeo = new THREE.DodecahedronGeometry(0.165, 1);
-    const cipresPos = cipresBaseGeo.attributes.position;
-    for (let i = 0; i < cipresPos.count; i++) {
-      const vx = cipresPos.getX(i);
-      const vy = cipresPos.getY(i);
-      const vz = cipresPos.getZ(i);
-      // Soft rounded teardrop silhouette (harmonizes with park canopies instead of sharp cones)
-      const yNorm = THREE.MathUtils.clamp((vy + 0.165) / 0.33, 0, 1);
-      const taper = 1.06 - yNorm * 0.34;
-      cipresPos.setXYZ(i, vx * taper, vy * 1.22, vz * taper);
-    }
-    const cipresGeo = applyStylizedCanopyShading(cipresBaseGeo, {
-      centerYOffset: -0.14,
-      normalBlend: 0.82,
-      bottomTint: [0.82, 0.86, 0.84],
-      topTint: [1.10, 1.10, 0.96],
-    });
-    const cipresMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.93,
-      metalness: 0.02,
-    });
+    const cipresGeo = createClusteredCanopyGeometry("cipres", { detail: canopyDetail });
+    const cipresMat = getSharedFoliageMaterial("cipres");
     const cipresMesh =
       cipresTrees.length > 0
         ? new THREE.InstancedMesh(cipresGeo, cipresMat, cipresTrees.length)
@@ -1002,16 +1002,9 @@ export function createValleCentralHorizon({
       0x4a7f40,
     ].map((hex) => clampAlbedoHex(hex));
 
-    const blossomGeo = applyStylizedCanopyShading(new THREE.DodecahedronGeometry(0.14, 1), {
-      centerYOffset: -0.14,
-      normalBlend: 0.82,
-      bottomTint: [0.80, 0.82, 0.84],
-      topTint: [1.08, 1.06, 0.98],
-    });
-    const blossomMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.92,
-    });
+    const blossomGeo = createClusteredCanopyGeometry("broad", { detail: canopyDetail });
+    blossomGeo.scale(0.68, 0.68, 0.68);
+    const blossomMat = getSharedFoliageMaterial("blossom");
     const blossomMesh =
       flowerTrees.length > 0
         ? new THREE.InstancedMesh(blossomGeo, blossomMat, flowerTrees.length)
@@ -1036,34 +1029,60 @@ export function createValleCentralHorizon({
     let fIdx = 0;
 
     perimeterTrees.forEach((t, i) => {
+      const isRingB = t.ring === "B";
+      const rFactor = t.rFactor || 1.0;
       const s = t.scale * 0.96;
       const h = 0.36 * s;
-      dummy.position.set(t.x, t.y + h * 0.5, t.z);
-      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      dummy.scale.set(s, s, s);
+      const treeRotY = rng() * Math.PI * 2;
+
+      // Shorten foothills trunks and hide spindly trunks on distant mountains (Ring B, rFactor > 1.72)
+      if (isRingB && rFactor > 1.72) {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0, 0, 0);
+      } else {
+        const trunkYScale = isRingB ? s * 0.44 : s;
+        const trunkH = 0.36 * trunkYScale;
+        dummy.position.set(t.x, t.y + trunkH * 0.5, t.z);
+        dummy.rotation.set(0, treeRotY, 0);
+        dummy.scale.set(isRingB ? s * 0.82 : s, trunkYScale, isRingB ? s * 0.82 : s);
+      }
       dummy.updateMatrix();
       trunkMesh.setMatrixAt(i, dummy.matrix);
 
-      // Ground-contact AO shadow anchored at terrain surface (t.y = wy - 0.12)
-      const shadowDiam = s * (t.species === "cipres" ? 0.36 : t.species === "ficus" ? 0.68 : 0.56);
-      dummy.position.set(t.x, t.y + 0.135, t.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(shadowDiam, 1, shadowDiam);
+      // Ground-contact AO shadow anchored at terrain surface (hidden on steep distant mountain slopes)
+      if (isRingB && rFactor > 1.80) {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0, 0, 0);
+      } else {
+        const shadowDiam = s * (t.species === "cipres" ? 0.36 : t.species === "ficus" ? 0.68 : 0.56);
+        dummy.position.set(t.x, t.y + (isRingB ? 0.22 : 0.135), t.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(shadowDiam, 1, shadowDiam);
+      }
       dummy.updateMatrix();
       treeShadowMesh.setMatrixAt(i, dummy.matrix);
 
       if (t.species === "cipres" && cipresMesh) {
-        dummy.position.set(t.x, t.y + h * 0.82, t.z);
-        dummy.scale.set(s * 0.94, s * 0.82, s * 0.94);
+        const cipresY = isRingB ? t.y + h * 0.34 : t.y + h * 0.82;
+        const cipresW = isRingB ? s * 1.10 : s * 0.94;
+        const cipresH = isRingB ? s * 0.78 : s * 0.82;
+        dummy.position.set(t.x, cipresY, t.z);
+        dummy.rotation.set(0, treeRotY, 0);
+        dummy.scale.set(cipresW, cipresH, cipresW);
         dummy.updateMatrix();
         cipresMesh.setMatrixAt(cIdx, dummy.matrix);
         cTmp.setHex(cipresHillPalette[cIdx % cipresHillPalette.length]);
         cipresMesh.setColorAt(cIdx, cTmp);
         cIdx++;
       } else if (canopyMesh) {
-        const widen = t.species === "ficus" ? 1.38 : 1.12;
-        dummy.position.set(t.x, t.y + h + 0.08 * s, t.z);
-        dummy.scale.set(s * widen, s * 0.82, s * widen);
+        const widen = (t.species === "ficus" ? 1.38 : 1.12) * (isRingB ? 1.18 : 1.0);
+        const canopyY = isRingB ? t.y + h * 0.36 : t.y + h + 0.08 * s;
+        const canopyH = isRingB ? s * 0.74 : s * 0.82;
+        dummy.position.set(t.x, canopyY, t.z);
+        dummy.rotation.set(0, treeRotY, 0);
+        dummy.scale.set(s * widen, canopyH, s * widen);
         dummy.updateMatrix();
         canopyMesh.setMatrixAt(bIdx, dummy.matrix);
 
@@ -1074,8 +1093,11 @@ export function createValleCentralHorizon({
         bIdx++;
 
         if (blossomMesh && (t.species === "roble_sabana" || t.species === "poro")) {
-          dummy.position.set(t.x + 0.025 * s, t.y + h + 0.19 * s, t.z - 0.02 * s);
-          dummy.scale.set(s * 1.12, s * 0.66, s * 1.12);
+          const blossomY = isRingB ? canopyY + 0.09 * s : t.y + h + 0.19 * s;
+          const blossomW = isRingB ? s * 1.28 : s * 1.12;
+          dummy.position.set(t.x + 0.025 * s, blossomY, t.z - 0.02 * s);
+          dummy.rotation.set(0, treeRotY, 0);
+          dummy.scale.set(blossomW, s * 0.66, blossomW);
           dummy.updateMatrix();
           blossomMesh.setMatrixAt(fIdx, dummy.matrix);
           cTmp.setHex(
