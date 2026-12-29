@@ -35,6 +35,7 @@ import {
   isSafePedestrianPoint,
   snapToSafePedestrian,
 } from "./pedestrians.js";
+import { evaluateEntityCullState } from "./distanceCulling.js";
 import { projectToScreen } from "../ui/markers.js";
 
 function getPedestrianSafetyCtx() {
@@ -210,6 +211,9 @@ export function applyTimeOfDay(mode) {
 
 export function createElBosqueLandmarks() {
   const landmarkGroup = new THREE.Group();
+  let okayamaGroup = null;
+  let eastOkayamaGroup = null;
+  let ruta207IslandGroup = null;
 
   // (Park kiosk / glorieta removed to match authentic Google Maps layout of Parque El Bosque)
 
@@ -456,13 +460,15 @@ export function createElBosqueLandmarks() {
     });
 
     landmarkGroup.add(okGroup);
+    okayamaGroup = okGroup;
   }
 
   // 4a) Squared east-sector district: Parque Okayama north-edge houses ("en el puro filo" on Av. 62),
   // full Calle 47 <-> Vía 207 street-aligned row houses, and C. 49 east houses inside the rim
   const liveRoadY = Number.isFinite(navData?.roadY) ? navData.roadY : 1.122;
   const liveSidewalkY = Number.isFinite(navData?.sidewalkY) ? navData.sidewalkY : DEFAULT_SIDEWALK_Y;
-  landmarkGroup.add(buildEastOkayamaDistrictGroup({ getWalkableGroundY, sidewalkY: liveSidewalkY, nav }));
+  eastOkayamaGroup = buildEastOkayamaDistrictGroup({ getWalkableGroundY, sidewalkY: liveSidewalkY, nav });
+  landmarkGroup.add(eastOkayamaGroup);
 
   // 4b) Upgraded Ruta Nacional Secundaria 207 corridor: uniform arterial asphalt + double yellow & white markings,
   // concrete drainage gutters, sculpted green embankments (taludes) rising from Av. 66 along Diag. 66 and dropping
@@ -795,6 +801,7 @@ export function createElBosqueLandmarks() {
     }
 
     landmarkGroup.add(islandGroup);
+    ruta207IslandGroup = islandGroup;
   }
 
 
@@ -813,6 +820,12 @@ export function createElBosqueLandmarks() {
   nightGlowLights.push(blvdLight);
 
   scene.add(landmarkGroup);
+  return {
+    landmarkGroup,
+    okayamaGroup,
+    eastOkayamaGroup,
+    ruta207IslandGroup,
+  };
 }
 
 export function initNeighborhoodWalkers() {
@@ -1009,12 +1022,38 @@ export function initNeighborhoodWalkers() {
   scene.add(walkerGroup);
 }
 
-export function updateNeighborhoodWalkers(dt, elapsed) {
+export function updateNeighborhoodWalkers(dt, elapsed, cullCtx = null) {
   const pedCtx = getPedestrianSafetyCtx();
+  const frameTick = cullCtx && Number.isFinite(cullCtx.frameTick) ? cullCtx.frameTick : 0;
+
   for (let i = 0; i < neighborhoodWalkers.length; i++) {
     const w = neighborhoodWalkers[i];
+    const cullState = evaluateEntityCullState(w.lastSafeX, w.lastSafeZ, cullCtx);
+
+    if (cullState === "sleep_hidden") {
+      if (w.mesh.visible) w.mesh.visible = false;
+      w._sleepDt = 0;
+      continue;
+    }
+    if (!w.mesh.visible) w.mesh.visible = true;
+
+    const isThrottled = cullState === "throttle";
+    if (isThrottled) {
+      w._sleepDt = (w._sleepDt || 0) + dt;
+      if (((frameTick + i) & 3) !== 0) {
+        continue;
+      }
+    }
+
+    const stepDt = isThrottled ? Math.min(w._sleepDt || dt, 0.25) : Math.min(dt + (w._sleepDt || 0), 0.12);
+    w._sleepDt = 0;
+
     if (w.pauseTimer > 0) {
-      w.pauseTimer -= dt;
+      w.pauseTimer -= stepDt;
+      if (isThrottled) {
+        if (w.photoFlash.visible) w.photoFlash.visible = false;
+        continue;
+      }
       w.legL.rotation.x *= 0.8;
       w.legR.rotation.x *= 0.8;
       w.mesh.rotation.y = w.lookYaw;
@@ -1031,12 +1070,12 @@ export function updateNeighborhoodWalkers(dt, elapsed) {
       continue;
     }
 
-    w.photoFlash.visible = false;
-    w.pauseCooldown -= dt;
+    if (w.photoFlash.visible) w.photoFlash.visible = false;
+    w.pauseCooldown -= stepDt;
 
     const prevX = w.lastSafeX;
     const prevZ = w.lastSafeZ;
-    const next = advanceWalkerOnRoute(w, dt);
+    const next = advanceWalkerOnRoute(w, stepDt);
     let wx = next.x;
     let wz = next.z;
     let faceX = next.dirX;
@@ -1057,29 +1096,32 @@ export function updateNeighborhoodWalkers(dt, elapsed) {
     const rawGy = getWalkableGroundY(wx, wz);
     const gy = Math.max(rawGy, DEFAULT_SIDEWALK_Y);
 
-    // Check if strolling near an El Bosque landmark to pause & react
-    if (w.behavior !== "none" && w.pauseCooldown <= 0) {
-      for (let k = 0; k < PARK_LANDMARKS_POI.length; k++) {
-        const poi = PARK_LANDMARKS_POI[k];
-        if (Math.hypot(poi.x - wx, poi.z - wz) < 1.05) {
-          w.pauseTimer = 1.9;
-          w.pauseCooldown = 9 + ((i * 3) % 7);
-          w.lookYaw = Math.atan2(poi.x - wx, poi.z - wz);
-          break;
+    let bob = 0;
+    if (!isThrottled) {
+      // Check if strolling near an El Bosque landmark to pause & react
+      if (w.behavior !== "none" && w.pauseCooldown <= 0) {
+        for (let k = 0; k < PARK_LANDMARKS_POI.length; k++) {
+          const poi = PARK_LANDMARKS_POI[k];
+          if (Math.hypot(poi.x - wx, poi.z - wz) < 1.05) {
+            w.pauseTimer = 1.9;
+            w.pauseCooldown = 9 + ((i * 3) % 7);
+            w.lookYaw = Math.atan2(poi.x - wx, poi.z - wz);
+            break;
+          }
         }
       }
-    }
 
-    const stride = elapsed * w.strideFreq + w.phase;
-    const bob =
-      Math.abs(Math.sin(stride)) *
-      (w.strideAmp > 0.7 ? 0.017 : 0.011) *
-      NEIGHBORHOOD_WALKER_BASE_SCALE;
-    const swing = Math.sin(stride) * w.strideAmp;
-    w.legL.rotation.x = swing;
-    w.legR.rotation.x = -swing;
-    w.armL.rotation.x = -swing * 0.72;
-    w.armR.rotation.x = swing * 0.72;
+      const stride = elapsed * w.strideFreq + w.phase;
+      bob =
+        Math.abs(Math.sin(stride)) *
+        (w.strideAmp > 0.7 ? 0.017 : 0.011) *
+        NEIGHBORHOOD_WALKER_BASE_SCALE;
+      const swing = Math.sin(stride) * w.strideAmp;
+      w.legL.rotation.x = swing;
+      w.legR.rotation.x = -swing;
+      w.armL.rotation.x = -swing * 0.72;
+      w.armR.rotation.x = swing * 0.72;
+    }
 
     // Always face the exact rendered forward displacement vector when moving
     const moveX = wx - prevX;
@@ -1167,26 +1209,52 @@ export function initParkFauna() {
   scene.add(faunaGroup);
 }
 
-export function updateParkFauna(dt, elapsed) {
+export function updateParkFauna(dt, elapsed, cullCtx = null) {
+  const frameTick = cullCtx && Number.isFinite(cullCtx.frameTick) ? cullCtx.frameTick : 0;
+
   for (let i = 0; i < parkFauna.length; i++) {
     const f = parkFauna[i];
-    f.ang += f.speed * dt;
+    const cullState = evaluateEntityCullState(f.cx, f.cz, cullCtx);
+
+    if (cullState === "sleep_hidden") {
+      if (f.mesh.visible) f.mesh.visible = false;
+      f._sleepDt = 0;
+      continue;
+    }
+    if (!f.mesh.visible) f.mesh.visible = true;
+
+    const isThrottled = cullState === "throttle";
+    if (isThrottled) {
+      f._sleepDt = (f._sleepDt || 0) + dt;
+      if (((frameTick + i) & 3) !== 0) {
+        continue;
+      }
+    }
+
+    const stepDt = isThrottled ? Math.min(f._sleepDt || dt, 0.25) : Math.min(dt + (f._sleepDt || 0), 0.12);
+    f._sleepDt = 0;
+
+    f.ang += f.speed * stepDt;
     const x = f.cx + Math.cos(f.ang) * f.radius;
     const z = f.cz + Math.sin(f.ang) * f.radius;
     const y = f.baseY + Math.sin(elapsed * (f.kind === "bird" ? 1.8 : 4.2) + f.phase) * (f.kind === "bird" ? 0.12 : 0.06);
     f.mesh.position.set(x, y, z);
     f.mesh.rotation.y = Math.atan2(-Math.sin(f.ang) * f.speed, Math.cos(f.ang) * f.speed);
 
-    const flap = Math.sin(elapsed * (f.kind === "bird" ? 10 : 18) + f.phase) * (f.kind === "bird" ? 0.45 : 0.75);
-    f.wingL.rotation.z = flap;
-    f.wingR.rotation.z = -flap;
+    if (!isThrottled) {
+      const flap = Math.sin(elapsed * (f.kind === "bird" ? 10 : 18) + f.phase) * (f.kind === "bird" ? 0.45 : 0.75);
+      f.wingL.rotation.z = flap;
+      f.wingR.rotation.z = -flap;
+    }
   }
 }
 
 // Animate simulated group peers strictly along safe sidewalk/park paths (never asphalt streets)
-export function updateSimulatedPeers(dt, elapsed) {
+export function updateSimulatedPeers(dt, elapsed, cullCtx = null) {
   const pedCtx = getPedestrianSafetyCtx();
-  peerActors.forEach((peer) => {
+  const frameTick = cullCtx && Number.isFinite(cullCtx.frameTick) ? cullCtx.frameTick : 0;
+
+  peerActors.forEach((peer, idx) => {
     if (!peer._safeSnapped) {
       peer._safeSnapped = true;
       const snapped = snapToSafePedestrian(peer.origin.x, peer.origin.z, pedCtx, 3.0);
@@ -1198,6 +1266,13 @@ export function updateSimulatedPeers(dt, elapsed) {
         peer.current.copy(peer.origin);
         peer.mesh.position.copy(peer.current);
       }
+    }
+
+    const cullState = evaluateEntityCullState(peer.current.x, peer.current.z, cullCtx);
+    const isNear = cullState === "full";
+    if (!isNear && ((frameTick + idx) & 3) !== 0) {
+      projectToScreen(peer.mesh.position, peer.label, 0.24, { kind: "npc" });
+      return;
     }
 
     const targetX = peer.origin.x + Math.cos(elapsed * 0.4 + peer.phase) * 0.48;
@@ -1218,7 +1293,9 @@ export function updateSimulatedPeers(dt, elapsed) {
       peer.current.set(targetX, peerGy, targetZ);
       peer.mesh.position.copy(peer.current);
     }
-    animateScoutAvatar(peer.mesh, peerMoved, false, dt, elapsed + peer.phase);
+    if (isNear) {
+      animateScoutAvatar(peer.mesh, peerMoved, false, dt, elapsed + peer.phase);
+    }
     projectToScreen(peer.mesh.position, peer.label, 0.24, { kind: "npc" });
   });
 }

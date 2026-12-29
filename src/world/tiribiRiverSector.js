@@ -4885,7 +4885,8 @@ export function createTiribiRiverSector({
   root.add(canyonTreesGroup);
 
   // South Phase 4: isolated Los Dorados (Salón Comunal, Parque Los Dorados, 5 residential zones) + 2 SE infill zones
-  root.add(buildLosDoradosDistrictGroup({ sidewalkY, nav }));
+  const losDoradosGroup = buildLosDoradosDistrictGroup({ sidewalkY, nav });
+  root.add(losDoradosGroup);
 
   if (scene) {
     scene.add(root);
@@ -4929,6 +4930,7 @@ export function createTiribiRiverSector({
 
   return {
     group: root,
+    losDoradosGroup,
     setTimeOfDay,
     update,
   };

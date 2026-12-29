@@ -2189,7 +2189,7 @@ export function buildCostaRicanArboretum({
       envMapIntensity: 0.14,
     });
     const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, blvdFlowers.length);
-    flowerInst.castShadow = true;
+    flowerInst.castShadow = false;
     flowerInst.receiveShadow = true;
     for (let i = 0; i < blvdFlowers.length; i++) {
       const it = blvdFlowers[i];
@@ -3051,6 +3051,24 @@ const PRESERVE_COLOR_FLORA_PREFABS = new Set([
   "flores_clump",
   "nenufar",
 ]);
+// Small decorative flora (flowers, ferns, understory plants, small shrubs, rocks & lily pads)
+// never cast shadows so they don't saturate sunLight's short shadow pass on mobile/PC.
+export const SMALL_DECORATIVE_FLORA_PREFABS = new Set([
+  "sn_arbusto",
+  "sn_arbusto_flores",
+  "sn_helecho",
+  "sn_planta_1",
+  "sn_planta_7",
+  "sn_flores_3",
+  "sn_flores_4",
+  "sn_roca_1",
+  "sn_roca_2",
+  "sotobosque",
+  "veranera",
+  "flores_clump",
+  "roca_musgo",
+  "nenufar",
+]);
 const TREE_COLLIDER_GLB_PREFABS = new Set([
   "guanacaste",
   "higueron",
@@ -3680,7 +3698,7 @@ function rebuildSceneGlbFloraBatch(batch, catalog) {
     const prefabEntry = catalog[prefabKey];
     if (!prefabEntry || !list.length) continue;
     const instGroup = createInstancedFloraFromGlb(prefabEntry, list, {
-      castShadow: prefabKey !== "nenufar",
+      castShadow: !SMALL_DECORATIVE_FLORA_PREFABS.has(prefabKey),
       receiveShadow: true,
     });
     if (instGroup) {
@@ -3775,7 +3793,7 @@ export function registerFloraGlbSwap({
       let builtAny = false;
       for (const [prefabKey, list] of byPrefab.entries()) {
         const instGroup = createInstancedFloraFromGlb(catalog[prefabKey], list, {
-          castShadow,
+          castShadow: castShadow && !SMALL_DECORATIVE_FLORA_PREFABS.has(prefabKey),
           receiveShadow,
         });
         if (instGroup) {

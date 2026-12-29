@@ -11,8 +11,29 @@ export const ISO_HEIGHT = 11.5;
 
 export const QUALITY_STORAGE_KEY = "escultismocraft_cr_quality_v1";
 export const QUALITY_PROFILES = ["fast", "balanced", "high"];
+export const GOVERNOR_DPR_STEPS_MOBILE = [1.5, 1.35, 1.15, 1.0];
+export const GOVERNOR_DPR_STEPS_DESKTOP = [2.0, 1.5, 1.25, 1.0];
 export const SHADOW_EXTENT_TIGHT = 8.5;
 export const SHADOW_EXTENT_WIDE = 22.0;
+
+export function getNextLowerPixelRatioStep(currentPixelRatio, isCoarsePointer = false) {
+  const current = Number(currentPixelRatio) || 1.0;
+  const steps = isCoarsePointer ? GOVERNOR_DPR_STEPS_MOBILE : GOVERNOR_DPR_STEPS_DESKTOP;
+  for (let i = 0; i < steps.length; i++) {
+    if (current - steps[i] >= 0.02) {
+      return steps[i];
+    }
+  }
+  return current - 1.0 >= 0.02 ? 1.0 : null;
+}
+
+function renderSyncSafe(renderer, scene, camera) {
+  if (!renderer || !scene || !camera || typeof renderer.render !== "function") return;
+  const gl = renderer.getContext?.();
+  if (!gl || !gl.isContextLost?.()) {
+    renderer.render(scene, camera);
+  }
+}
 
 const _sunForward = new THREE.Vector3();
 const _sunUpRef = new THREE.Vector3();
@@ -223,12 +244,14 @@ export function handleViewportResize(
   camera,
   renderer,
   width = window.innerWidth,
-  height = window.innerHeight
+  height = window.innerHeight,
+  scene = null
 ) {
   if (!camera || !renderer || height <= 0) return;
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   renderer.setSize(width, height);
+  renderSyncSafe(renderer, scene, camera);
 }
 
 const SKY_DOME_VERTEX = `
@@ -518,8 +541,12 @@ export function createSceneSetup({
     qualityState.shadowMapSize = resolved.shadowMapSize;
     qualityState.governorAdjusted = Boolean(governorAdjusted);
 
-    if (Math.abs(renderer.getPixelRatio() - qualityState.pixelRatio) > 0.005) {
+    const prevPixelRatio = renderer.getPixelRatio();
+    const shouldChangePixelRatio = Math.abs(qualityState.pixelRatio - prevPixelRatio) >= 0.02;
+    if (shouldChangePixelRatio) {
       renderer.setPixelRatio(qualityState.pixelRatio);
+    } else {
+      qualityState.pixelRatio = Number(prevPixelRatio.toFixed(2));
     }
 
     if (
@@ -541,6 +568,9 @@ export function createSceneSetup({
     }
 
     syncMobileShadowLighting(timeOfDayMode);
+    if (shouldChangePixelRatio) {
+      renderSyncSafe(renderer, scene, camera);
+    }
     if (persist) {
       saveQualityProfile(resolved.profile);
     }
@@ -548,7 +578,7 @@ export function createSceneSetup({
   }
 
   const resize = (nextWidth = window.innerWidth, nextHeight = window.innerHeight) => {
-    handleViewportResize(camera, renderer, nextWidth, nextHeight);
+    handleViewportResize(camera, renderer, nextWidth, nextHeight, scene);
   };
 
   return {

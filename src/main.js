@@ -12,6 +12,7 @@ import {
 import { playClickPop, playSuccessFanfare } from "./audio/soundEngine.js";
 import {
   createSceneSetup,
+  getNextLowerPixelRatioStep,
   ISO_HORIZ_DIST,
   ISO_HEIGHT,
   updateSunShadowFrustum,
@@ -57,6 +58,7 @@ import {
 import { createValleCentralHorizon } from "./world/worldHorizon.js";
 import { createScoutFireworksSystem } from "./world/fireworks.js";
 import { computeCameraPose } from "./world/cameraController.js";
+import { createSectorVisibilityController } from "./world/distanceCulling.js";
 import {
   createZoneMarkers,
   createCampUpgrades,
@@ -884,34 +886,49 @@ try {
   rt.isSoftwareGl = Boolean(sceneSetup.isSoftwareGl);
 
   // Adaptive FPS Governor (EverRealm-style) & Lightweight Perf Badge (?perf=1 or Settings toggle)
+  const PERF_WARMUP_MS = 6000;
+  const PERF_WINDOW_MS = 4000;
+  const PERF_LOW_FPS_THRESHOLD = 38;
+  const PERF_REQUIRED_LOW_WINDOWS = 2;
+
+  const initNowMs = performance.now();
   const perfGovernor = {
-    warmupUntilMs: performance.now() + 3500,
-    windowStartMs: performance.now(),
+    warmupMs: PERF_WARMUP_MS,
+    windowMs: PERF_WINDOW_MS,
+    lowFpsThreshold: PERF_LOW_FPS_THRESHOLD,
+    requiredLowWindows: PERF_REQUIRED_LOW_WINDOWS,
+    warmupUntilMs: initNowMs + PERF_WARMUP_MS,
+    windowStartMs: initNowMs,
     windowFrames: 0,
     lowDprStreak: 0,
     lowShadowStreak: 0,
     smoothedFps: 60,
     lastBadgeMs: 0,
-    reset() {
-      this.windowStartMs = performance.now();
+    reset(nowMs = performance.now()) {
+      this.windowStartMs = nowMs;
       this.windowFrames = 0;
       this.lowDprStreak = 0;
       this.lowShadowStreak = 0;
+    },
+    armWarmup(nowMs = performance.now()) {
+      this.reset(nowMs);
+      this.warmupUntilMs = nowMs + this.warmupMs;
     },
   };
 
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", () => {
-      perfGovernor.reset();
+      const now = performance.now();
       if (document.visibilityState === "visible") {
-        perfGovernor.warmupUntilMs = performance.now() + 1800;
+        perfGovernor.armWarmup(now);
+      } else {
+        perfGovernor.reset(now);
       }
     });
   }
 
   rt.setQualityProfile = (profile) => {
-    perfGovernor.reset();
-    perfGovernor.warmupUntilMs = performance.now() + 3000;
+    perfGovernor.armWarmup(performance.now());
     const next = sceneSetup.applyQualityRuntime({
       profile,
       timeOfDayMode: rt.timeOfDayMode,
@@ -1113,11 +1130,11 @@ function startTerrainLoad(retryCount = 0) {
     resetTreeColliders();
 
     // Mini Planché de Papifútbol (reubicado en sector NW) y Parque Infantil Norte en Parque El Bosque
-    createMiniPlancheCourt({ scene, getWalkableGroundY });
-    createNorthernPlayground({ scene, getWalkableGroundY });
+    rt.miniPlancheGroup = createMiniPlancheCourt({ scene, getWalkableGroundY });
+    rt.northernPlaygroundGroup = createNorthernPlayground({ scene, getWalkableGroundY });
 
     // Parque El Bosque Central Stone Fountain & RCT3 Ornamental Flower Beds
-    createParkFountainAndFlora({
+    rt.parkFountainGroup = createParkFountainAndFlora({
       scene,
       getWalkableGroundY,
       isNearRoad: nav.isNearRoad,
@@ -1214,7 +1231,7 @@ function startTerrainLoad(retryCount = 0) {
     rt.streetLightBulbHaloMesh = street.streetLightBulbHaloMesh;
 
     // Phase 4: El Bosque landmarks, strolling neighbors & park fauna
-    createElBosqueLandmarks();
+    rt.landmarkSectors = createElBosqueLandmarks();
     initNeighborhoodWalkers();
     initParkFauna();
 
@@ -1384,6 +1401,80 @@ function startTerrainLoad(retryCount = 0) {
       rt.tiribiRiverSector?.group,
       rt.valleHorizon?.group,
     ].forEach((staticRoot) => freezeStaticSubtree(staticRoot, animatedExclusions));
+
+    // Phase 2: Visual-only sector visibility culling (active only in Scout Cam; vertical/satellite keep 100% visible)
+    const sectorVisibility = createSectorVisibilityController();
+    sectorVisibility.registerSector({
+      id: "elBosqueChurch",
+      group: rt.elBosqueChurch?.churchGroup,
+      hideDist: 20.5,
+      showDist: 18.5,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "parqueDelGrafitti",
+      group: rt.parqueDelGrafitti?.parkGroup,
+      hideDist: 20.5,
+      showDist: 18.5,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "tiribiRiverSector",
+      group: rt.tiribiRiverSector?.group,
+      hideDist: 22.0,
+      showDist: 20.0,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "losDoradosDistrict",
+      group: rt.tiribiRiverSector?.losDoradosGroup,
+      hideDist: 21.0,
+      showDist: 19.0,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "okayamaPark",
+      group: rt.landmarkSectors?.okayamaGroup,
+      hideDist: 20.5,
+      showDist: 18.5,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "eastOkayamaDistrict",
+      group: rt.landmarkSectors?.eastOkayamaGroup,
+      hideDist: 21.5,
+      showDist: 19.5,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "ruta207Island",
+      group: rt.landmarkSectors?.ruta207IslandGroup,
+      hideDist: 21.5,
+      showDist: 19.5,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "miniPlancheCourt",
+      group: rt.miniPlancheGroup,
+      hideDist: 20.0,
+      showDist: 18.0,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "northernPlayground",
+      group: rt.northernPlaygroundGroup,
+      hideDist: 20.0,
+      showDist: 18.0,
+      animDist: 15.0,
+    });
+    sectorVisibility.registerSector({
+      id: "parkFountain",
+      group: rt.parkFountainGroup,
+      hideDist: 20.0,
+      showDist: 18.0,
+      animDist: 15.0,
+    });
+    rt.sectorVisibility = sectorVisibility;
 
     // Place player safely in walkable heart of wooded Central Park
     const baseCamp = zoneWorldPositions.get("fogon") || findNearestWalkable(-2.2, -1.2);
@@ -1714,6 +1805,15 @@ function syncLaPeriBusUiAndPose() {
   }
 }
 
+const _cullCtx = {
+  targetX: 0,
+  targetZ: 0,
+  viewMode: "strategy",
+  camFwdX: 0,
+  camFwdZ: -1,
+  frameTick: 0,
+};
+
 function animate(nowMs = performance.now()) {
   _rafId = null;
   if (window.__capturePause) return;
@@ -1724,15 +1824,44 @@ function animate(nowMs = performance.now()) {
   lastFrameMs = nowMs;
   elapsed += dt;
 
+  const frameViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
+  const frameCamMode = rt.strategyCamera
+    ? rt.strategyCamera.getCameraMode()
+    : rt.inMinigameArena
+      ? "minigame"
+      : "exploration";
+  const effectiveCullViewMode = frameCamMode === "minigame" ? "strategy" : frameViewMode;
+
+  const fwdX = _currentLook.x - camera.position.x;
+  const fwdZ = _currentLook.z - camera.position.z;
+  const fwdLen = Math.hypot(fwdX, fwdZ);
+  _cullCtx.targetX = camTarget.x;
+  _cullCtx.targetZ = camTarget.z;
+  _cullCtx.viewMode = effectiveCullViewMode;
+  _cullCtx.camFwdX = fwdLen > 1e-4 ? fwdX / fwdLen : 0;
+  _cullCtx.camFwdZ = fwdLen > 1e-4 ? fwdZ / fwdLen : -1;
+  _cullCtx.frameTick = (_cullCtx.frameTick + 1) & 0x3fffffff;
+
   if (!rt.inMinigameArena) {
-    // Animate Central Park campfire flame, sparks & Scout waypoint gems
-    if (rt.campFlameMesh) {
-      rt.campFlameMesh.scale.y = 0.9 + Math.sin(elapsed * 11) * 0.16;
-      rt.campFlameMesh.scale.x = 0.95 + Math.cos(elapsed * 8) * 0.08;
+    // Visual-only sector visibility culling (Scout Cam only; vertical & satellite keep all sectors visible)
+    if (rt.sectorVisibility) {
+      rt.sectorVisibility.updateSectorVisibility(camTarget, effectiveCullViewMode, rt.inMinigameArena);
     }
-    if (rt.baseCampGroup && rt.baseCampGroup.userData) {
-      if (rt.baseCampGroup.userData.updateSparks) rt.baseCampGroup.userData.updateSparks(elapsed);
-      if (rt.baseCampGroup.userData.updateTotemGems) rt.baseCampGroup.userData.updateTotemGems(elapsed);
+
+    // Distance-gated ambient animations for Central Park (campfire, sparks, flag, fountain & playground)
+    const isScoutCull = effectiveCullViewMode === "scout_cam";
+    const centralParkDist = isScoutCull ? Math.hypot(camTarget.x - (-2.8), camTarget.z - (-2.2)) : 0;
+    const centralParkAnimActive = !isScoutCull || centralParkDist <= 15.5;
+
+    if (centralParkAnimActive) {
+      if (rt.campFlameMesh) {
+        rt.campFlameMesh.scale.y = 0.9 + Math.sin(elapsed * 11) * 0.16;
+        rt.campFlameMesh.scale.x = 0.95 + Math.cos(elapsed * 8) * 0.08;
+      }
+      if (rt.baseCampGroup && rt.baseCampGroup.userData) {
+        if (rt.baseCampGroup.userData.updateSparks) rt.baseCampGroup.userData.updateSparks(elapsed);
+        if (rt.baseCampGroup.userData.updateTotemGems) rt.baseCampGroup.userData.updateTotemGems(elapsed);
+      }
     }
 
     // Animate moving El Bosque traffic (cars, pickups, San José urban buses & delivery trucks)
@@ -1749,19 +1878,31 @@ function animate(nowMs = performance.now()) {
     });
 
     // Phase 4: Strolling RCT3 Peeps, park fauna, waving flag, wind-swaying trees, fountain spray & fireworks
-    updateNeighborhoodWalkers(dt, elapsed);
-    updateParkFauna(dt, elapsed);
-    updateParkEnvironment(elapsed);
+    updateNeighborhoodWalkers(dt, elapsed, _cullCtx);
+    updateParkFauna(dt, elapsed, _cullCtx);
+    const playgroundAnimActive = rt.sectorVisibility
+      ? rt.sectorVisibility.isSectorAnimActive("northernPlayground", camTarget, effectiveCullViewMode, rt.inMinigameArena)
+      : true;
+    const fountainAnimActive = rt.sectorVisibility
+      ? rt.sectorVisibility.isSectorAnimActive("parkFountain", camTarget, effectiveCullViewMode, rt.inMinigameArena)
+      : true;
+    updateParkEnvironment(elapsed, {
+      animatePlayground: playgroundAnimActive,
+      animateFountain: fountainAnimActive,
+    });
     if (rt.fireworks) {
       rt.fireworks.update(dt);
     }
-    if (rt.scoutFlagCloth) {
+    if (rt.scoutFlagCloth && centralParkAnimActive) {
       rt.scoutFlagCloth.rotation.y = Math.sin(elapsed * 3.4) * 0.16;
     }
     if (rt.valleHorizon) {
       rt.valleHorizon.update(dt, elapsed);
     }
-    if (rt.tiribiRiverSector) {
+    const riverAnimActive = rt.sectorVisibility
+      ? rt.sectorVisibility.isSectorAnimActive("tiribiRiverSector", camTarget, effectiveCullViewMode, rt.inMinigameArena)
+      : true;
+    if (rt.tiribiRiverSector && riverAnimActive) {
       rt.tiribiRiverSector.update(elapsed);
     }
   }
@@ -1802,7 +1943,7 @@ function animate(nowMs = performance.now()) {
     autoSelectNearbyZone();
 
     // Simulated group peers
-    updateSimulatedPeers(dt, elapsed);
+    updateSimulatedPeers(dt, elapsed, _cullCtx);
   }
 
   // Smooth rotatable strategy isometric camera OR RCT3 Scout Cam (zero-GC pre-allocated vectors)
@@ -1914,52 +2055,64 @@ function animate(nowMs = performance.now()) {
       !rt.isSoftwareGl &&
       !window.__capturePause &&
       typeof document !== "undefined" &&
-      document.visibilityState === "visible" &&
-      nowMs >= gov.warmupUntilMs
+      document.visibilityState === "visible"
     ) {
-      gov.windowFrames += 1;
-      const winElapsed = nowMs - gov.windowStartMs;
-      if (winElapsed >= 2500) {
-        const avgFps = (gov.windowFrames * 1000) / winElapsed;
-        const qs = rt.qualityState;
-        if (qs && rt.sceneSetup) {
-          if (avgFps < 42 && qs.pixelRatio > 1.005) {
-            gov.lowDprStreak += 1;
-            if (gov.lowDprStreak >= 2 || avgFps < 34) {
-              const nextPr = Math.max(1.0, Number((qs.pixelRatio - 0.1).toFixed(2)));
-              rt.sceneSetup.applyQualityRuntime({
-                profile: qs.profile,
-                pixelRatio: nextPr,
-                shadowsEnabled: qs.shadowsEnabled,
-                timeOfDayMode: rt.timeOfDayMode,
-                persist: false,
-                governorAdjusted: true,
-              });
-              gov.lowDprStreak = 0;
-              gov.lowShadowStreak = 0;
-            }
-          } else {
-            gov.lowDprStreak = 0;
-            if (qs.isCoarsePointer && qs.pixelRatio <= 1.005 && qs.shadowsEnabled && avgFps < 32) {
-              gov.lowShadowStreak += 1;
-              if (gov.lowShadowStreak >= 2) {
+      if (nowMs < gov.warmupUntilMs) {
+        gov.windowStartMs = nowMs;
+        gov.windowFrames = 0;
+      } else {
+        gov.windowFrames += 1;
+        const winElapsed = nowMs - gov.windowStartMs;
+        if (winElapsed >= gov.windowMs) {
+          const avgFps = (gov.windowFrames * 1000) / winElapsed;
+          const qs = rt.qualityState;
+          if (qs && rt.sceneSetup) {
+            const nextLowerPr = getNextLowerPixelRatioStep(
+              renderer.getPixelRatio(),
+              qs.isCoarsePointer
+            );
+            if (avgFps < gov.lowFpsThreshold && nextLowerPr !== null) {
+              gov.lowDprStreak += 1;
+              if (gov.lowDprStreak >= gov.requiredLowWindows) {
                 rt.sceneSetup.applyQualityRuntime({
                   profile: qs.profile,
-                  pixelRatio: 1.0,
-                  shadowsEnabled: false,
+                  pixelRatio: nextLowerPr,
+                  shadowsEnabled: qs.shadowsEnabled,
                   timeOfDayMode: rt.timeOfDayMode,
                   persist: false,
                   governorAdjusted: true,
                 });
+                gov.lowDprStreak = 0;
                 gov.lowShadowStreak = 0;
               }
             } else {
-              gov.lowShadowStreak = 0;
+              gov.lowDprStreak = 0;
+              if (
+                qs.isCoarsePointer &&
+                nextLowerPr === null &&
+                qs.shadowsEnabled &&
+                avgFps < 32
+              ) {
+                gov.lowShadowStreak += 1;
+                if (gov.lowShadowStreak >= gov.requiredLowWindows) {
+                  rt.sceneSetup.applyQualityRuntime({
+                    profile: qs.profile,
+                    pixelRatio: 1.0,
+                    shadowsEnabled: false,
+                    timeOfDayMode: rt.timeOfDayMode,
+                    persist: false,
+                    governorAdjusted: true,
+                  });
+                  gov.lowShadowStreak = 0;
+                }
+              } else {
+                gov.lowShadowStreak = 0;
+              }
             }
           }
+          gov.windowStartMs = nowMs;
+          gov.windowFrames = 0;
         }
-        gov.windowStartMs = nowMs;
-        gov.windowFrames = 0;
       }
     }
 
@@ -2043,12 +2196,22 @@ window.__setCameraZoom = (z, targetX = null, targetZ = null) => {
 
 window.addEventListener("resize", () => {
   if (!camera || !renderer) return;
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (h <= 0) return;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(w, h);
+  const activeGl = renderer.getContext?.();
+  if (scene && activeGl && !activeGl.isContextLost?.()) {
+    renderer.render(scene, camera);
+  }
 });
 
 if (!_startupFailed && renderer && scene && camera) {
+  if (rt._perfGovernor) {
+    rt._perfGovernor.armWarmup(performance.now());
+  }
   animate();
 }
 

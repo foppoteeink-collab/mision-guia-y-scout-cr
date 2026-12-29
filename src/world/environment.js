@@ -565,7 +565,7 @@ export function createParkFountainAndFlora({
       validBeds.length * bloomsPerBed
     );
     borderInst.receiveShadow = true;
-    bushInst.castShadow = true;
+    bushInst.castShadow = false;
 
     const bushGreens = [
       WORLD_PALETTE.nature.grassDark,
@@ -695,10 +695,10 @@ export function setParkFountainTimeOfDay(mode) {
   }
 }
 
-export function updateParkEnvironment(elapsed) {
+export function updateParkEnvironment(elapsed, options = {}) {
   windUniforms.uWindTime.value = elapsed;
 
-  if (playgroundAnimState) {
+  if (playgroundAnimState && options.animatePlayground !== false) {
     for (let i = 0; i < playgroundAnimState.swingPivots.length; i++) {
       const s = playgroundAnimState.swingPivots[i];
       s.pivot.rotation.x = Math.sin(elapsed * 2.1 + s.phase) * 0.24;
@@ -707,7 +707,7 @@ export function updateParkEnvironment(elapsed) {
     playgroundAnimState.seesawPlankPivot.rotation.z = Math.sin(elapsed * 1.45) * 0.14;
   }
 
-  if (parkFountainState) {
+  if (parkFountainState && options.animateFountain !== false) {
     const { dropMesh, droplets, rippleRing, rippleMat, dummy } = parkFountainState;
     const rippleT = (elapsed * 0.72) % 1;
     const rScale = 0.55 + rippleT * 1.9;
