@@ -866,6 +866,10 @@ function getPlayerBotRadius() {
   return rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike() ? 0.044 : 0.032;
 }
 
+function getPlayerTreeRadius() {
+  return rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike() ? 0.060 : 0.044;
+}
+
 const _botColliderScratch = [];
 
 function applyBotCollision(prevX, prevZ) {
@@ -1063,29 +1067,64 @@ function chooseVehicleDetourSide(dirX, dirZ, isBikeMode, bikeMedianRadius, vehRa
   return left.score >= right.score ? 1 : -1;
 }
 
+let lastTreeHit = false;
+let lastTreeTrunk = null;
+
+function isSpotBlockedByTree(x, z, radius = getPlayerTreeRadius()) {
+  if (rt.inMinigameArena) return false;
+  const colliders = getTreeColliders();
+  if (!Array.isArray(colliders) || colliders.length === 0) return false;
+  for (let i = 0; i < colliders.length; i++) {
+    const t = colliders[i];
+    if (!t || !Number.isFinite(t.x) || !Number.isFinite(t.z) || !(t.radius > 0)) continue;
+    const minDist = radius + t.radius;
+    const dx = x - t.x;
+    if (dx >= minDist || dx <= -minDist) continue;
+    const dz = z - t.z;
+    if (dz >= minDist || dz <= -minDist) continue;
+    if (dx * dx + dz * dz < minDist * minDist) return true;
+  }
+  return false;
+}
+
 function applyTreeCollision(prevX, prevZ) {
+  lastTreeHit = false;
+  lastTreeTrunk = null;
   if (rt.inMinigameArena) return false;
   const colliders = getTreeColliders();
   if (!Array.isArray(colliders) || colliders.length === 0) return false;
   const res = resolvePlayerTreeCollision(
     playerPos.x,
     playerPos.z,
-    getPlayerBotRadius(),
+    getPlayerTreeRadius(),
     colliders,
-    { isWalkable, prevX, prevZ }
+    {
+      isWalkable: (x, z) => isWalkable(x, z, 0),
+      prevX,
+      prevZ,
+    }
   );
   if (res.collided) {
     playerPos.x = res.x;
     playerPos.z = res.z;
+    lastTreeHit = true;
+    lastTreeTrunk = res.hitTrunk || null;
   }
   return res.collided;
 }
 
 function applyDynamicCollisions(prevX, prevZ) {
-  const hitTree = applyTreeCollision(prevX, prevZ);
+  const hitTreeFirst = applyTreeCollision(prevX, prevZ);
+  const firstTrunk = lastTreeTrunk;
   const hitBot = applyBotCollision(prevX, prevZ);
   const hitVehicle = applyVehicleCollision(prevX, prevZ);
-  return hitTree || hitBot || hitVehicle;
+  // Re-enforce solid tree trunk barrier in case bot or vehicle push-out nudged player into a trunk
+  const hitTreeSecond = (hitBot || hitVehicle) ? applyTreeCollision(prevX, prevZ) : false;
+  if (hitTreeFirst && !hitTreeSecond) {
+    lastTreeHit = true;
+    lastTreeTrunk = firstTrunk;
+  }
+  return hitTreeFirst || hitTreeSecond || hitBot || hitVehicle;
 }
 
 export function tryMovePlayer(dx, dz) {
@@ -1104,7 +1143,8 @@ export function tryMovePlayer(dx, dz) {
   const recordSafePos = () => {
     if (
       canStepTo(playerPos.x, playerPos.z, 0.02) &&
-      !isSpotBlockedByVehicle(playerPos.x, playerPos.z, getPlayerVehicleRadius())
+      !isSpotBlockedByVehicle(playerPos.x, playerPos.z, getPlayerVehicleRadius()) &&
+      !isSpotBlockedByTree(playerPos.x, playerPos.z)
     ) {
       lastSafeX = playerPos.x;
       lastSafeZ = playerPos.z;
@@ -1143,12 +1183,72 @@ export function tryMovePlayer(dx, dz) {
         for (const sign of [1, -1]) {
           const candX = prevX + tx * sign * stepLen * 0.85;
           const candZ = prevZ + tz * sign * stepLen * 0.85;
-          if (canStepTo(candX, candZ) && !isSpotBlockedByVehicle(candX, candZ, vehRadius)) {
+          if (
+            canStepTo(candX, candZ) &&
+            !isSpotBlockedByVehicle(candX, candZ, vehRadius) &&
+            !isSpotBlockedByTree(candX, candZ)
+          ) {
             playerPos.x = candX;
             playerPos.z = candZ;
             recordSafePos();
             return true;
           }
+        }
+      }
+    }
+    if (hitDynamic && lastTreeHit && !lastVehicleHit && lastTreeTrunk) {
+      const fwdDisp = ((playerPos.x - prevX) * dx + (playerPos.z - prevZ) * dz) / stepLen;
+      if (fwdDisp < stepLen * 0.45) {
+        // Smooth circular tangential slide around the tree trunk so neither WASD nor autopilot sticks
+        let rnx = prevX - lastTreeTrunk.x;
+        let rnz = prevZ - lastTreeTrunk.z;
+        const rLen = Math.hypot(rnx, rnz);
+        if (rLen > 1e-6) {
+          rnx /= rLen;
+          rnz /= rLen;
+        } else {
+          rnx = -dx / stepLen;
+          rnz = -dz / stepLen;
+        }
+        const t1x = -rnz;
+        const t1z = rnx;
+        const t2x = rnz;
+        const t2z = -rnx;
+        const dot1 = t1x * dx + t1z * dz;
+        const dot2 = t2x * dx + t2z * dz;
+        const tangents =
+          dot1 >= dot2
+            ? [
+                { x: t1x, z: t1z },
+                { x: t2x, z: t2z },
+              ]
+            : [
+                { x: t2x, z: t2z },
+                { x: t1x, z: t1z },
+              ];
+        const vehRadius = getPlayerVehicleRadius();
+        for (let ti = 0; ti < tangents.length; ti++) {
+          const candX = prevX + tangents[ti].x * stepLen * 0.88;
+          const candZ = prevZ + tangents[ti].z * stepLen * 0.88;
+          if (!canStepTo(candX, candZ, 0) || isSpotBlockedByVehicle(candX, candZ, vehRadius)) {
+            continue;
+          }
+          const savedX = playerPos.x;
+          const savedZ = playerPos.z;
+          playerPos.x = candX;
+          playerPos.z = candZ;
+          applyTreeCollision(prevX, prevZ);
+          if (
+            canStepTo(playerPos.x, playerPos.z, 0) &&
+            !isSpotBlockedByVehicle(playerPos.x, playerPos.z, vehRadius) &&
+            Math.hypot(playerPos.x - prevX, playerPos.z - prevZ) > stepLen * 0.25
+          ) {
+            lastTreeHit = true;
+            recordSafePos();
+            return true;
+          }
+          playerPos.x = savedX;
+          playerPos.z = savedZ;
         }
       }
     }
@@ -1164,6 +1264,7 @@ export function tryMovePlayer(dx, dz) {
         playerPos.x = safe.x;
         playerPos.z = safe.z;
       }
+      applyTreeCollision(prevX, prevZ);
       return false;
     }
     if (!hitDynamic) {
@@ -1737,9 +1838,16 @@ export function updatePlayerMovement(dt) {
         playerVelocity.x *= 0.2;
         playerVelocity.z *= 0.2;
       }
-    } else if (!moved && activePathMode && !vehicleAvoidWaiting) {
+    } else if (
+      activePathMode &&
+      !vehicleAvoidWaiting &&
+      (!moved ||
+        (lastTreeHit &&
+          (playerPos.x - prevPosX) * activeWpDirX + (playerPos.z - prevPosZ) * activeWpDirZ <
+            stepLen * 0.35))
+    ) {
       const baseAng = Math.atan2(stepZ, stepX);
-      for (const offset of [0.55, -0.55, 1.1, -1.1, 1.55, -1.55]) {
+      for (const offset of [0.55, -0.55, 1.05, -1.05, 1.45, -1.45]) {
         const sx = Math.cos(baseAng + offset) * stepLen;
         const sz = Math.sin(baseAng + offset) * stepLen;
         if (tryMovePlayer(sx, sz)) {

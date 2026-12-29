@@ -115,6 +115,7 @@ import {
   buildNativeTreeParts,
   computeTreeTrunkRadius,
   registerTreeCollider,
+  registerFloraGlbSwap,
   getTreeColliders,
   resetTreeColliders,
   resolvePlayerTreeCollision,
@@ -1808,6 +1809,92 @@ test("treeColliders registers positive finite trunk radii and resolvePlayerTreeC
   assert.equal(registerTreeCollider(NaN, 0, 0.05), false);
   assert.equal(registerTreeCollider(PARQUE_BAMBOO_ACCESS_POINT.x, PARQUE_BAMBOO_ACCESS_POINT.z, 0.05), false);
   assert.equal(getTreeColliders().length, beforeCount);
+
+  resetTreeColliders();
+});
+
+test("resolvePlayerTreeCollision pushes player out of trunk from every angle and preserves colliders across multiple sectors", () => {
+  resetTreeColliders();
+  const trunk = { x: -3.5, z: -2.2, radius: computeTreeTrunkRadius("guanacaste", 1.65) };
+  const radii = [0.044, 0.060]; // foot & Bici Scout
+
+  // 1) All 16 radial approach angles + exact center must push player completely outside trunk
+  for (const playerR of radii) {
+    const minDist = playerR + trunk.radius;
+    for (let k = 0; k < 16; k++) {
+      const ang = (k / 16) * Math.PI * 2;
+      const insideDist = minDist * 0.45;
+      const res = resolvePlayerTreeCollision(
+        trunk.x + Math.cos(ang) * insideDist,
+        trunk.z + Math.sin(ang) * insideDist,
+        playerR,
+        [trunk]
+      );
+      assert.equal(res.collided, true, `Angle ${k} must register trunk collision`);
+      const outDist = Math.hypot(res.x - trunk.x, res.z - trunk.z);
+      assert.ok(
+        outDist >= minDist - 1e-6,
+        `Angle ${k} push-out (${outDist.toFixed(4)}) must be >= ${minDist.toFixed(4)}`
+      );
+    }
+
+    // Dead-center overlap + blocked direct push-out still pushes player outside trunk
+    const blockedRes = resolvePlayerTreeCollision(
+      trunk.x,
+      trunk.z,
+      playerR,
+      [trunk],
+      {
+        prevX: trunk.x - minDist - 0.05,
+        prevZ: trunk.z,
+        isWalkable: (x, z) => x < trunk.x + 0.01 || z > trunk.z + 0.01,
+      }
+    );
+    assert.equal(blockedRes.collided, true);
+    assert.ok(
+      Math.hypot(blockedRes.x - trunk.x, blockedRes.z - trunk.z) >= minDist - 1e-6,
+      "Restricted walkable fallback must never leave player embedded inside trunk"
+    );
+  }
+
+  // 2) Multi-sector registration: Tiribí sector + Parque El Bosque world GLB swap + parent-group hero tree
+  const scene = new THREE.Scene();
+  createTiribiRiverSector({ scene, avgRoadY: 1.122, sidewalkY: 1.136 });
+  const afterTiribiCount = getTreeColliders().length;
+  assert.ok(afterTiribiCount > 0, "Tiribí sector must register tree colliders");
+
+  registerFloraGlbSwap({
+    scene,
+    entries: [
+      { prefab: "guanacaste", x: -5.15, y: 1.14, z: -4.85, sx: 1.4, sy: 1.3, sz: 1.4 },
+      { prefab: "roble_sabana", x: -3.85, y: 1.14, z: 0.35, sx: 1.1, sy: 1.1, sz: 1.1 },
+      { prefab: "sotobosque", x: -3.20, y: 1.14, z: 0.20, scale: 0.12 }, // shrub: must NOT add trunk collider
+    ],
+  });
+  const afterElBosqueCount = getTreeColliders().length;
+  assert.equal(
+    afterElBosqueCount,
+    afterTiribiCount + 2,
+    "World-space GLB swap must add tree colliders without losing prior sector colliders or blocking shrubs"
+  );
+
+  const heroGroup = new THREE.Group();
+  heroGroup.position.set(-1.42, 1.14, 0.48);
+  scene.add(heroGroup);
+  registerFloraGlbSwap({
+    parent: heroGroup,
+    entries: [{ prefab: "higueron", x: 0, y: 0, z: 0, scale: 1.25 }],
+  });
+  const afterHeroCount = getTreeColliders().length;
+  assert.equal(
+    afterHeroCount,
+    afterElBosqueCount + 1,
+    "Parent-group GLB swap must register collider at world (x, z) and preserve all earlier colliders"
+  );
+
+  // Verify the newly registered Parque El Bosque hero tree actually blocks the player
+  const hitHero = resolvePlayerTreeCollision(-1.40, 0.48, 0.044, getTreeColliders());
+  assert.equal(hitHero.collided, true, "Player overlapping Parque El Bosque hero tree must collide");
 
   resetTreeColliders();
 });

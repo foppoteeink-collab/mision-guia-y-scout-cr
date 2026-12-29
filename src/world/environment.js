@@ -11,6 +11,7 @@ import {
   buildCostaRicanArboretum,
   createOrganicCanopyGeometry,
   getLeafClusterMaps,
+  registerFloraGlbSwap,
 } from "./costaRicanFlora.js";
 import { WORLD_PALETTE, clampAlbedoHex } from "./artDirection.js";
 
@@ -581,6 +582,7 @@ export function createParkFountainAndFlora({
     const cTmp = new THREE.Color();
     let bushIdx = 0;
     let blIdx = 0;
+    const planterGlbEntries = [];
 
     validBeds.forEach((b, i) => {
       const gy = getWalkableGroundY(b.x, b.z);
@@ -592,6 +594,32 @@ export function createParkFountainAndFlora({
       dummy.scale.set(1.15, 1, 0.92);
       dummy.updateMatrix();
       borderInst.setMatrixAt(i, dummy.matrix);
+
+      // Stylized instanced GLB shrubs & flowers inside the stone planter bed
+      const mainPrefab = i % 2 === 0 ? "sn_arbusto_flores" : "sn_arbusto";
+      planterGlbEntries.push({
+        prefab: mainPrefab,
+        x: b.x,
+        y: gy + 0.022,
+        z: b.z,
+        scale: 0.145 + rng() * 0.035,
+        rotY: bedRot,
+        tintHex: mainPrefab === "sn_arbusto" ? bushGreens[i % bushGreens.length] : null,
+      });
+      const flowerCount = 3;
+      for (let f = 0; f < flowerCount; f++) {
+        const ang = bedRot + (f / flowerCount) * Math.PI * 2 + rng() * 0.45;
+        const rad = 0.055 + rng() * 0.045;
+        planterGlbEntries.push({
+          prefab: (i + f) % 2 === 0 ? "sn_flores_3" : "sn_flores_4",
+          x: b.x + Math.cos(ang) * rad,
+          y: gy + 0.022,
+          z: b.z + Math.sin(ang) * rad,
+          scale: 0.095 + rng() * 0.032,
+          rotY: rng() * Math.PI * 2,
+          tintHex: null,
+        });
+      }
 
       for (let p = 0; p < puffsPerBed; p++) {
         const pl = puffLayouts[p];
@@ -636,6 +664,14 @@ export function createParkFountainAndFlora({
     if (bloomInst.instanceColor) bloomInst.instanceColor.needsUpdate = true;
 
     group.add(borderInst, bushInst, bloomInst);
+
+    if (scene && planterGlbEntries.length > 0) {
+      registerFloraGlbSwap({
+        scene,
+        proceduralMeshes: [bushInst, bloomInst],
+        entries: planterGlbEntries,
+      });
+    }
   }
 
   scene.add(group);
