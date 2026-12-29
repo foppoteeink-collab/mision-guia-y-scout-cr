@@ -9,6 +9,181 @@ export const DEFAULT_AZIMUTH = Math.atan2(9.5, 11.0); // ~40.8 deg -> North = up
 export const ISO_HORIZ_DIST = Math.hypot(9.5, 11.0);
 export const ISO_HEIGHT = 11.5;
 
+export const QUALITY_STORAGE_KEY = "escultismocraft_cr_quality_v1";
+export const QUALITY_PROFILES = ["fast", "balanced", "high"];
+export const SHADOW_EXTENT_TIGHT = 8.5;
+export const SHADOW_EXTENT_WIDE = 22.0;
+
+const _sunForward = new THREE.Vector3();
+const _sunUpRef = new THREE.Vector3();
+const _sunRight = new THREE.Vector3();
+const _sunUp = new THREE.Vector3();
+const _snappedTarget = new THREE.Vector3();
+
+export function getDefaultQualityProfile({ isCoarsePointer = false, isSoftwareGl = false } = {}) {
+  if (isSoftwareGl) return "fast";
+  return isCoarsePointer ? "balanced" : "high";
+}
+
+export function loadSavedQualityProfile({ isCoarsePointer = false, isSoftwareGl = false } = {}) {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(QUALITY_STORAGE_KEY) : null;
+    if (raw && QUALITY_PROFILES.includes(raw)) return raw;
+  } catch {
+    // ignore storage restrictions
+  }
+  return getDefaultQualityProfile({ isCoarsePointer, isSoftwareGl });
+}
+
+export function saveQualityProfile(profile) {
+  if (!QUALITY_PROFILES.includes(profile)) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(QUALITY_STORAGE_KEY, profile);
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function resolveQualitySettings(
+  profile,
+  {
+    isCoarsePointer = false,
+    isSoftwareGl = false,
+    maxTextureSize = 2048,
+    devicePixelRatio = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+  } = {}
+) {
+  const safeProfile = QUALITY_PROFILES.includes(profile)
+    ? profile
+    : getDefaultQualityProfile({ isCoarsePointer, isSoftwareGl });
+  const dpr = Math.max(1, Number(devicePixelRatio) || 1);
+  const desktopShadowRes = Math.min(2048, maxTextureSize || 2048);
+  const mobileShadowRes = Math.min(1024, maxTextureSize || 1024);
+
+  if (isSoftwareGl) {
+    return {
+      profile: safeProfile,
+      pixelRatio: 0.7,
+      maxPixelRatio: 0.7,
+      shadowsEnabled: false,
+      shadowMapSize: mobileShadowRes,
+    };
+  }
+
+  if (safeProfile === "fast") {
+    return {
+      profile: "fast",
+      pixelRatio: Math.min(dpr, 1.0),
+      maxPixelRatio: 1.0,
+      shadowsEnabled: false,
+      shadowMapSize: mobileShadowRes,
+    };
+  }
+
+  if (safeProfile === "balanced") {
+    const maxPixelRatio = isCoarsePointer ? 1.35 : 1.5;
+    return {
+      profile: "balanced",
+      pixelRatio: Math.min(dpr, maxPixelRatio),
+      maxPixelRatio,
+      shadowsEnabled: true,
+      shadowMapSize: isCoarsePointer ? mobileShadowRes : desktopShadowRes,
+    };
+  }
+
+  // "high"
+  const maxPixelRatio = isCoarsePointer ? 1.5 : 2.0;
+  return {
+    profile: "high",
+    pixelRatio: Math.min(dpr, maxPixelRatio),
+    maxPixelRatio,
+    shadowsEnabled: true,
+    shadowMapSize: isCoarsePointer ? mobileShadowRes : desktopShadowRes,
+  };
+}
+
+/**
+ * Gildrook-style camera-following shadow frustum with light-space texel snapping.
+ * Keeps shadows crisp around `targetPos` without edge shimmer while walking/biking,
+ * and smoothly widens in Satellite view or high-altitude angles to avoid shadow cutoffs.
+ */
+export function updateSunShadowFrustum({
+  sunLight,
+  targetPos,
+  cameraPos = null,
+  viewMode = "strategy",
+  inMinigameArena = false,
+  mapCenterPos = null,
+  dt = 0.016,
+} = {}) {
+  if (!sunLight || !sunLight.castShadow || !sunLight.shadow?.camera) return;
+
+  const presetPos = sunLight.userData?.presetSunPos || [29, 22, 16];
+  _sunForward.set(presetPos[0], presetPos[1], presetPos[2]);
+  const sunDist = Math.max(10, _sunForward.length());
+  _sunForward.divideScalar(sunDist);
+
+  const isWideView =
+    viewMode === "satellite" ||
+    inMinigameArena ||
+    Boolean(cameraPos && cameraPos.y >= 14.5);
+  const desiredExtent = isWideView ? SHADOW_EXTENT_WIDE : SHADOW_EXTENT_TIGHT;
+  const curExtent =
+    typeof sunLight.userData.shadowExtent === "number"
+      ? sunLight.userData.shadowExtent
+      : SHADOW_EXTENT_TIGHT;
+  const nextExtent =
+    Math.abs(desiredExtent - curExtent) < 0.04
+      ? desiredExtent
+      : THREE.MathUtils.lerp(curExtent, desiredExtent, 1 - Math.exp(-8.5 * Math.max(dt, 0.001)));
+
+  if (Math.abs(nextExtent - curExtent) > 0.005) {
+    sunLight.userData.shadowExtent = nextExtent;
+    const sc = sunLight.shadow.camera;
+    sc.left = -nextExtent;
+    sc.right = nextExtent;
+    sc.top = nextExtent;
+    sc.bottom = -nextExtent;
+    sc.updateProjectionMatrix();
+  }
+
+  const centerSource =
+    viewMode === "satellite" && !inMinigameArena && mapCenterPos
+      ? mapCenterPos
+      : targetPos;
+  if (!centerSource) return;
+
+  // Orthonormal light-space basis for texel snapping
+  if (Math.abs(_sunForward.y) > 0.98) {
+    _sunUpRef.set(1, 0, 0);
+  } else {
+    _sunUpRef.set(0, 1, 0);
+  }
+  _sunRight.crossVectors(_sunUpRef, _sunForward).normalize();
+  _sunUp.crossVectors(_sunForward, _sunRight).normalize();
+
+  const shadowRes = sunLight.shadow.mapSize?.x || 1024;
+  const texelSize = (2 * nextExtent) / Math.max(1, shadowRes);
+  const u = centerSource.dot(_sunRight);
+  const v = centerSource.dot(_sunUp);
+  const w = centerSource.dot(_sunForward);
+  const snappedU = Math.round(u / texelSize) * texelSize;
+  const snappedV = Math.round(v / texelSize) * texelSize;
+
+  _snappedTarget
+    .set(0, 0, 0)
+    .addScaledVector(_sunRight, snappedU)
+    .addScaledVector(_sunUp, snappedV)
+    .addScaledVector(_sunForward, w);
+
+  sunLight.target.position.copy(_snappedTarget);
+  sunLight.position.copy(_snappedTarget).addScaledVector(_sunForward, sunDist);
+  sunLight.target.updateMatrixWorld();
+  sunLight.updateMatrixWorld();
+}
+
 export function isCoarsePointerDevice() {
   return (
     typeof window !== "undefined" &&
@@ -190,13 +365,23 @@ export function createSceneSetup({
     }
   }
   const isSoftwareGl = probeSoft || detectSoftwareRenderer(renderer);
+  const maxTex = renderer.capabilities?.maxTextureSize || 2048;
+  const initialProfile = loadSavedQualityProfile({ isCoarsePointer, isSoftwareGl });
+  const initialQuality = resolveQualitySettings(initialProfile, {
+    isCoarsePointer,
+    isSoftwareGl,
+    maxTextureSize: maxTex,
+    devicePixelRatio: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+  });
+
   renderer.setSize(width, height);
-  const maxPixelRatio = isCoarsePointer ? 1.0 : 2;
-  renderer.setPixelRatio(
-    isSoftwareGl ? 0.7 : Math.min(window.devicePixelRatio || 1, maxPixelRatio)
-  );
-  renderer.shadowMap.enabled = !isCoarsePointer;
-  renderer.shadowMap.type = isSoftwareGl ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+  renderer.setPixelRatio(initialQuality.pixelRatio);
+  renderer.shadowMap.enabled = initialQuality.shadowsEnabled;
+  renderer.shadowMap.type = isSoftwareGl
+    ? THREE.BasicShadowMap
+    : isCoarsePointer
+      ? THREE.PCFShadowMap
+      : THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = dayPreset.toneMappingExposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -228,38 +413,139 @@ export function createSceneSetup({
   }
 
   // High-contrast Key-to-Fill rig: warm sunlight vs cool sky / earthy ground bounce (single DirectionalLight)
+  const useMobileShadowCompensation = isCoarsePointer && !initialQuality.shadowsEnabled;
   const hemiLight = new THREE.HemisphereLight(
     dayPreset.hemiSkyHex,
     dayPreset.hemiGroundHex,
-    isCoarsePointer ? dayPreset.hemiIntensity * MOBILE_HEMI_MULTIPLIER : dayPreset.hemiIntensity
+    useMobileShadowCompensation
+      ? dayPreset.hemiIntensity * MOBILE_HEMI_MULTIPLIER
+      : dayPreset.hemiIntensity
   );
   scene.add(hemiLight);
 
-  // Subtle cool shadow-floor lift on mobile (replaces flat 0.22 wash while preserving 3D volume)
+  // Subtle cool shadow-floor lift on mobile (only active when shadows are OFF, preserving 3D volume & contrast)
   let ambientLight = null;
   if (isCoarsePointer) {
     ambientLight = new THREE.AmbientLight(dayPreset.hemiSkyHex, dayPreset.mobileAmbientIntensity);
     ambientLight.name = "mobileAmbientFill";
+    ambientLight.visible = useMobileShadowCompensation;
     scene.add(ambientLight);
   }
 
   const sunLight = new THREE.DirectionalLight(dayPreset.sunHex, dayPreset.sunIntensity);
   sunLight.position.set(...dayPreset.sunPosition);
-  sunLight.castShadow = !isCoarsePointer;
-  const maxTex = renderer.capabilities?.maxTextureSize || 2048;
-  const shadowRes = isSoftwareGl ? 1024 : Math.min(2048, maxTex);
-  sunLight.shadow.mapSize.set(shadowRes, shadowRes);
-  sunLight.shadow.camera.near = 5;
+  sunLight.userData.presetSunPos = dayPreset.sunPosition;
+  sunLight.userData.shadowExtent = SHADOW_EXTENT_TIGHT;
+  sunLight.castShadow = initialQuality.shadowsEnabled;
+  sunLight.shadow.mapSize.set(initialQuality.shadowMapSize, initialQuality.shadowMapSize);
+  sunLight.shadow.camera.near = 2;
   sunLight.shadow.camera.far = 110;
-  const shadowExtent = 22;
-  sunLight.shadow.camera.left = -shadowExtent;
-  sunLight.shadow.camera.right = shadowExtent;
-  sunLight.shadow.camera.top = shadowExtent;
-  sunLight.shadow.camera.bottom = -shadowExtent;
+  sunLight.shadow.camera.left = -SHADOW_EXTENT_TIGHT;
+  sunLight.shadow.camera.right = SHADOW_EXTENT_TIGHT;
+  sunLight.shadow.camera.top = SHADOW_EXTENT_TIGHT;
+  sunLight.shadow.camera.bottom = -SHADOW_EXTENT_TIGHT;
   sunLight.shadow.bias = -0.00035;
   sunLight.shadow.normalBias = 0.012;
-  sunLight.shadow.radius = 2.2;
+  sunLight.shadow.radius = isCoarsePointer ? 1.5 : 2.2;
   scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  const qualityState = {
+    profile: initialQuality.profile,
+    pixelRatio: initialQuality.pixelRatio,
+    maxPixelRatio: initialQuality.maxPixelRatio,
+    shadowsEnabled: initialQuality.shadowsEnabled,
+    shadowMapSize: initialQuality.shadowMapSize,
+    isCoarsePointer,
+    isSoftwareGl,
+    governorAdjusted: false,
+  };
+
+  function markMaterialsForShadowChange() {
+    scene.traverse((obj) => {
+      if (!obj || !obj.material) return;
+      if (Array.isArray(obj.material)) {
+        for (let i = 0; i < obj.material.length; i++) {
+          if (obj.material[i]) obj.material[i].needsUpdate = true;
+        }
+      } else {
+        obj.material.needsUpdate = true;
+      }
+    });
+  }
+
+  function syncMobileShadowLighting(timeOfDayMode = "day") {
+    const preset = getTimeOfDayPreset(timeOfDayMode);
+    const compensate = isCoarsePointer && !qualityState.shadowsEnabled;
+    hemiLight.intensity = compensate
+      ? preset.hemiIntensity * MOBILE_HEMI_MULTIPLIER
+      : preset.hemiIntensity;
+    if (ambientLight) {
+      ambientLight.color.setHex(preset.hemiSkyHex);
+      ambientLight.intensity = preset.mobileAmbientIntensity;
+      ambientLight.visible = compensate;
+    }
+  }
+
+  function applyQualityRuntime({
+    profile = qualityState.profile,
+    pixelRatio = null,
+    shadowsEnabled = null,
+    timeOfDayMode = "day",
+    persist = false,
+    governorAdjusted = false,
+  } = {}) {
+    const resolved = resolveQualitySettings(profile, {
+      isCoarsePointer,
+      isSoftwareGl,
+      maxTextureSize: maxTex,
+      devicePixelRatio: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+    });
+    const nextPixelRatio =
+      typeof pixelRatio === "number"
+        ? Math.max(isSoftwareGl ? 0.7 : 1.0, Math.min(resolved.maxPixelRatio, pixelRatio))
+        : resolved.pixelRatio;
+    const nextShadows =
+      typeof shadowsEnabled === "boolean"
+        ? shadowsEnabled && !isSoftwareGl
+        : resolved.shadowsEnabled;
+    const prevShadows = renderer.shadowMap.enabled;
+
+    qualityState.profile = resolved.profile;
+    qualityState.maxPixelRatio = resolved.maxPixelRatio;
+    qualityState.pixelRatio = Number(nextPixelRatio.toFixed(2));
+    qualityState.shadowsEnabled = nextShadows;
+    qualityState.shadowMapSize = resolved.shadowMapSize;
+    qualityState.governorAdjusted = Boolean(governorAdjusted);
+
+    if (Math.abs(renderer.getPixelRatio() - qualityState.pixelRatio) > 0.005) {
+      renderer.setPixelRatio(qualityState.pixelRatio);
+    }
+
+    if (
+      sunLight.shadow.mapSize.x !== resolved.shadowMapSize ||
+      sunLight.shadow.mapSize.y !== resolved.shadowMapSize
+    ) {
+      if (sunLight.shadow.map) {
+        sunLight.shadow.map.dispose();
+        sunLight.shadow.map = null;
+      }
+      sunLight.shadow.mapSize.set(resolved.shadowMapSize, resolved.shadowMapSize);
+    }
+
+    renderer.shadowMap.enabled = nextShadows;
+    sunLight.castShadow = nextShadows;
+    if (prevShadows !== nextShadows) {
+      markMaterialsForShadowChange();
+      renderer.shadowMap.needsUpdate = true;
+    }
+
+    syncMobileShadowLighting(timeOfDayMode);
+    if (persist) {
+      saveQualityProfile(resolved.profile);
+    }
+    return { ...qualityState };
+  }
 
   const resize = (nextWidth = window.innerWidth, nextHeight = window.innerHeight) => {
     handleViewportResize(camera, renderer, nextWidth, nextHeight);
@@ -276,6 +562,9 @@ export function createSceneSetup({
     cameraState,
     camTarget: cameraState.target,
     isSoftwareGl,
+    isCoarsePointer,
+    qualityState,
+    applyQualityRuntime,
     envTarget,
     resize,
   };

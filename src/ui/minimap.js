@@ -2604,13 +2604,19 @@ export function createTactileMinimapController({
     }
   });
 
+  const _isCoarsePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  const MINIMAP_FRAME_INTERVAL_MS = _isCoarsePointer ? 55 : 33;
+
   function update(elapsed) {
     const dt = lastElapsed > 0 ? Math.max(0, Math.min(0.25, elapsed - lastElapsed)) : 0.016;
     lastElapsed = elapsed;
     if ((collapsed && !fullMapOpen) || !ctx) return;
 
     const now = performance.now();
-    if (now - lastDrawMs < 20) return; // Smooth ~50fps for fluid GPS flow, halos & sprint zoom
+    if (now - lastDrawMs < MINIMAP_FRAME_INTERVAL_MS) return; // ~18fps mobile / ~30fps desktop to spare WebGL budget
     lastDrawMs = now;
 
     const bounds = getMapBounds();

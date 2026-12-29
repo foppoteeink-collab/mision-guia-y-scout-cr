@@ -138,9 +138,11 @@ export function applyTimeOfDay(mode) {
   scene.environmentIntensity = preset.environmentIntensity;
 
   const isCoarsePointer = isCoarsePointerDevice();
+  const shadowsActive = Boolean(renderer?.shadowMap?.enabled && sunLight?.castShadow);
+  const useMobileShadowCompensation = isCoarsePointer && !shadowsActive;
   hemiLight.color.setHex(preset.hemiSkyHex);
   hemiLight.groundColor.setHex(preset.hemiGroundHex);
-  hemiLight.intensity = isCoarsePointer
+  hemiLight.intensity = useMobileShadowCompensation
     ? preset.hemiIntensity * MOBILE_HEMI_MULTIPLIER
     : preset.hemiIntensity;
 
@@ -148,10 +150,12 @@ export function applyTimeOfDay(mode) {
   if (mobileAmbient) {
     mobileAmbient.color.setHex(preset.hemiSkyHex);
     mobileAmbient.intensity = preset.mobileAmbientIntensity;
+    mobileAmbient.visible = useMobileShadowCompensation;
   }
 
   sunLight.color.setHex(preset.sunHex);
   sunLight.intensity = preset.sunIntensity;
+  sunLight.userData.presetSunPos = preset.sunPosition;
   sunLight.position.set(...preset.sunPosition);
 
   renderer.toneMappingExposure = preset.toneMappingExposure;
@@ -174,6 +178,7 @@ export function applyTimeOfDay(mode) {
 
   nightGlowLights.forEach((l) => {
     l.intensity = preset.nightLightIntensity;
+    l.visible = l.intensity > 0.001;
   });
 
   if (rt.elBosqueChurch) {
@@ -430,6 +435,7 @@ export function createElBosqueLandmarks() {
 
     const okLight = new THREE.PointLight(0xffb74d, 0, 3.8, 1.7);
     okLight.position.set(-0.22, 0.38, 0.26);
+    okLight.visible = false;
     okGroup.add(okLight);
     nightGlowLights.push(okLight);
 
@@ -796,11 +802,13 @@ export function createElBosqueLandmarks() {
   // Warm ambient night glow lights at Central Park campfire & Boulevard
   const campNightLight = new THREE.PointLight(0xff9e44, 0, 4.5, 1.6);
   campNightLight.position.set(campCenter.x, campCenter.y + 0.45, campCenter.z);
+  campNightLight.visible = false;
   landmarkGroup.add(campNightLight);
   nightGlowLights.push(campNightLight);
 
   const blvdLight = new THREE.PointLight(0xfde68a, 0, 5.0, 1.5);
   blvdLight.position.set(getBoulevardCenterX(-1.5), 1.75, -1.5);
+  blvdLight.visible = false;
   landmarkGroup.add(blvdLight);
   nightGlowLights.push(blvdLight);
 

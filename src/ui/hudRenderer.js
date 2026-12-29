@@ -29,7 +29,8 @@ import {
   scopeCommunityEl, patrolLeaderboardEl, myPatrolPillEl, avatarCustomBodyEl, avatarBadgesChipEl,
   hudGroupTag, hudPlayerSubtitle, eraNameEl, xpDisplayEl, communityDisplayEl,
   badgesDisplayEl, zonePillsEl, missionDetailEl, techTreeListEl, peersListEl, badgesGridEl,
-  settingsProfileSummaryEl, settingsSoundBtn, settingsFsBtn, demoRolePillEl,
+  settingsProfileSummaryEl, settingsSoundBtn, settingsFsBtn, settingsQualityProfileEl,
+  settingsPerfBadgeBtn, demoRolePillEl,
   demoToolsHintEl, demoNextDayBtn, demoClearCooldownsBtn, scarfPrimaryInput, scarfBorderInput,
   impactGridEl, bitacoraHintEl, bitacoraListEl, copyImpactBtn,
   bitacoraFiltersEl, toggleSoundBtn,
@@ -760,6 +761,19 @@ export function renderAllUI() {
   if (settingsSoundBtn) {
     settingsSoundBtn.textContent = isAudioMuted() ? "🔇 Sonido: Silenciado" : "🔊 Sonido: Activado";
   }
+  if (settingsQualityProfileEl && rt.qualityState) {
+    const activeProf = rt.qualityState.profile || "balanced";
+    settingsQualityProfileEl.querySelectorAll("[data-quality-profile]").forEach((btn) => {
+      const match = btn.dataset.qualityProfile === activeProf;
+      btn.classList.toggle("active", match);
+      btn.setAttribute("aria-pressed", String(match));
+    });
+  }
+  if (settingsPerfBadgeBtn) {
+    const perfOn = Boolean(rt.perfBadgeEnabled);
+    settingsPerfBadgeBtn.textContent = perfOn ? "Activado" : "Desactivado";
+    settingsPerfBadgeBtn.setAttribute("aria-pressed", String(perfOn));
+  }
   const isLeader = session.role === "dirigente";
   if (demoRolePillEl) {
     demoRolePillEl.textContent = isLeader ? "🧭 Dirigente" : "🔒 Solo Dirigente";
@@ -968,6 +982,36 @@ export function initHudControls() {
     settingsFsBtn.addEventListener("click", () => {
       const btn = document.getElementById("fullscreen-btn");
       if (btn) btn.click();
+    });
+  }
+
+  if (settingsQualityProfileEl) {
+    settingsQualityProfileEl.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-quality-profile]");
+      if (!btn) return;
+      const profile = btn.dataset.qualityProfile;
+      if (typeof rt.setQualityProfile === "function") {
+        const next = rt.setQualityProfile(profile);
+        settingsQualityProfileEl.querySelectorAll("[data-quality-profile]").forEach((chip) => {
+          const match = chip.dataset.qualityProfile === next?.profile;
+          chip.classList.toggle("active", match);
+          chip.setAttribute("aria-pressed", String(match));
+        });
+        playClickPop();
+        const labels = { fast: "Rápido", balanced: "Balanceado", high: "Alto" };
+        showMapToast(`🎨 Calidad gráfica: ${labels[next?.profile] || profile}`, 2000);
+      }
+    });
+  }
+
+  if (settingsPerfBadgeBtn) {
+    settingsPerfBadgeBtn.addEventListener("click", () => {
+      if (typeof rt.togglePerfBadge === "function") {
+        const enabled = rt.togglePerfBadge();
+        settingsPerfBadgeBtn.textContent = enabled ? "Activado" : "Desactivado";
+        settingsPerfBadgeBtn.setAttribute("aria-pressed", String(enabled));
+        playClickPop();
+      }
     });
   }
 

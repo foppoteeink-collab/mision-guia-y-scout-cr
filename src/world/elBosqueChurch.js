@@ -1245,6 +1245,7 @@ export function createElBosqueChurchComplex({
   // --- 8) WARM PORTICO DUSK / NIGHT ILLUMINATION ---
   const porticoLight = new THREE.PointLight(0xffbe66, 0, 2.8, 1.7);
   porticoLight.position.set(templeX - 0.02, templeFloorY + 0.17, templeZ + 0.36);
+  porticoLight.visible = false;
   churchGroup.add(porticoLight);
 
   if (scene) {
@@ -1313,6 +1314,7 @@ export function createElBosqueChurchComplex({
       warmWindowMat.emissiveIntensity = 0.10;
       porticoLight.intensity = 0.0;
     }
+    porticoLight.visible = porticoLight.intensity > 0.001;
   };
 
   return {

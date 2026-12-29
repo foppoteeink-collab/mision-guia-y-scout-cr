@@ -1035,6 +1035,7 @@ export function createParqueDelGrafitti({
   // --- 6) SUBTLE WARM DUSK / NIGHT ILLUMINATION OVER MURAL & LAWN ---
   const parkLight = new THREE.PointLight(0xffcb78, 0, 3.0, 1.7);
   parkLight.position.set(0.0, 0.42, -0.18);
+  parkLight.visible = false;
   parkGroup.add(parkLight);
 
   if (scene) {
@@ -1080,6 +1081,7 @@ export function createParqueDelGrafitti({
       lampBulbMat.emissiveIntensity = 0.08;
       muralMat.emissiveIntensity = 0.0;
     }
+    parkLight.visible = parkLight.intensity > 0.001;
   };
 
   return {

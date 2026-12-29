@@ -94,6 +94,7 @@ export function createScoutFireworksSystem({ scene } = {}) {
 
   const flashLight = new THREE.PointLight(0xfff3c4, 0, 14, 1.4);
   flashLight.position.set(-2.95, 3.2, -2.1);
+  flashLight.visible = false;
   if (scene) scene.add(flashLight);
 
   let writeCursor = 0;
@@ -128,6 +129,7 @@ export function createScoutFireworksSystem({ scene } = {}) {
     flashLight.position.set(wx, wy, wz);
     flashLight.color.setHex(paletteHex);
     flashLight.intensity = 2.8;
+    flashLight.visible = true;
     posAttr.needsUpdate = true;
     colAttr.needsUpdate = true;
   }
@@ -180,8 +182,10 @@ export function createScoutFireworksSystem({ scene } = {}) {
 
     if (flashLight.intensity > 0.01) {
       flashLight.intensity *= Math.exp(-6.5 * safeDt);
-    } else {
+      flashLight.visible = flashLight.intensity > 0.001;
+    } else if (flashLight.intensity !== 0 || flashLight.visible) {
       flashLight.intensity = 0;
+      flashLight.visible = false;
     }
 
     let dirty = false;

@@ -513,6 +513,18 @@
             <button type="button" class="custom-chip" data-joystick-mode="hide" aria-pressed="false" title="Ocultar siempre el joystick virtual">Ocultar</button>
           </div>
         </div>
+        <div class="settings-joystick-row">
+          <span class="custom-group-label">🎨 Calidad gráfica</span>
+          <div class="custom-chip-row" id="settings-quality-profile" role="group" aria-label="Perfil de calidad gráfica">
+            <button type="button" class="custom-chip" data-quality-profile="fast" aria-pressed="false" title="Máxima fluidez: DPR 1.0 y sin sombras">Rápido</button>
+            <button type="button" class="custom-chip" data-quality-profile="balanced" aria-pressed="false" title="Equilibrio nitidez + sombras cortas (recomendado móvil)">Balanceado</button>
+            <button type="button" class="custom-chip" data-quality-profile="high" aria-pressed="false" title="Máxima nitidez y sombras de alta resolución">Alto</button>
+          </div>
+        </div>
+        <div class="settings-joystick-row">
+          <span class="custom-group-label">📊 Monitor técnico</span>
+          <button type="button" id="settings-perf-badge-btn" class="btn-mini" aria-pressed="false" title="Mostrar FPS, draw calls, triángulos y perfil activo">Desactivado</button>
+        </div>
       </div>
 
       <div class="group-config-card demo-card" id="demo-tools-card">
@@ -958,6 +970,8 @@
       <button type="button" id="toggle-bike-btn" class="hud-pill-btn" aria-pressed="false" title="Montar o bajar de la Bici Scout (B)">🚲 Bici</button>
     </div>
   </footer>
+
+  <div id="perf-badge" class="perf-badge hidden" aria-live="off"></div>
 
   <script type="module" src="/src/main.js"></script>
 </body>

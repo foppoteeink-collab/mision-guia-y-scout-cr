@@ -10,7 +10,12 @@ import {
   ZONES,
 } from "./data/worldData.js";
 import { playClickPop, playSuccessFanfare } from "./audio/soundEngine.js";
-import { createSceneSetup, ISO_HORIZ_DIST, ISO_HEIGHT } from "./world/sceneSetup.js";
+import {
+  createSceneSetup,
+  ISO_HORIZ_DIST,
+  ISO_HEIGHT,
+  updateSunShadowFrustum,
+} from "./world/sceneSetup.js";
 import { getTimeOfDayPreset } from "./world/lightingPresets.js";
 import { createScoutAvatar, animateScoutAvatar } from "./world/avatarFactory.js";
 import {
@@ -90,6 +95,7 @@ import {
   scene,
   camera,
   renderer,
+  sunLight,
   cameraState,
   camTarget,
   nav,
@@ -130,6 +136,7 @@ import {
   fullMapCanvasEl,
   fullMapCloseBtn,
   fullMapDistanceBadgeEl,
+  perfBadgeEl,
   showMapToast,
 } from "./ui/domRefs.js";
 import {
@@ -872,7 +879,68 @@ try {
     height: window.innerHeight,
   });
   bindSceneSetup(sceneSetup);
+  rt.sceneSetup = sceneSetup;
+  rt.qualityState = sceneSetup.qualityState;
   rt.isSoftwareGl = Boolean(sceneSetup.isSoftwareGl);
+
+  // Adaptive FPS Governor (EverRealm-style) & Lightweight Perf Badge (?perf=1 or Settings toggle)
+  const perfGovernor = {
+    warmupUntilMs: performance.now() + 3500,
+    windowStartMs: performance.now(),
+    windowFrames: 0,
+    lowDprStreak: 0,
+    lowShadowStreak: 0,
+    smoothedFps: 60,
+    lastBadgeMs: 0,
+    reset() {
+      this.windowStartMs = performance.now();
+      this.windowFrames = 0;
+      this.lowDprStreak = 0;
+      this.lowShadowStreak = 0;
+    },
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      perfGovernor.reset();
+      if (document.visibilityState === "visible") {
+        perfGovernor.warmupUntilMs = performance.now() + 1800;
+      }
+    });
+  }
+
+  rt.setQualityProfile = (profile) => {
+    perfGovernor.reset();
+    perfGovernor.warmupUntilMs = performance.now() + 3000;
+    const next = sceneSetup.applyQualityRuntime({
+      profile,
+      timeOfDayMode: rt.timeOfDayMode,
+      persist: true,
+      governorAdjusted: false,
+    });
+    rt.qualityState = sceneSetup.qualityState;
+    return next;
+  };
+
+  const urlPerfParam = (() => {
+    try {
+      return new URLSearchParams(window.location.search).get("perf") === "1";
+    } catch {
+      return false;
+    }
+  })();
+
+  rt.perfBadgeEnabled = urlPerfParam;
+  rt.setPerfBadgeEnabled = (enabled) => {
+    rt.perfBadgeEnabled = Boolean(enabled);
+    if (perfBadgeEl) {
+      perfBadgeEl.classList.toggle("hidden", !rt.perfBadgeEnabled);
+    }
+    return rt.perfBadgeEnabled;
+  };
+  rt.togglePerfBadge = () => rt.setPerfBadgeEnabled(!rt.perfBadgeEnabled);
+  rt.setPerfBadgeEnabled(urlPerfParam);
+  rt._perfGovernor = perfGovernor;
 
   // --- 2) PLAYER AVATAR, DESTINATION RING & SCOUT FIREWORKS ---
   rebuildLocalPlayerAvatar();
@@ -1283,6 +1351,39 @@ function startTerrainLoad(retryCount = 0) {
       findNearestWalkable,
       peerActors,
     });
+
+    // GPU Hygiene: freeze world matrices on strictly static neighborhood/sector hierarchies
+    const freezeStaticSubtree = (root, excluded) => {
+      if (!root || excluded.has(root)) return;
+      root.traverse((obj) => {
+        if (!obj || excluded.has(obj) || obj.isLight || obj.isCamera) return;
+        let p = obj.parent;
+        while (p) {
+          if (excluded.has(p)) return;
+          p = p.parent;
+        }
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      });
+    };
+    const animatedExclusions = new Set(
+      [
+        playerGroup,
+        rt.playerAvatarMesh,
+        rt.scoutFlagCloth,
+        rt.campFlameMesh,
+        rt.baseCampGroup,
+        rt.fireworks?.points,
+      ].filter(Boolean)
+    );
+    [
+      rt.terrainMeshRoot,
+      rt.neighborhoodGroup,
+      rt.elBosqueChurch?.churchGroup,
+      rt.parqueDelGrafitti?.parkGroup,
+      rt.tiribiRiverSector?.group,
+      rt.valleHorizon?.group,
+    ].forEach((staticRoot) => freezeStaticSubtree(staticRoot, animatedExclusions));
 
     // Place player safely in walkable heart of wooded Central Park
     const baseCamp = zoneWorldPositions.get("fogon") || findNearestWalkable(-2.2, -1.2);
@@ -1787,9 +1888,93 @@ function animate(nowMs = performance.now()) {
     rt.minigames.update(dt, elapsed, playerPos);
   }
 
+  // Gildrook-style camera-following tight shadow frustum with texel snapping
+  updateSunShadowFrustum({
+    sunLight,
+    targetPos: camTarget,
+    cameraPos: camera.position,
+    viewMode: activeViewMode,
+    inMinigameArena: rt.inMinigameArena,
+    mapCenterPos: mapCenter,
+    dt,
+  });
+
   const activeGl = renderer.getContext?.();
   if (activeGl && !activeGl.isContextLost?.()) {
     renderer.render(scene, camera);
+  }
+
+  // Adaptive FPS Governor (EverRealm-style) & Lightweight Perf Badge (?perf=1)
+  const gov = rt._perfGovernor;
+  if (gov) {
+    const instFps = dt > 0.0005 ? 1 / dt : 60;
+    gov.smoothedFps = gov.smoothedFps * 0.9 + Math.min(120, instFps) * 0.1;
+
+    if (
+      !rt.isSoftwareGl &&
+      !window.__capturePause &&
+      typeof document !== "undefined" &&
+      document.visibilityState === "visible" &&
+      nowMs >= gov.warmupUntilMs
+    ) {
+      gov.windowFrames += 1;
+      const winElapsed = nowMs - gov.windowStartMs;
+      if (winElapsed >= 2500) {
+        const avgFps = (gov.windowFrames * 1000) / winElapsed;
+        const qs = rt.qualityState;
+        if (qs && rt.sceneSetup) {
+          if (avgFps < 42 && qs.pixelRatio > 1.005) {
+            gov.lowDprStreak += 1;
+            if (gov.lowDprStreak >= 2 || avgFps < 34) {
+              const nextPr = Math.max(1.0, Number((qs.pixelRatio - 0.1).toFixed(2)));
+              rt.sceneSetup.applyQualityRuntime({
+                profile: qs.profile,
+                pixelRatio: nextPr,
+                shadowsEnabled: qs.shadowsEnabled,
+                timeOfDayMode: rt.timeOfDayMode,
+                persist: false,
+                governorAdjusted: true,
+              });
+              gov.lowDprStreak = 0;
+              gov.lowShadowStreak = 0;
+            }
+          } else {
+            gov.lowDprStreak = 0;
+            if (qs.isCoarsePointer && qs.pixelRatio <= 1.005 && qs.shadowsEnabled && avgFps < 32) {
+              gov.lowShadowStreak += 1;
+              if (gov.lowShadowStreak >= 2) {
+                rt.sceneSetup.applyQualityRuntime({
+                  profile: qs.profile,
+                  pixelRatio: 1.0,
+                  shadowsEnabled: false,
+                  timeOfDayMode: rt.timeOfDayMode,
+                  persist: false,
+                  governorAdjusted: true,
+                });
+                gov.lowShadowStreak = 0;
+              }
+            } else {
+              gov.lowShadowStreak = 0;
+            }
+          }
+        }
+        gov.windowStartMs = nowMs;
+        gov.windowFrames = 0;
+      }
+    }
+
+    if (rt.perfBadgeEnabled && perfBadgeEl && nowMs - gov.lastBadgeMs >= 500) {
+      gov.lastBadgeMs = nowMs;
+      const info = renderer.info?.render;
+      const calls = info ? info.calls : 0;
+      const tris = info ? info.triangles : 0;
+      const trisStr = tris >= 1000 ? `${(tris / 1000).toFixed(1)}k` : String(tris);
+      const dpr = renderer.getPixelRatio().toFixed(2);
+      const qs = rt.qualityState;
+      const profLabel = qs ? `${qs.profile}${qs.governorAdjusted ? "*" : ""}` : "n/a";
+      const shLabel = renderer.shadowMap?.enabled && sunLight?.castShadow ? "ON" : "OFF";
+      perfBadgeEl.textContent = `${Math.round(gov.smoothedFps)} FPS | ${calls} calls | ${trisStr} tris | DPR ${dpr} | ${profLabel} | Sh ${shLabel}`;
+    }
   }
   if (window.__capturePause) return;
   if (rt.isSoftwareGl) {
@@ -1839,6 +2024,16 @@ window.__setCameraZoom = (z, targetX = null, targetZ = null) => {
     });
   }
   if (window.__capturePause) {
+    const activeViewMode = rt.strategyCamera ? rt.strategyCamera.getViewMode() : rt.viewMode;
+    updateSunShadowFrustum({
+      sunLight,
+      targetPos: camTarget,
+      cameraPos: camera.position,
+      viewMode: activeViewMode,
+      inMinigameArena: rt.inMinigameArena,
+      mapCenterPos: mapCenter,
+      dt: 0.016,
+    });
     const activeGl = renderer.getContext?.();
     if (activeGl && !activeGl.isContextLost?.()) {
       renderer.render(scene, camera);
