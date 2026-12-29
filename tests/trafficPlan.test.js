@@ -9,6 +9,7 @@ import {
   BUS_STOP_MIN_SPACING,
   COURTESY_WAIT_THRESHOLD,
   DEFAULT_TOTAL_VEHICLES,
+  IMMINENT_DEADLOCK_THRESHOLD,
   INTERSECTION_BOX_RADIUS,
   LA_PERI_ALLOWED_STREET_IDS,
   LA_PERI_BUS_STOPS,
@@ -44,6 +45,7 @@ import {
   createIntersectionReservationManager,
   doIntersectionTrajectoriesConflict,
   evaluateBusStopControl,
+  evaluateMutualImminentDeadlock,
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
@@ -2128,6 +2130,192 @@ describe("Fase T1: Los Dorados circuit, bus/truck restrictions, and La Peri peri
     assert.ok(
       simBus.posZ - simCar.posZ > sedanDims.halfL + busDims.halfL + 0.05,
       "Sedan must maintain positive bumper-to-bumper clearance behind bus"
+    );
+  });
+
+  it("resolves mutual imminentCollision deadlock between LA PERI and another vehicle deterministically without freezing", () => {
+    // 1) Priority order: LA PERI beats a same-level sedan (even when sedan has a lower id),
+    //    and a vehicle already inTurn / inIntersection clears before one approaching.
+    const busSnap = {
+      id: 9, posX: 0.0, posZ: -0.22, rotY: 0, curSpeed: 0.0, kind: "bus", isBus: true, tier: 2,
+      inTurn: false, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3, releaseTimer: 0,
+      atBusStop: false, blockedByPlayer: false,
+    };
+    const sedanSnap = {
+      id: 1, posX: -0.24, posZ: 0.02, rotY: Math.PI * 0.5, curSpeed: 0.0, kind: "sedan", isBus: false, tier: 2,
+      inTurn: false, inIntersection: true, distToIntersection: 0, stuckTimer: 2.3, releaseTimer: 0,
+      atBusStop: false, blockedByPlayer: false,
+    };
+    assert.ok(
+      compareVehiclePriority(busSnap, sedanSnap) < 0,
+      "LA PERI must have strictly higher priority than a same-level sedan"
+    );
+
+    const busDl = evaluateMutualImminentDeadlock(0, [busSnap, sedanSnap]);
+    const sedanDl = evaluateMutualImminentDeadlock(1, [busSnap, sedanSnap]);
+    assert.equal(busDl.isDeadlockLeader, true, "LA PERI must be selected as the unique deadlock leader");
+    assert.equal(sedanDl.isDeadlockLeader, false, "Conflicting sedan must wait still while LA PERI evacuates");
+
+    // 2) Closed-loop simulation with mutual imminentCollision active (nose-to-nose LA PERI vs sedan):
+    //    both start halted with imminentCollision = true, accumulate stuckTimer past 2.2s,
+    //    then ONLY LA PERI receives releaseTimer and physically evacuates while sedan stays stopped.
+    const simVehicles = [
+      {
+        id: 9, posX: -0.22, posZ: 0.36, rotY: Math.PI * 0.5, curSpeed: 0.0, kind: "bus", isBus: true, tier: 2,
+        inTurn: false, inIntersection: true, distToIntersection: 0, stuckTimer: 0, releaseTimer: 0,
+        atBusStop: false, blockedByPlayer: false, cruise: 1.25,
+      },
+      {
+        id: 1, posX: 0.22, posZ: 0.36, rotY: -Math.PI * 0.5, curSpeed: 0.0, kind: "sedan", isBus: false, tier: 2,
+        inTurn: false, inIntersection: true, distToIntersection: 0, stuckTimer: 0, releaseTimer: 0,
+        atBusStop: false, blockedByPlayer: false, cruise: 1.2,
+      },
+    ];
+    const dt = 0.05;
+    let busGotRelease = false;
+    let sedanGotRelease = false;
+    let step0Checks = null;
+    for (let step = 0; step < 100; step++) {
+      const snap = simVehicles.map((v) => ({ ...v }));
+      const checks = simVehicles.map((v, idx) =>
+        computeVehicleTargetSpeed(idx, snap, { x: v.posX, z: v.posZ, rotY: v.rotY }, v.cruise, {
+          kind: v.kind, tier: v.tier, id: v.id, inTurn: v.inTurn, inIntersection: v.inIntersection,
+          distToIntersection: v.distToIntersection, stuckTimer: v.stuckTimer, releaseTimer: v.releaseTimer,
+        })
+      );
+      if (step === 0) step0Checks = checks;
+      for (let i = 0; i < simVehicles.length; i++) {
+        const v = simVehicles[i];
+        const sc = checks[i];
+        // Simulate imminentCollision active while both vehicles are tightly nose-to-nose (< 0.52 u)
+        const distBetween = Math.hypot(
+          simVehicles[0].posX - simVehicles[1].posX,
+          simVehicles[0].posZ - simVehicles[1].posZ
+        );
+        const effImminent = sc.imminentCollision || (distBetween < 0.52);
+        let targetSpeed = effImminent && v.releaseTimer <= 0 ? 0 : sc.targetSpeed;
+        let evac = false;
+        if (v.releaseTimer > 0) {
+          v.releaseTimer = Math.max(0, v.releaseTimer - dt);
+          v.stuckTimer = 0;
+          if (effImminent) {
+            evac = true;
+            targetSpeed = Math.max(targetSpeed, 0.72);
+          }
+        } else if (effImminent && v.curSpeed < 0.08) {
+          v.stuckTimer += dt;
+          if (v.stuckTimer >= IMMINENT_DEADLOCK_THRESHOLD) {
+            const dl = evaluateMutualImminentDeadlock(i, snap);
+            if (dl.isDeadlockLeader) {
+              v.releaseTimer = Math.max(STUCK_RELEASE_WINDOW, 2.6);
+              v.stuckTimer = 0;
+              evac = true;
+              targetSpeed = Math.max(targetSpeed, 0.72);
+              if (i === 0) busGotRelease = true;
+              else sedanGotRelease = true;
+            }
+          }
+        }
+        if (effImminent && targetSpeed === 0 && !evac) {
+          v.curSpeed = 0;
+        } else {
+          const a = computeIdmAcceleration(v.curSpeed, targetSpeed, evac ? null : (sc.leadObstacle || null), { kind: v.kind });
+          v.curSpeed = Math.max(0, Math.min(targetSpeed, v.curSpeed + a * dt));
+        }
+        v.posX += Math.sin(v.rotY) * v.curSpeed * dt;
+        v.posZ += Math.cos(v.rotY) * v.curSpeed * dt;
+      }
+    }
+    assert.ok(
+      step0Checks[0].targetSpeed === 0 &&
+        step0Checks[1].targetSpeed === 0 &&
+        step0Checks[0].blockedByVehicle &&
+        step0Checks[1].blockedByVehicle,
+      `Scenario must start in a genuine mutual standoff, got step0=${JSON.stringify(step0Checks)}`
+    );
+    assert.equal(busGotRelease, true, "LA PERI should receive the evacuation release window");
+    assert.equal(sedanGotRelease, false, "Sedan must not simultaneously trigger release while LA PERI clears");
+    assert.ok(simVehicles[0].posX > 0.6, `LA PERI should have cleared the crossing, got x=${simVehicles[0].posX.toFixed(2)}`);
+  });
+
+  it("restricts trucks strictly to commercial/allowed arterial edges (tier <= 2 & allowTruck !== false)", () => {
+    const graph = buildConnectedRoadGraph({ mapCenter: { x: 0, z: 0 }, maxR: 19.6 });
+    const startEdge = graph.edges.find(
+      (e) => e.streetId === "bulevar_c39" && e.allowTruck !== false && e.tier <= 2
+    );
+    assert.ok(startEdge, "Expected commercial arterial starting edge on Bulevar C. 39");
+
+    let cur = startEdge;
+    let seed = 1337;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const visitedStreets = new Set();
+    for (let step = 0; step < 80; step++) {
+      const next = pickNextEdge(graph, cur, { isBus: false, kind: "truck", rng });
+      assert.ok(next, `Truck should always find a valid outgoing edge from ${cur.streetId}`);
+      assert.notEqual(next.allowTruck, false, `Truck picked disallowed edge on ${next.streetId}`);
+      assert.ok(next.tier <= 2, `Truck entered non-commercial tier-${next.tier} street ${next.streetId}`);
+      assert.equal(LOS_DORADOS_STREET_IDS.includes(next.streetId), false, "Truck must never enter Los Dorados");
+      visitedStreets.add(next.streetId);
+      cur = next;
+    }
+    assert.ok(visitedStreets.size >= 2, "Truck should circulate across commercial arterial corridors");
+  });
+
+  it("weights moto courier routing alternately toward commercial arterials (to_commerce) and residential streets (to_home)", () => {
+    const mockGraph = {
+      nodes: [
+        { id: 0, x: 0, z: 0, outEdges: [1, 2], inEdges: [0] },
+        { id: 1, x: 0, z: 2, outEdges: [], inEdges: [] },
+        { id: 2, x: 2, z: 0, outEdges: [], inEdges: [] },
+        { id: 3, x: -2, z: 0, outEdges: [], inEdges: [] },
+      ],
+      edges: [
+        {
+          id: 0, streetId: "av66_east", direction: "fwd", from: 1, to: 0, tier: 2, weight: 1,
+          allowBus: true, allowTruck: true, endDir: { x: 0, z: -1 }, startDir: { x: 0, z: -1 },
+        },
+        {
+          id: 1, streetId: "ruta_207", direction: "fwd", from: 0, to: 2, tier: 1, weight: 1,
+          allowBus: true, allowTruck: true, endDir: { x: 1, z: 0 }, startDir: { x: 1, z: 0 },
+        },
+        {
+          id: 2, streetId: "calle_dorados_1", direction: "fwd", from: 0, to: 3, tier: 4, weight: 1,
+          allowBus: false, allowTruck: false, endDir: { x: -1, z: 0 }, startDir: { x: -1, z: 0 },
+        },
+      ],
+    };
+
+    const current = mockGraph.edges[0];
+    let commercePicksInCommercePhase = 0;
+    let homePicksInHomePhase = 0;
+    const samples = 40;
+    for (let i = 0; i < samples; i++) {
+      const r = (i + 0.5) / samples;
+      const eComm = pickNextEdge(mockGraph, current, {
+        kind: "moto",
+        deliveryPhase: "to_commerce",
+        rng: () => r,
+      });
+      if (eComm.tier <= 2) commercePicksInCommercePhase++;
+
+      const eHome = pickNextEdge(mockGraph, current, {
+        kind: "moto",
+        deliveryPhase: "to_home",
+        rng: () => r,
+      });
+      if (eHome.tier === 4) homePicksInHomePhase++;
+    }
+
+    assert.ok(
+      commercePicksInCommercePhase >= Math.floor(samples * 0.75),
+      `Expected moto in to_commerce phase to strongly prefer tier <= 2, got ${commercePicksInCommercePhase}/${samples}`
+    );
+    assert.ok(
+      homePicksInHomePhase >= Math.floor(samples * 0.70),
+      `Expected moto in to_home phase to strongly prefer tier === 4 residential, got ${homePicksInHomePhase}/${samples}`
     );
   });
 });

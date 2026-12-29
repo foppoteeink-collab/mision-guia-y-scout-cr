@@ -2001,21 +2001,59 @@ export function buildTurnTransitionPoints(
  * Never reverses on the spot unless it's a true dead-end (or bus reaching end of arterial corridor).
  * Respects class-based angular turn limits (`bus`/`truck` vs `sedan`/`moto`).
  */
+const TRUCK_PRIORITY_STREETS = new Set([
+  "ruta_207",
+  "bulevar_c39",
+  "av60_east",
+  "av60_west",
+  "av66_east",
+  "av66_west",
+]);
+
 export function pickNextEdge(
   graph,
   currentEdge,
-  { isBus = false, kind = undefined, rng = Math.random, allowUTurnFallback = true } = {}
+  {
+    isBus = false,
+    kind = undefined,
+    deliveryPhase = null,
+    recentStreetId0 = null,
+    recentStreetId1 = null,
+    recentStreetId2 = null,
+    rng = Math.random,
+    allowUTurnFallback = true,
+  } = {}
 ) {
   const node = graph.nodes[currentEdge.to];
   if (!node || node.outEdges.length === 0) return null;
 
   const candidates = [];
+  const truckFallback = [];
   for (const eid of node.outEdges) {
     const e = graph.edges[eid];
     if (!e) continue;
     if (isBus && !e.allowBus) continue;
-    if (kind === "truck" && e.allowTruck === false) continue;
+    if (kind === "truck") {
+      if (e.allowTruck === false) continue;
+      if (!Number.isFinite(e.tier) || e.tier <= 2) {
+        candidates.push(e);
+      } else {
+        truckFallback.push(e);
+      }
+      continue;
+    }
     candidates.push(e);
+  }
+  if (candidates.length === 0 && truckFallback.length > 0) {
+    let bestTier = Infinity;
+    for (let i = 0; i < truckFallback.length; i++) {
+      const t = Number.isFinite(truckFallback[i].tier) ? truckFallback[i].tier : 4;
+      if (t < bestTier) bestTier = t;
+    }
+    for (let i = 0; i < truckFallback.length; i++) {
+      const t = Number.isFinite(truckFallback[i].tier) ? truckFallback[i].tier : 4;
+      if (t === bestTier) candidates.push(truckFallback[i]);
+    }
   }
   if (candidates.length === 0) return null;
 
@@ -2040,13 +2078,79 @@ export function pickNextEdge(
           : []);
   if (pool.length === 0) return null;
 
-  // Score each outgoing edge: priority weight + straight-ahead continuity bonus
+  // Score each outgoing edge: priority weight + straight-ahead continuity + vehicle role weighting
   let total = 0;
   const weights = pool.map((e) => {
     const dot = currentEdge.endDir.x * e.startDir.x + currentEdge.endDir.z * e.startDir.z;
-    const sameStreetBonus = e.streetId === currentEdge.streetId ? 1.85 : 1.0;
+    let sameStreetBonus = e.streetId === currentEdge.streetId ? 1.85 : 1.0;
     const straightBonus = dot > 0.6 ? 1.35 : (dot > -0.2 ? 0.95 : 0.65);
-    const w = e.weight * sameStreetBonus * straightBonus;
+    let roleMult = 1.0;
+
+    if (kind === "truck") {
+      if (e.streetId === "ruta_207") roleMult = 2.1;
+      else if (e.streetId === "bulevar_c39") roleMult = 1.85;
+      else if (TRUCK_PRIORITY_STREETS.has(e.streetId)) roleMult = 1.6;
+      else if (!Number.isFinite(e.tier) || e.tier <= 2) roleMult = 1.2;
+      else roleMult = 0.25;
+    } else if (kind === "taxi") {
+      sameStreetBonus = e.streetId === currentEdge.streetId ? 1.15 : 1.35;
+      const recentlyVisited =
+        Boolean(e.streetId) &&
+        (e.streetId === recentStreetId1 || e.streetId === recentStreetId2);
+      if (recentlyVisited) {
+        roleMult *= 0.42;
+      } else if (e.streetId && e.streetId !== currentEdge.streetId) {
+        roleMult *= 1.45;
+      }
+      if (e.tier === 4) roleMult *= 1.35;
+    } else if (kind === "moto" && (deliveryPhase === "to_commerce" || deliveryPhase === "to_home")) {
+      const eTier = Number.isFinite(e.tier) ? e.tier : 4;
+      if (deliveryPhase === "to_commerce") {
+        sameStreetBonus = e.streetId === currentEdge.streetId ? 1.35 : 1.1;
+        if (eTier <= 2) {
+          roleMult = 3.4;
+        } else {
+          let leadsToCommerce = false;
+          const nextNode = graph.nodes[e.to];
+          if (nextNode && nextNode.outEdges) {
+            for (let k = 0; k < nextNode.outEdges.length; k++) {
+              const ne = graph.edges[nextNode.outEdges[k]];
+              if (ne && Number.isFinite(ne.tier) && ne.tier <= 2) {
+                leadsToCommerce = true;
+                break;
+              }
+            }
+          }
+          roleMult = leadsToCommerce ? 1.5 : 0.35;
+        }
+      } else {
+        sameStreetBonus = e.streetId === currentEdge.streetId ? 1.05 : 1.3;
+        if (eTier === 4) {
+          roleMult = 3.8;
+          if (
+            e.streetId &&
+            (e.streetId === recentStreetId1 || e.streetId === recentStreetId2)
+          ) {
+            roleMult *= 0.5;
+          }
+        } else {
+          let leadsToHome = false;
+          const nextNode = graph.nodes[e.to];
+          if (nextNode && nextNode.outEdges) {
+            for (let k = 0; k < nextNode.outEdges.length; k++) {
+              const ne = graph.edges[nextNode.outEdges[k]];
+              if (ne && ne.tier === 4) {
+                leadsToHome = true;
+                break;
+              }
+            }
+          }
+          roleMult = leadsToHome ? 1.65 : 0.55;
+        }
+      }
+    }
+
+    const w = Math.max(0.01, (e.weight || 1) * sameStreetBonus * straightBonus * roleMult);
     total += w;
     return w;
   });
@@ -2429,16 +2533,29 @@ export function createIntersectionReservationManager(graph) {
           nodeMap.delete(vid);
           continue;
         }
+        const vAtBusStop = Boolean(v.isBus && !v.inTurn && (v.busStopState?.dwellTimer || 0) > 0);
+        if (vAtBusStop) {
+          nodeMap.delete(vid);
+          continue;
+        }
+        const isLarge = Boolean(v.isBus || v.kind === "bus" || v.kind === "truck");
         const stillTurningForNode = Boolean(
           v.inTurn && v.edge && (v.edge.to === nid || v.turnTargetEdge?.from === nid)
         );
         const stillApproachingNode = Boolean(
           !v.inTurn && v.edge && v.edge.to === nid && (v.edge.totalLen - v.dist) <= UNIVERSAL_STOP_LINE_DIST + 0.45
         );
+        const exitClearDist = isLarge && (v.curSpeed || 0) >= 0.06 ? 0.40 : 0.26;
         const stillExitingNode = Boolean(
-          !v.inTurn && v.edge && v.edge.from === nid && v.dist < 0.26
+          !v.inTurn && v.edge && v.edge.from === nid && v.dist < exitClearDist
         );
-        const expired = simTime > 0 && res.grantedAt > 0 && (simTime - res.grantedAt) > 6.5 && (v.curSpeed || 0) < 0.06;
+        const stallLimit = v.inTurn ? 5.5 : 3.2;
+        const expired =
+          simTime > 0 &&
+          res.grantedAt > 0 &&
+          (simTime - res.grantedAt) > stallLimit &&
+          (v.curSpeed || 0) < 0.06 &&
+          (v.releaseTimer || 0) <= 0;
         if ((!stillTurningForNode && !stillApproachingNode && !stillExitingNode) || expired) {
           nodeMap.delete(vid);
         }
@@ -2461,10 +2578,24 @@ export function createIntersectionReservationManager(graph) {
     }
     const vid = Number.isFinite(vehicle.id) ? vehicle.id : 0;
     const nodeMap = byNode.get(nodeId);
-    if (nodeMap && nodeMap.has(vid)) {
-      return { granted: true, reason: "already_reserved" };
+    const vAtBusStop = Boolean(vehicle.isBus && !vehicle.inTurn && (vehicle.busStopState?.dwellTimer || 0) > 0);
+    if (vAtBusStop) {
+      if (nodeMap) {
+        nodeMap.delete(vid);
+        if (nodeMap.size === 0) byNode.delete(nodeId);
+      }
+      return { granted: false, reason: "bus_stop" };
     }
     if (vehicle.inTurn) {
+      const existing = nodeMap?.get(vid);
+      if (existing) {
+        if ((vehicle.curSpeed || 0) >= 0.06 || (vehicle.releaseTimer || 0) > 0 || existing.toEdgeId !== toEdge?.id) {
+          existing.grantedAt = simTime;
+          existing.toEdgeId = toEdge?.id;
+          existing.toStreetId = toEdge?.streetId;
+        }
+        return { granted: true, reason: "already_turning" };
+      }
       const meta = buildTrajectoryMeta(vid, fromEdge, toEdge, {
         isBus: vehicle.isBus || vehicle.kind === "bus",
         tier: fromEdge.tier ?? 4,
@@ -2473,6 +2604,18 @@ export function createIntersectionReservationManager(graph) {
       if (!byNode.has(nodeId)) byNode.set(nodeId, new Map());
       byNode.get(nodeId).set(vid, meta);
       return { granted: true, reason: "already_turning" };
+    }
+    if (nodeMap && nodeMap.has(vid)) {
+      if (signalRed) {
+        nodeMap.delete(vid);
+        if (nodeMap.size === 0) byNode.delete(nodeId);
+        return { granted: false, reason: "signal_red" };
+      }
+      if ((vehicle.releaseTimer || 0) > 0) {
+        const existing = nodeMap.get(vid);
+        if (existing) existing.grantedAt = simTime;
+      }
+      return { granted: true, reason: "already_reserved" };
     }
     if (signalRed) {
       return { granted: false, reason: "signal_red" };
@@ -2492,10 +2635,21 @@ export function createIntersectionReservationManager(graph) {
     });
 
     if (nodeMap) {
+      const evictIds = [];
       for (const existing of nodeMap.values()) {
         if (doIntersectionTrajectoriesConflict(req, existing)) {
+          if ((vehicle.releaseTimer || 0) > 0 && Array.isArray(vehicleSnapshot)) {
+            const snapOther = vehicleSnapshot.find((s) => s && s.id === existing.vehicleId);
+            if (snapOther && (snapOther.curSpeed || 0) < 0.08 && !snapOther.inTurn && (snapOther.releaseTimer || 0) <= 0) {
+              evictIds.push(existing.vehicleId);
+              continue;
+            }
+          }
           return { granted: false, reason: "conflict", conflictingVehicleId: existing.vehicleId };
         }
+      }
+      for (let i = 0; i < evictIds.length; i++) {
+        nodeMap.delete(evictIds[i]);
       }
     }
 
@@ -2542,6 +2696,10 @@ export function compareVehiclePriority(a, b) {
   const bIn = b?.inIntersection ? 0 : 1;
   if (aIn !== bIn) return aIn - bIn;
 
+  const aBus = a?.isBus || a?.kind === "bus" ? 0 : 1;
+  const bBus = b?.isBus || b?.kind === "bus" ? 0 : 1;
+  if (aBus !== bBus) return aBus - bBus;
+
   const aTier = Number.isFinite(a?.tier) ? a.tier : 4;
   const bTier = Number.isFinite(b?.tier) ? b.tier : 4;
   if (aTier !== bTier) return aTier - bTier;
@@ -2557,6 +2715,94 @@ export function compareVehiclePriority(a, b) {
   const aId = Number.isFinite(a?.id) ? a.id : 0;
   const bId = Number.isFinite(b?.id) ? b.id : 0;
   return aId - bId;
+}
+
+export const IMMINENT_DEADLOCK_THRESHOLD = 2.2;
+
+/**
+ * Deterministic mutual deadlock resolver when vehicles are halted in `imminentCollision`
+ * (not blocked by player, traffic signal, or bus stop).
+ * If both vehicles have been stationary (`curSpeed < 0.08`) for > `threshold` seconds (2.2 s),
+ * grants evacuation priority strictly to the single highest-priority vehicle via `compareVehiclePriority`
+ * (prioritizing releaseTimer > inTurn > inIntersection > LA PERI bus > tier > dist > id) while
+ * the conflicting peer waits still until the leader clears.
+ */
+export function evaluateMutualImminentDeadlock(
+  selfIdx,
+  vehicleSnapshot,
+  { threshold = IMMINENT_DEADLOCK_THRESHOLD } = {}
+) {
+  const result = {
+    isDeadlockLeader: false,
+    blockedByLegitStop: false,
+    peerHasRelease: false,
+    hasMutualStuckPeer: false,
+  };
+  if (!Array.isArray(vehicleSnapshot)) return result;
+  const self = vehicleSnapshot[selfIdx];
+  if (!self) return result;
+  if (self.blockedByPlayer || self.atBusStop) {
+    result.blockedByLegitStop = true;
+    return result;
+  }
+
+  const selfSpeed = Number.isFinite(self.curSpeed) ? self.curSpeed : 0;
+  const selfHalfL = getVehicleHalfLength(self.kind);
+  const fwdX = Math.sin(self.rotY || 0);
+  const fwdZ = Math.cos(self.rotY || 0);
+  const rightX = Math.cos(self.rotY || 0);
+  const rightZ = -Math.sin(self.rotY || 0);
+
+  let isHigherThanAll = true;
+  let hasMutualStuckPeer = false;
+
+  for (let j = 0; j < vehicleSnapshot.length; j++) {
+    if (j === selfIdx) continue;
+    const other = vehicleSnapshot[j];
+    if (!other) continue;
+    const dx = other.posX - self.posX;
+    const dz = other.posZ - self.posZ;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > 2.25) continue;
+
+    const otherHalfL = getVehicleHalfLength(other.kind);
+    const conflictRange = selfHalfL + otherHalfL + 0.58;
+    if (distSq > conflictRange * conflictRange) continue;
+
+    const along = dx * fwdX + dz * fwdZ;
+    const lat = Math.abs(dx * rightX + dz * rightZ);
+
+    if ((other.atBusStop || other.blockedByPlayer) && along > -0.05 && lat < 0.42) {
+      result.blockedByLegitStop = true;
+      return result;
+    }
+
+    if ((other.releaseTimer || 0) > 0) {
+      result.peerHasRelease = true;
+      return result;
+    }
+
+    const otherSpeed = Number.isFinite(other.curSpeed) ? other.curSpeed : 0;
+    if (otherSpeed >= 0.08) continue;
+
+    if ((other.stuckTimer || 0) >= threshold) {
+      hasMutualStuckPeer = true;
+      if (compareVehiclePriority(self, other) > 0) {
+        isHigherThanAll = false;
+      }
+    }
+  }
+
+  result.hasMutualStuckPeer = hasMutualStuckPeer;
+  if (
+    hasMutualStuckPeer &&
+    isHigherThanAll &&
+    selfSpeed < 0.08 &&
+    (self.stuckTimer || 0) >= threshold
+  ) {
+    result.isDeadlockLeader = true;
+  }
+  return result;
 }
 
 /**

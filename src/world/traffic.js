@@ -38,6 +38,7 @@ import {
 } from "./geometry.js";
 import {
   DEFAULT_TOTAL_VEHICLES,
+  IMMINENT_DEADLOCK_THRESHOLD,
   INTERSECTION_BOX_RADIUS,
   LA_PERI_BUS_STOPS,
   LA_PERI_ROUTE_NAME,
@@ -58,6 +59,7 @@ import {
   computeVehicleTargetSpeed,
   createIntersectionReservationManager,
   evaluateBusStopControl,
+  evaluateMutualImminentDeadlock,
   evaluateTrafficLightPhase,
   getVehicleColliderDimensions,
   getVehicleScale,
@@ -1908,6 +1910,16 @@ export function initTrafficVehicles({
       stuckTimer: 0,
       releaseTimer: 0,
       rngSeed: 90127 + i * 7919,
+      deliveryPhase: entry.kind === "moto" ? (i % 2 === 0 ? "to_commerce" : "to_home") : null,
+      roleStopTimer: 0,
+      roleStopCooldown:
+        entry.kind === "truck" || entry.kind === "taxi" || entry.kind === "moto"
+          ? 4.0 + ((i * 2.3) % 7.0)
+          : 0,
+      roleStopEdgeId: -1,
+      recentStreetId0: entry.edge?.streetId || null,
+      recentStreetId1: null,
+      recentStreetId2: null,
     });
   }
 
@@ -3278,6 +3290,11 @@ export function updateTrafficVehicles(
 
   const resolvePlannedNextEdge = (v) => {
     if (!v.graph || !v.edge) return null;
+    if (v.edge.streetId && v.edge.streetId !== v.recentStreetId0) {
+      v.recentStreetId2 = v.recentStreetId1;
+      v.recentStreetId1 = v.recentStreetId0;
+      v.recentStreetId0 = v.edge.streetId;
+    }
     if (
       v.plannedForEdgeId === v.edge.id &&
       v.plannedNextEdge &&
@@ -3299,6 +3316,10 @@ export function updateTrafficVehicles(
       nextEdge = pickNextEdge(v.graph, v.edge, {
         isBus: v.isBus,
         kind: v.kind,
+        deliveryPhase: v.deliveryPhase,
+        recentStreetId0: v.recentStreetId0,
+        recentStreetId1: v.recentStreetId1,
+        recentStreetId2: v.recentStreetId2,
         rng: () => nextRand(v),
       });
     }
@@ -3401,6 +3422,7 @@ export function updateTrafficVehicles(
           rotY: tv.rotY,
           curSpeed: tv.curSpeed,
           kind: tv.kind,
+          isBus: Boolean(tv.isBus),
           tier: tv.edge?.tier ?? 4,
           streetId: tv.edge?.streetId || null,
           inTurn: Boolean(tv.inTurn),
@@ -3662,12 +3684,132 @@ export function updateTrafficVehicles(
       v._busCurbPull = THREE.MathUtils.lerp(v._busCurbPull || 0, targetBusCurbPull, pullAlpha);
     }
 
+    // Intelligent mid-block role pauses (truck unloading, taxi passenger pickup/dropoff, moto courier cycle)
+    // Strictly forbidden inside INTERSECTION_BOX_RADIUS, during v.inTurn, on crosswalks, or ahead of LA PERI.
+    let atRoleStop = false;
+    if (v.kind === "truck" || v.kind === "taxi" || v.kind === "moto") {
+      if ((v.roleStopCooldown || 0) > 0) {
+        v.roleStopCooldown = Math.max(0, v.roleStopCooldown - dt);
+      }
+
+      const checkRearTraffic = () => {
+        let laPeriBehind = false;
+        let tightBehind = false;
+        const fwdX = Math.sin(v.rotY || 0);
+        const fwdZ = Math.cos(v.rotY || 0);
+        const rightX = Math.cos(v.rotY || 0);
+        const rightZ = -Math.sin(v.rotY || 0);
+        for (let k = 0; k < trafficVehicles.length; k++) {
+          const ov = trafficVehicles[k];
+          if (!ov || ov.id === v.id) continue;
+          const dx = ov.posX - v.posX;
+          const dz = ov.posZ - v.posZ;
+          const distSq = dx * dx + dz * dz;
+          if (distSq > 16.0) continue;
+          const along = dx * fwdX + dz * fwdZ;
+          if (along >= -0.05) continue;
+          const lat = Math.abs(dx * rightX + dz * rightZ);
+          if (lat > 0.34) continue;
+          const ovFwdDot = Math.sin(ov.rotY || 0) * fwdX + Math.cos(ov.rotY || 0) * fwdZ;
+          if (ovFwdDot < 0.72) continue;
+          if (ov.isBus && along >= -3.8) {
+            laPeriBehind = true;
+            tightBehind = true;
+            break;
+          }
+          if (along >= -1.45 && ((ov.curSpeed || 0) < 0.38 || along >= -0.95)) {
+            tightBehind = true;
+          }
+        }
+        return { laPeriBehind, tightBehind };
+      };
+
+      if ((v.roleStopTimer || 0) > 0) {
+        const rear = checkRearTraffic();
+        if (v.inTurn || rear.laPeriBehind) {
+          v.roleStopTimer = 0;
+          v.roleStopCooldown = 5.0;
+        } else {
+          const drainRate = rear.tightBehind ? 3.5 : 1.0;
+          v.roleStopTimer = Math.max(0, v.roleStopTimer - dt * drainRate);
+          if (v.roleStopTimer > 0) {
+            atRoleStop = true;
+            targetSpeed = 0;
+          } else {
+            if (v.kind === "truck") {
+              v.roleStopCooldown = 11.0 + nextRand(v) * 6.0;
+            } else if (v.kind === "taxi") {
+              v.roleStopCooldown = 7.5 + nextRand(v) * 5.5;
+            } else {
+              v.roleStopCooldown = 4.5 + nextRand(v) * 3.5;
+              v.deliveryPhase = v.deliveryPhase === "to_commerce" ? "to_home" : "to_commerce";
+              v.plannedForEdgeId = -1;
+            }
+          }
+        }
+      } else if (
+        !v.inTurn &&
+        v.edge &&
+        (v.roleStopCooldown || 0) <= 0 &&
+        v.roleStopEdgeId !== v.edge.id &&
+        !speedCheck.blockedByPlayer &&
+        !speedCheck.blockedBySignal &&
+        !speedCheck.blockedByVehicle &&
+        !speedCheck.imminentCollision &&
+        targetSpeed > 0.2
+      ) {
+        const edgeLen = v.edge.totalLen || 0;
+        const minEndClearance = Math.max(INTERSECTION_BOX_RADIUS + 0.45, UNIVERSAL_STOP_LINE_DIST + 0.35);
+        const midBlockSafe =
+          edgeLen >= minEndClearance * 2 + 0.35 &&
+          v.dist >= minEndClearance &&
+          edgeLen - v.dist >= minEndClearance;
+        if (midBlockSafe) {
+          const edgeTier = Number.isFinite(v.edge.tier) ? v.edge.tier : 4;
+          let roleMatch = false;
+          let pauseDuration = 0;
+          if (v.kind === "truck" && edgeTier <= 2 && v.edge.allowTruck !== false) {
+            roleMatch = true;
+            pauseDuration = 2.5 + nextRand(v) * 1.0;
+          } else if (v.kind === "taxi") {
+            roleMatch = nextRand(v) < 0.04;
+            pauseDuration = 2.0 + nextRand(v) * 1.0;
+          } else if (v.kind === "moto") {
+            if (v.deliveryPhase === "to_commerce" && edgeTier <= 2) {
+              roleMatch = true;
+              pauseDuration = 1.8 + nextRand(v) * 0.7;
+            } else if (v.deliveryPhase === "to_home" && edgeTier === 4) {
+              roleMatch = true;
+              pauseDuration = 1.8 + nextRand(v) * 0.7;
+            }
+          }
+          if (roleMatch) {
+            const zebras = signalStateCtx?.zebras || v.graph?.trafficControls?.zebras;
+            const onCrosswalk =
+              Array.isArray(zebras) && zebras.length > 0
+                ? isPlayerInCrosswalkZone({ x: v.posX, z: v.posZ }, zebras)
+                : false;
+            if (!onCrosswalk) {
+              const rear = checkRearTraffic();
+              if (!rear.laPeriBehind && !rear.tightBehind) {
+                v.roleStopTimer = pauseDuration;
+                v.roleStopEdgeId = v.edge.id;
+                atRoleStop = true;
+                targetSpeed = 0;
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Short synthesized emergency horn when blocked by player inside the short stop zone (never at a red light)
     v._hornCooldown = Math.max(0, (v._hornCooldown || 0) - dt);
     if (
       speedCheck.blockedByPlayer &&
       !speedCheck.blockedBySignal &&
       !atBusStop &&
+      !atRoleStop &&
       playerPos &&
       v._hornCooldown <= 0
     ) {
@@ -3686,42 +3828,75 @@ export function updateTrafficVehicles(
 
     // Real jam-leader drainage & secondary-road courtesy wait timer:
     // - yieldWaitTimer tracks prolonged waits at crossings for the "uno y uno" courtesy rule.
-    // - stuckTimer tracks mutual vehicle-on-vehicle deadlocks and grants a release window strictly
-    //   to the single deterministic jam leader (NEVER when yielding to the player, red signal,
-    //   bus stop, or imminent physical OBB overlap — zero ghost mode!).
-    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop) {
+    // - stuckTimer tracks mutual vehicle-on-vehicle deadlocks (including imminentCollision standoffs
+    //   when both vehicles have curSpeed < 0.08 for > 2.2 s) and grants a clean evacuation window
+    //   strictly to the single highest-priority leader via compareVehiclePriority (NEVER when
+    //   yielding to the player, red signal, or bus/role stop).
+    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop || atRoleStop) {
       v.yieldWaitTimer = 0;
-    } else if (speedCheck.blockedByVehicle && v.curSpeed < 0.12 && !v.inTurn) {
+    } else if ((speedCheck.blockedByVehicle || speedCheck.imminentCollision) && v.curSpeed < 0.12 && !v.inTurn) {
       v.yieldWaitTimer = (v.yieldWaitTimer || 0) + dt;
     } else if (v.curSpeed > 0.22 || v.inTurn) {
       v.yieldWaitTimer = 0;
     }
 
-    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop || speedCheck.imminentCollision) {
+    let imminentEvacActive = false;
+    if (speedCheck.blockedByPlayer || speedCheck.blockedBySignal || atBusStop || atRoleStop) {
       v.stuckTimer = 0;
       v.releaseTimer = 0;
     } else if ((v.releaseTimer || 0) > 0) {
       v.releaseTimer = Math.max(0, v.releaseTimer - dt);
       v.stuckTimer = 0;
+      if (speedCheck.imminentCollision && !speedCheck.blockedByMovingCrossTraffic) {
+        const dlCheck = vehicleSnapshot
+          ? evaluateMutualImminentDeadlock(i, vehicleSnapshot, { threshold: IMMINENT_DEADLOCK_THRESHOLD })
+          : null;
+        if (!dlCheck || (!dlCheck.blockedByLegitStop && !dlCheck.peerHasRelease)) {
+          imminentEvacActive = true;
+          targetSpeed = Math.max(targetSpeed, Math.min(cruiseSpeed * 0.62, 0.72));
+        }
+      }
+    } else if (
+      speedCheck.imminentCollision &&
+      v.curSpeed < 0.08 &&
+      !speedCheck.blockedByMovingCrossTraffic
+    ) {
+      v.stuckTimer = (v.stuckTimer || 0) + dt;
+      if (v.stuckTimer >= IMMINENT_DEADLOCK_THRESHOLD && vehicleSnapshot) {
+        const dl = evaluateMutualImminentDeadlock(i, vehicleSnapshot, {
+          threshold: IMMINENT_DEADLOCK_THRESHOLD,
+        });
+        if (dl.blockedByLegitStop || dl.peerHasRelease) {
+          v.stuckTimer = Math.min(v.stuckTimer, IMMINENT_DEADLOCK_THRESHOLD * 0.5);
+        } else if (dl.isDeadlockLeader) {
+          v.releaseTimer = isLargeVeh ? Math.max(STUCK_RELEASE_WINDOW, 2.6) : STUCK_RELEASE_WINDOW;
+          v.stuckTimer = 0;
+          imminentEvacActive = true;
+          targetSpeed = Math.max(targetSpeed, Math.min(cruiseSpeed * 0.62, 0.72));
+        }
+      }
     } else if (speedCheck.blockedByVehicle && v.curSpeed < 0.10 && !speedCheck.blockedByMovingCrossTraffic) {
       v.stuckTimer = (v.stuckTimer || 0) + dt;
       if (v.stuckTimer > STUCK_RELEASE_THRESHOLD && speedCheck.isJamLeader) {
-        v.releaseTimer = STUCK_RELEASE_WINDOW;
+        v.releaseTimer = isLargeVeh ? Math.max(STUCK_RELEASE_WINDOW, 2.4) : STUCK_RELEASE_WINDOW;
         v.stuckTimer = 0;
       }
     } else if (v.curSpeed > 0.20) {
       v.stuckTimer = Math.max(0, (v.stuckTimer || 0) - dt * 1.8);
     }
 
-    if (speedCheck.imminentCollision && targetSpeed === 0) {
+    if (speedCheck.imminentCollision && targetSpeed === 0 && !imminentEvacActive) {
       v.curAccel = v.curSpeed > 0.02 ? -6.0 : 0;
       v.curSpeed = 0;
     } else {
       // Fase 2: Intelligent Driver Model (IDM) continuous acceleration toward targetSpeed & leadObstacle
       const prevSpeed = v.curSpeed;
-      const idmAccel = computeIdmAcceleration(prevSpeed, targetSpeed, speedCheck.leadObstacle || null, {
-        kind: v.kind,
-      });
+      const idmAccel = computeIdmAcceleration(
+        prevSpeed,
+        targetSpeed,
+        imminentEvacActive ? null : (speedCheck.leadObstacle || null),
+        { kind: v.kind }
+      );
       let nextSpeed = Math.max(0, prevSpeed + idmAccel * dt);
       // Never overshoot desired targetSpeed cap on acceleration (preserves cornering/bus-stop/cruise limits)
       if (idmAccel > 0 && nextSpeed > targetSpeed) {
