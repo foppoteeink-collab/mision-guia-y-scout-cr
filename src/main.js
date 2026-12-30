@@ -79,6 +79,7 @@ import {
 } from "./world/livingWorld.js";
 import { isSafePedestrianPoint, snapToSafePedestrian } from "./world/pedestrians.js";
 import { createMinigamesController } from "./gameplay/minigames.js";
+import { createMinigameLobbyController } from "./ui/minigameLobby.js";
 import { createCommunityController } from "./gameplay/community.js";
 import { createZoneChallengesController } from "./gameplay/zoneChallenges.js";
 import {
@@ -134,6 +135,8 @@ import {
   compassDialEl,
   sidePanel,
   setTogglePanelBtnState,
+  openGamesLobbyBtn,
+  minigameLobbyModal,
   minimapWidgetEl,
   minimapCanvasEl,
   minimapToggleBtn,
@@ -818,6 +821,74 @@ function initMinigames() {
     },
   });
 
+  rt.minigameLobby = createMinigameLobbyController({
+    containerEl: minigameLobbyModal,
+    getPlayerProfile: () => {
+      const patrol = getPatrolById(normalizePatrolId(session.patrol));
+      return {
+        name: session.playerName || "Scout",
+        groupNumber: session.groupNumber || 10,
+        patrolLabel: patrol ? patrol.name : "Águilas",
+        avatar: session.avatar || "scout",
+      };
+    },
+    getOnlinePeers: () => {
+      const peers = [];
+      if (remotePlayers && typeof remotePlayers.forEach === "function") {
+        remotePlayers.forEach((p, id) => {
+          if (!p) return;
+          const patrol = getPatrolById(normalizePatrolId(p.patrol));
+          peers.push({
+            id,
+            name: p.name || "Scout",
+            groupNumber: p.groupNumber || session.groupNumber || 10,
+            patrolLabel: patrol ? patrol.name : "Tropa",
+            avatar: p.avatar || "scout",
+          });
+        });
+      }
+      return peers;
+    },
+    getOnlineCount: () => {
+      const remoteCount = remotePlayers && typeof remotePlayers.size === "number" ? remotePlayers.size : 0;
+      const simCount = Array.isArray(SIMULATED_PEERS) ? SIMULATED_PEERS.length : 0;
+      return Math.max(1, 1 + remoteCount + simCount);
+    },
+    onLaunchMinigame: (gameId, launchOptions) => {
+      sidePanel.classList.add("collapsed");
+      setTogglePanelBtnState(false);
+      rt.minigames.startMinigameById(gameId, launchOptions);
+    },
+  });
+
+  rt.openMinigameCatalog = () => {
+    playClickPop();
+    rt.minigameLobby.openCatalog();
+  };
+
+  rt.openMinigameLobby = (gameId, initialOptions) => {
+    playClickPop();
+    rt.minigameLobby.openGameLobby(gameId, initialOptions);
+  };
+
+  if (openGamesLobbyBtn) {
+    openGamesLobbyBtn.addEventListener("click", () => {
+      sidePanel.classList.add("collapsed");
+      setTogglePanelBtnState(false);
+      rt.openMinigameCatalog();
+    });
+  }
+
+  const wireLobbyMinigameBtn = (id, gameId) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      sidePanel.classList.add("collapsed");
+      setTogglePanelBtnState(false);
+      rt.openMinigameLobby(gameId);
+    });
+  };
+
   const wireMinigameBtn = (id, starter, collapsePanel = true) => {
     const btn = document.getElementById(id);
     if (!btn) return;
@@ -829,9 +900,9 @@ function initMinigames() {
       rt.minigames[starter]();
     });
   };
-  wireMinigameBtn("play-caza-btn", "startRobandoLaCaza");
-  wireMinigameBtn("play-argolla-btn", "startArgollaIndia");
-  wireMinigameBtn("play-kim-btn", "startKimAndKnots", false);
+  wireLobbyMinigameBtn("play-caza-btn", "robando_la_caza");
+  wireLobbyMinigameBtn("play-argolla-btn", "argolla_india");
+  wireLobbyMinigameBtn("play-kim-btn", "juego_kim");
   wireMinigameBtn("play-rally-btn", "startRallyDeClaves");
   wireMinigameBtn("play-panuelo-btn", "startRobarElPanuelo");
 

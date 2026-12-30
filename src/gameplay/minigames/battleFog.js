@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 // --- TACTICAL BATTLE FOG FOR "ROBANDO LA CAZA" (ISOLATED, PUFFLESS VOLUMETRIC CLOUD LAYERS) ---
 export const BATTLE_FOG_RES = 128;
-export const DEFAULT_REVEAL_RADIUS = 1.45;
+export const DEFAULT_REVEAL_RADIUS = 1.6;
 
 const BATTLE_FOG_VERTEX_SHADER = `
   varying vec2 vUv;
@@ -63,8 +63,8 @@ const BATTLE_FOG_FRAGMENT_SHADER_DESKTOP = `
     if (maskAlpha < 0.012) discard;
 
     // Soft rectangular perimeter feather so the tactical cloud layer blends into the park
-    float fadeX = smoothstep(0.0, 0.09, vUv.x) * (1.0 - smoothstep(0.91, 1.0, vUv.x));
-    float fadeY = smoothstep(0.0, 0.09, vUv.y) * (1.0 - smoothstep(0.91, 1.0, vUv.y));
+    float fadeX = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+    float fadeY = smoothstep(0.0, 0.14, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
     float borderFade = fadeX * fadeY;
 
     // Domain-warped puffless mountain cloud billows
@@ -76,10 +76,10 @@ const BATTLE_FOG_FRAGMENT_SHADER_DESKTOP = `
     float billow = smoothstep(0.18, 0.86, cloudDensity);
 
     float wispEdge = (cloudDensity - 0.5) * 0.26 * (1.0 - smoothstep(0.55, 0.95, maskAlpha));
-    float softMask = smoothstep(0.02, 0.92, clamp(maskAlpha + wispEdge, 0.0, 1.0));
+    float softMask = smoothstep(0.04, 0.96, clamp(maskAlpha + wispEdge, 0.0, 1.0));
 
-    vec3 shadowMist = vec3(0.82, 0.89, 0.95);
-    vec3 sunlitWhite = vec3(0.99, 0.996, 1.0);
+    vec3 shadowMist = vec3(0.76, 0.84, 0.91);
+    vec3 sunlitWhite = vec3(0.95, 0.98, 1.0);
     vec3 col = mix(shadowMist, sunlitWhite, billow);
 
     float finalAlpha = softMask * borderFade * uOpacity * (0.74 + 0.26 * billow);
@@ -133,8 +133,8 @@ const BATTLE_FOG_FRAGMENT_SHADER_MOBILE = `
     float maskAlpha = mCenter * 0.36 + (mRing / 4.0) * 0.64;
     if (maskAlpha < 0.012) discard;
 
-    float fadeX = smoothstep(0.0, 0.09, vUv.x) * (1.0 - smoothstep(0.91, 1.0, vUv.x));
-    float fadeY = smoothstep(0.0, 0.09, vUv.y) * (1.0 - smoothstep(0.91, 1.0, vUv.y));
+    float fadeX = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+    float fadeY = smoothstep(0.0, 0.14, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
     float borderFade = fadeX * fadeY;
 
     vec2 cloudUv = vUv * uNoiseScale + uDrift * uTime;
@@ -144,10 +144,10 @@ const BATTLE_FOG_FRAGMENT_SHADER_MOBILE = `
     float billow = smoothstep(0.18, 0.86, cloudDensity);
 
     float wispEdge = (cloudDensity - 0.5) * 0.24 * (1.0 - smoothstep(0.55, 0.95, maskAlpha));
-    float softMask = smoothstep(0.02, 0.92, clamp(maskAlpha + wispEdge, 0.0, 1.0));
+    float softMask = smoothstep(0.04, 0.96, clamp(maskAlpha + wispEdge, 0.0, 1.0));
 
-    vec3 shadowMist = vec3(0.82, 0.89, 0.95);
-    vec3 sunlitWhite = vec3(0.99, 0.996, 1.0);
+    vec3 shadowMist = vec3(0.76, 0.84, 0.91);
+    vec3 sunlitWhite = vec3(0.95, 0.98, 1.0);
     vec3 col = mix(shadowMist, sunlitWhite, billow);
 
     float finalAlpha = softMask * borderFade * uOpacity * (0.74 + 0.26 * billow);
@@ -202,7 +202,7 @@ export function createBattleFog({ resolution = BATTLE_FOG_RES } = {}) {
       return false;
     }
 
-    const baseY = Number.isFinite(bounds.baseY) ? bounds.baseY : 1.28;
+    const baseY = Number.isFinite(bounds.baseY) ? bounds.baseY : 0.06;
     const width = maxX - minX;
     const depth = maxZ - minZ;
     const centerX = (minX + maxX) * 0.5;
@@ -228,16 +228,30 @@ export function createBattleFog({ resolution = BATTLE_FOG_RES } = {}) {
       ? BATTLE_FOG_FRAGMENT_SHADER_MOBILE
       : BATTLE_FOG_FRAGMENT_SHADER_DESKTOP;
 
-    const layerConfigs = isMobile
-      ? [
-          { yOffset: 0.0, opacity: 0.76, scale: 5.4, drift: new THREE.Vector2(0.012, 0.007), edgeExpand: 0.0 },
-          { yOffset: 0.24, opacity: 0.58, scale: 3.4, drift: new THREE.Vector2(-0.009, 0.010), edgeExpand: 0.008 },
-        ]
-      : [
-          { yOffset: 0.0, opacity: 0.78, scale: 6.2, drift: new THREE.Vector2(0.011, 0.006), edgeExpand: 0.0 },
-          { yOffset: 0.18, opacity: 0.66, scale: 4.3, drift: new THREE.Vector2(-0.009, 0.009), edgeExpand: 0.005 },
-          { yOffset: 0.36, opacity: 0.50, scale: 2.9, drift: new THREE.Vector2(0.007, -0.008), edgeExpand: 0.010 },
-        ];
+    // 3 staggered low-altitude volumetric mist layers (ground, waist, mid-body) on desktop & mobile
+    const layerConfigs = [
+      {
+        yOffset: 0.0,
+        opacity: isMobile ? 0.58 : 0.62,
+        scale: isMobile ? 5.2 : 5.8,
+        drift: new THREE.Vector2(0.011, 0.006),
+        edgeExpand: 0.0,
+      },
+      {
+        yOffset: 0.20,
+        opacity: isMobile ? 0.44 : 0.48,
+        scale: isMobile ? 3.8 : 4.1,
+        drift: new THREE.Vector2(-0.009, 0.009),
+        edgeExpand: 0.008,
+      },
+      {
+        yOffset: 0.44,
+        opacity: isMobile ? 0.30 : 0.34,
+        scale: isMobile ? 2.5 : 2.7,
+        drift: new THREE.Vector2(0.007, -0.008),
+        edgeExpand: 0.016,
+      },
+    ];
 
     fogGroup = new THREE.Group();
     fogGroup.name = "robando-la-caza-battle-fog";
@@ -315,7 +329,7 @@ export function createBattleFog({ resolution = BATTLE_FOG_RES } = {}) {
         if (dist >= radius) continue;
 
         const normDist = dist / radius;
-        const targetAlpha = Math.round(smoothstep(0.45, 1.0, normDist) * 255);
+        const targetAlpha = Math.round(smoothstep(0.38, 1.0, normDist) * 255);
         const alphaIdx = (rowOffset + px) * 4 + 3;
 
         if (targetAlpha < maskData[alphaIdx]) {

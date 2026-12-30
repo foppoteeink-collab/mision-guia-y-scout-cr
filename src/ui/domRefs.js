@@ -76,6 +76,8 @@ export const compassDialEl = document.getElementById("compass-dial");
 export const sidePanel = document.getElementById("side-panel");
 export const sidePanelCloseBtn = document.getElementById("side-panel-close-btn");
 export const togglePanelBtn = document.getElementById("toggle-panel-btn");
+export const openGamesLobbyBtn = document.getElementById("open-games-lobby-btn");
+export const minigameLobbyModal = document.getElementById("minigame-lobby-modal");
 
 // Minimap, Full Map Modal & Live Group Chat
 export const minimapWidgetEl = document.getElementById("minimap-widget");

@@ -327,7 +327,31 @@ export function createMinigamesController(ctx) {
     }
   }
 
+  function startMinigameById(gameId, options = {}) {
+    dismountBikeForMinigame();
+    switch (gameId) {
+      case "robando_la_caza":
+      case "caza":
+        return cazaMod.start(options);
+      case "argolla_india":
+      case "argolla":
+        return argollaMod.start(options);
+      case "duelo_nudos":
+      case "nudos":
+      case "juego_kim":
+      case "kim":
+        return startKimAndKnots(options);
+      case "rally":
+        return rallyMod.start(options);
+      case "panuelo":
+        return panueloMod.start(options);
+      default:
+        return null;
+    }
+  }
+
   return {
+    startMinigameById,
     startRobandoLaCaza: (...args) => {
       dismountBikeForMinigame();
       return cazaMod.start(...args);

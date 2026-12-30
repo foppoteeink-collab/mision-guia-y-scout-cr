@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { createBattleFog } from "../src/gameplay/minigames/battleFog.js";
+import {
+  createRobandoLaCaza,
+  resolveElementalDuel,
+} from "../src/gameplay/minigames/robandoLaCaza.js";
 
 function sampleMaskAlphaAt(maskTexture, bounds, worldX, worldZ) {
   const { width: res, data } = maskTexture.image;
@@ -26,7 +30,7 @@ test("battleFog mounts bounded puffless layers, reveals at world coordinates, an
 
   const fogGroup = scene.children[0];
   assert.equal(fogGroup.userData.isBattleFog, true);
-  assert.ok(fogGroup.children.length >= 2);
+  assert.equal(fogGroup.children.length, 3);
 
   const expectedWidth = bounds.maxX - bounds.minX;
   const expectedDepth = bounds.maxZ - bounds.minZ;
@@ -149,4 +153,101 @@ test("battleFog reset re-covers previously revealed areas without altering scene
   assert.equal(sampleMaskAlphaAt(maskTextureBefore, bounds, -1.2, -3.1), 255);
 
   battleFog.dispose();
+});
+
+function createMockCazaShared(scene) {
+  const gameGroup = new THREE.Group();
+  scene.add(gameGroup);
+  const playerPos = new THREE.Vector3(-4.4, 0, 0.85);
+  const makeDummyMesh = () => new THREE.Group();
+
+  return {
+    scene,
+    gameGroup,
+    createScoutAvatar: () => makeDummyMesh(),
+    createTeamFootRing: () => makeDummyMesh(),
+    getWalkableGroundY: () => 0,
+    isWalkable: () => true,
+    findNearestWalkable: (x, z) => new THREE.Vector3(x, 0, z),
+    animateScoutAvatar: () => {},
+    showMapToast: () => {},
+    onPlayerTeleport: (x, z) => playerPos.set(x, 0, z),
+    onAwardReward: () => {},
+    setCameraMode: () => {},
+    getPlayerAvatarMesh: () => null,
+    getPlayerGroup: () => null,
+    setActiveMode: () => {},
+    scheduleStopMinigame: () => {},
+    clearGameObjects: () => gameGroup.clear(),
+    lockOpenMapMinigameCamera: () => {},
+    stopMinigame: () => {},
+    getPlayerPos: () => playerPos.clone(),
+    touchControlsEl: null,
+    bannerEl: null,
+    bannerTitleEl: null,
+    bannerStatusEl: null,
+    bannerScoreEl: null,
+    bannerActionsEl: null,
+    duelModal: null,
+    duelSubtitle: null,
+    duelResultEl: null,
+    duelChoicesEl: null,
+  };
+}
+
+test("robandoLaCaza saves and restores exact scene.fog (Fog instance and null) across start and stop", () => {
+  // Case 1: existing THREE.Fog instance
+  const sceneWithFog = new THREE.Scene();
+  const originalFog = new THREE.Fog(0xdbeafe, 14, 48);
+  sceneWithFog.fog = originalFog;
+
+  const cazaWithFog = createRobandoLaCaza(createMockCazaShared(sceneWithFog));
+  cazaWithFog.start({ format: "2v2", scope: "park" });
+
+  assert.ok(sceneWithFog.fog instanceof THREE.FogExp2);
+  assert.ok(sceneWithFog.fog.density >= 0.22 && sceneWithFog.fog.density <= 0.28);
+
+  // Re-entrant start should still restore the very first original fog on stop
+  cazaWithFog.start({ format: "1v1", scope: "park" });
+  assert.ok(sceneWithFog.fog instanceof THREE.FogExp2);
+
+  cazaWithFog.stop();
+  assert.equal(sceneWithFog.fog, originalFog);
+  assert.equal(sceneWithFog.fog.color.getHex(), 0xdbeafe);
+  assert.equal(sceneWithFog.fog.near, 14);
+  assert.equal(sceneWithFog.fog.far, 48);
+
+  // Case 2: scene.fog initially null
+  const sceneWithoutFog = new THREE.Scene();
+  sceneWithoutFog.fog = null;
+
+  const cazaWithoutFog = createRobandoLaCaza(createMockCazaShared(sceneWithoutFog));
+  cazaWithoutFog.start({ format: "4v4", scope: "neighborhood" });
+  assert.ok(sceneWithoutFog.fog instanceof THREE.FogExp2);
+
+  cazaWithoutFog.stop();
+  assert.equal(sceneWithoutFog.fog, null);
+});
+
+test("resolveElementalDuel resolves all 9 Fuego / Madera / Agua matchups deterministically", () => {
+  const cases = [
+    ["fuego", "madera", "win"],
+    ["madera", "agua", "win"],
+    ["agua", "fuego", "win"],
+    ["madera", "fuego", "lose"],
+    ["agua", "madera", "lose"],
+    ["fuego", "agua", "lose"],
+    ["fuego", "fuego", "tie"],
+    ["madera", "madera", "tie"],
+    ["agua", "agua", "tie"],
+  ];
+
+  for (const [playerPick, opponentPick, expectedOutcome] of cases) {
+    const res = resolveElementalDuel(playerPick, opponentPick);
+    assert.equal(res.outcome, expectedOutcome, `${playerPick} vs ${opponentPick}`);
+    assert.equal(res.playerPick, playerPick);
+    assert.equal(res.opponentPick, opponentPick);
+    assert.ok(res.playerRule?.label);
+    assert.ok(res.opponentRule?.label);
+  }
 });

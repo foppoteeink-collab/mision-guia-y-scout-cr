@@ -276,6 +276,17 @@
       <span class="hud-panel-btn-label">Panel</span>
     </button>
 
+    <button
+      type="button"
+      id="open-games-lobby-btn"
+      class="hud-panel-btn hud-games-btn"
+      title="Abrir Catálogo de Juegos Guía y Scout"
+      aria-label="Abrir Catálogo de Juegos Guía y Scout"
+    >
+      <span class="hud-panel-btn-icon" aria-hidden="true">🎮</span>
+      <span class="hud-panel-btn-label">Juegos</span>
+    </button>
+
     <div class="hud-capsule hud-identity-pill">
       <div class="brand">
         <span class="brand-icon">⚜️</span>
@@ -774,6 +785,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Catálogo "Juegos Guía y Scout" y Lobby Universal de Minijuegos -->
+  <div id="minigame-lobby-modal" class="modal-backdrop mgl-backdrop hidden"></div>
 
   <!-- Non-blocking In-App Confirmation Modal -->
   <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
