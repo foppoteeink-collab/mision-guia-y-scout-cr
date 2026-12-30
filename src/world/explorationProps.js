@@ -45,18 +45,18 @@ export function createExplorationWorldController({
       opacity: 0.72,
       depthWrite: false,
     });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.28, 24), ringMat);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.11, 0.16, 24), ringMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.025;
     group.add(ring);
 
     // Floating crystalline emblem above a subtle wooden post
     const post = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.026, 0.032, 0.24, 8),
+      new THREE.CylinderGeometry(0.018, 0.022, 0.17, 8),
       new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 })
     );
-    post.position.y = 0.12;
-    post.castShadow = true;
+    post.position.y = 0.085;
+    post.castShadow = false;
     group.add(post);
 
     const gemMat = new THREE.MeshStandardMaterial({
@@ -66,9 +66,9 @@ export function createExplorationWorldController({
       roughness: 0.25,
       metalness: 0.3,
     });
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), gemMat);
-    gem.position.y = 0.36;
-    gem.castShadow = true;
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), gemMat);
+    gem.position.y = 0.24;
+    gem.castShadow = false;
     group.add(gem);
 
     rootGroup.add(group);
@@ -216,7 +216,7 @@ export function createExplorationWorldController({
     for (let i = 0; i < landmarkNodes.length; i++) {
       const node = landmarkNodes[i];
       const bob = Math.sin(elapsed * 2.6 + i * 1.1) * 0.045;
-      node.gem.position.y = 0.36 + bob;
+      node.gem.position.y = 0.24 + bob * 0.7;
       node.gem.rotation.y = elapsed * 1.4 + i;
       const pulse = 1 + Math.sin(elapsed * 3.0 + i) * 0.09;
       node.ring.scale.set(pulse, pulse, 1);

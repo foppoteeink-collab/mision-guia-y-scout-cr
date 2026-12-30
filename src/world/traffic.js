@@ -5,6 +5,7 @@ import {
   getSharedFoliageMaterial,
 } from "./costaRicanFlora.js";
 import { registerCityPropEntries } from "./cityProps.js";
+import { mergeStaticGroupByMaterial } from "./staticBatcher.js";
 import {
   AV66_WEST_SLOPE,
   AV66_EAST_SLOPE,
@@ -1249,6 +1250,7 @@ export function populateParkedVehicles({
   const parkedShadowMat = getContactShadowMaterial({ opacity: 0.44, polygonOffset: true });
 
   const parkedVehiclesGroup = new THREE.Group();
+  parkedVehiclesGroup.name = "parkedVehiclesGroup";
   [
     makeInst(sharedVehicleGeometries.chassisSedan, sedanBodies, carPaintMat, true),
     makeInst(sharedVehicleGeometries.chassisHatch, hatchBodies, carPaintMat, true),
@@ -1572,6 +1574,13 @@ export function createTrafficVehicleMesh(kind, colorHex) {
     });
   }
 
+  // Draw-call diet: fuse every static body part of this vehicle by material/shadow flags into a handful of meshes.
+  // Taillights & turn-signal lamps keep their own meshes because their material is swapped per frame.
+  mergeStaticGroupByMaterial(g, {
+    excludeSet: new Set([...taillightMeshes, ...leftSignalMeshes, ...rightSignalMeshes]),
+    namePrefix: `vehicleBatch_${kind}`,
+  });
+
   // Cheap shared ground-contact shadow anchored directly under every live vehicle
   // (sized within the chassis+bumper footprint so OBB visual bounds stay exact)
   const shadowFootprints = {
@@ -1832,6 +1841,7 @@ export function initTrafficVehicles({
 
   const trafficLanes = lanes;
   const trafficGroup = new THREE.Group();
+  trafficGroup.name = "trafficGroup_vehiclesSignsPeds";
   const trafficVehicles = [];
 
   // Connected road graph decoupled from `trafficLanes` so road markings/arrows/lamps stay centered!
@@ -2247,7 +2257,8 @@ export function createAltoSignGroup(name = "altoSign") {
   signGroup.add(collar);
 
   // Perforated galvanized rectangular post strictly behind the plate (z = 0, top y = 0.173 < plate center 0.184)
-  const post = new THREE.Mesh(geos.altoPost, mats.altoPostMats);
+  // Uses single shared material `mats.altoPost` so static batching merges all ALTO posts into 1 draw call
+  const post = new THREE.Mesh(geos.altoPost, mats.altoPost);
   post.position.set(0, 0.089, 0);
   post.castShadow = true;
   signGroup.add(post);
@@ -2654,6 +2665,8 @@ function buildTrafficControls3D(
   const geos = getSharedSignalGeometries();
   const mats = getSharedSignalMaterials();
   const visuals = [];
+  const staticControlsGroup = new THREE.Group();
+  staticControlsGroup.name = "trafficControlsStatic";
 
   // Precompute crosswalk zebras + white ALTO stop lines FIRST so poles and ALTO signs never invade them.
   // Only 2 crosswalks total on Bulevar C. 39 (one at each boulevard traffic light, on the park side,
@@ -2913,6 +2926,7 @@ function buildTrafficControls3D(
         const lens = new THREE.Mesh(geos.tlLens, m);
         lens.position.set(offsetX, ly, offsetZ);
         lens.rotation.y = rotY;
+        lens.userData.isAnimated = true;
         headGroup.add(lens);
       }
     };
@@ -2934,18 +2948,22 @@ function buildTrafficControls3D(
       pedG.add(box);
       const rLens = new THREE.Mesh(geos.pedLens, pedMats.red);
       rLens.position.set(0, 0.025, 0.025);
+      rLens.userData.isAnimated = true;
       pedG.add(rLens);
       const gLens = new THREE.Mesh(geos.pedLens, pedMats.green);
       gLens.position.set(0, -0.025, 0.025);
+      gLens.userData.isAnimated = true;
       pedG.add(gLens);
       // Mirror on back side so readable from either sidewalk perspective
       const rLensB = new THREE.Mesh(geos.pedLens, pedMats.red);
       rLensB.position.set(0, 0.025, -0.025);
       rLensB.rotation.y = Math.PI;
+      rLensB.userData.isAnimated = true;
       pedG.add(rLensB);
       const gLensB = new THREE.Mesh(geos.pedLens, pedMats.green);
       gLensB.position.set(0, -0.025, -0.025);
       gLensB.rotation.y = Math.PI;
+      gLensB.userData.isAnimated = true;
       pedG.add(gLensB);
       parent.add(pedG);
     };
@@ -2953,7 +2971,7 @@ function buildTrafficControls3D(
     // Mount pedestrian heads on the main signal pole facing across both streets
     addPedHead(root, 0, 0.30, 0, pedCrossNsMats, Math.PI * 0.5);
     addPedHead(root, 0, 0.30, 0, pedCrossEwMats, 0);
-    trafficGroup.add(root);
+    staticControlsGroup.add(root);
 
     // Companion pedestrian signal post on the opposite diagonal sidewalk corner (omit if no safe sidewalk)
     const oppSx = -placedCorner[0];
@@ -2983,7 +3001,7 @@ function buildTrafficControls3D(
       pedRoot.add(pedPost);
       addPedHead(pedRoot, 0, 0.35, 0, pedCrossNsMats, Math.PI * 0.5);
       addPedHead(pedRoot, 0, 0.35, 0, pedCrossEwMats, 0);
-      trafficGroup.add(pedRoot);
+      staticControlsGroup.add(pedRoot);
     }
 
     const initPhase = evaluateTrafficLightPhase(0, tl.phaseOffset);
@@ -3093,8 +3111,14 @@ function buildTrafficControls3D(
     // Face oncoming traffic traveling along (dx, dz)
     signGroup.rotation.y = Math.atan2(-dx, -dz);
 
-    trafficGroup.add(signGroup);
+    staticControlsGroup.add(signGroup);
   }
+  trafficGroup.add(staticControlsGroup);
+  // Batch 100% static traffic control geometry (ALTO signs + traffic-light poles/arms/housings)
+  // while leaving all animated signal lenses (`userData.isAnimated = true`) and vehicles untouched.
+  mergeStaticGroupByMaterial(staticControlsGroup, {
+    namePrefix: "batch_trafficControls",
+  });
   trafficGroup.userData.altoPlacementStats = altoStats;
 
   // 3) Single shared InstancedMesh for crosswalk zebras + white ALTO stop lines (computed above)
@@ -5656,9 +5680,9 @@ export function populateStreetDetails({
         x: mx,
         y: mhY,
         z: wz,
-        sx: 0.13,
-        sy: 0.08,
-        sz: 0.13,
+        sx: 0.06,
+        sy: 0.04,
+        sz: 0.06,
         rotY: blvdRotY,
       });
       placedManholes.push({ x: mx, z: wz });
@@ -5679,9 +5703,9 @@ export function populateStreetDetails({
           x: p.x,
           y: mhY,
           z: p.z,
-          sx: 0.13,
-          sy: 0.08,
-          sz: 0.13,
+          sx: 0.06,
+          sy: 0.04,
+          sz: 0.06,
           rotY: p.rotY || 0,
         });
         placedManholes.push({ x: p.x, z: p.z });
@@ -5781,6 +5805,7 @@ export function populateStreetDetails({
   });
 
   const streetDetailsGroup = new THREE.Group();
+  streetDetailsGroup.name = "streetDetailsGroup";
   streetDetailsGroup.userData.placedPlanters = placedPlanters;
   streetDetailsGroup.userData.placedShelters = placedShelters;
   [
@@ -5797,8 +5822,8 @@ export function populateStreetDetails({
     makeInst(lampFinials, finialGeo, poleMat, true, true),
     makeInst(planterBoxes, boxGeo, planterMat, true, true),
     makeInst(planterTrunks, mastGeo, woodInstMat, true, true),
-    makeInst(planterBroadLeaf, planterUnderstoryGeos.broadLeaf, planterFoliageMat, true, true),
-    makeInst(planterHeliconia, planterUnderstoryGeos.heliconia, planterFoliageMat, true, true),
+    makeInst(planterBroadLeaf, planterUnderstoryGeos.broadLeaf, planterFoliageMat, false, true),
+    makeInst(planterHeliconia, planterUnderstoryGeos.heliconia, planterFoliageMat, false, true),
     makeInst(crFlagBands, flagBandGeo, flagBandMat, false, true),
     makeInst(hydrantBodies, hydrantGeo, hydrantMat, true, true),
     makeInst(drainGrates, markPlaneGeo, drainGrateMat, false, true),

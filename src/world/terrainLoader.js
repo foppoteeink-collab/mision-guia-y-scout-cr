@@ -1761,8 +1761,8 @@ function createFlatTerrainStack({
     vectorSidewalkMesh.name = "vectorExtrudedSidewalkBlocks";
     vectorSidewalkMesh.position.set(0, avgRoadY + vectorResult.yOffsetFromRoad, 0);
     vectorSidewalkMesh.receiveShadow = true;
-    // Curbs are only ~2.6 cm tall: their cast shadow is imperceptible, so skip it on touch/mobile GPUs
-    vectorSidewalkMesh.castShadow = !isCoarsePointerDevice();
+    // Curbs are only ~2.6 cm tall: skip shadow casting on all devices to avoid wasted terrain shadow tris
+    vectorSidewalkMesh.castShadow = false;
     vectorSidewalkMesh.raycast = noRaycast;
     stack.push(vectorSidewalkMesh);
     return {
@@ -1977,7 +1977,7 @@ export function applyTerrainSemanticColoring(
   }
   obj.traverse((child) => {
     if (!child.isMesh) return;
-    child.castShadow = true;
+    child.castShadow = false;
     child.receiveShadow = true;
 
     const geom = child.geometry;
@@ -2519,6 +2519,7 @@ export function loadTerrainModel({
       // Wrap GLB buildings/plaque AND the world-space flat base/curb/sidewalk discs in one terrainMeshRoot group
       const worldTerrainGroup = new THREE.Group();
       worldTerrainGroup.name = "worldTerrainGroup";
+      worldTerrainGroup.name = "worldTerrainGroup";
       worldTerrainGroup.add(obj);
       if (Array.isArray(flatDiscMeshes)) {
         for (const mesh of flatDiscMeshes) {
@@ -2534,6 +2535,13 @@ export function loadTerrainModel({
       underPlate.receiveShadow = true;
       underPlate.castShadow = false;
       worldTerrainGroup.add(underPlate);
+
+      // Ensure every mesh under worldTerrainGroup receives shadows without casting self-shadows
+      worldTerrainGroup.traverse((node) => {
+        if (!node || !node.isMesh) return;
+        node.receiveShadow = true;
+        node.castShadow = false;
+      });
 
       if (scene) {
         scene.add(worldTerrainGroup);

@@ -13,6 +13,7 @@ import { setParkFountainTimeOfDay } from "./environment.js";
 import {
   computeTreeTrunkRadius,
   createHeroNativeTree,
+  isFloraSpotClearOfRoadsAndBridges,
   registerFloraGlbSwap,
   registerTreeCollider,
 } from "./costaRicanFlora.js";
@@ -211,6 +212,7 @@ export function applyTimeOfDay(mode) {
 
 export function createElBosqueLandmarks() {
   const landmarkGroup = new THREE.Group();
+  landmarkGroup.name = "livingWorldLandmarkGroup";
   let okayamaGroup = null;
   let eastOkayamaGroup = null;
   let ruta207IslandGroup = null;
@@ -346,7 +348,7 @@ export function createElBosqueLandmarks() {
         const rail = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, bridgeSpan / segs + 0.014), bridgeLacquerMat);
         rail.position.set(rx, archY + 0.068, t * bridgeSpan);
         rail.rotation.x = slope;
-        rail.castShadow = true;
+        rail.castShadow = false;
         pondGroup.add(rail);
       });
     }
@@ -356,7 +358,7 @@ export function createElBosqueLandmarks() {
       [-0.10, 0.10].forEach((rx) => {
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.088, 0.020), bridgeLacquerMat);
         post.position.set(rx, archY + 0.038, pz);
-        post.castShadow = true;
+        post.castShadow = false;
         pondGroup.add(post);
         const cap = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.012, 0.026), darkCapMat);
         cap.position.set(rx, archY + 0.086, pz);
@@ -401,7 +403,7 @@ export function createElBosqueLandmarks() {
     lowerBeam.castShadow = true;
     const centerStrut = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.082, 0.034), toriiTerracottaMat);
     centerStrut.position.set(0, 0.41, 0);
-    centerStrut.castShadow = true;
+    centerStrut.castShadow = false;
     const upperBeam = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.044, 0.056), toriiTerracottaMat);
     upperBeam.position.set(0, 0.465, 0);
     upperBeam.castShadow = true;
@@ -423,14 +425,14 @@ export function createElBosqueLandmarks() {
 
       const slab = new THREE.Mesh(benchSlabGeo, concreteBenchMat);
       slab.position.y = 0.074;
-      slab.castShadow = true;
+      slab.castShadow = false;
       slab.receiveShadow = true;
       benchGroup.add(slab);
 
       [-0.24, 0.24].forEach((lx) => {
         const leg = new THREE.Mesh(benchLegGeo, concreteLegMat);
         leg.position.set(lx, 0.029, 0);
-        leg.castShadow = true;
+        leg.castShadow = false;
         leg.receiveShadow = true;
         benchGroup.add(leg);
       });
@@ -538,7 +540,7 @@ export function createElBosqueLandmarks() {
       base.scale.set(lot.w + 0.04, baseH, lot.d + 0.04);
       base.position.y = baseAbove - baseH * 0.5;
       base.receiveShadow = true;
-      base.castShadow = true;
+      base.castShadow = false;
       bGroup.add(base);
 
       const body = new THREE.Mesh(unitBox, wallMats[idx % wallMats.length]);
@@ -585,7 +587,7 @@ export function createElBosqueLandmarks() {
         awning.scale.set(0.18, 0.036, lot.d * 0.82);
         awning.position.set(lot.w * 0.5 + 0.08, baseAbove + lot.h * 0.54, 0);
         awning.rotation.z = -0.22;
-        awning.castShadow = true;
+        awning.castShadow = false;
         bGroup.add(awning);
 
         addFramedWin(bGroup, lot.w * 0.5 + 0.008, baseAbove + lot.h * 0.30, lot.d * 0.12, lot.d * 0.42, lot.h * 0.32, 0.016, true);
@@ -631,9 +633,11 @@ export function createElBosqueLandmarks() {
       [8.60, 15.05, "higueron", 0.58],
     ].forEach(([tx, tz, sp, sc], idx) => {
       if (!isInDiag66UrbanWedge(tx, tz, 0.08)) return;
+      if (!isFloraSpotClearOfRoadsAndBridges(tx, tz, { pad: 0.42 })) return;
       const tMesh = createHeroNativeTree(sp, sc, idx * 2.1 + 0.9);
       tMesh.position.set(tx, getWalkableGroundY(tx, tz) - 0.02, tz);
       islandGroup.add(tMesh);
+      registerTreeCollider(tx, tz, computeTreeTrunkRadius(sp, sc));
     });
 
     // 4d) Costa Rican houses filling the reclaimed area around the shortened Av. 66B cul-de-sac
@@ -721,7 +725,7 @@ export function createElBosqueLandmarks() {
       plinth.scale.set(bw + 0.04, plinthH, bd + 0.04);
       plinth.position.y = plinthAbove - plinthH * 0.5;
       plinth.receiveShadow = true;
-      plinth.castShadow = true;
+      plinth.castShadow = false;
       bodega.add(plinth);
 
       // Main warehouse box + lower concrete block dado band
@@ -775,7 +779,7 @@ export function createElBosqueLandmarks() {
       bayCanopy.scale.set(0.11, 0.018, 0.28);
       bayCanopy.position.set(-bw * 0.5 - 0.055, plinthAbove + 0.26, -0.05);
       bayCanopy.rotation.z = 0.16;
-      bayCanopy.castShadow = true;
+      bayCanopy.castShadow = false;
       bodega.add(bayCanopy);
 
       // Side pedestrian metal door
@@ -828,12 +832,36 @@ export function createElBosqueLandmarks() {
   };
 }
 
+let _walkerInstMeshes = null;
+const _walkerHiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+const _walkerColorTmp = new THREE.Color();
+
+function syncWalkerInstances(w, visible, dirtyFlags) {
+  if (!w || !w.parts || !w.parts.length) return;
+  if (visible) {
+    w.mesh.updateMatrixWorld(true);
+    for (let j = 0; j < w.parts.length; j++) {
+      const part = w.parts[j];
+      part.inst.setMatrixAt(part.idx, part.node.matrixWorld);
+      if (dirtyFlags) dirtyFlags[part.kind] = true;
+    }
+  } else {
+    for (let j = 0; j < w.parts.length; j++) {
+      const part = w.parts[j];
+      part.inst.setMatrixAt(part.idx, _walkerHiddenMatrix);
+      if (dirtyFlags) dirtyFlags[part.kind] = true;
+    }
+  }
+}
+
 export function initNeighborhoodWalkers() {
   const pedCtx = getPedestrianSafetyCtx();
   const walkerCount = isCoarsePointerDevice() ? 28 : 60;
   const assignments = buildVerifiedSidewalkRoutes(pedCtx, walkerCount, 33109);
 
-  // Shared lightweight geometries & color-cached materials for crisp performance
+  // Shared lightweight geometries batched into 4 InstancedMeshes (box, head, cyl, shadow)
+  // -> drops ~555 individual meshes (180 shadow meshes) down to 4 draw calls while keeping
+  //    exact limb articulation, per-part colors, and w.mesh.position/visible collisions.
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
   const headGeo = new THREE.SphereGeometry(0.5, 9, 9);
   const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
@@ -845,34 +873,32 @@ export function initNeighborhoodWalkers() {
     : null;
   const flashGeo = new THREE.SphereGeometry(0.022, 6, 6);
   const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const caneMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.85 });
-
-  const matCache = new Map();
-  const getMat = (hex, roughness = 0.75) => {
-    const key = `${hex}_${roughness}`;
-    if (!matCache.has(key)) {
-      matCache.set(key, new THREE.MeshStandardMaterial({ color: hex, roughness }));
-    }
-    return matCache.get(key);
-  };
 
   const walkerGroup = new THREE.Group();
+  walkerGroup.name = "neighborhoodWalkerGroup";
   neighborhoodWalkers.length = 0;
+
+  const stagedParts = { box: [], head: [], cyl: [], shadow: [] };
+  const addPartNode = (kind, parent, wParts, { px = 0, py = 0, pz = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1, colorHex = 0xffffff }) => {
+    const node = new THREE.Object3D();
+    node.position.set(px, py, pz);
+    if (rx || ry || rz) node.rotation.set(rx, ry, rz);
+    node.scale.set(sx, sy, sz);
+    parent.add(node);
+    const rec = { kind, node, colorHex, inst: null, idx: stagedParts[kind].length };
+    stagedParts[kind].push(rec);
+    wParts.push(rec);
+    return node;
+  };
 
   for (let i = 0; i < assignments.length; i++) {
     const assign = assignments[i];
     const p = assign.profile;
     const g = new THREE.Group();
-    const shirtMat = getMat(p.shirtColor, 0.7);
-    const pantsMat = getMat(p.pantsColor, 0.82);
-    const skinMat = getMat(p.skinColor, 0.68);
-    const hairMat = getMat(p.hairColor, 0.86);
+    const wParts = [];
 
     if (shadowMat) {
-      const sh = new THREE.Mesh(shadowGeo, shadowMat);
-      sh.rotation.x = -Math.PI * 0.5;
-      sh.position.y = 0.005;
-      g.add(sh);
+      addPartNode("shadow", g, wParts, { py: 0.005, rx: -Math.PI * 0.5 });
     }
 
     // Inner body group enables natural forward lean (runners/seniors) & height variation synced with AVATAR_SCALE
@@ -884,104 +910,60 @@ export function initNeighborhoodWalkers() {
     // Articulated limbs (pivoted at hip/shoulder)
     const legL = new THREE.Group();
     legL.position.set(-0.012, 0.068, 0);
-    const legLMesh = new THREE.Mesh(boxGeo, pantsMat);
-    legLMesh.scale.set(0.019, 0.068, 0.022);
-    legLMesh.position.y = -0.034;
-    legLMesh.castShadow = true;
-    legL.add(legLMesh);
+    addPartNode("box", legL, wParts, { py: -0.034, sx: 0.019, sy: 0.068, sz: 0.022, colorHex: p.pantsColor });
 
     const legR = new THREE.Group();
     legR.position.set(0.012, 0.068, 0);
-    const legRMesh = new THREE.Mesh(boxGeo, pantsMat);
-    legRMesh.scale.set(0.019, 0.068, 0.022);
-    legRMesh.position.y = -0.034;
-    legRMesh.castShadow = true;
-    legR.add(legRMesh);
+    addPartNode("box", legR, wParts, { py: -0.034, sx: 0.019, sy: 0.068, sz: 0.022, colorHex: p.pantsColor });
 
-    const torso = new THREE.Mesh(boxGeo, shirtMat);
-    torso.scale.set(0.052, 0.066, 0.034);
-    torso.position.y = 0.101;
-    torso.castShadow = true;
+    addPartNode("box", body, wParts, { py: 0.101, sx: 0.052, sy: 0.066, sz: 0.034, colorHex: p.shirtColor });
 
     const armL = new THREE.Group();
     armL.position.set(-0.034, 0.128, 0);
-    const armLMesh = new THREE.Mesh(boxGeo, shirtMat);
-    armLMesh.scale.set(0.016, 0.056, 0.018);
-    armLMesh.position.y = -0.026;
-    armLMesh.castShadow = true;
-    armL.add(armLMesh);
+    addPartNode("box", armL, wParts, { py: -0.026, sx: 0.016, sy: 0.056, sz: 0.018, colorHex: p.shirtColor });
 
     const armR = new THREE.Group();
     armR.position.set(0.034, 0.128, 0);
-    const armRMesh = new THREE.Mesh(boxGeo, shirtMat);
-    armRMesh.scale.set(0.016, 0.056, 0.018);
-    armRMesh.position.y = -0.026;
-    armRMesh.castShadow = true;
-    armR.add(armRMesh);
+    addPartNode("box", armR, wParts, { py: -0.026, sx: 0.016, sy: 0.056, sz: 0.018, colorHex: p.shirtColor });
 
-    const head = new THREE.Mesh(headGeo, skinMat);
-    head.scale.setScalar(0.042);
-    head.position.y = 0.156;
-    head.castShadow = true;
+    addPartNode("head", body, wParts, { py: 0.156, sx: 0.042, sy: 0.042, sz: 0.042, colorHex: p.skinColor });
 
-    body.add(legL, legR, torso, armL, armR, head);
+    body.add(legL, legR, armL, armR);
 
     // Optional Scout neckerchief
     if (p.scarfColor) {
-      const scarf = new THREE.Mesh(boxGeo, getMat(p.scarfColor, 0.65));
-      scarf.scale.set(0.048, 0.014, 0.040);
-      scarf.position.set(0, 0.132, 0.004);
-      body.add(scarf);
+      addPartNode("box", body, wParts, { py: 0.132, pz: 0.004, sx: 0.048, sy: 0.014, sz: 0.040, colorHex: p.scarfColor });
     }
 
     // Varied headwear: cap, sunhat, ponytail, or short hair
     if (p.headwear === "cap" || p.headwear === "sunhat") {
-      const hatMat = getMat(p.hatColor, 0.72);
-      const crown = new THREE.Mesh(cylGeo, hatMat);
-      crown.scale.set(0.024, 0.016, 0.024);
-      crown.position.y = 0.174;
-      const brim = new THREE.Mesh(cylGeo, hatMat);
       const isSunhat = p.headwear === "sunhat";
-      brim.scale.set(isSunhat ? 0.042 : 0.030, 0.005, isSunhat ? 0.042 : 0.034);
-      brim.position.set(0, 0.168, isSunhat ? 0 : 0.009);
-      body.add(crown, brim);
+      addPartNode("cyl", body, wParts, { py: 0.174, sx: 0.024, sy: 0.016, sz: 0.024, colorHex: p.hatColor });
+      addPartNode("cyl", body, wParts, {
+        py: 0.168,
+        pz: isSunhat ? 0 : 0.009,
+        sx: isSunhat ? 0.042 : 0.030,
+        sy: 0.005,
+        sz: isSunhat ? 0.042 : 0.034,
+        colorHex: p.hatColor,
+      });
     } else if (p.headwear === "ponytail") {
-      const hair = new THREE.Mesh(headGeo, hairMat);
-      hair.scale.set(0.045, 0.038, 0.042);
-      hair.position.set(0, 0.163, -0.005);
-      const tail = new THREE.Mesh(headGeo, hairMat);
-      tail.scale.set(0.020, 0.032, 0.020);
-      tail.position.set(0, 0.148, -0.026);
-      body.add(hair, tail);
+      addPartNode("head", body, wParts, { py: 0.163, pz: -0.005, sx: 0.045, sy: 0.038, sz: 0.042, colorHex: p.hairColor });
+      addPartNode("head", body, wParts, { py: 0.148, pz: -0.026, sx: 0.020, sy: 0.032, sz: 0.020, colorHex: p.hairColor });
     } else {
-      const hair = new THREE.Mesh(headGeo, hairMat);
-      hair.scale.set(0.044, 0.036, 0.042);
-      hair.position.set(0, 0.164, -0.004);
-      body.add(hair);
+      addPartNode("head", body, wParts, { py: 0.164, pz: -0.004, sx: 0.044, sy: 0.036, sz: 0.042, colorHex: p.hairColor });
     }
 
     // Archetype props: backpack, shopping tote bag, or walking cane
     if (p.prop === "backpack") {
-      const pack = new THREE.Mesh(boxGeo, getMat(p.propColor, 0.78));
-      pack.scale.set(0.040, 0.052, 0.022);
-      pack.position.set(0, 0.104, -0.025);
-      pack.castShadow = true;
-      body.add(pack);
+      addPartNode("box", body, wParts, { py: 0.104, pz: -0.025, sx: 0.040, sy: 0.052, sz: 0.022, colorHex: p.propColor });
     } else if (p.prop === "tote") {
-      const tote = new THREE.Mesh(boxGeo, getMat(p.propColor, 0.72));
-      tote.scale.set(0.018, 0.036, 0.034);
-      tote.position.set(0.045, 0.072, 0.008);
-      tote.castShadow = true;
-      body.add(tote);
+      addPartNode("box", body, wParts, { px: 0.045, py: 0.072, pz: 0.008, sx: 0.018, sy: 0.036, sz: 0.034, colorHex: p.propColor });
     } else if (p.prop === "cane") {
-      const cane = new THREE.Mesh(cylGeo, caneMat);
-      cane.scale.set(0.0045, 0.095, 0.0045);
-      cane.position.set(0.044, 0.048, 0.018);
-      cane.rotation.x = 0.08;
-      body.add(cane);
+      addPartNode("cyl", body, wParts, { px: 0.044, py: 0.048, pz: 0.018, rx: 0.08, sx: 0.0045, sy: 0.095, sz: 0.0045, colorHex: 0x5c3a21 });
     }
 
-    // Mini camera flash prop for occasional tourist/neighbor photos
+    // Mini camera flash prop for occasional tourist/neighbor photos (hidden 99.9% of the time)
     const photoFlash = new THREE.Mesh(flashGeo, flashMat);
     photoFlash.position.set(0.026, 0.148, 0.042);
     photoFlash.visible = false;
@@ -994,6 +976,7 @@ export function initNeighborhoodWalkers() {
       armL,
       armR,
       photoFlash,
+      parts: wParts,
       route: assign.route,
       segIdx: assign.startSegIdx,
       dir: assign.startDir,
@@ -1019,26 +1002,67 @@ export function initNeighborhoodWalkers() {
     walkerGroup.add(g);
     neighborhoodWalkers.push(walkerState);
   }
+
+  // Build shared InstancedMeshes for all walker parts (4 draw calls total, 0 shadow draws)
+  const buildWalkerInst = (kind, geo, mat, useColor) => {
+    const list = stagedParts[kind];
+    if (!list.length || !mat) return null;
+    const inst = new THREE.InstancedMesh(geo, mat, list.length);
+    inst.name = `neighborhoodWalkers_${kind}`;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.frustumCulled = false;
+    for (let k = 0; k < list.length; k++) {
+      list[k].inst = inst;
+      if (useColor) {
+        _walkerColorTmp.setHex(list[k].colorHex);
+        inst.setColorAt(k, _walkerColorTmp);
+      }
+    }
+    if (useColor && inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    walkerGroup.add(inst);
+    return inst;
+  };
+
+  _walkerInstMeshes = {
+    box: buildWalkerInst("box", boxGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.76 }), true),
+    head: buildWalkerInst("head", headGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 }), true),
+    cyl: buildWalkerInst("cyl", cylGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.76 }), true),
+    shadow: buildWalkerInst("shadow", shadowGeo, shadowMat, false),
+  };
+
+  for (let i = 0; i < neighborhoodWalkers.length; i++) {
+    syncWalkerInstances(neighborhoodWalkers[i], true, null);
+  }
+  Object.values(_walkerInstMeshes).forEach((inst) => {
+    if (inst) inst.instanceMatrix.needsUpdate = true;
+  });
+
   scene.add(walkerGroup);
 }
 
 export function updateNeighborhoodWalkers(dt, elapsed, cullCtx = null) {
   const pedCtx = getPedestrianSafetyCtx();
   const frameTick = cullCtx && Number.isFinite(cullCtx.frameTick) ? cullCtx.frameTick : 0;
+  const dirtyFlags = { box: false, head: false, cyl: false, shadow: false };
 
   for (let i = 0; i < neighborhoodWalkers.length; i++) {
     const w = neighborhoodWalkers[i];
     const cullState = evaluateEntityCullState(w.lastSafeX, w.lastSafeZ, cullCtx);
 
     if (cullState === "sleep_hidden") {
-      if (w.mesh.visible) w.mesh.visible = false;
+      if (w.mesh.visible) {
+        w.mesh.visible = false;
+        syncWalkerInstances(w, false, dirtyFlags);
+      }
       w._sleepDt = 0;
       continue;
     }
-    if (!w.mesh.visible) w.mesh.visible = true;
+    const justRevealed = !w.mesh.visible;
+    if (justRevealed) w.mesh.visible = true;
 
     const isThrottled = cullState === "throttle";
-    if (isThrottled) {
+    if (isThrottled && !justRevealed) {
       w._sleepDt = (w._sleepDt || 0) + dt;
       if (((frameTick + i) & 3) !== 0) {
         continue;
@@ -1052,6 +1076,7 @@ export function updateNeighborhoodWalkers(dt, elapsed, cullCtx = null) {
       w.pauseTimer -= stepDt;
       if (isThrottled) {
         if (w.photoFlash.visible) w.photoFlash.visible = false;
+        if (justRevealed) syncWalkerInstances(w, true, dirtyFlags);
         continue;
       }
       w.legL.rotation.x *= 0.8;
@@ -1067,6 +1092,7 @@ export function updateNeighborhoodWalkers(dt, elapsed, cullCtx = null) {
         w.armL.rotation.x = -1.15;
         w.photoFlash.visible = w.pauseTimer > 0.9 && w.pauseTimer < 1.08;
       }
+      syncWalkerInstances(w, true, dirtyFlags);
       continue;
     }
 
@@ -1134,12 +1160,21 @@ export function updateNeighborhoodWalkers(dt, elapsed, cullCtx = null) {
 
     w.mesh.position.set(wx, gy + bob, wz);
     w.mesh.rotation.y = Math.atan2(faceX, faceZ);
+    syncWalkerInstances(w, true, dirtyFlags);
+  }
+
+  if (_walkerInstMeshes) {
+    if (dirtyFlags.box && _walkerInstMeshes.box) _walkerInstMeshes.box.instanceMatrix.needsUpdate = true;
+    if (dirtyFlags.head && _walkerInstMeshes.head) _walkerInstMeshes.head.instanceMatrix.needsUpdate = true;
+    if (dirtyFlags.cyl && _walkerInstMeshes.cyl) _walkerInstMeshes.cyl.instanceMatrix.needsUpdate = true;
+    if (dirtyFlags.shadow && _walkerInstMeshes.shadow) _walkerInstMeshes.shadow.instanceMatrix.needsUpdate = true;
   }
 }
 
 export function initParkFauna() {
   const rng = createSeededRng(91204);
   const faunaGroup = new THREE.Group();
+  faunaGroup.name = "faunaGroup";
   parkFauna.length = 0;
 
   const wingGeo = new THREE.BoxGeometry(1, 0.08, 0.35);

@@ -20,7 +20,7 @@ export const CITY_PROP_PREFABS = Object.freeze({
     roughness: 0.90,
     metalness: 0.02,
     polygonOffset: false,
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   },
   jardinera_acera: {
@@ -28,7 +28,7 @@ export const CITY_PROP_PREFABS = Object.freeze({
     roughness: 0.90,
     metalness: 0.02,
     polygonOffset: false,
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   },
   ac_unit: {
@@ -36,7 +36,7 @@ export const CITY_PROP_PREFABS = Object.freeze({
     roughness: 0.86,
     metalness: 0.12,
     polygonOffset: false,
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   },
 });

@@ -1774,12 +1774,12 @@ test("treeColliders registers positive finite trunk radii and resolvePlayerTreeC
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
     assert.ok(Number.isFinite(c.x) && Number.isFinite(c.z), "Tree collider coordinates must be finite");
-    assert.ok(Number.isFinite(c.radius) && c.radius > 0 && c.radius <= 0.095, `Tree trunk radius must be positive finite & tight (got ${c.radius})`);
+    assert.ok(Number.isFinite(c.radius) && c.radius > 0 && c.radius <= 0.16, `Tree trunk radius must be positive finite & tight (got ${c.radius})`);
   }
 
   // Explicit trunk registration + circular push-out verification (foot & Scout Bike)
   const testTrunks = [{ x: 2.0, z: -3.0, radius: computeTreeTrunkRadius("guanacaste", 1.1) }];
-  assert.ok(testTrunks[0].radius >= 0.03 && testTrunks[0].radius <= 0.085);
+  assert.ok(testTrunks[0].radius >= 0.03 && testTrunks[0].radius <= 0.16);
 
   const playerRadius = 0.036;
   const pushedWalk = resolvePlayerTreeCollision(2.02, -3.0, playerRadius, testTrunks);

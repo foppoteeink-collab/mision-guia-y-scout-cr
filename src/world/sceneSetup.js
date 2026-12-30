@@ -402,9 +402,7 @@ export function createSceneSetup({
   renderer.shadowMap.enabled = initialQuality.shadowsEnabled;
   renderer.shadowMap.type = isSoftwareGl
     ? THREE.BasicShadowMap
-    : isCoarsePointer
-      ? THREE.PCFShadowMap
-      : THREE.PCFSoftShadowMap;
+    : THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = dayPreset.toneMappingExposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;

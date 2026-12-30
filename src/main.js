@@ -1,6 +1,6 @@
 import "./styles/main.css";
 import * as THREE from "three";
-import { AVATAR_SCALE, CLIENT_ID, DEFAULT_GROUND_Y, DEFAULT_SIDEWALK_Y, MINI_PLANCHE } from "./config/constants.js";
+import { AVATAR_SCALE, CLIENT_ID, DEFAULT_GROUND_Y, DEFAULT_SIDEWALK_Y, MINI_PLANCHE, NAV_RES } from "./config/constants.js";
 import {
   BRANCH_COLORS,
   BRANCH_LABELS,
@@ -33,7 +33,12 @@ import {
   updateParkEnvironment,
 } from "./world/environment.js";
 import { populateNeighborhoodBuildings } from "./world/neighborhood.js";
-import { resetTreeColliders } from "./world/costaRicanFlora.js";
+import {
+  resetTreeColliders,
+  setFloraWorldContext,
+  updateFloraShadowAndLod,
+} from "./world/costaRicanFlora.js";
+import { mergeStaticGroupByMaterial } from "./world/staticBatcher.js";
 import { createElBosqueChurchComplex } from "./world/elBosqueChurch.js";
 import { createParqueDelGrafitti } from "./world/parqueDelGrafitti.js";
 import { createTiribiRiverSector } from "./world/tiribiRiverSector.js";
@@ -57,7 +62,7 @@ import {
 } from "./gameplay/roadSafety.js";
 import { createValleCentralHorizon } from "./world/worldHorizon.js";
 import { createScoutFireworksSystem } from "./world/fireworks.js";
-import { computeCameraPose } from "./world/cameraController.js";
+import { computeCameraPose, computeScoutCamClearance } from "./world/cameraController.js";
 import { createSectorVisibilityController } from "./world/distanceCulling.js";
 import {
   createZoneMarkers,
@@ -947,11 +952,143 @@ try {
     }
   })();
 
+  const runPerfAudit = () => {
+    const getGeoTris = (geo) => {
+      if (!geo) return 0;
+      if (geo.index) return geo.index.count / 3;
+      if (geo.attributes?.position) return geo.attributes.position.count / 3;
+      return 0;
+    };
+
+    const totals = {
+      visibleMeshes: 0,
+      visibleInstanced: 0,
+      castShadowMeshes: 0,
+      castShadowInstanced: 0,
+      visibleMeshTris: 0,
+      visibleInstancedTris: 0,
+      castShadowMeshTris: 0,
+      castShadowInstancedTris: 0,
+      hiddenObjects: 0,
+    };
+    const groups = [];
+
+    const walkGroup = (root, label) => {
+      const rec = {
+        group: label,
+        meshes: 0,
+        instanced: 0,
+        shMeshes: 0,
+        shInstanced: 0,
+        meshTris: 0,
+        instTris: 0,
+        shTris: 0,
+        totalTris: 0,
+      };
+      const visit = (obj, parentVisible) => {
+        if (!obj) return;
+        const vis = parentVisible && obj.visible !== false;
+        if (!vis) {
+          totals.hiddenObjects += 1;
+          return;
+        }
+        if (obj.isInstancedMesh) {
+          const t = Math.round(getGeoTris(obj.geometry) * (obj.count || 0));
+          rec.instanced += 1;
+          rec.instTris += t;
+          totals.visibleInstanced += 1;
+          totals.visibleInstancedTris += t;
+          if (obj.castShadow) {
+            rec.shInstanced += 1;
+            rec.shTris += t;
+            totals.castShadowInstanced += 1;
+            totals.castShadowInstancedTris += t;
+          }
+        } else if (obj.isMesh) {
+          const t = Math.round(getGeoTris(obj.geometry));
+          rec.meshes += 1;
+          rec.meshTris += t;
+          totals.visibleMeshes += 1;
+          totals.visibleMeshTris += t;
+          if (obj.castShadow) {
+            rec.shMeshes += 1;
+            rec.shTris += t;
+            totals.castShadowMeshes += 1;
+            totals.castShadowMeshTris += t;
+          }
+        }
+        const ch = obj.children;
+        for (let i = 0; i < ch.length; i++) {
+          visit(ch[i], vis);
+        }
+      };
+      visit(root, true);
+      // Per-child breakdown (top 6 by triangles) so anonymous/large groups can be traced to their source module
+      const kids = [];
+      for (let ci = 0; ci < root.children.length; ci++) {
+        const kid = root.children[ci];
+        let kt = 0;
+        let km = 0;
+        kid.traverse((o) => {
+          if (!o.visible) return;
+          if (o.isInstancedMesh) kt += getGeoTris(o.geometry) * (o.count || 0);
+          else if (o.isMesh) kt += getGeoTris(o.geometry);
+          if (o.isMesh) km += 1;
+        });
+        kids.push({ name: kid.name || kid.type, tris: Math.round(kt), meshes: km, inst: kid.isInstancedMesh ? kid.count : 0, verts: kid.geometry?.attributes?.position?.count ?? 0, col: kid.material?.color?.getHexString?.() ?? "", x: Math.round(kid.position.x), z: Math.round(kid.position.z) });
+      }
+      kids.sort((a, b) => b.tris - a.tris);
+      rec.topChildren = kids.slice(0, 80);
+      rec.totalTris = rec.meshTris + rec.instTris;
+      if (rec.meshes > 0 || rec.instanced > 0) {
+        groups.push(rec);
+      }
+    };
+
+    for (let i = 0; i < scene.children.length; i++) {
+      const child = scene.children[i];
+      const label = child.name || `${child.type}_${i}`;
+      walkGroup(child, label);
+    }
+
+    const byTris = [...groups].sort((a, b) => b.totalTris - a.totalTris);
+    const byCalls = [...groups].sort(
+      (a, b) => (b.meshes + b.instanced + b.shMeshes + b.shInstanced) - (a.meshes + a.instanced + a.shMeshes + a.shInstanced)
+    );
+    const renderInfo = renderer?.info?.render
+      ? { ...renderer.info.render }
+      : null;
+
+    if (typeof console !== "undefined" && typeof console.table === "function") {
+      console.groupCollapsed(
+        `[perfAudit] calls=${renderInfo?.calls ?? "?"} tris=${renderInfo?.triangles ?? "?"} | visibleMeshes=${totals.visibleMeshes} visibleInst=${totals.visibleInstanced} | meshTris=${totals.visibleMeshTris} instTris=${totals.visibleInstancedTris}`
+      );
+      console.table(byTris.slice(0, 15));
+      console.groupEnd();
+    }
+
+    return {
+      renderInfo,
+      totals,
+      topByTriangles: byTris.slice(0, 15),
+      topByCalls: byCalls.slice(0, 15),
+      staticBatchStats: rt._staticBatchStats || null,
+    };
+  };
+
+  rt.perfAudit = runPerfAudit;
   rt.perfBadgeEnabled = urlPerfParam;
   rt.setPerfBadgeEnabled = (enabled) => {
     rt.perfBadgeEnabled = Boolean(enabled);
     if (perfBadgeEl) {
       perfBadgeEl.classList.toggle("hidden", !rt.perfBadgeEnabled);
+    }
+    if (typeof window !== "undefined") {
+      if (rt.perfBadgeEnabled) {
+        window.__perfAudit = runPerfAudit;
+      } else if (!urlPerfParam) {
+        delete window.__perfAudit;
+      }
     }
     return rt.perfBadgeEnabled;
   };
@@ -1126,8 +1263,15 @@ function startTerrainLoad(retryCount = 0) {
       rt.satelliteLabels.calibrateToRoadGrid(navData.roadGrid, worldToNavGrid);
     }
 
-    // Clear any prior tree trunk colliders before rebuilding world flora
+    // Clear any prior tree trunk colliders & configure global flora ground/road/bridge guards before rebuilding world flora
     resetTreeColliders();
+    setFloraWorldContext({
+      getWalkableGroundY,
+      isNearRoad: nav.isNearRoad,
+      isRoadCell: nav.isRoadCell,
+      worldToNavGrid,
+      roadGrid: navData?.roadGrid || null,
+    });
 
     // Mini Planché de Papifútbol (reubicado en sector NW) y Parque Infantil Norte en Parque El Bosque
     rt.miniPlancheGroup = createMiniPlancheCourt({ scene, getWalkableGroundY });
@@ -1369,7 +1513,47 @@ function startTerrainLoad(retryCount = 0) {
       peerActors,
     });
 
-    // GPU Hygiene: freeze world matrices on strictly static neighborhood/sector hierarchies
+    // GPU Hygiene: merge strictly static sector hierarchies by material (preserves shadows, collisions, lights, InstancedMesh, & interactive/animated objects), then freeze matrices
+    const animatedExclusions = new Set(
+      [
+        playerGroup,
+        rt.playerAvatarMesh,
+        rt.scoutFlagCloth,
+        rt.campFlameMesh,
+        rt.baseCampGroup,
+        rt.fireworks?.points,
+      ].filter(Boolean)
+    );
+
+    const staticBatchTargets = [
+      { name: "losDorados", group: rt.tiribiRiverSector?.losDoradosGroup },
+      {
+        name: "tiribiRiver",
+        group: rt.tiribiRiverSector?.group,
+        extraExclude: rt.tiribiRiverSector?.losDoradosGroup ? [rt.tiribiRiverSector.losDoradosGroup] : [],
+      },
+      { name: "eastOkayama", group: rt.landmarkSectors?.eastOkayamaGroup },
+      { name: "okayama", group: rt.landmarkSectors?.okayamaGroup },
+      { name: "ruta207Island", group: rt.landmarkSectors?.ruta207IslandGroup },
+      { name: "elBosqueChurch", group: rt.elBosqueChurch?.churchGroup },
+      { name: "parqueDelGrafitti", group: rt.parqueDelGrafitti?.parkGroup },
+      { name: "neighborhood", group: rt.neighborhoodGroup },
+      { name: "miniPlanche", group: rt.miniPlancheGroup },
+    ];
+    rt._staticBatchStats = {};
+    for (let i = 0; i < staticBatchTargets.length; i++) {
+      const target = staticBatchTargets[i];
+      if (!target.group) continue;
+      const excl =
+        target.extraExclude && target.extraExclude.length > 0
+          ? new Set([...animatedExclusions, ...target.extraExclude])
+          : animatedExclusions;
+      rt._staticBatchStats[target.name] = mergeStaticGroupByMaterial(target.group, {
+        excludeSet: excl,
+        namePrefix: `batch_${target.name}`,
+      });
+    }
+
     const freezeStaticSubtree = (root, excluded) => {
       if (!root || excluded.has(root)) return;
       root.traverse((obj) => {
@@ -1383,22 +1567,16 @@ function startTerrainLoad(retryCount = 0) {
         obj.matrixAutoUpdate = false;
       });
     };
-    const animatedExclusions = new Set(
-      [
-        playerGroup,
-        rt.playerAvatarMesh,
-        rt.scoutFlagCloth,
-        rt.campFlameMesh,
-        rt.baseCampGroup,
-        rt.fireworks?.points,
-      ].filter(Boolean)
-    );
     [
       rt.terrainMeshRoot,
       rt.neighborhoodGroup,
       rt.elBosqueChurch?.churchGroup,
       rt.parqueDelGrafitti?.parkGroup,
       rt.tiribiRiverSector?.group,
+      rt.landmarkSectors?.eastOkayamaGroup,
+      rt.landmarkSectors?.okayamaGroup,
+      rt.landmarkSectors?.ruta207IslandGroup,
+      rt.miniPlancheGroup,
       rt.valleHorizon?.group,
     ].forEach((staticRoot) => freezeStaticSubtree(staticRoot, animatedExclusions));
 
@@ -1847,6 +2025,8 @@ function animate(nowMs = performance.now()) {
     if (rt.sectorVisibility) {
       rt.sectorVisibility.updateSectorVisibility(camTarget, effectiveCullViewMode, rt.inMinigameArena);
     }
+    // Spatial flora quadrant shadow radius + Scout Cam cull + high-altitude satellite LOD
+    updateFloraShadowAndLod(scene, camTarget, camera.position, effectiveCullViewMode, rt.inMinigameArena);
 
     // Distance-gated ambient animations for Central Park (campfire, sparks, flag, fountain & playground)
     const isScoutCull = effectiveCullViewMode === "scout_cam";
@@ -1980,6 +2160,20 @@ function animate(nowMs = performance.now()) {
   });
   _desiredCam.set(camPose.camX, camPose.camY, camPose.camZ);
   _desiredLook.set(camPose.lookX, camPose.lookY, camPose.lookZ);
+  if (activeViewMode === "scout_cam" && activeCamMode !== "minigame" && !rt.inMinigameArena && nav) {
+    // Anti-clipping: never let the Scout Cam pass through walls/buildings hugging the player
+    const navDataCam = typeof nav.getNavData === "function" ? nav.getNavData() : null;
+    const keep = computeScoutCamClearance(playerPos.x, playerPos.z, _desiredCam.x, _desiredCam.z, {
+      obstacleGrid: navDataCam?.obstacleGrid,
+      worldToGrid: worldToNavGrid,
+      res: NAV_RES,
+    });
+    if (keep < 1) {
+      _desiredCam.x = playerPos.x + (_desiredCam.x - playerPos.x) * keep;
+      _desiredCam.z = playerPos.z + (_desiredCam.z - playerPos.z) * keep;
+      _desiredCam.y = playerPos.y + (_desiredCam.y - playerPos.y) * Math.max(0.6, keep);
+    }
+  }
   if (!_hasInitLook) {
     _currentLook.copy(_desiredLook);
     _hasInitLook = true;

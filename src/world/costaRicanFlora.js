@@ -13,6 +13,7 @@ import {
   isInArpozaPark,
   isInAv66bPocketPark,
   isInBosqueTresPark,
+  isInBoulevardMedian,
   isInBulevarEndLandmark,
   isInCentralPark,
   isInChurchLot,
@@ -25,7 +26,10 @@ import {
   isInTiribiTributaryWater,
   isInTiribiWater,
   isInWestPocketParks,
+  isOnAv11TributaryBridge,
+  isOnDiag66Bridge,
   isOnParqueBambooAccessPoint,
+  isOnRuta207Bridge,
   isOnTiribiCorridorAccessPoint,
   isPointOnArpozaWalkway,
   isPointOnParkWalkway,
@@ -123,6 +127,112 @@ export const COSTA_RICAN_SPECIES_LIST = Object.freeze(Object.keys(COSTA_RICAN_TR
 export const BOULEVARD_UNIFORM_SPECIES = "roble_sabana";
 
 // =========================================================================
+// CENTRALIZED FLORA WORLD CONTEXT & MASTER ROAD/BRIDGE GUARD
+// =========================================================================
+const _floraWorldCtx = {
+  getWalkableGroundY: null,
+  isNearRoad: null,
+  isRoadCell: null,
+  worldToNavGrid: null,
+  roadGrid: null,
+};
+const _floraFilterStats = {
+  filteredRoadsOrBridges: 0,
+  regrounded: 0,
+  sanitizedBoxyBushes: 0,
+};
+
+/**
+ * Configures global ground-anchoring & anti-road/bridge guard callbacks for all flora swaps.
+ * Resets filter statistics for the new world build.
+ */
+export function setFloraWorldContext(ctx = {}) {
+  _floraWorldCtx.getWalkableGroundY =
+    typeof ctx.getWalkableGroundY === "function" ? ctx.getWalkableGroundY : null;
+  _floraWorldCtx.isNearRoad =
+    typeof ctx.isNearRoad === "function" ? ctx.isNearRoad : null;
+  _floraWorldCtx.isRoadCell =
+    typeof ctx.isRoadCell === "function" ? ctx.isRoadCell : null;
+  _floraWorldCtx.worldToNavGrid =
+    typeof ctx.worldToNavGrid === "function" ? ctx.worldToNavGrid : null;
+  _floraWorldCtx.roadGrid = ctx.roadGrid || null;
+  _floraFilterStats.filteredRoadsOrBridges = 0;
+  _floraFilterStats.regrounded = 0;
+  _floraFilterStats.sanitizedBoxyBushes = 0;
+}
+
+export function getFloraFilterStats() {
+  return { ..._floraFilterStats };
+}
+
+function _isCtxSingleRoadCell(x, z) {
+  if (!_floraWorldCtx.worldToNavGrid || !_floraWorldCtx.roadGrid) return false;
+  const cell = _floraWorldCtx.worldToNavGrid(x, z);
+  if (!cell) return false;
+  const { gx, gz } = cell;
+  if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return false;
+  return _floraWorldCtx.roadGrid[gz * NAV_RES + gx] === 1;
+}
+
+/**
+ * Master anti-asphalt and anti-bridge guard used across all city sectors and registerFloraGlbSwap.
+ */
+export function isFloraSpotClearOfRoadsAndBridges(
+  x,
+  z,
+  { pad = 0.42, allowBoulevardMedian = false, allowBulevarEndIsland = false } = {}
+) {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+  const safePad = Math.max(0.42, pad);
+  if (
+    isOnRuta207Bridge(x, z, safePad) ||
+    isOnDiag66Bridge(x, z, safePad) ||
+    isOnAv11TributaryBridge(x, z, safePad)
+  ) {
+    return false;
+  }
+  if (allowBulevarEndIsland) return true;
+  if (
+    allowBoulevardMedian &&
+    isInBoulevardMedian(x, z, 0.02) &&
+    Math.abs(x - getBoulevardCenterX(z)) <= BOULEVARD_MEDIAN_HALF_WIDTH
+  ) {
+    return true;
+  }
+  if (_floraWorldCtx.isRoadCell && _floraWorldCtx.isRoadCell(x, z)) return false;
+  if (_floraWorldCtx.isNearRoad && _floraWorldCtx.isNearRoad(x, z, safePad)) return false;
+  if (_floraWorldCtx.worldToNavGrid && _floraWorldCtx.roadGrid) {
+    if (_isCtxSingleRoadCell(x, z)) return false;
+    const diag = safePad * 0.7071;
+    if (
+      _isCtxSingleRoadCell(x + safePad, z) ||
+      _isCtxSingleRoadCell(x - safePad, z) ||
+      _isCtxSingleRoadCell(x, z + safePad) ||
+      _isCtxSingleRoadCell(x, z - safePad) ||
+      _isCtxSingleRoadCell(x + diag, z + diag) ||
+      _isCtxSingleRoadCell(x + diag, z - diag) ||
+      _isCtxSingleRoadCell(x - diag, z + diag) ||
+      _isCtxSingleRoadCell(x - diag, z - diag)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sanitizeFloraPrefab(prefab, idx = 0) {
+  if (prefab === "sn_arbusto") {
+    _floraFilterStats.sanitizedBoxyBushes++;
+    return idx % 3 === 0 ? "sn_helecho" : "sotobosque";
+  }
+  if (prefab === "sn_arbusto_flores") {
+    _floraFilterStats.sanitizedBoxyBushes++;
+    return idx % 2 === 0 ? "veranera" : "flores_clump";
+  }
+  return prefab;
+}
+
+// =========================================================================
 // LIGHTWEIGHT 2D CIRCULAR TREE TRUNK COLLIDER REGISTRY (TRUNKS ONLY, FREE UNDER CANOPY)
 // =========================================================================
 const treeColliders = [];
@@ -131,15 +241,27 @@ const treeColliders = [];
  * Computes a calibrated trunk-only collision radius from species and tree scale.
  * Keeps canopies 100% passable underneath while blocking walking/biking through solid trunks.
  */
-export function computeTreeTrunkRadius(species, scale = 1.0) {
+export function computeTreeTrunkRadius(species, scale = 1.0, prefab = null) {
   const spec = COSTA_RICAN_TREE_SPECIES[species] || COSTA_RICAN_TREE_SPECIES.higueron;
   const s = Number.isFinite(scale) && scale > 0 ? scale : 1.0;
   const trunkX = Array.isArray(spec.trunkScale) && Number.isFinite(spec.trunkScale[0])
     ? spec.trunkScale[0]
     : 1.0;
-  // Base flared trunk geometry radius is ~0.052 * s * trunkX; clamp tightly to avoid blocking sidewalks/accesses
-  const raw = 0.052 * s * trunkX;
-  return THREE.MathUtils.clamp(raw, 0.034, 0.085);
+  // Calibrated trunk-only radius: thicker for Guanacaste, Higuerón & twisted trunks without blocking sidewalks/canopies
+  if (prefab === "sn_retorcido_1" || prefab === "sn_retorcido_2") {
+    return THREE.MathUtils.clamp(0.088 * s, 0.048, 0.128);
+  }
+  if (species === "guanacaste" || prefab === "guanacaste") {
+    return THREE.MathUtils.clamp(0.062 * s * trunkX, 0.042, 0.118);
+  }
+  if (species === "higueron" || prefab === "higueron") {
+    return THREE.MathUtils.clamp(0.060 * s * trunkX, 0.040, 0.114);
+  }
+  if (species === "palma_real" || prefab === "palma_1" || prefab === "palma_2") {
+    return THREE.MathUtils.clamp(0.052 * s * trunkX, 0.036, 0.080);
+  }
+  const raw = 0.056 * s * trunkX;
+  return THREE.MathUtils.clamp(raw, 0.038, 0.102);
 }
 
 /**
@@ -164,7 +286,7 @@ export function registerTreeCollider(x, z, radius) {
   ) {
     return false;
   }
-  const r = THREE.MathUtils.clamp(radius, 0.025, 0.095);
+  const r = THREE.MathUtils.clamp(radius, 0.025, 0.130);
   for (let i = 0; i < treeColliders.length; i++) {
     const existing = treeColliders[i];
     const dx = existing.x - x;
@@ -214,16 +336,46 @@ export function resolvePlayerTreeCollision(
       const t = colliders[i];
       if (!t || !Number.isFinite(t.x) || !Number.isFinite(t.z) || !(t.radius > 0)) continue;
       const minDist = playerRadius + t.radius;
+      const minDistSq = minDist * minDist;
       const dx = curX - t.x;
-      if (dx >= minDist || dx <= -minDist) continue;
       const dz = curZ - t.z;
-      if (dz >= minDist || dz <= -minDist) continue;
       const distSq = dx * dx + dz * dz;
-      if (distSq >= minDist * minDist) continue;
+
+      // Swept segment-vs-circle check so fast bike steps cannot tunnel or pop through trunk centers
+      let sweptHit = false;
+      let crossedCenter = false;
+      if (hasPrev) {
+        const vx = curX - options.prevX;
+        const vz = curZ - options.prevZ;
+        const segLenSq = vx * vx + vz * vz;
+        if (segLenSq > 1e-10) {
+          const pdx = options.prevX - t.x;
+          const pdz = options.prevZ - t.z;
+          const u = THREE.MathUtils.clamp((-pdx * vx - pdz * vz) / segLenSq, 0, 1);
+          const cx = options.prevX + vx * u - t.x;
+          const cz = options.prevZ + vz * u - t.z;
+          if (cx * cx + cz * cz < minDistSq) {
+            sweptHit = true;
+            if (dx * pdx + dz * pdz < 0 || distSq >= minDistSq) {
+              crossedCenter = true;
+            }
+          }
+        }
+      }
+
+      if (distSq >= minDistSq && !sweptHit) continue;
 
       let nx = 1;
       let nz = 0;
-      if (distSq > 1e-10) {
+      if (crossedCenter && hasPrev) {
+        const pdx = options.prevX - t.x;
+        const pdz = options.prevZ - t.z;
+        const pLen = Math.hypot(pdx, pdz);
+        if (pLen > 1e-6) {
+          nx = pdx / pLen;
+          nz = pdz / pLen;
+        }
+      } else if (distSq > 1e-10) {
         const dist = Math.sqrt(distSq);
         nx = dx / dist;
         nz = dz / dist;
@@ -304,47 +456,48 @@ export function resolvePlayerTreeCollision(
 export function pickNativeCostaRicanSpecies(rng, zoneType = "park") {
   const r = rng();
   if (zoneType === "boulevard") {
-    if (r < 0.24) return "roble_sabana";
-    if (r < 0.44) return "higueron";
-    if (r < 0.62) return "guanacaste";
-    if (r < 0.76) return "corteza_amarilla";
-    if (r < 0.88) return "jacaranda";
-    return "poro";
+    if (r < 0.08) return "roble_sabana";
+    if (r < 0.34) return "higueron";
+    if (r < 0.56) return "guanacaste";
+    if (r < 0.68) return "corteza_amarilla";
+    if (r < 0.78) return "jacaranda";
+    if (r < 0.90) return "poro";
+    return "cipres";
   }
   if (zoneType === "okayama") {
-    if (r < 0.34) return "roble_sabana";
-    if (r < 0.52) return "corteza_amarilla";
-    if (r < 0.66) return "palma_real";
-    if (r < 0.78) return "jacaranda";
-    if (r < 0.90) return "higueron";
+    if (r < 0.16) return "roble_sabana";
+    if (r < 0.32) return "corteza_amarilla";
+    if (r < 0.48) return "palma_real";
+    if (r < 0.58) return "jacaranda";
+    if (r < 0.78) return "higueron";
     return "guanacaste";
   }
   if (zoneType === "central_park") {
     if (r < 0.16) return "guanacaste";
-    if (r < 0.34) return "roble_sabana";
-    if (r < 0.48) return "corteza_amarilla";
-    if (r < 0.60) return "jacaranda";
-    if (r < 0.72) return "poro";
-    if (r < 0.83) return "higueron";
-    if (r < 0.92) return "palma_real";
+    if (r < 0.24) return "roble_sabana";
+    if (r < 0.36) return "corteza_amarilla";
+    if (r < 0.46) return "jacaranda";
+    if (r < 0.60) return "poro";
+    if (r < 0.78) return "higueron";
+    if (r < 0.88) return "palma_real";
     return "cipres";
   }
   if (zoneType === "riparian") {
     if (r < 0.28) return "higueron";
     if (r < 0.50) return "guanacaste";
-    if (r < 0.68) return "roble_sabana";
-    if (r < 0.82) return "poro";
-    if (r < 0.92) return "palma_real";
+    if (r < 0.56) return "roble_sabana";
+    if (r < 0.74) return "poro";
+    if (r < 0.88) return "palma_real";
     return "cipres";
   }
   // General neighborhood parks & green pockets
   if (r < 0.18) return "guanacaste";
-  if (r < 0.35) return "roble_sabana";
-  if (r < 0.50) return "corteza_amarilla";
-  if (r < 0.63) return "jacaranda";
-  if (r < 0.76) return "poro";
-  if (r < 0.87) return "higueron";
-  if (r < 0.95) return "palma_real";
+  if (r < 0.25) return "roble_sabana";
+  if (r < 0.36) return "corteza_amarilla";
+  if (r < 0.46) return "jacaranda";
+  if (r < 0.60) return "poro";
+  if (r < 0.78) return "higueron";
+  if (r < 0.88) return "palma_real";
   return "cipres";
 }
 
@@ -1593,7 +1746,7 @@ export function createHeroNativeTree(speciesId, scale = 1.0, rotY = 0) {
       {
         prefab: heroMapped.prefab,
         x: 0,
-        y: 0,
+        y: -0.015,
         z: 0,
         scale: scale * heroMapped.heightMul,
         rotY,
@@ -1631,10 +1784,45 @@ export function buildCostaRicanArboretum({
   const rng = createSeededRng(77105);
   const trees = [];
 
-  const isRoadCellAt = (x, z) => {
+  if (typeof getWalkableGroundY === "function") _floraWorldCtx.getWalkableGroundY = getWalkableGroundY;
+  if (typeof isNearRoad === "function") _floraWorldCtx.isNearRoad = isNearRoad;
+  if (typeof worldToNavGrid === "function") _floraWorldCtx.worldToNavGrid = worldToNavGrid;
+  if (roadGrid) _floraWorldCtx.roadGrid = roadGrid;
+
+  const isSingleRoadCellAt = (x, z) => {
     const { gx, gz } = worldToNavGrid(x, z);
     if (gx < 0 || gx >= NAV_RES || gz < 0 || gz >= NAV_RES) return false;
     return roadGrid[gz * NAV_RES + gx] === 1;
+  };
+
+  const isRoadCellAt = (x, z, pad = 0) => {
+    if (isSingleRoadCellAt(x, z)) return true;
+    if (!(pad > 0)) return false;
+    const diag = pad * 0.7071;
+    return (
+      isSingleRoadCellAt(x + pad, z) ||
+      isSingleRoadCellAt(x - pad, z) ||
+      isSingleRoadCellAt(x, z + pad) ||
+      isSingleRoadCellAt(x, z - pad) ||
+      isSingleRoadCellAt(x + diag, z + diag) ||
+      isSingleRoadCellAt(x + diag, z - diag) ||
+      isSingleRoadCellAt(x - diag, z + diag) ||
+      isSingleRoadCellAt(x - diag, z - diag)
+    );
+  };
+
+  const isClearOfRoadAsphalt = (x, z, pad = 0.42) => {
+    const safePad = Math.max(0.42, pad);
+    if (
+      isOnRuta207Bridge(x, z, safePad) ||
+      isOnDiag66Bridge(x, z, safePad) ||
+      isOnAv11TributaryBridge(x, z, safePad)
+    ) {
+      return false;
+    }
+    if (isRoadCellAt(x, z, safePad)) return false;
+    if (typeof isNearRoad === "function" && isNearRoad(x, z, safePad)) return false;
+    return true;
   };
 
   const isBlvdCrossStreet = (bx, wz) => {
@@ -1651,8 +1839,8 @@ export function buildCostaRicanArboretum({
   };
 
   const isParkLandmarkClear = (x, z) => {
-    if (isNearRoad(x, z, 0.24)) return false;
-    if (Math.abs(x - getBoulevardCenterX(z)) < 0.94) return false;
+    if (!isClearOfRoadAsphalt(x, z, 0.42)) return false;
+    if (Math.abs(x - getBoulevardCenterX(z)) < 0.96) return false;
     if (isInMiniPlanche(x, z, 0.36)) return false;
     if (isInNorthernPlayground(x, z, 0.28)) return false;
     // Keep Parque El Bosque and Parque Arpoza walkways / play court clear of trees
@@ -1668,30 +1856,39 @@ export function buildCostaRicanArboretum({
   };
 
   // 1) Curated Tall & Lush Hero Native Costa Rican Showcase Trees inside Parque El Bosque
+  //    Aligned with Google Maps satellite canopy masses (N Av. 60, NE Av. 60 x C. 39, E C. 39, S Av. 66, W C. 35)
   const elBosqueHeroSpots = [
-    { x: -5.15, z: -4.85, species: "guanacaste", scale: 1.72 },
-    { x: -1.45, z: -4.45, species: "corteza_amarilla", scale: 1.54 },
-    { x: -3.72, z: -4.92, species: "higueron", scale: 1.66 },
-    { x: -5.65, z: -1.35, species: "jacaranda", scale: 1.52 },
-    { x: -1.42, z: 0.48, species: "guanacaste", scale: 1.74 },
-    { x: -4.15, z: -4.10, species: "palma_real", scale: 1.58 },
-    { x: -1.68, z: -3.55, species: "palma_real", scale: 1.52 },
-    { x: -1.45, z: -2.05, species: "corteza_amarilla", scale: 1.48 },
-    { x: -5.35, z: -2.45, species: "higueron", scale: 1.62 },
-    { x: -2.85, z: 0.58, species: "jacaranda", scale: 1.52 },
-    { x: -3.85, z: 0.35, species: "roble_sabana", scale: 1.50 },
-    { x: -4.85, z: 0.25, species: "guanacaste", scale: 1.68 },
-    { x: -0.75, z: -3.25, species: "roble_sabana", scale: 1.52 },
-    { x: -5.45, z: -3.75, species: "poro", scale: 1.50 },
+    // Franja norte (Av. 60) & esquina NO
+    { x: -5.05, z: -4.55, species: "guanacaste", glbPrefab: "guanacaste", scale: 1.70 },
+    { x: -3.72, z: -4.58, species: "higueron", glbPrefab: "higueron", scale: 1.64 },
+    { x: -2.62, z: -4.52, species: "guanacaste", glbPrefab: "copa_2022_b", scale: 1.62 },
+    // Gran macizo noreste (Av. 60 x C. 39)
+    { x: -1.48, z: -4.42, species: "corteza_amarilla", glbPrefab: "copa_2022_b", scale: 1.54 },
+    { x: -1.68, z: -3.52, species: "palma_real", glbPrefab: "palma_1", scale: 1.50 },
+    { x: -1.22, z: -3.22, species: "roble_sabana", glbPrefab: "roble_sabana", scale: 1.52 },
+    // Borde este (C. 39) & arco este abrazando el claro central
+    { x: -1.42, z: -2.05, species: "corteza_amarilla", glbPrefab: "copa_2022_b", scale: 1.48 },
+    { x: -1.16, z: -0.92, species: "higueron", glbPrefab: "higueron", scale: 1.58 },
+    { x: -1.42, z: 0.36, species: "guanacaste", glbPrefab: "guanacaste", scale: 1.72 },
+    // Borde sur (Av. 66)
+    { x: -2.85, z: 0.42, species: "jacaranda", glbPrefab: "jacaranda", scale: 1.52 },
+    { x: -3.85, z: 0.28, species: "roble_sabana", glbPrefab: "roble_sabana", scale: 1.50 },
+    { x: -4.85, z: 0.22, species: "guanacaste", glbPrefab: "guanacaste", scale: 1.66 },
+    // Borde oeste (C. 35) & transición interior norte
+    { x: -4.15, z: -4.10, species: "palma_real", glbPrefab: "palma_2", scale: 1.56 },
+    { x: -5.35, z: -3.65, species: "poro", glbPrefab: "copa_2022_b", scale: 1.50 },
+    { x: -5.28, z: -2.42, species: "higueron", glbPrefab: "higueron", scale: 1.60 },
+    { x: -5.36, z: -1.28, species: "jacaranda", glbPrefab: "jacaranda", scale: 1.50 },
   ];
   elBosqueHeroSpots.forEach((spot) => {
     if (!isInCentralPark(spot.x, spot.z) || !isParkLandmarkClear(spot.x, spot.z)) return;
-    if (isTooCloseToExisting(spot.x, spot.z, 0.62)) return;
+    if (isTooCloseToExisting(spot.x, spot.z, 0.56)) return;
     trees.push({
       x: spot.x,
       y: getWalkableGroundY(spot.x, spot.z),
       z: spot.z,
       species: spot.species,
+      glbPrefab: spot.glbPrefab || null,
       scale: spot.scale,
       rotY: rng() * Math.PI * 2,
     });
@@ -1703,145 +1900,149 @@ export function buildCostaRicanArboretum({
   // - East edge (C. 39) & east arc embracing the central circular lawn clearing
   // - South edge (Av. 66) & punctual clusters along West edge (C. 35)
   // Strictly keeps the central circular lawn, cancha multiuso, play infantil, walkways & campfire 100% clear.
+  // Performance-tuned: prioritizes lightweight prefabs and limits sn_retorcido_1/2 to 3 emblematic spots.
   const elBosqueGroves = [
     // Franja norte (Av. 60)
     {
-      cx: -4.70, cz: -4.68,
+      cx: -4.65, cz: -4.48,
       members: [
-        { dx: -0.26, dz: -0.14, species: "guanacaste", prefab: "sn_arbol_1", scale: 1.56, stratum: "tall" },
-        { dx: 0.24, dz: -0.10, species: "higueron", prefab: "sn_retorcido_1", scale: 1.44, stratum: "mid" },
-        { dx: 0.02, dz: 0.26, species: "cipres", prefab: "sn_cipres_1", scale: 1.38, stratum: "tall" },
-        { dx: -0.44, dz: 0.22, species: "roble_sabana", prefab: "sn_arbol_3", scale: 1.24, stratum: "low" },
+        { dx: -0.24, dz: -0.06, species: "guanacaste", prefab: "guanacaste", scale: 1.56, stratum: "tall" },
+        { dx: 0.24, dz: -0.04, species: "higueron", prefab: "higueron", scale: 1.44, stratum: "mid" },
+        { dx: 0.02, dz: 0.28, species: "cipres", prefab: "copa_2022_b", scale: 1.38, stratum: "tall" },
+        { dx: -0.42, dz: 0.26, species: "roble_sabana", prefab: "roble_sabana", scale: 1.26, stratum: "low" },
       ],
     },
     {
-      cx: -3.28, cz: -4.68,
+      cx: -3.28, cz: -4.46,
       members: [
-        { dx: -0.22, dz: -0.16, species: "guanacaste", prefab: "guanacaste", scale: 1.64, stratum: "tall" },
-        { dx: 0.28, dz: -0.12, species: "higueron", prefab: "sn_arbol_2", scale: 1.50, stratum: "tall" },
-        { dx: 0.06, dz: 0.28, species: "poro", prefab: "sn_retorcido_2", scale: 1.34, stratum: "mid" },
+        { dx: -0.22, dz: -0.06, species: "guanacaste", prefab: "guanacaste", scale: 1.62, stratum: "tall" },
+        { dx: 0.28, dz: -0.04, species: "higueron", prefab: "copa_2022_b", scale: 1.50, stratum: "tall" },
+        { dx: 0.06, dz: 0.28, species: "poro", prefab: "higueron", scale: 1.34, stratum: "mid" },
       ],
     },
     // Gran macizo noreste (Av. 60 x C. 39)
     {
-      cx: -2.25, cz: -4.55,
+      cx: -2.25, cz: -4.38,
       members: [
-        { dx: -0.28, dz: -0.20, species: "guanacaste", prefab: "sn_arbol_1", scale: 1.68, stratum: "tall" },
-        { dx: 0.26, dz: -0.22, species: "higueron", prefab: "higueron", scale: 1.62, stratum: "tall" },
-        { dx: -0.04, dz: 0.22, species: "roble_sabana", prefab: "sn_arbol_2", scale: 1.46, stratum: "mid" },
-        { dx: 0.42, dz: 0.18, species: "cipres", prefab: "sn_cipres_2", scale: 1.48, stratum: "tall" },
-        { dx: -0.42, dz: 0.28, species: "corteza_amarilla", prefab: "sn_arbol_3", scale: 1.28, stratum: "low" },
+        { dx: -0.28, dz: -0.10, species: "guanacaste", prefab: "guanacaste", scale: 1.66, stratum: "tall" },
+        { dx: 0.26, dz: -0.12, species: "higueron", prefab: "higueron", scale: 1.60, stratum: "tall" },
+        { dx: -0.04, dz: 0.24, species: "roble_sabana", prefab: "copa_2022_b", scale: 1.46, stratum: "mid" },
+        { dx: 0.42, dz: 0.20, species: "palma_real", prefab: "palma_1", scale: 1.44, stratum: "tall" },
+        { dx: -0.42, dz: 0.28, species: "corteza_amarilla", prefab: "copa_2022_b", scale: 1.28, stratum: "low" },
       ],
     },
     {
-      cx: -1.18, cz: -4.48,
+      cx: -1.32, cz: -4.30,
       members: [
-        { dx: -0.22, dz: -0.24, species: "guanacaste", prefab: "sn_retorcido_1", scale: 1.64, stratum: "tall" },
-        { dx: 0.24, dz: -0.18, species: "higueron", prefab: "sn_arbol_1", scale: 1.58, stratum: "tall" },
+        { dx: -0.22, dz: -0.12, species: "guanacaste", prefab: "guanacaste", scale: 1.62, stratum: "tall" },
+        { dx: 0.16, dz: -0.08, species: "higueron", prefab: "higueron", scale: 1.56, stratum: "tall" },
         { dx: -0.18, dz: 0.26, species: "jacaranda", prefab: "jacaranda", scale: 1.44, stratum: "mid" },
-        { dx: 0.28, dz: 0.28, species: "cipres", prefab: "sn_cipres_1", scale: 1.42, stratum: "tall" },
+        { dx: 0.14, dz: 0.28, species: "roble_sabana", prefab: "copa_2022_b", scale: 1.40, stratum: "tall" },
       ],
     },
     {
-      cx: -2.18, cz: -3.55,
+      cx: -2.18, cz: -3.52,
       members: [
-        { dx: -0.34, dz: -0.22, species: "higueron", prefab: "sn_retorcido_2", scale: 1.58, stratum: "tall" },
-        { dx: 0.20, dz: -0.24, species: "guanacaste", prefab: "copa_2022_a", scale: 1.62, stratum: "tall" },
-        { dx: -0.10, dz: 0.24, species: "roble_sabana", prefab: "sn_arbol_2", scale: 1.42, stratum: "mid" },
-        { dx: 0.42, dz: 0.16, species: "poro", prefab: "sn_arbol_3", scale: 1.30, stratum: "low" },
+        // Punto emblemático #1 con sn_retorcido_1
+        { dx: -0.34, dz: -0.22, species: "higueron", prefab: "sn_retorcido_1", scale: 1.58, stratum: "tall" },
+        { dx: 0.20, dz: -0.24, species: "guanacaste", prefab: "copa_2022_b", scale: 1.60, stratum: "tall" },
+        { dx: -0.10, dz: 0.24, species: "roble_sabana", prefab: "roble_sabana", scale: 1.42, stratum: "mid" },
+        { dx: 0.42, dz: 0.16, species: "poro", prefab: "higueron", scale: 1.32, stratum: "low" },
       ],
     },
     // Borde este (C. 39) y arco este abrazando el claro circular central
     {
-      cx: -1.18, cz: -2.85,
+      cx: -1.26, cz: -2.82,
       members: [
-        { dx: -0.28, dz: -0.24, species: "guanacaste", prefab: "sn_arbol_1", scale: 1.62, stratum: "tall" },
-        { dx: 0.20, dz: -0.14, species: "cipres", prefab: "sn_cipres_2", scale: 1.48, stratum: "tall" },
+        { dx: -0.28, dz: -0.24, species: "guanacaste", prefab: "guanacaste", scale: 1.60, stratum: "tall" },
+        { dx: 0.12, dz: -0.14, species: "palma_real", prefab: "palma_2", scale: 1.46, stratum: "tall" },
         { dx: -0.24, dz: 0.24, species: "higueron", prefab: "copa_2022_b", scale: 1.52, stratum: "mid" },
-        { dx: 0.22, dz: 0.30, species: "roble_sabana", prefab: "roble_sabana", scale: 1.36, stratum: "low" },
+        { dx: 0.12, dz: 0.30, species: "roble_sabana", prefab: "roble_sabana", scale: 1.36, stratum: "low" },
       ],
     },
     {
-      cx: -1.06, cz: -1.62,
+      cx: -1.18, cz: -1.62,
       members: [
-        { dx: -0.22, dz: -0.28, species: "higueron", prefab: "higueron", scale: 1.66, stratum: "tall" },
-        { dx: 0.16, dz: -0.12, species: "guanacaste", prefab: "sn_retorcido_1", scale: 1.58, stratum: "tall" },
-        { dx: -0.16, dz: 0.22, species: "corteza_amarilla", prefab: "sn_arbol_2", scale: 1.42, stratum: "mid" },
-        { dx: 0.20, dz: 0.36, species: "jacaranda", prefab: "sn_arbol_3", scale: 1.32, stratum: "low" },
+        { dx: -0.22, dz: -0.28, species: "higueron", prefab: "higueron", scale: 1.64, stratum: "tall" },
+        { dx: 0.10, dz: -0.10, species: "guanacaste", prefab: "guanacaste", scale: 1.56, stratum: "tall" },
+        { dx: -0.16, dz: 0.22, species: "corteza_amarilla", prefab: "copa_2022_b", scale: 1.42, stratum: "mid" },
+        { dx: 0.10, dz: 0.34, species: "jacaranda", prefab: "jacaranda", scale: 1.32, stratum: "low" },
       ],
     },
     {
-      cx: -1.25, cz: -0.45,
+      cx: -1.32, cz: -0.45,
       members: [
-        { dx: -0.32, dz: -0.20, species: "guanacaste", prefab: "guanacaste", scale: 1.64, stratum: "tall" },
-        { dx: 0.18, dz: -0.22, species: "cipres", prefab: "sn_cipres_1", scale: 1.46, stratum: "tall" },
+        { dx: -0.30, dz: -0.20, species: "guanacaste", prefab: "guanacaste", scale: 1.62, stratum: "tall" },
+        { dx: 0.14, dz: -0.22, species: "palma_real", prefab: "palma_1", scale: 1.44, stratum: "tall" },
+        // Punto emblemático #2 con sn_retorcido_2
         { dx: -0.14, dz: 0.26, species: "higueron", prefab: "sn_retorcido_2", scale: 1.50, stratum: "mid" },
-        { dx: 0.28, dz: 0.22, species: "poro", prefab: "copa_2022_c", scale: 1.34, stratum: "low" },
+        { dx: 0.18, dz: 0.22, species: "poro", prefab: "copa_2022_b", scale: 1.34, stratum: "low" },
       ],
     },
     // Borde sur (Av. 66) y hombro SO del claro central
     {
-      cx: -2.05, cz: 0.30,
+      cx: -2.05, cz: 0.20,
       members: [
-        { dx: -0.32, dz: -0.16, species: "guanacaste", prefab: "sn_arbol_1", scale: 1.56, stratum: "tall" },
-        { dx: 0.18, dz: -0.18, species: "roble_sabana", prefab: "sn_arbol_3", scale: 1.40, stratum: "mid" },
-        { dx: -0.05, dz: 0.22, species: "higueron", prefab: "copa_2022_a", scale: 1.48, stratum: "tall" },
-        { dx: 0.38, dz: 0.16, species: "corteza_amarilla", prefab: "sn_retorcido_1", scale: 1.28, stratum: "low" },
+        { dx: -0.32, dz: -0.16, species: "guanacaste", prefab: "guanacaste", scale: 1.56, stratum: "tall" },
+        { dx: 0.18, dz: -0.18, species: "roble_sabana", prefab: "roble_sabana", scale: 1.40, stratum: "mid" },
+        { dx: -0.05, dz: 0.16, species: "higueron", prefab: "higueron", scale: 1.48, stratum: "tall" },
+        { dx: 0.36, dz: 0.12, species: "corteza_amarilla", prefab: "copa_2022_b", scale: 1.28, stratum: "low" },
       ],
     },
     {
-      cx: -3.55, cz: -0.12,
+      cx: -3.55, cz: -0.10,
       members: [
-        { dx: -0.26, dz: -0.22, species: "higueron", prefab: "sn_arbol_2", scale: 1.52, stratum: "tall" },
+        { dx: -0.26, dz: -0.22, species: "higueron", prefab: "higueron", scale: 1.52, stratum: "tall" },
         { dx: 0.24, dz: -0.16, species: "jacaranda", prefab: "jacaranda", scale: 1.42, stratum: "mid" },
-        { dx: -0.08, dz: 0.30, species: "guanacaste", prefab: "sn_retorcido_2", scale: 1.54, stratum: "tall" },
-        { dx: 0.34, dz: 0.28, species: "poro", prefab: "sn_arbol_3", scale: 1.26, stratum: "low" },
+        { dx: -0.08, dz: 0.24, species: "guanacaste", prefab: "guanacaste", scale: 1.54, stratum: "tall" },
+        { dx: 0.34, dz: 0.22, species: "poro", prefab: "copa_2022_b", scale: 1.26, stratum: "low" },
       ],
     },
     {
-      cx: -5.05, cz: 0.26,
+      cx: -4.95, cz: 0.18,
       members: [
-        { dx: -0.34, dz: -0.14, species: "guanacaste", prefab: "sn_arbol_1", scale: 1.58, stratum: "tall" },
-        { dx: 0.16, dz: -0.24, species: "cipres", prefab: "sn_cipres_2", scale: 1.42, stratum: "tall" },
-        { dx: -0.10, dz: 0.20, species: "roble_sabana", prefab: "roble_sabana", scale: 1.38, stratum: "mid" },
-        { dx: 0.36, dz: 0.16, species: "corteza_amarilla", prefab: "sn_arbol_2", scale: 1.26, stratum: "low" },
+        { dx: -0.28, dz: -0.14, species: "guanacaste", prefab: "guanacaste", scale: 1.56, stratum: "tall" },
+        { dx: 0.16, dz: -0.24, species: "palma_real", prefab: "palma_2", scale: 1.42, stratum: "tall" },
+        { dx: -0.10, dz: 0.16, species: "roble_sabana", prefab: "roble_sabana", scale: 1.38, stratum: "mid" },
+        { dx: 0.36, dz: 0.14, species: "corteza_amarilla", prefab: "copa_2022_b", scale: 1.26, stratum: "low" },
       ],
     },
     // Grupos puntuales en borde oeste (C. 35)
     {
-      cx: -5.30, cz: -3.65,
+      cx: -5.18, cz: -3.62,
       members: [
-        { dx: -0.18, dz: -0.24, species: "higueron", prefab: "sn_retorcido_1", scale: 1.50, stratum: "tall" },
-        { dx: 0.26, dz: -0.12, species: "roble_sabana", prefab: "sn_arbol_2", scale: 1.36, stratum: "mid" },
-        { dx: 0.02, dz: 0.26, species: "cipres", prefab: "sn_cipres_1", scale: 1.40, stratum: "tall" },
+        // Punto emblemático #3 con sn_retorcido_1
+        { dx: -0.14, dz: -0.24, species: "higueron", prefab: "sn_retorcido_1", scale: 1.50, stratum: "tall" },
+        { dx: 0.26, dz: -0.12, species: "roble_sabana", prefab: "roble_sabana", scale: 1.36, stratum: "mid" },
+        { dx: 0.04, dz: 0.26, species: "guanacaste", prefab: "copa_2022_b", scale: 1.40, stratum: "tall" },
       ],
     },
     {
-      cx: -5.25, cz: -2.35,
+      cx: -5.16, cz: -2.35,
       members: [
-        { dx: -0.22, dz: -0.20, species: "guanacaste", prefab: "sn_arbol_1", scale: 1.54, stratum: "tall" },
-        { dx: 0.24, dz: -0.14, species: "poro", prefab: "sn_arbol_3", scale: 1.32, stratum: "low" },
-        { dx: -0.04, dz: 0.26, species: "higueron", prefab: "copa_2022_b", scale: 1.46, stratum: "mid" },
+        { dx: -0.16, dz: -0.20, species: "guanacaste", prefab: "guanacaste", scale: 1.54, stratum: "tall" },
+        { dx: 0.24, dz: -0.14, species: "poro", prefab: "copa_2022_b", scale: 1.32, stratum: "low" },
+        { dx: -0.02, dz: 0.26, species: "higueron", prefab: "higueron", scale: 1.46, stratum: "mid" },
       ],
     },
     {
-      cx: -5.22, cz: -1.05,
+      cx: -5.14, cz: -1.05,
       members: [
-        { dx: -0.24, dz: -0.22, species: "jacaranda", prefab: "sn_retorcido_2", scale: 1.48, stratum: "tall" },
-        { dx: 0.24, dz: -0.10, species: "guanacaste", prefab: "sn_arbol_2", scale: 1.52, stratum: "tall" },
-        { dx: 0.06, dz: 0.28, species: "corteza_amarilla", prefab: "sn_arbol_3", scale: 1.28, stratum: "low" },
+        { dx: -0.16, dz: -0.22, species: "jacaranda", prefab: "jacaranda", scale: 1.48, stratum: "tall" },
+        { dx: 0.24, dz: -0.10, species: "guanacaste", prefab: "guanacaste", scale: 1.52, stratum: "tall" },
+        { dx: 0.06, dz: 0.28, species: "corteza_amarilla", prefab: "copa_2022_b", scale: 1.28, stratum: "low" },
       ],
     },
   ];
 
   const elBosqueUnderstoryEntries = [];
   const elBosqueUnderstoryPrefabs = [
+    "sotobosque",
+    "veranera",
+    "flores_clump",
     "sn_helecho",
-    "sn_planta_1",
-    "sn_planta_7",
-    "sn_arbusto",
-    "sn_flores_3",
-    "sn_flores_4",
+    "sotobosque",
+    "veranera",
   ];
   const isClearOfCentralLawnAndPaths = (x, z) =>
     isInCentralPark(x, z) &&
@@ -1869,7 +2070,7 @@ export function buildCostaRicanArboretum({
         rotY: rng() * Math.PI * 2,
       });
 
-      // Hug the base of each grove tree with 2-3 instanced low understory plants/ferns/shrubs
+      // Hug the base of each grove tree with 2-3 instanced low tropical understory plants/shrubs/flowers
       const bushCount = 2 + ((g + m) % 2);
       for (let b = 0; b < bushCount; b++) {
         const ang = rng() * Math.PI * 2;
@@ -1878,21 +2079,20 @@ export function buildCostaRicanArboretum({
         const uz = tz + Math.sin(ang) * rad;
         if (!isClearOfCentralLawnAndPaths(ux, uz)) continue;
         const prefab = elBosqueUnderstoryPrefabs[groveUnderstoryIdx % elBosqueUnderstoryPrefabs.length];
-        const isFlower = prefab === "sn_flores_3" || prefab === "sn_flores_4";
-        const isShrub = prefab === "sn_arbusto";
-        const baseScale = isShrub
-          ? 0.13 + rng() * 0.05
-          : isFlower
-            ? 0.085 + rng() * 0.035
-            : 0.10 + rng() * 0.045;
+        const isFlowering = prefab === "veranera" || prefab === "flores_clump";
+        const baseScale = prefab === "sotobosque"
+          ? 0.12 + rng() * 0.045
+          : prefab === "sn_helecho"
+            ? 0.125 + rng() * 0.04
+            : 0.095 + rng() * 0.04;
         elBosqueUnderstoryEntries.push({
           prefab,
           x: ux,
-          y: getWalkableGroundY(ux, uz),
+          y: getWalkableGroundY(ux, uz) - 0.015,
           z: uz,
           scale: baseScale,
           rotY: rng() * Math.PI * 2,
-          tintHex: isFlower
+          tintHex: isFlowering
             ? null
             : TROPICAL_CANOPY_PALETTE.greens[(groveUnderstoryIdx + 1) % TROPICAL_CANOPY_PALETTE.greens.length],
         });
@@ -2108,11 +2308,11 @@ export function buildCostaRicanArboretum({
       }
     }
 
-    // Flowering tropical plants & low shrubs dotted continuously along the median grass strip
+    // Flowering tropical plants & low shrubs dotted strictly along the median centerline (jitterX = 0)
     if (segLen >= 0.28) {
       const fStep = 0.34;
       for (let fz = bodyStart + 0.08; fz <= bodyEnd - 0.08; fz += fStep) {
-        const fx = getBoulevardCenterX(fz) + (rng() - 0.5) * 0.04;
+        const fx = getBoulevardCenterX(fz);
         if (Math.hypot(fx - mapCenter.x, fz - mapCenter.z) > mapRadius * 0.94) continue;
         const fBaseY = Math.min(getWalkableGroundY(fx, fz), 1.155) + 0.040;
         const leafHex = blvdArecaLeafColors[Math.floor(rng() * blvdArecaLeafColors.length)];
@@ -2128,9 +2328,9 @@ export function buildCostaRicanArboretum({
           color: leafHex,
         });
         blvdFlowers.push({
-          x: fx + (rng() - 0.5) * 0.028,
+          x: fx,
           y: fBaseY + 0.028,
-          z: fz + (rng() - 0.5) * 0.028,
+          z: fz,
           sx: 0.85 + rng() * 0.40,
           sy: 0.72 + rng() * 0.25,
           sz: 0.85 + rng() * 0.40,
@@ -2140,38 +2340,74 @@ export function buildCostaRicanArboretum({
       }
     }
 
+    // Helper matching traffic.js central boulevard lamp cadence so trunks never collide with poles
+    const blvdLampMaxZ = Math.max(14.80, BOULEVARD_END_Z - 0.42);
+    const isNearBoulevardLampZ = (checkZ, minDist = 0.42) => {
+      for (let lz = -18.4; lz <= blvdLampMaxZ; lz += 2.96) {
+        if (Math.abs(checkZ - lz) < minDist) {
+          if (!isBlvdCrossStreet(getBoulevardCenterX(lz), lz)) return true;
+        }
+      }
+      return false;
+    };
+
     // Populate each real median island with denser multi-species native trees (extra large alongside Parque El Bosque!)
+    // Strictly straight-trunk centered prefabs (never sn_retorcido_1/2), jitterX = 0 on getBoulevardCenterX(z)
+    const blvdStraightPrefabs = ["guanacaste", "higueron", "copa_2022_b", "roble_sabana", "jacaranda", "palma_1", "palma_2"];
     if (segLen >= 0.36) {
       const treeSpacing = 0.84;
       const treeMargin = Math.min(0.24, segLen * 0.28);
-      const usable = Math.max(0, segLen - treeMargin * 2);
+      const minZ = bodyStart + treeMargin;
+      const maxZ = bodyEnd - treeMargin;
+      const usable = Math.max(0, maxZ - minZ);
       const count = usable < 0.08 ? 1 : Math.floor(usable / treeSpacing) + 1;
       for (let t = 0; t < count; t++) {
-        const tz =
+        let tz =
           count === 1
             ? (bodyStart + bodyEnd) * 0.5
-            : THREE.MathUtils.lerp(bodyStart + treeMargin, bodyEnd - treeMargin, t / (count - 1));
+            : THREE.MathUtils.lerp(minZ, maxZ, t / (count - 1));
+        if (isNearBoulevardLampZ(tz, 0.42)) {
+          const shiftPos = tz + 0.42;
+          const shiftNeg = tz - 0.42;
+          if (shiftPos <= maxZ && !isNearBoulevardLampZ(shiftPos, 0.42)) {
+            tz = shiftPos;
+          } else if (shiftNeg >= minZ && !isNearBoulevardLampZ(shiftNeg, 0.42)) {
+            tz = shiftNeg;
+          } else {
+            continue;
+          }
+        }
         const tx = getBoulevardCenterX(tz);
         if (Math.hypot(tx - mapCenter.x, tz - mapCenter.z) > mapRadius * 0.94) continue;
+        // Guard against cross-street asphalt encroaching into median ends
+        if (isBlvdCrossStreet(tx, tz) || isBlvdCrossStreet(tx, tz + 0.28) || isBlvdCrossStreet(tx, tz - 0.28)) continue;
         if (isTooCloseToExisting(tx, tz, 0.44)) continue;
         const tBaseY = Math.min(getWalkableGroundY(tx, tz), 1.155);
         const species = pickNativeCostaRicanSpecies(rng, "boulevard");
         const nearParqueElBosque = tz >= -6.2 && tz <= 2.6;
         const isCanopyGiant = species === "higueron" || species === "guanacaste" || species === "roble_sabana";
-        const treeScale = nearParqueElBosque
-          ? isCanopyGiant
-            ? 1.36 + rng() * 0.34
-            : 1.22 + rng() * 0.30
-          : isCanopyGiant
-            ? 1.08 + rng() * 0.28
-            : 1.02 + rng() * 0.26;
+        const isCompactMedianPalm = !nearParqueElBosque && (t % 4 === 2);
+        const glbPrefab = isCompactMedianPalm
+          ? (t % 2 === 0 ? "palma_1" : "palma_2")
+          : blvdStraightPrefabs[(trees.length + t) % 5];
+        const treeScale = isCompactMedianPalm
+          ? 0.72 + rng() * 0.16
+          : nearParqueElBosque
+            ? isCanopyGiant
+              ? 1.36 + rng() * 0.34
+              : 1.22 + rng() * 0.30
+            : isCanopyGiant
+              ? 1.08 + rng() * 0.28
+              : 1.02 + rng() * 0.26;
         trees.push({
           x: tx,
           y: tBaseY,
           z: tz,
-          species,
+          species: isCompactMedianPalm ? "palma_real" : species,
+          glbPrefab,
           scale: treeScale,
           rotY: rng() * Math.PI * 2,
+          allowBoulevardMedian: true,
         });
       }
     }
@@ -2226,7 +2462,7 @@ export function buildCostaRicanArboretum({
     ) continue;
     if (Math.abs(spot.x - getBoulevardCenterX(spot.z)) < 0.96) continue;
     if (Math.hypot(spot.x - mapCenter.x, spot.z - mapCenter.z) > mapRadius * 0.90) continue;
-    if (isNearRoad(spot.x, spot.z, 0.24)) continue;
+    if (!isClearOfRoadAsphalt(spot.x, spot.z, 0.42)) continue;
 
     const inPark = isInAnyPark(spot.x, spot.z) || spot.inPark;
     if (inPark) {
@@ -2323,7 +2559,7 @@ export function buildCostaRicanArboretum({
       const jz = wz + (rng() - 0.5) * 0.66;
       const dist = Math.hypot(jx - mapCenter.x, jz - mapCenter.z);
       if (dist < mapRadius * 0.80 || dist > mapRadius * 0.94) continue;
-      if (isInAnyPark(jx, jz) || isNearRoad(jx, jz, 0.34)) continue;
+      if (isInAnyPark(jx, jz) || !isClearOfRoadAsphalt(jx, jz, 0.44)) continue;
       if (
         isInTiribiWater(jx, jz, 0.25) ||
         isInTiribiTributaryWater(jx, jz, 0.22) ||
@@ -2518,49 +2754,7 @@ export function buildCostaRicanArboretum({
   });
   const cipresMesh = bakeInstanced(allConifers, coniferGeo, cipresMat, true, true);
 
-  // 8a) Grounded sidewalk/plaza tree pits (alcorques con tierra + borde de concreto)
-  //     Anchors palms and sidewalk-adjacent trees visually onto concrete without floating trunks
-  const alcorqueRims = [];
-  const alcorqueSoils = [];
-  for (let i = 0; i < trees.length; i++) {
-    const t = trees[i];
-    // Skip Boulevard C. 39 median trees (already planted inside yellow-curbed grass islands)
-    if (Math.abs(t.x - getBoulevardCenterX(t.z)) < 0.72) continue;
-    const onConcreteSidewalk =
-      !isInAnyPark(t.x, t.z) ||
-      t.species === "palma_real" ||
-      (typeof isNearRoad === "function" && isNearRoad(t.x, t.z, 0.48));
-    if (!onConcreteSidewalk) continue;
-    const pitScale = THREE.MathUtils.clamp((t.scale || 1.0) * 0.92, 0.75, 1.35);
-    const rimW = 0.165 * pitScale;
-    const soilW = 0.13 * pitScale;
-    alcorqueRims.push({
-      x: t.x,
-      y: t.y + 0.0018,
-      z: t.z,
-      sx: rimW,
-      sy: 0.0036,
-      sz: rimW,
-      rotY: -0.23,
-      color: clampAlbedoHex(WORLD_PALETTE.plinths.concrete),
-    });
-    alcorqueSoils.push({
-      x: t.x,
-      y: t.y + 0.0028,
-      z: t.z,
-      sx: soilW,
-      sy: 0.0024,
-      sz: soilW,
-      rotY: -0.23,
-      color: clampAlbedoHex(WORLD_PALETTE.nature.soil),
-    });
-  }
-  const alcorqueBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-  const alcorqueRimMat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.0 });
-  const alcorqueSoilMat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0.0 });
-  const alcorqueRimMesh = bakeInstanced(alcorqueRims, alcorqueBoxGeo, alcorqueRimMat, false, true);
-  const alcorqueSoilMesh = bakeInstanced(alcorqueSoils, alcorqueBoxGeo, alcorqueSoilMat, false, true);
-
+  // 8a) Zero square concrete alcorques in parks or lawns — trees grow organically from grass & understory
   // 8b) Rounded yellow-curbed grass median islands replace the old flat grey tree-pit cylinders
   const blvdTreeCurbMesh = blvdMedianGroup.children.length > 0 ? blvdMedianGroup : null;
 
@@ -2583,8 +2777,6 @@ export function buildCostaRicanArboretum({
 
   const created = [
     treeShadowMesh,
-    alcorqueRimMesh,
-    alcorqueSoilMesh,
     trunkMesh,
     branchMesh,
     canopyMesh,
@@ -2601,30 +2793,67 @@ export function buildCostaRicanArboretum({
     created.forEach((m) => scene.add(m));
 
     // Register solid circular trunk colliders for all arboretum trees (trunks only, excludes shrubs/flowers/zacate)
-    for (let i = 0; i < trees.length; i++) {
-      const t = trees[i];
-      registerTreeCollider(t.x, t.z, computeTreeTrunkRadius(t.species, t.scale));
-    }
-
-    // Register park & boulevard trees + median shrubs/flowers + Parque El Bosque grove understory for async GLB InstancedMesh swap
+    // and collect grounded GLB InstancedMesh entries (sunk -0.015 u into ground so zero trunks float)
     const arboretumGlbEntries = [];
+    const parkUnderstoryPrefabs = ["sotobosque", "veranera", "flores_clump", "sn_helecho"];
+    let parkUnderstoryCount = 0;
+    const MAX_EXTRA_PARK_UNDERSTORY = 96;
     for (let i = 0; i < trees.length; i++) {
       const t = trees[i];
       const mapped = resolveTreeSpeciesToGlb(t.species, i, t.stratum || null);
+      const resolvedPrefab = t.glbPrefab || mapped.prefab;
+      registerTreeCollider(t.x, t.z, computeTreeTrunkRadius(t.species, t.scale, resolvedPrefab));
       const glbScale = (t.scale || 1.0) * mapped.heightMul;
       const widthMul = (mapped.widthMul || 1.0) * (0.98 + (i % 3) * 0.045);
       const heightVar = 0.96 + ((i + 1) % 3) * 0.045;
+      const groundSink =
+        resolvedPrefab === "sn_retorcido_1" || resolvedPrefab === "sn_retorcido_2" ? 0.020 : 0.015;
       arboretumGlbEntries.push({
-        prefab: t.glbPrefab || mapped.prefab,
+        prefab: resolvedPrefab,
         x: t.x,
-        y: t.y,
+        y: t.y - groundSink,
         z: t.z,
         sx: glbScale * widthMul,
         sy: glbScale * heightVar,
         sz: glbScale * widthMul,
         rotY: t.rotY || 0,
         tintHex: mapped.tintHex,
+        allowBoulevardMedian: Boolean(t.allowBoulevardMedian),
+        preserveY: Boolean(t.allowBoulevardMedian),
       });
+
+      // Add organic low tropical understory around non-grove park trees (neighborhood parks & El Bosque heroes)
+      if (
+        parkUnderstoryCount < MAX_EXTRA_PARK_UNDERSTORY &&
+        isInAnyPark(t.x, t.z) &&
+        !t.stratum &&
+        Math.abs(t.x - getBoulevardCenterX(t.z)) >= 0.96
+      ) {
+        const ang = rng() * Math.PI * 2;
+        const rad = 0.18 + rng() * 0.16;
+        const ux = t.x + Math.cos(ang) * rad;
+        const uz = t.z + Math.sin(ang) * rad;
+        if (
+          isInAnyPark(ux, uz) &&
+          isParkLandmarkClear(ux, uz) &&
+          (!isInCentralPark(ux, uz) || Math.hypot(ux - -2.19, uz - -1.25) >= 1.15)
+        ) {
+          const uPrefab = parkUnderstoryPrefabs[parkUnderstoryCount % parkUnderstoryPrefabs.length];
+          const isFlowering = uPrefab !== "sotobosque";
+          arboretumGlbEntries.push({
+            prefab: uPrefab,
+            x: ux,
+            y: getWalkableGroundY(ux, uz) - 0.015,
+            z: uz,
+            scale: uPrefab === "sotobosque" ? 0.115 + rng() * 0.04 : 0.095 + rng() * 0.038,
+            rotY: rng() * Math.PI * 2,
+            tintHex: isFlowering
+              ? null
+              : TROPICAL_CANOPY_PALETTE.greens[(parkUnderstoryCount + 2) % TROPICAL_CANOPY_PALETTE.greens.length],
+          });
+          parkUnderstoryCount++;
+        }
+      }
     }
     for (let i = 0; i < elBosqueUnderstoryEntries.length; i++) {
       arboretumGlbEntries.push(elBosqueUnderstoryEntries[i]);
@@ -2633,19 +2862,23 @@ export function buildCostaRicanArboretum({
       "sotobosque",
       "veranera",
       "flores_clump",
+      "sn_helecho",
     ];
     for (let i = 0; i < blvdFlowers.length; i += 2) {
       const bf = blvdFlowers[i];
-      const prefab = blvdUnderstoryPrefabs[i % blvdUnderstoryPrefabs.length];
+      const cx = getBoulevardCenterX(bf.z);
+      const prefab = blvdUnderstoryPrefabs[(i >> 1) % blvdUnderstoryPrefabs.length];
       const baseScale = THREE.MathUtils.clamp(((bf.sx + bf.sz) * 0.5) * 0.068, 0.075, 0.145);
       arboretumGlbEntries.push({
         prefab,
-        x: bf.x,
-        y: bf.y - 0.024,
+        x: cx,
+        y: Math.min(getWalkableGroundY(cx, bf.z), 1.155) - 0.015,
         z: bf.z,
         scale: baseScale,
         rotY: bf.rotY || 0,
         tintHex: null,
+        allowBoulevardMedian: true,
+        preserveY: true,
       });
     }
 
@@ -2995,8 +3228,6 @@ export const FLORA_GLB_PREFABS = Object.freeze({
   sn_retorcido_2: "sn_retorcido_2.glb",
   sn_cipres_1: "sn_cipres_1.glb",
   sn_cipres_2: "sn_cipres_2.glb",
-  sn_arbusto: "sn_arbusto.glb",
-  sn_arbusto_flores: "sn_arbusto_flores.glb",
   sn_helecho: "sn_helecho.glb",
   sn_planta_1: "sn_planta_1.glb",
   sn_planta_7: "sn_planta_7.glb",
@@ -3038,13 +3269,11 @@ const SOLID_FOLIAGE_TREE_PREFABS = new Set([
   "palma_1",
   "palma_2",
   "sotobosque",
-  "sn_arbusto",
   "sn_helecho",
   "sn_planta_1",
   "sn_planta_7",
 ]);
 const PRESERVE_COLOR_FLORA_PREFABS = new Set([
-  "sn_arbusto_flores",
   "sn_flores_3",
   "sn_flores_4",
   "veranera",
@@ -3102,11 +3331,12 @@ function computeGlbTreeTrunkRadius(prefab, entry, worldScaleMul = 1.0) {
     hs = Math.abs(entry.diameter);
   }
   const ws = Number.isFinite(worldScaleMul) && worldScaleMul > 0 ? worldScaleMul : 1.0;
-  let factor = 0.068;
-  if (prefab === "guanacaste") factor = 0.088;
-  else if (prefab === "higueron") factor = 0.084;
-  else if (prefab === "palma_1" || prefab === "palma_2") factor = 0.056;
-  return THREE.MathUtils.clamp(hs * ws * factor, 0.032, 0.092);
+  let factor = 0.074;
+  if (prefab === "sn_retorcido_1" || prefab === "sn_retorcido_2") factor = 0.108;
+  else if (prefab === "guanacaste") factor = 0.098;
+  else if (prefab === "higueron") factor = 0.094;
+  else if (prefab === "palma_1" || prefab === "palma_2") factor = 0.058;
+  return THREE.MathUtils.clamp(hs * ws * factor, 0.036, 0.128);
 }
 
 const _tmpTreeWorldPos = new THREE.Vector3();
@@ -3135,33 +3365,38 @@ function registerGlbEntriesTreeColliders(entries, parent = null) {
 }
 
 /**
- * Unified Costa Rican tropical canopy palette (~80-85% luminous greens, ~15-20% soft blossoms;
- * zero blood-red, crimson, rust-orange, or dark autumn brown).
+ * Unified Costa Rican tropical canopy palette (~90%+ rich varied greens tuned to contrast
+ * clearly against park grass 0x286234–0x55963a, plus restrained floral accents).
  */
 export const TROPICAL_CANOPY_PALETTE = Object.freeze({
   greens: Object.freeze([
-    clampAlbedoHex(0x174d2c), // 0: verde bosque oscuro / esmeralda (árboles altos y fondo)
-    clampAlbedoHex(0x1f6268), // 1: verde pino-azulado fresco (contraste frío)
-    clampAlbedoHex(0x388636), // 2: verde tropical medio vivo
-    clampAlbedoHex(0x7aa832), // 3: verde oliva-lima soleado (árboles bajos y bordes)
+    clampAlbedoHex(0x144528), // 0: verde selva profundo (sombra rica para copas altas)
+    clampAlbedoHex(0x1b5c52), // 1: verde jade-bosque frío (contraste azulado frente al zacate)
+    clampAlbedoHex(0x226342), // 2: verde esmeralda tropical
+    clampAlbedoHex(0x2c6e3b), // 3: verde cafetal / hoja madura
+    clampAlbedoHex(0x467a28), // 4: verde oliva-bosque cálido
+    clampAlbedoHex(0x6b942b), // 5: verde musgo-lima soleado (acento cálido en bordes/copas bajas)
+    clampAlbedoHex(0x3a7d5c), // 6: verde salvia-pino fresco
   ]),
   willowGreens: Object.freeze([
-    clampAlbedoHex(0x1f6268),
-    clampAlbedoHex(0x388636),
-    clampAlbedoHex(0x7aa832),
+    clampAlbedoHex(0x1b5c52),
+    clampAlbedoHex(0x3a7d5c),
+    clampAlbedoHex(0x467a28),
+    clampAlbedoHex(0x6b942b),
   ]),
   cipresGreens: Object.freeze([
-    clampAlbedoHex(0x154729),
-    clampAlbedoHex(0x1d5d62),
-    clampAlbedoHex(0x286b34),
+    clampAlbedoHex(0x133e25),
+    clampAlbedoHex(0x18524a),
+    clampAlbedoHex(0x215c38),
   ]),
   palmGreens: Object.freeze([
-    clampAlbedoHex(0x226836),
-    clampAlbedoHex(0x4b9436),
+    clampAlbedoHex(0x1e5c34),
+    clampAlbedoHex(0x3c7d32),
+    clampAlbedoHex(0x548a2e),
   ]),
   roblePink: Object.freeze([
-    clampAlbedoHex(0xe89ec0),
-    clampAlbedoHex(0xefaec9),
+    clampAlbedoHex(0xdfa0be),
+    clampAlbedoHex(0xe6b0ca),
   ]),
   cortezaYellow: Object.freeze([
     clampAlbedoHex(0xe6c858),
@@ -3191,13 +3426,12 @@ const TALL_2022_PREFABS = Object.freeze(["alto_2022_a", "alto_2022_b", "alto_202
  */
 export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = null) {
   const idx = Math.abs(Math.floor(variantIndex || 0));
-  // Deterministic 4-tone green ramp:
-  // 0 = deep forest emerald, 1 = cool blue-pine, 2 = medium tropical, 3 = sunny olive-lime
-  // Tall canopy trees lean deeper (0/1); lower & edge trees lean warmer/lime (2/3).
-  const canopyGreenOrder = [0, 1, 2, 3, 0, 2, 1, 3];
+  // Deterministic 7-tone green ramp tuned to stand out clearly from park lawns (0x286234–0x55963a):
+  // 0 selva profunda, 1 jade-bosque frío, 2 esmeralda, 3 cafetal, 4 oliva cálido, 5 musgo-lima, 6 salvia-pino.
+  const canopyGreenOrder = [0, 1, 4, 2, 6, 3, 5, 1, 0, 4];
   const greenTint = TROPICAL_CANOPY_PALETTE.greens[canopyGreenOrder[idx % canopyGreenOrder.length]];
-  const deepContrastGreen = TROPICAL_CANOPY_PALETTE.greens[[0, 1, 0, 2, 1, 0][idx % 6]];
-  const edgeSunlitGreen = TROPICAL_CANOPY_PALETTE.greens[[3, 2, 3, 1, 2][idx % 5]];
+  const deepContrastGreen = TROPICAL_CANOPY_PALETTE.greens[[0, 1, 2, 0, 3, 1, 6][idx % 7]];
+  const edgeSunlitGreen = TROPICAL_CANOPY_PALETTE.greens[[4, 5, 6, 2, 4, 1, 5][idx % 7]];
   const stratumGreen =
     stratum === "tall"
       ? deepContrastGreen
@@ -3207,7 +3441,7 @@ export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = nul
 
   switch (species) {
     case "guanacaste": {
-      const pool = ["guanacaste", "sn_arbol_1", "copa_2022_a", "sn_retorcido_1", "copa_2022_b"];
+      const pool = ["guanacaste", "copa_2022_b", "guanacaste", "copa_2022_a", "higueron"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.76,
@@ -3216,26 +3450,26 @@ export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = nul
       };
     }
     case "higueron": {
-      const pool = ["higueron", "sn_retorcido_2", "copa_2022_b", "sn_arbol_2", "copa_2022_c"];
+      const pool = ["higueron", "copa_2022_b", "higueron", "copa_2022_c", "guanacaste"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.74,
         widthMul: 1.06,
-        tintHex: stratum === "low" ? edgeSunlitGreen : deepContrastGreen,
+        tintHex: stratum === "low" ? stratumGreen : deepContrastGreen,
       };
     }
     case "poro": {
-      const pool = ["sn_arbol_3", "copa_2022_a", "sn_retorcido_1", "copa_2022_b", "guanacaste"];
+      const pool = ["copa_2022_b", "copa_2022_a", "higueron", "copa_2022_c", "guanacaste"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.72,
         widthMul: 1.04,
-        tintHex: edgeSunlitGreen,
+        tintHex: idx % 2 === 0 ? edgeSunlitGreen : greenTint,
       };
     }
     case "roble_sabana": {
-      const inBloom = idx % 5 < 2;
-      const pool = ["roble_sabana", "sn_arbol_1", "copa_2022_a", "sn_arbol_3", "copa_2022_b"];
+      const inBloom = idx % 9 === 0;
+      const pool = ["roble_sabana", "copa_2022_b", "copa_2022_a", "roble_sabana", "higueron"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.71,
@@ -3245,8 +3479,8 @@ export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = nul
     }
     case "corteza_amarilla":
     case "malinche": {
-      const inBloom = idx % 5 < 2;
-      const pool = ["sn_arbol_2", "copa_2022_b", "sn_retorcido_1", "copa_2022_c", "guanacaste"];
+      const inBloom = idx % 6 === 0;
+      const pool = ["copa_2022_b", "guanacaste", "copa_2022_c", "higueron", "roble_sabana"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.71,
@@ -3255,8 +3489,8 @@ export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = nul
       };
     }
     case "jacaranda": {
-      const inBloom = idx % 5 < 2;
-      const pool = ["jacaranda", "sn_arbol_3", "copa_2022_c", "sn_arbol_2", "copa_2022_a"];
+      const inBloom = idx % 7 === 0;
+      const pool = ["jacaranda", "copa_2022_b", "copa_2022_c", "jacaranda", "copa_2022_a"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.71,
@@ -3265,7 +3499,7 @@ export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = nul
       };
     }
     case "cipres": {
-      const pool = ["sn_cipres_1", "sn_cipres_2", "sn_cipres_1", "sn_arbol_1"];
+      const pool = ["sn_cipres_1", "sn_cipres_2", "copa_2022_b", "higueron"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.77,
@@ -3281,7 +3515,7 @@ export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = nul
         tintHex: pickFromPalette(TROPICAL_CANOPY_PALETTE.palmGreens, idx),
       };
     case "sauce": {
-      const pool = ["sn_retorcido_1", "sn_retorcido_2", "copa_2022_a", "higueron", "copa_2022_c"];
+      const pool = ["copa_2022_b", "higueron", "copa_2022_a", "guanacaste", "copa_2022_c"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.74,
@@ -3290,7 +3524,7 @@ export function resolveTreeSpeciesToGlb(species, variantIndex = 0, stratum = nul
       };
     }
     default: {
-      const pool = ["sn_arbol_1", "sn_arbol_2", "sn_arbol_3", "copa_2022_a", "copa_2022_b", "copa_2022_c"];
+      const pool = ["copa_2022_b", "guanacaste", "higueron", "copa_2022_a", "copa_2022_c"];
       return {
         prefab: pool[idx % pool.length],
         heightMul: 0.72,
@@ -3458,6 +3692,13 @@ function classifyAndCalibrateGlbMaterial(rawMat, meshName = "", prefabId = "", n
   return { material: mat, isTrunk, isFoliage, hasAlphaTexture };
 }
 
+const GROUNDED_BUSH_GLB_PREFABS = new Set([
+  "sotobosque",
+  "veranera",
+  "flores_clump",
+  "sn_helecho",
+]);
+
 function normalizeGlbSceneToPrefabParts(rootScene, prefabId = "") {
   rootScene.updateMatrixWorld(true);
   const rawMeshes = [];
@@ -3483,10 +3724,43 @@ function normalizeGlbSceneToPrefabParts(rootScene, prefabId = "") {
   bounds.getSize(size);
   bounds.getCenter(center);
 
-  // Normalize base to y = 0 (centered XZ) and total height = 1.0
+  // Center tree pivots by the trunk base (bottom 18% of vertices) so asymmetric canopies never push trunks onto asphalt
+  let pivotX = center.x;
+  let pivotZ = center.z;
+  if (TREE_COLLIDER_GLB_PREFABS.has(prefabId) && size.y > 1e-4) {
+    const cutoffY = bounds.min.y + size.y * 0.18;
+    const vTmp = new THREE.Vector3();
+    let bMinX = Infinity;
+    let bMaxX = -Infinity;
+    let bMinZ = Infinity;
+    let bMaxZ = -Infinity;
+    let baseCount = 0;
+    for (const mesh of rawMeshes) {
+      const posAttr = mesh.geometry?.attributes?.position;
+      if (!posAttr) continue;
+      for (let i = 0; i < posAttr.count; i++) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+        if (vTmp.y <= cutoffY) {
+          if (vTmp.x < bMinX) bMinX = vTmp.x;
+          if (vTmp.x > bMaxX) bMaxX = vTmp.x;
+          if (vTmp.z < bMinZ) bMinZ = vTmp.z;
+          if (vTmp.z > bMaxZ) bMaxZ = vTmp.z;
+          baseCount++;
+        }
+      }
+    }
+    if (baseCount >= 3) {
+      pivotX = (bMinX + bMaxX) * 0.5;
+      pivotZ = (bMinZ + bMaxZ) * 0.5;
+    }
+  }
+
+  // Normalize base to y = 0 (centered XZ on trunk base for trees) and total height = 1.0
+  // Sink low understory/bush alphaTest prefabs so transparent bottom card margins sit flush in the ground
   const invHeight = 1.0 / Math.max(1e-4, size.y);
+  const extraBaseSink = GROUNDED_BUSH_GLB_PREFABS.has(prefabId) ? -0.16 : 0;
   const normMatrix = new THREE.Matrix4().compose(
-    new THREE.Vector3(-center.x * invHeight, -bounds.min.y * invHeight, -center.z * invHeight),
+    new THREE.Vector3(-pivotX * invHeight, -bounds.min.y * invHeight + extraBaseSink, -pivotZ * invHeight),
     new THREE.Quaternion(),
     new THREE.Vector3(invHeight, invHeight, invHeight)
   );
@@ -3656,6 +3930,7 @@ export function createInstancedFloraFromGlb(
     if (anyTint && inst.instanceColor) {
       inst.instanceColor.needsUpdate = true;
     }
+    inst.computeBoundingBox();
     inst.computeBoundingSphere();
     group.add(inst);
   }
@@ -3663,8 +3938,84 @@ export function createInstancedFloraFromGlb(
   return group;
 }
 
-// Shared per-scene world-space batcher so all sectors (parks, boulevard, Tiribí, patios)
-// share ONE InstancedMesh per (prefab, subMesh) across the entire map.
+/**
+ * Partitions world-space flora entries into a `gridDim × gridDim` XZ spatial grid
+ * so each cell gets its own tight bounding sphere for real Three.js frustum culling
+ * and short-radius dynamic shadow toggling.
+ */
+export function partitionFloraEntriesIntoGrid(entries = [], gridDim = 3, bounds = null) {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const dim = Math.max(1, Math.floor(gridDim) || 1);
+
+  let minX = bounds ? bounds.minX : Infinity;
+  let maxX = bounds ? bounds.maxX : -Infinity;
+  let minZ = bounds ? bounds.minZ : Infinity;
+  let maxZ = bounds ? bounds.maxZ : -Infinity;
+  if (!bounds) {
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      const x = e.x || 0;
+      const z = e.z || 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+
+  const spanX = Math.max(1e-3, maxX - minX);
+  const spanZ = Math.max(1e-3, maxZ - minZ);
+  const cellMap = new Map();
+
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const x = e.x || 0;
+    const z = e.z || 0;
+    const gx = dim === 1 ? 0 : Math.min(dim - 1, Math.max(0, Math.floor(((x - minX) / spanX) * dim)));
+    const gz = dim === 1 ? 0 : Math.min(dim - 1, Math.max(0, Math.floor(((z - minZ) / spanZ) * dim)));
+    const key = `${gx}_${gz}`;
+    let cell = cellMap.get(key);
+    if (!cell) {
+      cell = {
+        key,
+        gx,
+        gz,
+        minX: x,
+        maxX: x,
+        minZ: z,
+        maxZ: z,
+        entries: [],
+      };
+      cellMap.set(key, cell);
+    } else {
+      if (x < cell.minX) cell.minX = x;
+      if (x > cell.maxX) cell.maxX = x;
+      if (z < cell.minZ) cell.minZ = z;
+      if (z > cell.maxZ) cell.maxZ = z;
+    }
+    cell.entries.push(e);
+  }
+
+  return Array.from(cellMap.values());
+}
+
+function getPrefabTriangleCount(prefabEntry) {
+  if (!prefabEntry || !Array.isArray(prefabEntry.parts)) return 0;
+  let tris = 0;
+  for (let i = 0; i < prefabEntry.parts.length; i++) {
+    const g = prefabEntry.parts[i]?.geometry;
+    if (!g) continue;
+    if (g.index) {
+      tris += g.index.count / 3;
+    } else if (g.attributes?.position) {
+      tris += g.attributes.position.count / 3;
+    }
+  }
+  return Math.round(tris);
+}
+
+// Shared per-scene world-space batcher partitioned into spatial quadrants so Three.js
+// frustum-culls trees behind the camera and only casts shadows within the short shadow radius.
 const _sceneGlbFloraBatches = new WeakMap();
 
 function getSceneGlbFloraBatch(scene) {
@@ -3677,12 +4028,24 @@ function getSceneGlbFloraBatch(scene) {
       container,
       entriesByPrefab: new Map(),
       proceduralMeshes: new Set(),
+      cells: [],
+      usingSatelliteProxy: false,
       scheduled: false,
       loaded: false,
     };
     _sceneGlbFloraBatches.set(scene, batch);
   }
   return batch;
+}
+
+function markFloraProceduralFallback(obj) {
+  if (!obj) return;
+  obj.traverse?.((node) => {
+    if (!node) return;
+    node.userData = node.userData || {};
+    node.userData.isFloraProceduralFallback = true;
+    node.userData.skipStaticBatch = true;
+  });
 }
 
 function rebuildSceneGlbFloraBatch(batch, catalog) {
@@ -3692,31 +4055,145 @@ function rebuildSceneGlbFloraBatch(batch, catalog) {
   while (batch.container.children.length > 0) {
     batch.container.remove(batch.container.children[0]);
   }
+  batch.cells = [];
+
+  // Compute global XZ bounds across all world-space flora entries for consistent spatial quadrants
+  const globalBounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  for (const list of batch.entriesByPrefab.values()) {
+    for (let i = 0; i < list.length; i++) {
+      const x = list[i].x || 0;
+      const z = list[i].z || 0;
+      if (x < globalBounds.minX) globalBounds.minX = x;
+      if (x > globalBounds.maxX) globalBounds.maxX = x;
+      if (z < globalBounds.minZ) globalBounds.minZ = z;
+      if (z > globalBounds.maxZ) globalBounds.maxZ = z;
+    }
+  }
+  const hasBounds = Number.isFinite(globalBounds.minX) && Number.isFinite(globalBounds.maxX);
 
   let builtAny = false;
   for (const [prefabKey, list] of batch.entriesByPrefab.entries()) {
     const prefabEntry = catalog[prefabKey];
     if (!prefabEntry || !list.length) continue;
-    const instGroup = createInstancedFloraFromGlb(prefabEntry, list, {
-      castShadow: !SMALL_DECORATIVE_FLORA_PREFABS.has(prefabKey),
-      receiveShadow: true,
-    });
-    if (instGroup) {
+
+    const isSmall = SMALL_DECORATIVE_FLORA_PREFABS.has(prefabKey);
+    const prefabTris = getPrefabTriangleCount(prefabEntry);
+    const isHeavyTree = !isSmall && prefabTris >= 1500;
+    const totalTris = prefabTris * list.length;
+
+    let gridDim = 1;
+    if (isHeavyTree && list.length >= 12) {
+      gridDim = 3;
+    } else if ((isHeavyTree || totalTris >= 12000) && list.length >= 6) {
+      gridDim = 2;
+    } else if (list.length >= 24) {
+      gridDim = 2;
+    }
+
+    const cells = partitionFloraEntriesIntoGrid(list, gridDim, hasBounds ? globalBounds : null);
+    for (let c = 0; c < cells.length; c++) {
+      const cell = cells[c];
+      const instGroup = createInstancedFloraFromGlb(prefabEntry, cell.entries, {
+        castShadow: !isSmall,
+        receiveShadow: true,
+      });
+      if (!instGroup) continue;
+      instGroup.name = `glbFlora_${prefabKey}_c${cell.gx}_${cell.gz}`;
       batch.container.add(instGroup);
+      batch.cells.push({
+        prefabKey,
+        minX: cell.minX,
+        maxX: cell.maxX,
+        minZ: cell.minZ,
+        maxZ: cell.maxZ,
+        isShadowEligible: !isSmall,
+        isHeavyTree,
+        group: instGroup,
+        meshes: instGroup.children,
+        lastCastShadow: !isSmall,
+        lastVisible: true,
+      });
       builtAny = true;
     }
   }
 
   if (builtAny) {
+    batch.usingSatelliteProxy = false;
     for (const mesh of batch.proceduralMeshes) {
       if (mesh) mesh.visible = false;
     }
   }
 }
 
+const isCoarsePointerFlora = () =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(pointer: coarse)").matches;
+
+/**
+ * Per-frame lightweight controller for spatial flora cells:
+ * 1) Enables `castShadow = true` ONLY on spatial quadrants within the short sun shadow radius around `camTarget` (<= 8.5 u).
+ * 2) In `scout_cam` and on mobile (`isCoarsePointer`), hides distant heavy `.glb` tree quadrants beyond ~17–18 u (with hysteresis),
+ *    while keeping `.glb` 2022 trees always visible at all zoom levels in `strategy`/`vertical`/`satellite` (no proxy swap).
+ */
+export function updateFloraShadowAndLod(
+  scene,
+  camTarget,
+  cameraPos = null,
+  viewMode = "strategy",
+  inMinigameArena = false
+) {
+  if (!scene) return;
+  const batch = _sceneGlbFloraBatches.get(scene);
+  if (!batch || !batch.loaded || !batch.cells || batch.cells.length === 0) return;
+
+  const tx = camTarget ? camTarget.x : 0;
+  const tz = camTarget ? camTarget.z : 0;
+  const isScout = viewMode === "scout_cam" && !inMinigameArena;
+  const isMobile = isCoarsePointerFlora();
+  const isTopDownOverview = viewMode === "vertical" || viewMode === "satellite";
+
+  // Tight shadow radius matching the real short shadow frustum (<= 8.5 u in normal view -> ~12-18 shadow batches instead of 65)
+  const shadowRadius = inMinigameArena || viewMode === "satellite" ? 11.5 : 7.2;
+  const cullHeavyGlb = !inMinigameArena && !isTopDownOverview && (isScout || isMobile);
+  const heavyHideDist = 17.8;
+  const heavyShowDist = 16.2;
+  const scoutLightHideDist = 22.0;
+  const scoutLightShowDist = 20.0;
+
+  const cells = batch.cells;
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    const dx = tx < cell.minX ? cell.minX - tx : tx > cell.maxX ? tx - cell.maxX : 0;
+    const dz = tz < cell.minZ ? cell.minZ - tz : tz > cell.maxZ ? tz - cell.maxZ : 0;
+    const dist = Math.hypot(dx, dz);
+
+    let wantVisible = true;
+    if (cullHeavyGlb && cell.isHeavyTree) {
+      wantVisible = cell.lastVisible ? dist <= heavyHideDist : dist <= heavyShowDist;
+    } else if (isScout) {
+      wantVisible = cell.lastVisible ? dist <= scoutLightHideDist : dist <= scoutLightShowDist;
+    }
+
+    if (wantVisible !== cell.lastVisible) {
+      cell.lastVisible = wantVisible;
+      cell.group.visible = wantVisible;
+    }
+
+    const wantShadow = wantVisible && cell.isShadowEligible && dist <= shadowRadius;
+    if (wantShadow !== cell.lastCastShadow) {
+      cell.lastCastShadow = wantShadow;
+      const meshes = cell.meshes;
+      for (let m = 0; m < meshes.length; m++) {
+        meshes[m].castShadow = wantShadow;
+      }
+    }
+  }
+}
+
 /**
  * Registers flora transforms + procedural fallback meshes for asynchronous GLB InstancedMesh swap.
- * - Pass `scene` (world-space) to merge into the shared scene-wide InstancedMesh batch (optimal draw calls).
+ * - Pass `scene` (world-space) to merge into the shared scene-wide spatial InstancedMesh batch (optimal draw calls & culling).
  * - Or pass `parent` (local-space transformed group, e.g. Parque Okayama pond or patio house group)
  *   to attach a compact local InstancedMesh directly to that parent.
  */
@@ -3732,16 +4209,73 @@ export function registerFloraGlbSwap({
 } = {}) {
   if (!Array.isArray(entries) || entries.length === 0) return;
 
+  for (let i = 0; i < proceduralMeshes.length; i++) {
+    markFloraProceduralFallback(proceduralMeshes[i]);
+  }
+
   if (scene && !parent) {
-    // Ensure every world-space GLB tree entry has a solid trunk collider (deduplicates existing entries)
-    registerGlbEntriesTreeColliders(entries, null);
+    const waterOrRockPrefabs = new Set(["nenufar", "roca_musgo", "sn_roca_1", "sn_roca_2"]);
+    const acceptedEntries = [];
+    for (let i = 0; i < entries.length; i++) {
+      const raw = entries[i];
+      if (!raw || !raw.prefab) continue;
+      const prefab = sanitizeFloraPrefab(raw.prefab, i);
+      const isWaterOrRock = waterOrRockPrefabs.has(prefab);
+      let entryY = raw.y;
+      if (!isWaterOrRock) {
+        if (
+          !isFloraSpotClearOfRoadsAndBridges(raw.x, raw.z, {
+            pad: 0.42,
+            allowBoulevardMedian: Boolean(raw.allowBoulevardMedian),
+            allowBulevarEndIsland: Boolean(raw.allowBulevarEndIsland),
+          })
+        ) {
+          _floraFilterStats.filteredRoadsOrBridges++;
+          continue;
+        }
+        if (
+          isInTiribiWater(raw.x, raw.z, -0.12) ||
+          isInTiribiTributaryWater(raw.x, raw.z, -0.04)
+        ) {
+          continue;
+        }
+        const inTiribiCanyonSlope =
+          isInTiribiWater(raw.x, raw.z, 0.36) ||
+          isInTiribiTributaryWater(raw.x, raw.z, 0.28);
+        if (
+          !raw.preserveY &&
+          !(inTiribiCanyonSlope && Number.isFinite(raw.y)) &&
+          typeof _floraWorldCtx.getWalkableGroundY === "function"
+        ) {
+          const groundSink =
+            prefab === "sn_retorcido_1" || prefab === "sn_retorcido_2" ? 0.020 : 0.015;
+          const anchoredY = _floraWorldCtx.getWalkableGroundY(raw.x, raw.z) - groundSink;
+          if (Math.abs((entryY ?? anchoredY) - anchoredY) > 0.002) {
+            _floraFilterStats.regrounded++;
+          }
+          entryY = anchoredY;
+        }
+      }
+      acceptedEntries.push(
+        prefab === raw.prefab && entryY === raw.y
+          ? raw
+          : { ...raw, prefab, y: entryY }
+      );
+    }
+
+    if (scene.userData) {
+      scene.userData.floraFilterStats = { ..._floraFilterStats };
+    }
+    if (acceptedEntries.length === 0) return;
+
+    // Ensure every accepted world-space GLB tree entry has a solid trunk collider (deduplicates existing entries)
+    registerGlbEntriesTreeColliders(acceptedEntries, null);
     const batch = getSceneGlbFloraBatch(scene);
     for (let i = 0; i < proceduralMeshes.length; i++) {
       if (proceduralMeshes[i]) batch.proceduralMeshes.add(proceduralMeshes[i]);
     }
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
-      if (!e || !e.prefab) continue;
+    for (let i = 0; i < acceptedEntries.length; i++) {
+      const e = acceptedEntries[i];
       let list = batch.entriesByPrefab.get(e.prefab);
       if (!list) {
         list = [];
@@ -3765,17 +4299,20 @@ export function registerFloraGlbSwap({
   }
 
   if (parent) {
+    const sanitizedLocal = entries.map((e, i) =>
+      e && e.prefab ? { ...e, prefab: sanitizeFloraPrefab(e.prefab, i) } : e
+    );
     // Register local-space tree colliders immediately if parent is already positioned, and again after async load
     // (when caller has attached and positioned the group in the scene).
     if (parent.parent || parent.position.lengthSq() > 1e-6) {
-      registerGlbEntriesTreeColliders(entries, parent);
+      registerGlbEntriesTreeColliders(sanitizedLocal, parent);
     }
     loadFloraGlbCatalog(basePath).then((catalog) => {
-      registerGlbEntriesTreeColliders(entries, parent);
+      registerGlbEntriesTreeColliders(sanitizedLocal, parent);
       if (!catalog || Object.keys(catalog).length === 0) return;
       const byPrefab = new Map();
-      for (let i = 0; i < entries.length; i++) {
-        const e = entries[i];
+      for (let i = 0; i < sanitizedLocal.length; i++) {
+        const e = sanitizedLocal[i];
         if (!e || !e.prefab || !catalog[e.prefab]) continue;
         let list = byPrefab.get(e.prefab);
         if (!list) {

@@ -24,7 +24,10 @@ import {
   isInScoutRiverAccessTrail,
   isInTiribiClearedZone,
   isInTiribiRiverCorridor,
+  isOnAv11TributaryBridge,
   isOnBoulevard,
+  isOnDiag66Bridge,
+  isOnRuta207Bridge,
 } from "./geometry.js";
 import {
   UNIFORM_SIDEWALK_WIDTH,
@@ -2663,7 +2666,16 @@ export function populateNeighborhoodBuildings({
         kind = "shrub";
       }
     }
+    if (
+      isOnRuta207Bridge(it.x, it.z, 0.42) ||
+      isOnDiag66Bridge(it.x, it.z, 0.42) ||
+      isOnAv11TributaryBridge(it.x, it.z, 0.42) ||
+      (typeof isNearRoad === "function" && isNearRoad(it.x, it.z, 0.42))
+    ) {
+      continue;
+    }
     const baseY = it.y - it.sy * 0.42;
+    const groundY = (typeof getWalkableGroundY === "function" ? getWalkableGroundY(it.x, it.z) : baseY) - 0.015;
     if (kind === "veranera") {
       veraneraBucket.push({
         x: it.x,
@@ -2678,7 +2690,7 @@ export function populateNeighborhoodBuildings({
       patioFloraGlbEntries.push({
         prefab: "veranera",
         x: it.x,
-        y: baseY,
+        y: groundY,
         z: it.z,
         scale: THREE.MathUtils.clamp(it.sy * 1.55, 0.14, 0.28),
         rotY: it.rotY || 0,
@@ -2714,7 +2726,7 @@ export function populateNeighborhoodBuildings({
       patioFloraGlbEntries.push({
         prefab: understoryPrefab,
         x: it.x,
-        y: baseY,
+        y: groundY,
         z: it.z,
         scale: THREE.MathUtils.clamp(it.sy * 1.45, 0.11, 0.24),
         rotY: it.rotY || 0,
@@ -2737,7 +2749,7 @@ export function populateNeighborhoodBuildings({
         patioFloraGlbEntries.push({
           prefab: treePrefab,
           x: it.x,
-          y: baseY,
+          y: groundY,
           z: it.z,
           scale: THREE.MathUtils.clamp(it.sy * 2.25, 0.34, 0.44),
           rotY: it.rotY || 0,
@@ -2752,7 +2764,7 @@ export function populateNeighborhoodBuildings({
         patioFloraGlbEntries.push({
           prefab: "sotobosque",
           x: it.x,
-          y: baseY,
+          y: groundY,
           z: it.z,
           scale: THREE.MathUtils.clamp(it.sy * 1.50, 0.13, 0.26),
           rotY: it.rotY || 0,
@@ -2763,16 +2775,17 @@ export function populateNeighborhoodBuildings({
   }
 
   const neighborhoodGroup = new THREE.Group();
-  const shrubMesh = buildInstanced(shrubBucket, shrubGeo, foliageMat, true, true);
-  const veraneraMesh = buildInstanced(veraneraBucket, veraneraGeo, foliageMat, true, true);
-  const broadLeafMesh = buildInstanced(broadLeafBucket, understoryGeos.broadLeaf, understoryMat, true, true);
-  const fernMesh = buildInstanced(fernBucket, understoryGeos.fern, understoryMat, true, true);
-  const heliconiaMesh = buildInstanced(heliconiaBucket, understoryGeos.heliconia, understoryMat, true, true);
-  const arecaSmallMesh = buildInstanced(arecaSmallBucket, understoryGeos.arecaSmall, understoryMat, true, true);
+  neighborhoodGroup.name = "neighborhoodGroup";
+  const shrubMesh = buildInstanced(shrubBucket, shrubGeo, foliageMat, false, true);
+  const veraneraMesh = buildInstanced(veraneraBucket, veraneraGeo, foliageMat, false, true);
+  const broadLeafMesh = buildInstanced(broadLeafBucket, understoryGeos.broadLeaf, understoryMat, false, true);
+  const fernMesh = buildInstanced(fernBucket, understoryGeos.fern, understoryMat, false, true);
+  const heliconiaMesh = buildInstanced(heliconiaBucket, understoryGeos.heliconia, understoryMat, false, true);
+  const arecaSmallMesh = buildInstanced(arecaSmallBucket, understoryGeos.arecaSmall, understoryMat, false, true);
 
-  const urbanBollardMesh = buildInstanced(urbanBollards, bollardGeo, microPropMat, true, true);
-  const urbanPlanterMesh = buildInstanced(urbanPlanters, planterGeo, microPropMat, true, true);
-  const urbanBenchMesh = buildInstanced(urbanBenches, benchGeo, microPropMat, true, true);
+  const urbanBollardMesh = buildInstanced(urbanBollards, bollardGeo, microPropMat, false, true);
+  const urbanPlanterMesh = buildInstanced(urbanPlanters, planterGeo, microPropMat, false, true);
+  const urbanBenchMesh = buildInstanced(urbanBenches, benchGeo, microPropMat, false, true);
 
   const meshes = [
     buildInstanced(wallBoxes, unitBoxGeo, wallMat, true, true),
@@ -2780,8 +2793,8 @@ export function populateNeighborhoodBuildings({
     buildInstanced(shedRoofs, shedGeo, roofMat, true, true),
     buildInstanced(hipRoofs, hipGeo, roofMat, true, true),
     buildInstanced(flatSlabs, unitBoxGeo, flatRoofMat, true, true),
-    buildInstanced(trimBoxes, unitBoxGeo, trimMat, true, true),
-    buildInstanced(awningBoxes, unitBoxGeo, awningMat, true, true),
+    buildInstanced(trimBoxes, unitBoxGeo, trimMat, false, true),
+    buildInstanced(awningBoxes, unitBoxGeo, awningMat, false, true),
     buildInstanced(groundPads, unitBoxGeo, groundPadMat, false, true),
     shrubMesh,
     veraneraMesh,

@@ -178,6 +178,7 @@ function createPapifutbolGoal(netMat, steelMat) {
 export function createMiniPlancheCourt({ scene, getWalkableGroundY }) {
   const baseY = getWalkableGroundY(MINI_PLANCHE.x, MINI_PLANCHE.z) + 0.008;
   const courtGroup = new THREE.Group();
+  courtGroup.name = "papifutbolCourtGroup";
   courtGroup.position.set(MINI_PLANCHE.x, baseY, MINI_PLANCHE.z);
 
   const stoneMaps = getStoneMasonryMaps();
@@ -280,6 +281,7 @@ export function createMiniPlancheCourt({ scene, getWalkableGroundY }) {
 export function createNorthernPlayground({ scene, getWalkableGroundY }) {
   const baseY = getWalkableGroundY(NORTH_PLAYGROUND.x, NORTH_PLAYGROUND.z);
   const pgGroup = new THREE.Group();
+  pgGroup.name = "playgroundGroup";
   pgGroup.position.set(NORTH_PLAYGROUND.x, baseY, NORTH_PLAYGROUND.z);
 
   const stoneMaps = getStoneMasonryMaps();
@@ -503,6 +505,7 @@ export function createParkFountainAndFlora({
   isNearRoad,
 }) {
   const group = new THREE.Group();
+  group.name = "environmentPlantersGroup";
   const rng = createSeededRng(41109);
   const stoneMaps = getStoneMasonryMaps();
 
@@ -595,16 +598,17 @@ export function createParkFountainAndFlora({
       dummy.updateMatrix();
       borderInst.setMatrixAt(i, dummy.matrix);
 
-      // Stylized instanced GLB shrubs & flowers inside the stone planter bed
-      const mainPrefab = i % 2 === 0 ? "sn_arbusto_flores" : "sn_arbusto";
+      // Stylized organic instanced GLB shrubs & flowers seated inside the stone planter bed
+      const mainPrefab = i % 2 === 0 ? "veranera" : "sotobosque";
       planterGlbEntries.push({
         prefab: mainPrefab,
         x: b.x,
-        y: gy + 0.022,
+        y: gy + 0.004,
         z: b.z,
         scale: 0.145 + rng() * 0.035,
         rotY: bedRot,
-        tintHex: mainPrefab === "sn_arbusto" ? bushGreens[i % bushGreens.length] : null,
+        tintHex: mainPrefab === "sotobosque" ? bushGreens[i % bushGreens.length] : null,
+        preserveY: true,
       });
       const flowerCount = 3;
       for (let f = 0; f < flowerCount; f++) {
@@ -613,11 +617,12 @@ export function createParkFountainAndFlora({
         planterGlbEntries.push({
           prefab: (i + f) % 2 === 0 ? "sn_flores_3" : "sn_flores_4",
           x: b.x + Math.cos(ang) * rad,
-          y: gy + 0.022,
+          y: gy + 0.004,
           z: b.z + Math.sin(ang) * rad,
           scale: 0.095 + rng() * 0.032,
           rotY: rng() * Math.PI * 2,
           tintHex: null,
+          preserveY: true,
         });
       }
 

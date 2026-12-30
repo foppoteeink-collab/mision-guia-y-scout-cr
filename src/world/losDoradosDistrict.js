@@ -33,7 +33,9 @@ import {
   createPalmFrondGeometry,
   createUmbrellaCanopyGeometry,
   getLeafClusterMaps,
+  registerFloraGlbSwap,
   registerTreeCollider,
+  resolveTreeSpeciesToGlb,
 } from "./costaRicanFlora.js";
 import { getBarkMaps } from "./proceduralTextures.js";
 import { getStripedAwningTexture, getWindowGlassTexture } from "./neighborhood.js";
@@ -550,9 +552,39 @@ export function buildLosDoradosDistrictGroup({
   }
   parkGroup.add(playGroup);
 
-  // Native Costa Rican biological-corridor flora (exact same species/geometries as Corredor Biológico Río Tiribí)
+  // Native Costa Rican biological-corridor flora (connected to May 2022 GLB swap + 9-point road safety pad >= 0.42 u)
   const nativeTreesGroup = new THREE.Group();
   nativeTreesGroup.name = "parqueLosDoradosCorridorFlora";
+  const isLosDoradosSingleRoadPoint = (wx, wz) => {
+    const r207Perp = Math.abs(wx - getRuta207SectorCenterX(wz)) / Math.hypot(1, 0.96);
+    if (r207Perp < RUTA_207_HALF_WIDTH + 0.04) return true;
+    if (getPolylineDistance(wx, wz, SE_PLAZA_LOOP_POLYLINE) < 0.245 + 0.04) return true;
+    if (nav && typeof nav.isRoadCell === "function" && nav.isRoadCell(wx, wz)) return true;
+    return false;
+  };
+  const isLosDoradosTreeRoadClear = (wx, wz, pad = 0.42) => {
+    const safePad = Math.max(0.42, pad);
+    const diag = safePad * 0.7071;
+    if (
+      isLosDoradosSingleRoadPoint(wx, wz) ||
+      isLosDoradosSingleRoadPoint(wx + safePad, wz) ||
+      isLosDoradosSingleRoadPoint(wx - safePad, wz) ||
+      isLosDoradosSingleRoadPoint(wx, wz + safePad) ||
+      isLosDoradosSingleRoadPoint(wx, wz - safePad) ||
+      isLosDoradosSingleRoadPoint(wx + diag, wz + diag) ||
+      isLosDoradosSingleRoadPoint(wx + diag, wz - diag) ||
+      isLosDoradosSingleRoadPoint(wx - diag, wz + diag) ||
+      isLosDoradosSingleRoadPoint(wx - diag, wz - diag)
+    ) {
+      return false;
+    }
+    if (nav && typeof nav.getCurbSignedDist === "function") {
+      const sd = nav.getCurbSignedDist(wx, wz);
+      if (Number.isFinite(sd) && sd < 0.14) return false;
+    }
+    return true;
+  };
+
   const nativeTreeSpecs = [
     { x: -0.48, z: -0.34, species: "higueron", scale: 1.05, rotY: 0.4 },
     { x: -0.10, z: -0.38, species: "guanacaste", scale: 1.08, rotY: 1.8 },
@@ -569,15 +601,47 @@ export function buildLosDoradosDistrictGroup({
     blossomClumps: [],
     palmFronds: [],
   };
-  for (const spec of nativeTreeSpecs) {
-    registerTreeCollider(
-      PARQUE_LOS_DORADOS_CENTER.x + spec.x,
-      PARQUE_LOS_DORADOS_CENTER.z + spec.z,
-      computeTreeTrunkRadius(spec.species, spec.scale)
-    );
+  const losDoradosGlbEntries = [];
+  const losDoradosUnderstoryPrefabs = ["sotobosque", "veranera", "flores_clump", "sn_helecho"];
+  for (let idx = 0; idx < nativeTreeSpecs.length; idx++) {
+    const spec = nativeTreeSpecs[idx];
+    const wx = PARQUE_LOS_DORADOS_CENTER.x + spec.x;
+    const wz = PARQUE_LOS_DORADOS_CENTER.z + spec.z;
+    if (!isLosDoradosTreeRoadClear(wx, wz, 0.42)) continue;
+    const localGroundY = sampleGround(wx, wz) - parkY;
+    const mapped = resolveTreeSpeciesToGlb(spec.species, idx);
+    registerTreeCollider(wx, wz, computeTreeTrunkRadius(spec.species, spec.scale, mapped.prefab));
+    const glbScale = spec.scale * mapped.heightMul;
+    const widthMul = mapped.widthMul || 1.0;
+    losDoradosGlbEntries.push({
+      prefab: mapped.prefab,
+      x: spec.x,
+      y: localGroundY - 0.015,
+      z: spec.z,
+      sx: glbScale * widthMul,
+      sy: glbScale,
+      sz: glbScale * widthMul,
+      rotY: spec.rotY,
+      tintHex: mapped.tintHex,
+    });
+    // Low tropical flowering understory beside each Parque Los Dorados tree (castShadow = false via SMALL_DECORATIVE_FLORA_PREFABS)
+    const uAng = spec.rotY + 1.1;
+    const ux = spec.x + Math.cos(uAng) * 0.16;
+    const uz = spec.z + Math.sin(uAng) * 0.16;
+    if (isLosDoradosTreeRoadClear(PARQUE_LOS_DORADOS_CENTER.x + ux, PARQUE_LOS_DORADOS_CENTER.z + uz, 0.42)) {
+      losDoradosGlbEntries.push({
+        prefab: losDoradosUnderstoryPrefabs[idx % losDoradosUnderstoryPrefabs.length],
+        x: ux,
+        y: localGroundY - 0.012,
+        z: uz,
+        scale: 0.105,
+        rotY: spec.rotY * 1.3,
+        tintHex: null,
+      });
+    }
     const parts = buildNativeTreeParts({
       x: spec.x,
-      y: 0,
+      y: localGroundY,
       z: spec.z,
       species: spec.species,
       scale: spec.scale,
@@ -594,6 +658,7 @@ export function buildLosDoradosDistrictGroup({
   const leafMaps = getLeafClusterMaps();
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
+  const losDoradosProceduralMeshes = [];
   const addBucket = (items, geo, mat, cast = true, receive = true) => {
     if (!items.length) return;
     const im = new THREE.InstancedMesh(geo, mat, items.length);
@@ -611,6 +676,7 @@ export function buildLosDoradosDistrictGroup({
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     nativeTreesGroup.add(im);
+    losDoradosProceduralMeshes.push(im);
   };
   const corridorBarkMat = new THREE.MeshStandardMaterial({
     map: barkMaps.map || null,
@@ -646,6 +712,13 @@ export function buildLosDoradosDistrictGroup({
     true
   );
   parkGroup.add(nativeTreesGroup);
+  if (losDoradosGlbEntries.length > 0) {
+    registerFloraGlbSwap({
+      parent: nativeTreesGroup,
+      proceduralMeshes: losDoradosProceduralMeshes,
+      entries: losDoradosGlbEntries,
+    });
+  }
   group.add(parkGroup);
 
   // -----------------------------------------------------------------------
@@ -780,7 +853,7 @@ export function buildLosDoradosDistrictGroup({
     metalness: 0.02,
   });
   const culmInst = new THREE.InstancedMesh(culmGeo, culmMat, culms.length);
-  culmInst.castShadow = true;
+  culmInst.castShadow = false;
   culmInst.receiveShadow = true;
   culms.forEach((it, i) => {
     dummy.position.set(it.x, it.y, it.z);
@@ -800,7 +873,7 @@ export function buildLosDoradosDistrictGroup({
     corridorLeafMat,
     plumes.length
   );
-  plumeInst.castShadow = true;
+  plumeInst.castShadow = false;
   plumeInst.receiveShadow = true;
   plumes.forEach((it, i) => {
     dummy.position.set(it.x, it.y, it.z);

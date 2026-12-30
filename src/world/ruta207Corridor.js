@@ -9,10 +9,13 @@ import {
   getDiag66CenterX,
   isInDiag66MedianIsland,
   isInRuta207WestMaleza,
+  isOnDiag66Bridge,
+  isOnRuta207Bridge,
 } from "./geometry.js";
 import {
   computeTreeTrunkRadius,
   createHeroNativeTree,
+  registerFloraGlbSwap,
   registerTreeCollider,
 } from "./costaRicanFlora.js";
 
@@ -488,12 +491,14 @@ export function buildRuta207CorridorGroup({
     metalness: 0.0,
   });
   const neShrubMatrices = [];
+  const corridorShrubGlbEntries = [];
+  const corridorShrubPrefabs = ["sotobosque", "veranera", "sn_helecho"];
   const _neM = new THREE.Matrix4();
   const _neP = new THREE.Vector3();
   const _neQ = new THREE.Quaternion();
   const _neS = new THREE.Vector3();
   const _neE = new THREE.Euler();
-  const neFlowerSpecies = ["roble_sabana", "jacaranda", "cortez_amarillo", "guanacaste"];
+  const neFlowerSpecies = ["roble_sabana", "jacaranda", "corteza_amarilla", "guanacaste"];
   let neTreeIdx = 0;
 
   for (let wz = -9.45; wz <= -3.35; wz += 0.56) {
@@ -501,6 +506,10 @@ export function buildRuta207CorridorGroup({
     const vergeOff = RUTA_207_HALF_WIDTH + 0.40;
     const vx = s.x + s.nx * vergeOff;
     const vz = s.z + s.nz * vergeOff;
+    if (isOnRuta207Bridge(vx, vz, 0.44) || isOnDiag66Bridge(vx, vz, 0.44)) {
+      neTreeIdx++;
+      continue;
+    }
     const rotY = Math.atan2(s.tx, s.tz) + (rng() - 0.5) * 0.6;
     const sc = 0.85 + rng() * 0.35;
     _neE.set(0, rotY, 0);
@@ -509,24 +518,34 @@ export function buildRuta207CorridorGroup({
     _neS.set(sc * 1.15, sc * 0.95, sc * 1.15);
     _neM.compose(_neP, _neQ, _neS);
     neShrubMatrices.push(_neM.clone());
+    corridorShrubGlbEntries.push({
+      prefab: corridorShrubPrefabs[corridorShrubGlbEntries.length % corridorShrubPrefabs.length],
+      x: vx,
+      y: avgRoadY - 0.005,
+      z: vz,
+      scale: 0.14 + sc * 0.08,
+      rotY,
+      preserveY: true,
+    });
 
     if (neTreeIdx % 3 === 1) {
       const tx = s.x + s.nx * (RUTA_207_HALF_WIDTH + 0.68);
       const tz = s.z + s.nz * (RUTA_207_HALF_WIDTH + 0.68);
       const species = neFlowerSpecies[neTreeIdx % neFlowerSpecies.length];
       const scTree = 0.52 + rng() * 0.16;
-      const tree = createHeroNativeTree(species, scTree, rng);
+      const tree = createHeroNativeTree(species, scTree, rng() * Math.PI * 2);
       tree.position.set(tx, avgRoadY + 0.01, tz);
       group.add(tree);
       registerTreeCollider(tx, tz, computeTreeTrunkRadius(species, scTree));
     }
     neTreeIdx++;
   }
+  let neShrubInst = null;
   if (neShrubMatrices.length > 0) {
-    const neShrubInst = new THREE.InstancedMesh(neShrubGeo, neShrubMat, neShrubMatrices.length);
+    neShrubInst = new THREE.InstancedMesh(neShrubGeo, neShrubMat, neShrubMatrices.length);
     neShrubMatrices.forEach((m, i) => neShrubInst.setMatrixAt(i, m));
     neShrubInst.instanceMatrix.needsUpdate = true;
-    neShrubInst.castShadow = true;
+    neShrubInst.castShadow = false;
     neShrubInst.receiveShadow = true;
     group.add(neShrubInst);
   }
@@ -747,16 +766,31 @@ export function buildRuta207CorridorGroup({
       const off = RUTA_207_HALF_WIDTH + 0.05 + u * spanW;
       const px = s.x + s.nx * off;
       const pz = s.z + s.nz * off;
-      if (isInDiag66MedianIsland(px, pz, -0.02) && Math.hypot(px, pz) <= 18.8) {
+      if (
+        isInDiag66MedianIsland(px, pz, -0.02) &&
+        Math.hypot(px, pz) <= 18.8 &&
+        !isOnRuta207Bridge(px, pz, 0.44) &&
+        !isOnDiag66Bridge(px, pz, 0.44)
+      ) {
         const py = getEastSlopeY(pz, u, px, pz) - 0.02;
         const sc = (0.92 + rng() * 0.78) * (0.75 + 0.35 * slopeFac);
+        const sRotY = rng() * Math.PI * 2;
         _p.set(px, py, pz);
-        _e.set(0, rng() * Math.PI * 2, 0);
+        _e.set(0, sRotY, 0);
         _q.setFromEuler(_e);
         _s.set(sc * 1.18, sc * 0.96, sc * 1.08);
         _m.compose(_p, _q, _s);
         shrubMatrices.push(_m.clone());
         shrubColors.push(shrubTints[Math.floor(rng() * shrubTints.length)]);
+        corridorShrubGlbEntries.push({
+          prefab: corridorShrubPrefabs[corridorShrubGlbEntries.length % corridorShrubPrefabs.length],
+          x: px,
+          y: py - 0.012,
+          z: pz,
+          scale: 0.12 + sc * 0.09,
+          rotY: sRotY,
+          preserveY: true,
+        });
       }
     }
   }
@@ -814,16 +848,30 @@ export function buildRuta207CorridorGroup({
       const off = -(RUTA_207_HALF_WIDTH + 0.05 + u * spanW);
       const px = s.x + s.nx * off;
       const pz = s.z + s.nz * off;
-      if (isInRuta207WestMaleza(px, pz, -0.02)) {
+      if (
+        isInRuta207WestMaleza(px, pz, -0.02) &&
+        !isOnRuta207Bridge(px, pz, 0.44) &&
+        !isOnDiag66Bridge(px, pz, 0.44)
+      ) {
         const py = getWestSlopeY(pz, u, px, pz) - 0.02;
         const sc = (0.84 + rng() * 0.62) * (0.74 + 0.32 * slopeFac);
+        const sRotY = rng() * Math.PI * 2;
         _p.set(px, py, pz);
-        _e.set(0, rng() * Math.PI * 2, 0);
+        _e.set(0, sRotY, 0);
         _q.setFromEuler(_e);
         _s.set(sc * 1.14, sc * 0.90, sc * 1.04);
         _m.compose(_p, _q, _s);
         shrubMatrices.push(_m.clone());
         shrubColors.push(shrubTints[Math.floor(rng() * shrubTints.length)]);
+        corridorShrubGlbEntries.push({
+          prefab: corridorShrubPrefabs[corridorShrubGlbEntries.length % corridorShrubPrefabs.length],
+          x: px,
+          y: py - 0.012,
+          z: pz,
+          scale: 0.11 + sc * 0.085,
+          rotY: sRotY,
+          preserveY: true,
+        });
       }
     }
   }
@@ -842,28 +890,39 @@ export function buildRuta207CorridorGroup({
     });
     clumpInst.instanceMatrix.needsUpdate = true;
     if (clumpInst.instanceColor) clumpInst.instanceColor.needsUpdate = true;
+    clumpInst.castShadow = false;
     clumpInst.receiveShadow = true;
     clumpInst.computeBoundingSphere();
     group.add(clumpInst);
   }
 
+  let shrubInst = null;
   if (shrubMatrices.length > 0) {
     const shrubMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.94,
       metalness: 0.0,
     });
-    const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubMatrices.length);
+    shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubMatrices.length);
     shrubMatrices.forEach((m, i) => {
       shrubInst.setMatrixAt(i, m);
       shrubInst.setColorAt(i, shrubColors[i]);
     });
     shrubInst.instanceMatrix.needsUpdate = true;
     if (shrubInst.instanceColor) shrubInst.instanceColor.needsUpdate = true;
-    shrubInst.castShadow = true;
+    shrubInst.castShadow = false;
     shrubInst.receiveShadow = true;
     shrubInst.computeBoundingSphere();
     group.add(shrubInst);
+  }
+
+  if (corridorShrubGlbEntries.length > 0) {
+    registerFloraGlbSwap({
+      parent: group,
+      proceduralMeshes: [neShrubInst, shrubInst].filter(Boolean),
+      entries: corridorShrubGlbEntries,
+      castShadow: false,
+    });
   }
 
   // Native multi-part trees perched on top of the sloped embankments (matches Street View Image 3!)
@@ -884,11 +943,13 @@ export function buildRuta207CorridorGroup({
     const pz = s.z + s.nz * off;
     if (side === "east" && !isInDiag66MedianIsland(px, pz, -0.02)) return;
     if (side === "west" && !isInRuta207WestMaleza(px, pz, -0.02)) return;
+    if (isOnRuta207Bridge(px, pz, 0.44) || isOnDiag66Bridge(px, pz, 0.44)) return;
     if (Math.hypot(px, pz) > 18.6) return;
     const py = side === "east" ? getEastSlopeY(pz, u, px, pz) : getWestSlopeY(pz, u, px, pz);
     const tree = createHeroNativeTree(species, scale, idx * 1.9 + 0.5);
     tree.position.set(px, py - 0.02, pz);
     group.add(tree);
+    registerTreeCollider(px, pz, computeTreeTrunkRadius(species, scale));
   });
 
   return group;

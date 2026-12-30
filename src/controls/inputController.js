@@ -584,21 +584,23 @@ function initStrategyCamera() {
     zoomBy,
     isPlayerMoving: () => latestPlayerMoving,
     isUiBlocked: () => !rt.terrainMeshRoot || isAnyOverlayModalOpen(),
-    onViewModeChanged: (mode) => {
+    onViewModeChanged: (mode, { silent = false } = {}) => {
       rt.viewMode = mode;
       if (mode === "scout_cam" && playerGroup) {
         const behindPlayerAz = playerGroup.rotation.y - Math.PI;
         cameraState.targetAzimuth = lerpAngleShortest(cameraState.currentAzimuth, behindPlayerAz, 1);
       }
       syncOrbitalViewModeUI(mode);
-      showMapToast(
-        mode === "scout_cam"
-          ? "🎥 Scout Cam activa — camina en 3ª persona sobre El Bosque (pulsa V para volver)"
-          : mode === "satellite"
-          ? "🛰️ Vista satelital cenital 90° activa — perspectiva plana como Google Maps (pulsa M para volver)"
-          : "🗺️ Vista estratégica isométrica 3D restaurada",
-        2400
-      );
+      if (!silent) {
+        showMapToast(
+          mode === "scout_cam"
+            ? "🎥 Scout Cam activa — camina en 3ª persona sobre El Bosque (pulsa V para volver)"
+            : mode === "satellite"
+            ? "🛰️ Vista satelital cenital 90° activa — perspectiva plana como Google Maps (pulsa M para volver)"
+            : "🗺️ Vista estratégica isométrica 3D restaurada",
+          2400
+        );
+      }
     },
     onFollowChanged: (following) => {
       const freeCamReturnBtn = document.getElementById("free-cam-return-btn");
@@ -820,6 +822,13 @@ function initToolbarControls() {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (!rt.strategyCamera || typeof rt.strategyCamera.setViewMode !== "function") return;
+      if (
+        rt.inMinigameArena ||
+        (typeof rt.strategyCamera.getCameraMode === "function" &&
+          rt.strategyCamera.getCameraMode() !== "exploration")
+      ) {
+        return;
+      }
       const targetMode = btn.getAttribute("data-view-mode");
       rt.strategyCamera.setViewMode(targetMode);
       syncOrbitalViewModeUI(rt.strategyCamera.getViewMode());
@@ -867,7 +876,7 @@ function getPlayerBotRadius() {
 }
 
 function getPlayerTreeRadius() {
-  return rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike() ? 0.060 : 0.044;
+  return rt.bikeActive && rt.bikeUnlocked && !isMinigameBlockingBike() ? 0.066 : 0.044;
 }
 
 const _botColliderScratch = [];

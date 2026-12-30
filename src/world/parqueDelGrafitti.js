@@ -955,7 +955,7 @@ export function createParqueDelGrafitti({
   shrubCrown.setColorAt(0, copperShrubMat?.color ? copperShrubMat.color.clone() : new THREE.Color(0x9a4632));
   shrubCrown.instanceMatrix.needsUpdate = true;
   if (shrubCrown.instanceColor) shrubCrown.instanceColor.needsUpdate = true;
-  shrubCrown.castShadow = true;
+  shrubCrown.castShadow = false;
   swShrub.add(shrubStem, shrubCrown);
   parkGroup.add(swShrub);
 

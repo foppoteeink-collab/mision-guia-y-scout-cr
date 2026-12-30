@@ -914,16 +914,23 @@ describe("2D OBB player-vehicle collision & stylized shared-geometry fleet", () 
       assert.equal(groupA.children.length, groupB.children.length);
 
       let hasCylWheel = false;
+      let hasBatchedBody = false;
       for (let c = 0; c < groupA.children.length; c++) {
         const meshA = groupA.children[c];
         const meshB = groupB.children[c];
-        assert.ok(validGeos.has(meshA.geometry), `${kind} part ${c} must reuse sharedVehicleGeometries`);
-        assert.equal(meshA.geometry, meshB.geometry, `${kind} part ${c} must share exact BufferGeometry instance`);
-        if (meshA.geometry === sharedVehicleGeometries.wheelCyl) {
-          hasCylWheel = true;
+        if (meshA.name && meshA.name.startsWith("vehicleBatch_")) {
+          hasBatchedBody = true;
+          assert.ok(meshA.geometry?.attributes?.position?.count > 0, `${kind} batched part ${c} must have geometry`);
+          assert.equal(meshA.geometry.attributes.position.count, meshB.geometry?.attributes?.position?.count, `${kind} batched part ${c} must match vertex count`);
+        } else {
+          assert.ok(validGeos.has(meshA.geometry), `${kind} part ${c} must reuse sharedVehicleGeometries`);
+          assert.equal(meshA.geometry, meshB.geometry, `${kind} part ${c} must share exact BufferGeometry instance`);
+          if (meshA.geometry === sharedVehicleGeometries.wheelCyl) {
+            hasCylWheel = true;
+          }
         }
       }
-      assert.equal(hasCylWheel, true, `${kind} must use real cylindrical wheels`);
+      assert.equal(hasCylWheel || hasBatchedBody, true, `${kind} must use real cylindrical wheels or batched body`);
     }
 
     // Verify "LA PERI" bus identity & front sign mesh

@@ -233,7 +233,7 @@ export function createMinigamesController(ctx) {
   }
   const getActiveMode = () => activeMode;
   const setActiveMode = (mode) => { activeMode = mode; };
-  const shared = { scene, getPlayerPos: ctx.getPlayerPos, walkPlayerTo: ctx.walkPlayerTo, MINI_PLANCHE, createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onPlayerTeleport, onCameraZoomOverride, onAwardReward, enterMinigameArena, getPlayerGroup, getPlayerAvatarMesh, getCamera, getDomElement, getTimeOfDay, setMinigameSprinting, gameGroup, touchControlsEl, passBigHudEl, triggerBigPassSplash, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, challengeModal, chIconEl, chTitleEl, chSubtitleEl, chBodyEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame };
+  const shared = { scene, getPlayerPos: ctx.getPlayerPos, walkPlayerTo: ctx.walkPlayerTo, MINI_PLANCHE, createScoutAvatar, getWalkableGroundY, isWalkable, findNearestWalkable, animateScoutAvatar, showMapToast, onPlayerTeleport, onCameraZoomOverride, onAwardReward, enterMinigameArena, setCameraMode, getPlayerGroup, getPlayerAvatarMesh, getCamera, getDomElement, getTimeOfDay, setMinigameSprinting, gameGroup, touchControlsEl, passBigHudEl, triggerBigPassSplash, bannerEl, bannerTitleEl, bannerStatusEl, bannerScoreEl, bannerActionsEl, duelModal, duelSubtitle, duelResultEl, duelChoicesEl, challengeModal, chIconEl, chTitleEl, chSubtitleEl, chBodyEl, getActiveMode, setActiveMode, scheduleStopMinigame, clearGameObjects, lockOpenMapMinigameCamera, createTeamFootRing, createFlagMesh, stopMinigame };
   const cazaMod = createRobandoLaCaza(shared);
   const rallyMod = createRallyDeClaves(shared);
   const panueloMod = createRobarElPanuelo(shared);
@@ -272,7 +272,7 @@ export function createMinigamesController(ctx) {
 
     clearGameObjects();
     bannerEl.classList.add("hidden");
-    bannerEl.classList.remove("is-argolla-hud");
+    bannerEl.classList.remove("is-argolla-hud", "is-caza-hud");
     if (touchControlsEl) {
       touchControlsEl.classList.add("hidden");
       touchControlsEl.innerHTML = "";
@@ -289,7 +289,7 @@ export function createMinigamesController(ctx) {
       clearTimeout(passSplashTimer);
       passSplashTimer = null;
     }
-    document.body.classList.remove("in-minigame-arena");
+    document.body.classList.remove("in-minigame-arena", "in-caza-hud");
     duelModal.classList.add("hidden");
     challengeModal.classList.add("hidden");
 

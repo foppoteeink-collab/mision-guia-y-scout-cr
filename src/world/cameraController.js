@@ -178,6 +178,42 @@ export function computeCameraPose({
 }
 
 /**
+ * Scout Cam anti-clipping: marches from the player toward the desired camera XZ over the
+ * nav obstacleGrid and returns the fraction (0.3..1) of the player->camera offset that stays
+ * clear of walls/buildings (plus a small margin). Pure & allocation-free for node:test.
+ */
+export function computeScoutCamClearance(
+  playerX,
+  playerZ,
+  camX,
+  camZ,
+  { obstacleGrid = null, worldToGrid = null, res = 256, margin = 0.1, minFraction = 0.3 } = {}
+) {
+  if (!obstacleGrid || typeof worldToGrid !== "function") return 1;
+  const dx = camX - playerX;
+  const dz = camZ - playerZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return 1;
+  const step = 0.03;
+  const steps = Math.max(1, Math.ceil(dist / step));
+  let sawClear = false;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const g = worldToGrid(playerX + dx * t, playerZ + dz * t);
+    const inside = g.gx >= 0 && g.gx < res && g.gz >= 0 && g.gz < res;
+    const blocked = inside && obstacleGrid[g.gz * res + g.gx] === 1;
+    if (!blocked) {
+      sawClear = true;
+      continue;
+    }
+    if (!sawClear) return 1; // player already hugging a wall: don't collapse the camera onto them
+    const hitDist = Math.max(0, t * dist - margin);
+    return THREE.MathUtils.clamp(hitDist / dist, minFraction, 1);
+  }
+  return 1;
+}
+
+/**
  * Strategy-game camera controller (RollerCoaster Tycoon / Age of Empires feel + Scout Cam + Mobile Touch):
  * - PC Edge-Scroll: hovering near any of the 4 visible viewport edges (or corners) smoothly glides
  *   the camera across the map, pausing automatically over HUD/panels/modals or outside the window.
@@ -216,8 +252,9 @@ export function createStrategyCameraController({
 } = {}) {
   let followPlayer = true;
   let edgeScrollEnabled = loadEdgeScrollPref();
-  let cameraMode = "exploration"; // "exploration" | "minigame"
-  let viewMode = "strategy"; // "strategy" | "scout_cam"
+  let cameraMode = "exploration"; // "exploration" | "minigame" | "minigame_scout"
+  let viewMode = "strategy"; // "strategy" | "scout_cam" | "satellite"
+  const isMinigameMode = () => cameraMode === "minigame" || cameraMode === "minigame_scout";
   let currentPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
   let targetPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
   function addTargetPitch(deltaDeg) {
@@ -226,6 +263,7 @@ export function createStrategyCameraController({
   let minigameBounds = null;
   let desiredZoomOverride = null;
   let savedExplorationZoom = null;
+  let savedExplorationViewMode = null;
   let lastPointerWasTouch = isCoarsePointerDevice();
 
   // Hold-to-walk live pointer state (left button held on ground without camera drag)
@@ -335,12 +373,15 @@ export function createStrategyCameraController({
 
   function syncSatelliteButtonUI() {
     if (!satelliteBtnEl) return;
-    const active = viewMode === "satellite" && cameraMode !== "minigame";
+    const active = viewMode === "satellite" && !isMinigameMode();
     satelliteBtnEl.classList.toggle("cam-active", active);
     satelliteBtnEl.textContent = active ? "📐 Vista 3D" : "🛰️ Satelital";
   }
 
   function setViewMode(nextMode) {
+    if (isMinigameMode()) {
+      return cameraMode === "minigame_scout" ? "scout_cam" : "strategy";
+    }
     const targetMode = nextMode === "scout_cam" ? "scout_cam" : nextMode === "satellite" ? "satellite" : "strategy";
     if (viewMode === targetMode) return viewMode;
     viewMode = targetMode;
@@ -370,12 +411,12 @@ export function createStrategyCameraController({
   }
 
   function toggleViewMode() {
-    if (cameraMode === "minigame") return viewMode;
+    if (isMinigameMode()) return cameraMode === "minigame_scout" ? "scout_cam" : "strategy";
     return setViewMode(viewMode === "scout_cam" ? "strategy" : "scout_cam");
   }
 
   function toggleSatelliteView() {
-    if (cameraMode === "minigame") return viewMode;
+    if (isMinigameMode()) return cameraMode === "minigame_scout" ? "scout_cam" : "strategy";
     return setViewMode(viewMode === "satellite" ? "strategy" : "satellite");
   }
 
@@ -409,7 +450,7 @@ export function createStrategyCameraController({
   }
 
   function clampToMinigameBounds(vec) {
-    if (cameraMode !== "minigame") return;
+    if (!isMinigameMode()) return;
     const b = minigameBounds;
     if (!b) {
       const p = typeof getPlayerPos === "function" ? getPlayerPos() : null;
@@ -457,14 +498,15 @@ export function createStrategyCameraController({
   }
 
   function isPanLocked() {
-    if (cameraMode !== "minigame") return false;
+    if (!isMinigameMode()) return false;
+    if (cameraMode === "minigame_scout") return true;
     if (!minigameBounds) return true;
     if (minigameBounds.lockPan === true || minigameBounds.radius === 0) return true;
     return false;
   }
 
   function isRotationLocked() {
-    if (cameraMode !== "minigame" || !minigameBounds) return false;
+    if (!isMinigameMode() || !minigameBounds) return false;
     if (minigameBounds.lockRotation === true) return true;
     if (typeof minigameBounds.azimuth === "number" && minigameBounds.allowRotation !== true) return true;
     return false;
@@ -472,9 +514,9 @@ export function createStrategyCameraController({
 
   function clampZoomForMode(nextZoom) {
     const modeMaxZoom =
-      viewMode === "satellite" && cameraMode !== "minigame" ? SATELLITE_MAX_ZOOM : STRATEGY_MAX_ZOOM;
+      viewMode === "satellite" && !isMinigameMode() ? SATELLITE_MAX_ZOOM : STRATEGY_MAX_ZOOM;
     let z = THREE.MathUtils.clamp(nextZoom, 0.12, modeMaxZoom);
-    if (cameraMode === "minigame" && minigameBounds) {
+    if (isMinigameMode() && minigameBounds) {
       if (minigameBounds.lockZoom === true && typeof minigameBounds.zoom === "number") {
         return THREE.MathUtils.clamp(minigameBounds.zoom, 0.12, STRATEGY_MAX_ZOOM);
       }
@@ -576,7 +618,7 @@ export function createStrategyCameraController({
 
   function setCameraMode(mode, bounds = null) {
     const nextMode = mode === "minigame" ? "minigame" : "exploration";
-    const wasMinigame = cameraMode === "minigame";
+    const wasMinigame = isMinigameMode();
 
     edgeDwellSec = 0;
     edgeRamp = 0;
@@ -589,7 +631,16 @@ export function createStrategyCameraController({
       if (!wasMinigame && typeof getCameraZoom === "function") {
         savedExplorationZoom = getCameraZoom();
       }
-      cameraMode = "minigame";
+      const lockScoutCam = Boolean(bounds && bounds.lockViewMode === "scout_cam");
+      if (lockScoutCam) {
+        if (savedExplorationViewMode === null) {
+          savedExplorationViewMode = viewMode;
+        }
+        viewMode = "scout_cam";
+        cameraMode = "minigame_scout";
+      } else {
+        cameraMode = "minigame";
+      }
       minigameBounds = bounds ? { ...bounds } : null;
 
       if (minigameBounds && typeof minigameBounds.zoom === "number") {
@@ -616,7 +667,9 @@ export function createStrategyCameraController({
       }
 
       const fixedFocus =
-        minigameBounds && (minigameBounds.target || (minigameBounds.focusCenter && minigameBounds.center));
+        !lockScoutCam &&
+        minigameBounds &&
+        (minigameBounds.target || (minigameBounds.focusCenter && minigameBounds.center));
       if (fixedFocus) {
         followPlayer = false;
         freeTarget.x = fixedFocus.x;
@@ -634,10 +687,25 @@ export function createStrategyCameraController({
       } else {
         clampTargetBounds(camTarget);
       }
+      if (lockScoutCam && typeof onViewModeChanged === "function") {
+        onViewModeChanged("scout_cam", { silent: true });
+      }
     } else {
       const snapBack = Boolean(bounds && bounds.snap);
       cameraMode = "exploration";
       minigameBounds = null;
+      if (savedExplorationViewMode !== null) {
+        viewMode = savedExplorationViewMode;
+        savedExplorationViewMode = null;
+        if (viewMode === "satellite") {
+          targetPitchDeg = MAX_PITCH_DEG;
+        } else if (viewMode === "strategy" && targetPitchDeg > 80) {
+          targetPitchDeg = DEFAULT_STRATEGY_PITCH_DEG;
+        }
+        if (typeof onViewModeChanged === "function") {
+          onViewModeChanged(viewMode, { silent: true });
+        }
+      }
       if (savedExplorationZoom !== null) {
         desiredZoomOverride = THREE.MathUtils.clamp(savedExplorationZoom, 0.12, 2.2);
         savedExplorationZoom = null;
@@ -648,6 +716,7 @@ export function createStrategyCameraController({
     }
     syncCenterButtonUI();
     syncScoutCamButtonUI();
+    syncSatelliteButtonUI();
   }
 
   function setEdgeScrollEnabled(enabled) {
@@ -819,7 +888,7 @@ export function createStrategyCameraController({
       if (!isRotationLocked() && typeof addTargetAzimuth === "function") {
         addTargetAzimuth(-dx * 0.0075);
       }
-      if (viewMode !== "scout_cam" && cameraMode !== "minigame") {
+      if (viewMode !== "scout_cam" && !isMinigameMode()) {
         addTargetPitch(dy * 0.22);
       }
     } else if (dragState.mode === "pan") {
@@ -951,7 +1020,7 @@ export function createStrategyCameraController({
     "wheel",
     (e) => {
       e.preventDefault();
-      if (e.shiftKey && viewMode !== "scout_cam" && cameraMode !== "minigame") {
+      if (e.shiftKey && viewMode !== "scout_cam" && !isMinigameMode()) {
         addTargetPitch(e.deltaY > 0 ? 4 : -4);
         return;
       }
@@ -992,17 +1061,17 @@ export function createStrategyCameraController({
     const tag = document.activeElement ? document.activeElement.tagName : "";
     if (["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
     if (e.code === "Space") {
-      if (cameraMode === "minigame") return;
+      if (isMinigameMode()) return;
       if (typeof isUiBlocked === "function" && isUiBlocked()) return;
       e.preventDefault();
       focusOnPlayer({ snap: false });
     } else if (e.code === "KeyV") {
-      if (cameraMode === "minigame") return;
+      if (isMinigameMode()) return;
       if (typeof isUiBlocked === "function" && isUiBlocked()) return;
       e.preventDefault();
       toggleViewMode();
     } else if (e.code === "KeyM") {
-      if (cameraMode === "minigame") return;
+      if (isMinigameMode()) return;
       if (typeof isUiBlocked === "function" && isUiBlocked()) return;
       e.preventDefault();
       toggleSatelliteView();
@@ -1062,7 +1131,7 @@ export function createStrategyCameraController({
           setCameraZoom(targetZ);
           if (cameraMode === "exploration") desiredZoomOverride = null;
         }
-      } else if (cameraMode === "minigame" || viewMode === "satellite") {
+      } else if (isMinigameMode() || viewMode === "satellite") {
         const currZ = getCameraZoom();
         const clampedZ = clampZoomForMode(currZ);
         if (Math.abs(clampedZ - currZ) > 0.0005) {
@@ -1153,21 +1222,19 @@ export function createStrategyCameraController({
       clampTargetBounds(freeTarget);
       const followAlpha = 1 - Math.exp(-8.5 * dt);
       camTarget.lerp(freeTarget, followAlpha);
-      if (cameraMode !== "minigame") {
+      if (!isMinigameMode()) {
         clampToWorldBounds(camTarget);
       } else {
         clampTargetBounds(camTarget);
       }
     } else {
-      if (playerPos && cameraMode !== "minigame") {
-        freeTarget.y = playerPos.y;
-      } else if (playerPos && cameraMode === "minigame") {
+      if (playerPos) {
         freeTarget.y = playerPos.y;
       }
       clampTargetBounds(freeTarget);
       const freeAlpha = 1 - Math.exp(-11.0 * dt);
       camTarget.lerp(freeTarget, freeAlpha);
-      if (cameraMode !== "minigame") {
+      if (!isMinigameMode()) {
         clampToWorldBounds(camTarget);
       } else {
         clampTargetBounds(camTarget);
@@ -1193,7 +1260,11 @@ export function createStrategyCameraController({
     isEdgeScrollEnabled: () => edgeScrollEnabled,
     setEdgeScrollEnabled,
     toggleEdgeScroll,
-    getViewMode: () => (cameraMode === "minigame" ? "strategy" : viewMode),
+    getViewMode: () => {
+      if (cameraMode === "minigame_scout") return "scout_cam";
+      if (cameraMode === "minigame") return "strategy";
+      return viewMode;
+    },
     setViewMode,
     toggleViewMode,
     toggleSatelliteView,

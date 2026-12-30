@@ -1002,30 +1002,17 @@ export function createValleCentralHorizon({
   }
 
   if (perimeterTrees.length > 0) {
-    const trunkGeo = new THREE.CylinderGeometry(0.025, 0.044, 0.36, 6);
+    // Distant mountain/horizon trees (21–120 world units out): lightweight 4-sided open trunks +
+    // detail: 0 clustered canopies, partitioned into 2×2 spatial quadrants for real frustum culling.
+    const trunkGeo = new THREE.CylinderGeometry(0.025, 0.044, 0.36, 4, 1, true);
     const trunkMat = new THREE.MeshStandardMaterial({ color: clampAlbedoHex(WORLD_PALETTE.nature.bark), roughness: 0.94 });
-    const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, perimeterTrees.length);
 
-    const broadTrees = perimeterTrees.filter((t) => t.species !== "cipres");
-    const cipresTrees = perimeterTrees.filter((t) => t.species === "cipres");
-    const flowerTrees = perimeterTrees.filter(
-      (t) => t.species === "roble_sabana" || t.species === "poro"
-    );
-
-    const canopyDetail = isCoarsePointer ? 0 : 1;
+    const canopyDetail = 0;
     const canopyGeo = createClusteredCanopyGeometry("broad", { detail: canopyDetail });
     const canopyMat = getSharedFoliageMaterial("canopy");
-    const canopyMesh =
-      broadTrees.length > 0
-        ? new THREE.InstancedMesh(canopyGeo, canopyMat, broadTrees.length)
-        : null;
 
     const cipresGeo = createClusteredCanopyGeometry("cipres", { detail: canopyDetail });
     const cipresMat = getSharedFoliageMaterial("cipres");
-    const cipresMesh =
-      cipresTrees.length > 0
-        ? new THREE.InstancedMesh(cipresGeo, cipresMat, cipresTrees.length)
-        : null;
     const mountainForestGreens = [
       clampAlbedoHex(0x164426), // verde bosque profundo
       clampAlbedoHex(0x1e5638), // verde esmeralda / pino profundo
@@ -1042,134 +1029,156 @@ export function createValleCentralHorizon({
     const blossomGeo = createClusteredCanopyGeometry("broad", { detail: canopyDetail });
     blossomGeo.scale(0.68, 0.68, 0.68);
     const blossomMat = getSharedFoliageMaterial("blossom");
-    const blossomMesh =
-      flowerTrees.length > 0
-        ? new THREE.InstancedMesh(blossomGeo, blossomMat, flowerTrees.length)
-        : null;
 
     const treeShadowMat = getContactShadowMaterial({ opacity: 0.36, polygonOffset: true });
-    const treeShadowMesh = new THREE.InstancedMesh(
-      getContactShadowPlaneGeo(),
-      treeShadowMat,
-      perimeterTrees.length
-    );
-    treeShadowMesh.name = "horizonTreeContactShadows";
-    treeShadowMesh.castShadow = false;
-    treeShadowMesh.receiveShadow = false;
-    treeShadowMesh.renderOrder = 1;
-    treeShadowMesh.raycast = () => {};
+    const shadowPlaneGeo = getContactShadowPlaneGeo();
+
+    // Partition into 4 quadrants around (cx, cz) so behind-camera horizon trees are frustum-culled
+    const quadrants = [[], [], [], []];
+    for (let i = 0; i < perimeterTrees.length; i++) {
+      const t = perimeterTrees[i];
+      const qIdx = (t.x >= cx ? 1 : 0) + (t.z >= cz ? 2 : 0);
+      quadrants[qIdx].push(t);
+    }
 
     const dummy = new THREE.Object3D();
     const cTmp = new THREE.Color();
-    let bIdx = 0;
-    let cIdx = 0;
-    let fIdx = 0;
 
-    perimeterTrees.forEach((t, i) => {
-      const isRingB = t.ring === "B";
-      const rFactor = t.rFactor || 1.0;
-      const s = t.scale * 0.96;
-      const h = 0.36 * s;
-      const treeRotY = rng() * Math.PI * 2;
+    for (let q = 0; q < 4; q++) {
+      const qTrees = quadrants[q];
+      if (qTrees.length === 0) continue;
 
-      // Shorten foothills trunks and hide spindly trunks on distant mountains (Ring B, rFactor > 1.72)
-      if (isRingB && rFactor > 1.72) {
-        dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0, 0, 0);
-      } else {
-        const trunkYScale = isRingB ? s * 0.44 : s;
-        const trunkH = 0.36 * trunkYScale;
-        dummy.position.set(t.x, t.y + trunkH * 0.5, t.z);
-        dummy.rotation.set(0, treeRotY, 0);
-        dummy.scale.set(isRingB ? s * 0.82 : s, trunkYScale, isRingB ? s * 0.82 : s);
-      }
-      dummy.updateMatrix();
-      trunkMesh.setMatrixAt(i, dummy.matrix);
-
-      // Ground-contact AO shadow anchored at terrain surface (hidden on steep distant mountain slopes)
-      if (isRingB && rFactor > 1.80) {
-        dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0, 0, 0);
-      } else {
-        const shadowDiam = s * (t.species === "cipres" ? 0.36 : t.species === "ficus" ? 0.68 : 0.56);
-        dummy.position.set(t.x, t.y + (isRingB ? 0.22 : 0.135), t.z);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(shadowDiam, 1, shadowDiam);
-      }
-      dummy.updateMatrix();
-      treeShadowMesh.setMatrixAt(i, dummy.matrix);
-
-      if (t.species === "cipres" && cipresMesh) {
-        const cipresW = isRingB ? s * 0.92 : s * 0.74;
-        const cipresH = isRingB ? s * 0.96 : s * 1.26;
-        const cipresY = isRingB ? t.y + cipresH * 0.24 : t.y + h * 0.88;
-        dummy.position.set(t.x, cipresY, t.z);
-        dummy.rotation.set(0, treeRotY, 0);
-        dummy.scale.set(cipresW, cipresH, cipresW);
-        dummy.updateMatrix();
-        cipresMesh.setMatrixAt(cIdx, dummy.matrix);
-        cTmp.setHex(cipresHillPalette[cIdx % cipresHillPalette.length]);
-        cipresMesh.setColorAt(cIdx, cTmp);
-        cIdx++;
-      } else if (canopyMesh) {
-        const widen = (t.species === "ficus" ? 1.18 : 1.02) * (isRingB ? 1.08 : 0.94);
-        const canopyW = s * widen;
-        const canopyH = isRingB ? s * 0.72 : canopyW * 0.88;
-        const canopyY = isRingB ? t.y + canopyH * 0.22 : t.y + h + 0.06 * s;
-        dummy.position.set(t.x, canopyY, t.z);
-        dummy.rotation.set(0, treeRotY, 0);
-        dummy.scale.set(canopyW, canopyH, canopyW);
-        dummy.updateMatrix();
-        canopyMesh.setMatrixAt(bIdx, dummy.matrix);
-
-        cTmp.setHex(
-          mountainForestGreens[bIdx % mountainForestGreens.length]
-        );
-        canopyMesh.setColorAt(bIdx, cTmp);
-        bIdx++;
-
-        if (blossomMesh && (t.species === "roble_sabana" || t.species === "poro")) {
-          const blossomY = isRingB ? canopyY + 0.14 * s : t.y + h + 0.22 * s;
-          const blossomW = isRingB ? s * 1.06 : s * 1.02;
-          const blossomH = blossomW * 0.96;
-          dummy.position.set(t.x + 0.025 * s, blossomY, t.z - 0.02 * s);
-          dummy.rotation.set(0, treeRotY, 0);
-          dummy.scale.set(blossomW, blossomH, blossomW);
-          dummy.updateMatrix();
-          blossomMesh.setMatrixAt(fIdx, dummy.matrix);
-          const bloomHex =
-            t.species === "roble_sabana"
-              ? TROPICAL_CANOPY_PALETTE.roblePink[fIdx % TROPICAL_CANOPY_PALETTE.roblePink.length]
-              : TROPICAL_CANOPY_PALETTE.cortezaYellow[fIdx % TROPICAL_CANOPY_PALETTE.cortezaYellow.length];
-          cTmp.setHex(bloomHex);
-          blossomMesh.setColorAt(fIdx, cTmp);
-          fIdx++;
+      const visibleTrunks = [];
+      const visibleShadows = [];
+      let broadCount = 0;
+      let cipresCount = 0;
+      let flowerCount = 0;
+      for (let i = 0; i < qTrees.length; i++) {
+        const t = qTrees[i];
+        const isRingB = t.ring === "B";
+        const rFactor = t.rFactor || 1.0;
+        if (!(isRingB && rFactor > 1.72)) visibleTrunks.push(t);
+        if (!(isRingB && rFactor > 1.80)) visibleShadows.push(t);
+        if (t.species === "cipres") {
+          cipresCount++;
+        } else {
+          broadCount++;
+          if (t.species === "roble_sabana" || t.species === "poro") flowerCount++;
         }
       }
-    });
 
-    trunkMesh.instanceMatrix.needsUpdate = true;
-    treeShadowMesh.instanceMatrix.needsUpdate = true;
-    if (canopyMesh) {
-      canopyMesh.instanceMatrix.needsUpdate = true;
-      if (canopyMesh.instanceColor) canopyMesh.instanceColor.needsUpdate = true;
-    }
-    if (cipresMesh) {
-      cipresMesh.instanceMatrix.needsUpdate = true;
-      if (cipresMesh.instanceColor) cipresMesh.instanceColor.needsUpdate = true;
-    }
-    if (blossomMesh) {
-      blossomMesh.instanceMatrix.needsUpdate = true;
-      if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
-    }
+      const trunkMesh =
+        visibleTrunks.length > 0
+          ? new THREE.InstancedMesh(trunkGeo, trunkMat, visibleTrunks.length)
+          : null;
+      const canopyMesh =
+        broadCount > 0 ? new THREE.InstancedMesh(canopyGeo, canopyMat, broadCount) : null;
+      const cipresMesh =
+        cipresCount > 0 ? new THREE.InstancedMesh(cipresGeo, cipresMat, cipresCount) : null;
+      const blossomMesh =
+        flowerCount > 0 ? new THREE.InstancedMesh(blossomGeo, blossomMat, flowerCount) : null;
+      const treeShadowMesh =
+        visibleShadows.length > 0
+          ? new THREE.InstancedMesh(shadowPlaneGeo, treeShadowMat, visibleShadows.length)
+          : null;
 
-    group.add(treeShadowMesh);
-    group.add(trunkMesh);
-    if (canopyMesh) group.add(canopyMesh);
-    if (cipresMesh) group.add(cipresMesh);
-    if (blossomMesh) group.add(blossomMesh);
+      if (treeShadowMesh) {
+        treeShadowMesh.name = `horizonTreeContactShadows_q${q}`;
+        treeShadowMesh.castShadow = false;
+        treeShadowMesh.receiveShadow = false;
+        treeShadowMesh.renderOrder = 1;
+        treeShadowMesh.raycast = () => {};
+      }
+
+      let tIdx = 0;
+      let sIdx = 0;
+      let bIdx = 0;
+      let cIdx = 0;
+      let fIdx = 0;
+
+      for (let i = 0; i < qTrees.length; i++) {
+        const t = qTrees[i];
+        const isRingB = t.ring === "B";
+        const rFactor = t.rFactor || 1.0;
+        const s = t.scale * 0.96;
+        const h = 0.36 * s;
+        const treeRotY = rng() * Math.PI * 2;
+
+        if (trunkMesh && !(isRingB && rFactor > 1.72)) {
+          const trunkYScale = isRingB ? s * 0.44 : s;
+          const trunkH = 0.36 * trunkYScale;
+          dummy.position.set(t.x, t.y + trunkH * 0.5, t.z);
+          dummy.rotation.set(0, treeRotY, 0);
+          dummy.scale.set(isRingB ? s * 0.82 : s, trunkYScale, isRingB ? s * 0.82 : s);
+          dummy.updateMatrix();
+          trunkMesh.setMatrixAt(tIdx++, dummy.matrix);
+        }
+
+        if (treeShadowMesh && !(isRingB && rFactor > 1.80)) {
+          const shadowDiam = s * (t.species === "cipres" ? 0.36 : t.species === "ficus" ? 0.68 : 0.56);
+          dummy.position.set(t.x, t.y + (isRingB ? 0.22 : 0.135), t.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(shadowDiam, 1, shadowDiam);
+          dummy.updateMatrix();
+          treeShadowMesh.setMatrixAt(sIdx++, dummy.matrix);
+        }
+
+        if (t.species === "cipres" && cipresMesh) {
+          const cipresW = isRingB ? s * 0.92 : s * 0.74;
+          const cipresH = isRingB ? s * 0.96 : s * 1.26;
+          const cipresY = isRingB ? t.y + cipresH * 0.24 : t.y + h * 0.88;
+          dummy.position.set(t.x, cipresY, t.z);
+          dummy.rotation.set(0, treeRotY, 0);
+          dummy.scale.set(cipresW, cipresH, cipresW);
+          dummy.updateMatrix();
+          cipresMesh.setMatrixAt(cIdx, dummy.matrix);
+          cTmp.setHex(cipresHillPalette[cIdx % cipresHillPalette.length]);
+          cipresMesh.setColorAt(cIdx, cTmp);
+          cIdx++;
+        } else if (canopyMesh) {
+          const widen = (t.species === "ficus" ? 1.18 : 1.02) * (isRingB ? 1.08 : 0.94);
+          const canopyW = s * widen;
+          const canopyH = isRingB ? s * 0.72 : canopyW * 0.88;
+          const canopyY = isRingB ? t.y + canopyH * 0.22 : t.y + h + 0.06 * s;
+          dummy.position.set(t.x, canopyY, t.z);
+          dummy.rotation.set(0, treeRotY, 0);
+          dummy.scale.set(canopyW, canopyH, canopyW);
+          dummy.updateMatrix();
+          canopyMesh.setMatrixAt(bIdx, dummy.matrix);
+
+          cTmp.setHex(mountainForestGreens[bIdx % mountainForestGreens.length]);
+          canopyMesh.setColorAt(bIdx, cTmp);
+          bIdx++;
+
+          if (blossomMesh && (t.species === "roble_sabana" || t.species === "poro")) {
+            const blossomY = isRingB ? canopyY + 0.14 * s : t.y + h + 0.22 * s;
+            const blossomW = isRingB ? s * 1.06 : s * 1.02;
+            const blossomH = blossomW * 0.96;
+            dummy.position.set(t.x + 0.025 * s, blossomY, t.z - 0.02 * s);
+            dummy.rotation.set(0, treeRotY, 0);
+            dummy.scale.set(blossomW, blossomH, blossomW);
+            dummy.updateMatrix();
+            blossomMesh.setMatrixAt(fIdx, dummy.matrix);
+            const bloomHex =
+              t.species === "roble_sabana"
+                ? TROPICAL_CANOPY_PALETTE.roblePink[fIdx % TROPICAL_CANOPY_PALETTE.roblePink.length]
+                : TROPICAL_CANOPY_PALETTE.cortezaYellow[fIdx % TROPICAL_CANOPY_PALETTE.cortezaYellow.length];
+            cTmp.setHex(bloomHex);
+            blossomMesh.setColorAt(fIdx, cTmp);
+            fIdx++;
+          }
+        }
+      }
+
+      for (const m of [treeShadowMesh, trunkMesh, canopyMesh, cipresMesh, blossomMesh]) {
+        if (!m) continue;
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        m.computeBoundingBox();
+        m.computeBoundingSphere();
+        group.add(m);
+      }
+    }
   }
 
   // =========================================================================

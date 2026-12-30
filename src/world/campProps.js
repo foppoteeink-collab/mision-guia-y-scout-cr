@@ -270,16 +270,16 @@ function createScoutWaypointTotem(zoneId) {
   // Stone base plinth + carved post + lantern cage
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.045, 6), stoneMat);
   base.position.y = 0.0225;
-  base.castShadow = true;
+  base.castShadow = false;
   base.receiveShadow = true;
 
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.16, 6), woodMat);
   post.position.y = 0.115;
-  post.castShadow = true;
+  post.castShadow = false;
 
   const cap = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.045, 6), ironMat);
   cap.position.y = 0.268;
-  cap.castShadow = true;
+  cap.castShadow = false;
 
   const gemColor = zoneId === "fogon" ? 0xfb923c : 0xfbbf24;
   const gemMat = new THREE.MeshStandardMaterial({
@@ -293,6 +293,7 @@ function createScoutWaypointTotem(zoneId) {
   gem.position.y = 0.215;
 
   g.add(base, post, gem, cap);
+  g.scale.setScalar(0.84);
   return { totem: g, gem };
 }
 
@@ -522,6 +523,7 @@ export function createCampUpgrades({
   // 1) Pioneer Wooden Gate (Portón Pionero con amarres y faroles)
   const gatePos = findNearestWalkable(bx + 0.55, bz + 0.55, 2.0);
   const gateGroup = new THREE.Group();
+  gateGroup.name = "camp_gateGroup";
   gateGroup.position.copy(gatePos);
   addContactShadow(gateGroup, 0.38, 0.18, 0.36);
 
@@ -592,6 +594,7 @@ export function createCampUpgrades({
   // 2) Scout A-Frame Tents (2 tiendas A-frame reales con cumbrera, abertura y estacas)
   const tentPos = findNearestWalkable(bx - 0.65, bz + 0.35, 2.0);
   const tentsGroup = new THREE.Group();
+  tentsGroup.name = "camp_tentsGroup";
   tentsGroup.position.copy(tentPos);
   const tent1 = createAFrameTent(WORLD_PALETTE.camp.canvas, WORLD_PALETTE.camp.scarf, woodMaps);
   tent1.position.set(-0.2, 0, 0.05);
@@ -607,6 +610,7 @@ export function createCampUpgrades({
   // 3) Community Recycling Station (Base de piedra, techo de madera y 3 contenedores con tapa)
   const recPos = findNearestWalkable(bx + 0.6, bz - 0.45, 2.0);
   const recGroup = new THREE.Group();
+  recGroup.name = "camp_recGroup";
   recGroup.position.copy(recPos);
   addContactShadow(recGroup, 0.28, 0.18, 0.35);
 

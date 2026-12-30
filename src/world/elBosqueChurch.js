@@ -371,7 +371,7 @@ function buildTrimmedSphericalShrub(radius, stemH, barkMat, shrubMat) {
   ball.setColorAt(0, shrubMat?.color ? shrubMat.color.clone() : new THREE.Color(0x2f7d3a));
   ball.instanceMatrix.needsUpdate = true;
   if (ball.instanceColor) ball.instanceColor.needsUpdate = true;
-  ball.castShadow = true;
+  ball.castShadow = false;
   ball.receiveShadow = true;
   g.add(ball);
   return g;
@@ -1167,14 +1167,17 @@ export function createElBosqueChurchComplex({
   seTree.position.set(0.44, gardenY, 0.56);
   churchGroup.add(seTree);
 
-  // E) Signature trimmed spherical shrubs along Calle 43 sidewalk edge (Street View 12.46.50!)
-  [
+  // E) Signature trimmed ornamental shrubs along Calle 43 sidewalk edge (Street View 12.46.50!)
+  const churchBallShrubMeshes = [];
+  const churchBallShrubSpecs = [
     { x: -0.635, z: -0.45, r: 0.056, stemH: 0.068 },
     { x: -0.648, z: 0.10, r: 0.068, stemH: 0.056 },
-  ].forEach((sh) => {
+  ];
+  churchBallShrubSpecs.forEach((sh) => {
     const ballShrub = buildTrimmedSphericalShrub(sh.r, sh.stemH, barkMat, shrubBallMat);
     ballShrub.position.set(sh.x, 0.002, sh.z);
     churchGroup.add(ballShrub);
+    churchBallShrubMeshes.push(ballShrub);
   });
 
   // F) Manicured ornamental garden hedges framing the front portico, Capilla & C. 45 garden
@@ -1200,9 +1203,10 @@ export function createElBosqueChurchComplex({
   }
   const hDummy = new THREE.Object3D();
   const hCol = new THREE.Color();
+  const churchHedgeMeshes = [];
   if (hedgeShrubItems.length > 0) {
     const bushInst = new THREE.InstancedMesh(bushGeo, getSharedFoliageMaterial("shrub"), hedgeShrubItems.length);
-    bushInst.castShadow = true;
+    bushInst.castShadow = false;
     bushInst.receiveShadow = true;
     for (let k = 0; k < hedgeShrubItems.length; k++) {
       const { h, i } = hedgeShrubItems[k];
@@ -1218,6 +1222,7 @@ export function createElBosqueChurchComplex({
     bushInst.instanceMatrix.needsUpdate = true;
     if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
     churchGroup.add(bushInst);
+    churchHedgeMeshes.push(bushInst);
   }
   if (hedgeTropicalItems.length > 0) {
     const tropInst = new THREE.InstancedMesh(
@@ -1225,7 +1230,7 @@ export function createElBosqueChurchComplex({
       getSharedFoliageMaterial("understory"),
       hedgeTropicalItems.length
     );
-    tropInst.castShadow = true;
+    tropInst.castShadow = false;
     tropInst.receiveShadow = true;
     for (let k = 0; k < hedgeTropicalItems.length; k++) {
       const { h, i } = hedgeTropicalItems[k];
@@ -1240,6 +1245,7 @@ export function createElBosqueChurchComplex({
     tropInst.instanceMatrix.needsUpdate = true;
     if (tropInst.instanceColor) tropInst.instanceColor.needsUpdate = true;
     churchGroup.add(tropInst);
+    churchHedgeMeshes.push(tropInst);
   }
 
   // --- 8) WARM PORTICO DUSK / NIGHT ILLUMINATION ---
@@ -1271,9 +1277,61 @@ export function createElBosqueChurchComplex({
         tintHex: mapped.tintHex,
       };
     });
+    const churchShrubPrefabs = ["sotobosque", "veranera", "sn_helecho"];
+    hedgeSpots.forEach((h, i) => {
+      const wp = layout.localToWorld(h.x, h.z);
+      churchGlbEntries.push({
+        prefab: churchShrubPrefabs[i % churchShrubPrefabs.length],
+        x: wp.x,
+        y: baseY + gardenY - 0.012,
+        z: wp.z,
+        scale: THREE.MathUtils.clamp((h.sx + h.sz) * 0.45, 0.09, 0.15),
+        rotY: rotY + i * 0.9,
+        preserveY: true,
+      });
+    });
+    churchBallShrubSpecs.forEach((sh, i) => {
+      const wp = layout.localToWorld(sh.x, sh.z);
+      churchGlbEntries.push({
+        prefab: i % 2 === 0 ? "veranera" : "sotobosque",
+        x: wp.x,
+        y: baseY - 0.012,
+        z: wp.z,
+        scale: 0.105,
+        rotY: rotY + i * 1.4,
+        preserveY: true,
+      });
+    });
+    const churchPalmSpecs = [
+      { lx: -0.27, lz: 0.50, height: 0.34 },
+      { lx: -0.24, lz: 0.46, height: 0.27 },
+      { lx: 0.10, lz: 0.47, height: 0.35 },
+      { lx: 0.14, lz: 0.52, height: 0.29 },
+      { lx: -0.46, lz: -0.31, height: 0.26 },
+    ];
+    churchPalmSpecs.forEach((p, i) => {
+      const wp = layout.localToWorld(p.lx, p.lz);
+      churchGlbEntries.push({
+        prefab: i % 2 === 0 ? "palma_1" : "palma_2",
+        x: wp.x,
+        y: baseY + gardenY - 0.015,
+        z: wp.z,
+        scale: p.height * 1.18,
+        rotY: rotY + i * 1.25,
+        preserveY: true,
+      });
+    });
     registerFloraGlbSwap({
       scene,
-      proceduralMeshes: [swTree, seTree],
+      proceduralMeshes: [
+        swTree,
+        seTree,
+        palmLeftRamp,
+        palmRightRamp,
+        palmWestGate,
+        ...churchHedgeMeshes,
+        ...churchBallShrubMeshes,
+      ],
       entries: churchGlbEntries,
     });
   }
